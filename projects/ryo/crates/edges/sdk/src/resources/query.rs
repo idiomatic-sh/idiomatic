@@ -1,6 +1,7 @@
 //! `query`: one module per entry, and the vocabulary types its callers construct and inspect.
 
 pub mod cache;
+mod composition;
 pub mod report;
 pub(crate) mod run;
 mod types;
@@ -9,11 +10,10 @@ pub(crate) mod validate;
 pub use crate::domain::capacity::types::Workers;
 pub use crate::domain::language::errors::RegistrationError;
 pub use crate::domain::language::types::LanguageRegistrations;
+pub use composition::ProviderRegistrar;
 pub use run::connections::{DefaultScheduler, SequentialScheduler, WorkerPool};
 pub use run::types::{Linter, Runner};
-pub use types::{
-    ProviderRegistrar, query_module_catalog_try_new, query_module_source_try_new, with_modules,
-};
+pub use types::{query_module_catalog_try_new, query_module_source_try_new, with_modules};
 pub use validate::entry::operator_word;
 pub use validate::types::Validator;
 

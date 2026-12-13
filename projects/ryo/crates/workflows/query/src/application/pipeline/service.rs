@@ -97,6 +97,7 @@ use ryo_engine::{
     ScanCounters, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanWorkers, ScreenRequirements,
     SelectionNumber, TransferVocabulary, WorkerState as _,
 };
+use ryo_language::Connected as _;
 use ryo_language::{
     Bytes, Coverage, EntryObservation, FilePath, FileProject, GivenProjectInventory,
     LanguageConnection, LanguageNaming, LanguageNumber, LanguagePort, ManifestReading,

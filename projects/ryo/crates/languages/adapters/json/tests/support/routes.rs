@@ -7,6 +7,7 @@ use super::contract::{
     verify_all_spelled_kinds_seen,
 };
 use super::tables_fake::ColumnSink;
+use ryo_language::Connected as _;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, Expansions, FactAnswer,
     FieldRequest, FileId, FileTree, Integer, LanguageConnection, LanguageNaming, NO_SYMBOL,

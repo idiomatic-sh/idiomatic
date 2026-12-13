@@ -2,6 +2,7 @@
 //! produce a valid numbered walk over a JSON file, with populated vocabulary and token words.
 
 use super::contract::QuietKit;
+use ryo_language::Connected as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageBuild, LanguageName, LanguageNaming,

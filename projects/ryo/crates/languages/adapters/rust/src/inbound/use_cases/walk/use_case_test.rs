@@ -12,6 +12,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::{walk, walk_with};
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::Connected as _;
 use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

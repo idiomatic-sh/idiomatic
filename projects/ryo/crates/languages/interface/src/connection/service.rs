@@ -1,5 +1,6 @@
 //! `ConnectionService`, `WalkFactSource`, and `link!`.
 
+use super::concepts::column_fill::interface::ColumnFill;
 use super::concepts::fact_source::interface::FactSource;
 use super::concepts::file_visit::{
     interface::{FileSources, FileVisit, ParsedVisit},
@@ -59,21 +60,27 @@ impl Connection for ConnectionService {
 /// Borrowed binding for direct visits to an existing provider, including fixture replays.
 /// Registered readers receive their binding from `NumberedWalk` at link time.
 #[derive(Debug)]
-pub struct WalkFiles<'w, W: Fillers> {
+pub struct BoundFiles<'w, W: Fillers, F> {
     /// Walk selected by the composition root.
     walk: &'w W,
     /// Recording kit shared with the reader.
     instruments: &'w W::Instruments,
+    /// Selected once for this worker.
+    columns: F,
 }
 
-impl<'w, W: Fillers> WalkFiles<'w, W> {
+impl<'w, W: Fillers, F> BoundFiles<'w, W, F> {
     /// Binds the reader's dependencies once, before any files are visited.
-    pub const fn new(walk: &'w W, instruments: &'w W::Instruments) -> Self {
-        Self { walk, instruments }
+    pub const fn with_writer(walk: &'w W, instruments: &'w W::Instruments, columns: F) -> Self {
+        Self {
+            walk,
+            instruments,
+            columns,
+        }
     }
 }
 
-impl<W: Fillers> FileSources<W> for WalkFiles<'_, W> {
+impl<W: Fillers, F: ColumnFill> FileSources<W> for BoundFiles<'_, W, F> {
     fn file_source<'a, 'f>(
         &'a self,
         file: &'a mut W::File<'f>,
@@ -81,7 +88,7 @@ impl<W: Fillers> FileSources<W> for WalkFiles<'_, W> {
     where
         'f: 'a,
     {
-        WalkFactSource::<W, _>::new(self.walk, self.instruments, file)
+        WalkFactSource::<W, _, _>::new(self.walk, self.instruments, &self.columns, file)
     }
 
     fn bind<'v>(
@@ -123,7 +130,7 @@ impl<W: Fillers, S: FileSources<W>, V: FileVisit<Instruments = W::Instruments>> 
 }
 
 /// Concrete `FactSource` lent by `FileSources::file_source`.
-pub(crate) struct WalkFactSource<'a, 'f, W, I>
+pub(crate) struct WalkFactSource<'a, 'f, W, I, F>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
@@ -134,15 +141,23 @@ where
     file: &'a mut W::File<'f>,
     /// Measuring kit held by the language walk.
     instruments: &'a I,
+    /// Column dispatcher retained for the duration of this borrow.
+    columns: &'a F,
 }
 
-impl<'a, 'f: 'a, W: Fillers<Instruments = I>, I> WalkFactSource<'a, 'f, W, I> {
+impl<'a, 'f: 'a, W: Fillers<Instruments = I>, I, F> WalkFactSource<'a, 'f, W, I, F> {
     /// Keep the file borrow local to the active parse.
-    pub(crate) const fn new(walk: &'a W, instruments: &'a I, file: &'a mut W::File<'f>) -> Self {
+    pub(crate) const fn new(
+        walk: &'a W,
+        instruments: &'a I,
+        columns: &'a F,
+        file: &'a mut W::File<'f>,
+    ) -> Self {
         Self {
             walk,
             file,
             instruments,
+            columns,
         }
     }
 }
@@ -150,13 +165,13 @@ impl<'a, 'f: 'a, W: Fillers<Instruments = I>, I> WalkFactSource<'a, 'f, W, I> {
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
 macro_rules! fill_arm {
     (
-        $module:ident, $walk:ident, $provider:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
+        $module:ident, $walk:ident, $provider:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $writer:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
         columns $columns:tt
     ) => {};
     (
-        $module:ident, $walk:ident, $provider:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $instruments:ident
+        $module:ident, $walk:ident, $provider:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $writer:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
         size $size:ident, keys $keys:tt,
@@ -171,7 +186,7 @@ macro_rules! fill_arm {
                 words: &'a mut Dictionary<I>,
                 demand: &'a Demand,
             }
-            impl<W: Fillers<Instruments=I>, I: Instruments> crate::connection::concepts::filler_writer::service::FillRunner<Item>
+            impl<W: Fillers<Instruments=I>, I: Instruments> crate::connection::concepts::column_fill::interface::FillRunner<Item>
                 for Arm<'_, '_, W, I>
             {
                 #[inline]
@@ -182,8 +197,7 @@ macro_rules! fill_arm {
                     self.walk.$module(self.file, self.words, self.demand, rows)
                 }
             }
-            return crate::connection::concepts::filler_writer::service::ColumnFill::new($out,$instruments)
-                .run::<Item, WIDTH>(Arm::<$walk, _> {
+            return $writer.run::<Item, WIDTH>($out, Arm::<$walk, _> {
                     walk: $provider,
                     file: $file,
                     words: $words,
@@ -196,7 +210,7 @@ macro_rules! fill_arm {
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        impl<W, I> WalkFactSource<'_, '_, W, I>
+        impl<W, I, F:ColumnFill> WalkFactSource<'_, '_, W, I,F>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
@@ -211,8 +225,8 @@ macro_rules! file_source_answers {
             ) -> FillResult {
                 let provider = self.walk;
                 let file = &mut *self.file;
-                let instruments = self.instruments;
-                $( $( ::ryo_relations::$module!(fill_arm, $module, W, provider, file, relation, demand, words, out, instruments); )* )*
+                let columns = self.columns;
+                $( $( ::ryo_relations::$module!(fill_arm, $module, W, provider, file, relation, demand, words, out, columns); )* )*
                 FillResult {
                     answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
                     rows: CountAmount::from(0_u64),
@@ -220,7 +234,7 @@ macro_rules! file_source_answers {
             }
         }
 
-        impl<W, I> FactSource for WalkFactSource<'_, '_, W, I>
+        impl<W, I,F:ColumnFill> FactSource for WalkFactSource<'_, '_, W, I,F>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
@@ -318,14 +332,32 @@ ryo_relations::each_relation!(file_source_answers);
 /// Links a language's walk and project engines into a `LanguageConnection` or custom registrar.
 #[macro_export]
 macro_rules! link {
-    (@project $project:expr, $instruments:expr, $plan:ty, $readers:expr) => { $crate::LinkedProject::<_, _, $plan>::with_readers($project, $instruments, $readers) };
-    (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
-    (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
+    (@project $project:expr, $instruments:expr, $plan:ty, $readers:expr $(,)?) => {{
+        let kit = $instruments;
+        $crate::LinkedProject::<_, _, $plan>::with_readers(
+            $crate::ProjectEntryService::new($project, kit.clone()), $crate::ManifestDispatcher::new(kit.clone()), $readers, $crate::ProjectContextService,
+            $crate::ManifestDemandService::new(kit.clone()), kit,
+        )
+    }};
+    (@project $project:expr, $instruments:expr $(,)?) => {{
+        let kit = $instruments;
+        $crate::LinkedProject::new(
+            $crate::ProjectEntryService::new($project, kit.clone()), $crate::ManifestDispatcher::new(kit.clone()), $crate::ProjectContextService,
+            $crate::ManifestDemandService::new(kit.clone()), kit,
+        )
+    }};
+    (@project $project:expr, $instruments:expr, $plan:ty $(,)?) => {{
+        let kit = $instruments;
+        $crate::LinkedProject::<_, _, $plan>::with_manifests(
+            $crate::ProjectEntryService::new($project, kit.clone()), $crate::ManifestDispatcher::new(kit.clone()), $crate::ProjectContextService,
+            $crate::ManifestDemandService::new(kit.clone()), kit,
+        )
+    }};
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty, $(readers: $readers:expr,)?)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
             let dictionaries = $dictionaries;
             let instruments = $instruments;
-            $crate::NumberedWalk::new($walk, dictionaries, ::core::clone::Clone::clone(&instruments)).map(
+            $crate::NumberedWalk::from_walk($walk, dictionaries, ::core::clone::Clone::clone(&instruments)).map(
                 |walk| {
                     $crate::LanguageRegistration::register(
                         $registrar,
@@ -358,7 +390,7 @@ macro_rules! link {
                     D: $crate::Dictionaries<Instruments=I>,
                     P: $crate::ProjectEngine + 'static,
                 {
-                    walk.into_connection(name, build, project)
+                    $crate::RegisteredWalk::into_connection(walk, name, build, project)
                 }
             }
             $crate::link!(

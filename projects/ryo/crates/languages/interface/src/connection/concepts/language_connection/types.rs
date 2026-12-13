@@ -7,6 +7,13 @@ use core::fmt;
 use ryo_relations::LanguageName;
 use std::sync::Arc;
 
+/// Erased engines underpinning every shared connection.
+// ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
+pub type LinkedWalk<I> = dyn WalkEngine<Instruments = I>;
+/// Shared project entry paired with the walk engine.
+// ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
+pub type LinkedEngine = dyn ProjectEngine;
+
 /// A single linked language carrying its name, build, walk engine, and project engine.
 pub struct LanguageConnection<I> {
     /// Logical language name.
@@ -14,11 +21,9 @@ pub struct LanguageConnection<I> {
     /// Package build version of the linked language crate.
     pub(super) build: LanguageBuild,
     /// Erased per-file walk engine.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub(super) walk: Arc<dyn WalkEngine<Instruments = I>>,
+    pub(super) walk: Arc<LinkedWalk<I>>,
     /// Erased repository project engine.
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub(super) project: Arc<dyn ProjectEngine>,
+    pub(super) project: Arc<LinkedEngine>,
 }
 
 impl<I> Clone for LanguageConnection<I> {

@@ -1,5 +1,6 @@
 //! Local test-support contract types owned by the TypeScript language provider.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Demand, Dictionary,
     FactAnswer, FieldRequest, FileId, FillItem, Instruments, KindBits, LanguageConnection,

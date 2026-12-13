@@ -15,6 +15,7 @@ use crate::subject::{
     ScanWorkers, ScreenRequirements, SelectionNumber, SyntaxGate, WorkerState as _,
 };
 use crate::walk_fixture::{DemoFileProject, demo_connection};
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
 use ryo_programs::Programs;
 use ryo_relations::{FileId, Relation};
@@ -351,7 +352,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         symbols: SymbolTableService,
         openers: HostOpeners {
             walk: Arc::new(
-                NumberedWalk::new(
+                NumberedWalk::from_walk(
                     DemoWalk(ryo_language::FillService::new(CatalogService, Off)),
                     ryo_symbols::DictionaryFactory::new(Off),
                     Off,

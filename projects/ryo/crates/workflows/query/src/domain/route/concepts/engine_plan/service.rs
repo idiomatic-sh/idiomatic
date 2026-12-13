@@ -16,6 +16,7 @@ use ryo_engine::{
     Numbering, Offered, ProjectReach, RelationOffer, RequestPlace, RowKeeping, ScanBinding,
     ScanCounters, ScreenLanguage, SelectionNumber, SyntaxGate,
 };
+use ryo_language::Connected as _;
 use ryo_language::{
     Coverage, FilePath, LanguageConnection, LanguageNumber, Recognition, SourcePath,
 };

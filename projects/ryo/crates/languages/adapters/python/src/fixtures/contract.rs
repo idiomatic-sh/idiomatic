@@ -1,5 +1,6 @@
 //! Local test-support contract types owned by the Python language provider.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Instruments, KindBits, LanguageConnection, MeasurementCount, OutcomeName, PointName,
 };

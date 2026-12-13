@@ -1,6 +1,7 @@
 //! Instrumentation points integration test: verifies `ryo_css::linked(log)` enters and leaves
 //! every CSS point (`css.walk.syntax`, `css.walk.finished`) in strict LIFO pairs.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,

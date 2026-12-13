@@ -10,6 +10,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contracts::walk;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::Connected as _;
 use ryo_language::FileSources as _;
 use ryo_language::TreeRead as _;
 use ryo_language::walk::interface::WalkUseCase;

@@ -1,6 +1,7 @@
 //! Numbered-visit integration checks for `idiomatic-sh-ryo-typescript`.
 
 use super::contract::QuietKit;
+use ryo_language::Connected as _;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

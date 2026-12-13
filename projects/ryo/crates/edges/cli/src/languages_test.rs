@@ -2,6 +2,7 @@
 //! declarations, not a list a test hands in.
 
 use instrumentation::Off;
+use ryo_language::Connected as _;
 use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};

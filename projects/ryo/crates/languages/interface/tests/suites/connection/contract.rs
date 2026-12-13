@@ -9,18 +9,21 @@ use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Demand, FactAnswer,
     FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FileTree, FillExtent,
     FixedWord, GivenProjectInventory, Intern as _, LanguageConnection, LanguageName,
-    LanguageNaming, LanguageNumber, LanguagePort as _, LanguagePortService, Languages,
-    ManifestFile, ManifestReading, ManifestText, NamedRequest, NoteRequest, NumberedConsumer,
-    NumberedFile, NumberedWalk, ObservedEntries, PointName, ProjectEntries, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation,
-    Repository, RootPath, SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName,
-    UnknownReason, VisitRequest, WalkRequest, WordRequest,
+    LanguageNaming, LanguageNumber, LanguagePort as _, Languages, ManifestFile, ManifestReading,
+    ManifestText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk,
+    ObservedEntries, PointName, ProjectEntries, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation, Repository, RootPath,
+    SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName, UnknownReason, VisitRequest,
+    WalkRequest, WordRequest,
 };
 use crate::walk_fixture::{
     FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP, fixture_tag, named_shape,
 };
 use instrumentation::{Off, outcome_literal, point_literal};
+use ryo_language::Connected as _;
 use ryo_language::DictionaryFactory;
+use ryo_language::LanguageSelection as _;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::Tables;
 
@@ -179,7 +182,7 @@ fn exercise_project_points(
         .expect("file_rows resolves");
     assert!(resolved.refused.is_empty(), "file_rows had no refusals");
 
-    let port = LanguagePortService::new(Languages(vec![connection]), kit);
+    let port = ryo_language::language_port(Languages(vec![connection]), kit);
     let manifests = [ManifestFile {
         path: FilePath::from("fixture.toml".to_owned()),
         text: ManifestText::from("ok".to_owned()),
@@ -286,7 +289,7 @@ fn multi_language_linking_and_shared_skips() {
         assert_eq!(got, Some(expected.as_slice()), "{label}");
     }
 
-    let port = LanguagePortService::new(languages, kit);
+    let port = ryo_language::language_port(languages, kit);
     assert_eq!(port.connections().len(), 2_usize, "two linked connections");
     assert_eq!(port.linked().0.len(), 2_usize, "two linked names");
     assert_eq!(
@@ -369,10 +372,12 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let provider_b = SecondWalk;
     let vocab_a = crate::subject::Fillers::vocabulary(&provider_a);
     let vocab_b = crate::subject::Fillers::vocabulary(&provider_b);
-    let first = NumberedWalk::new(provider_a, DictionaryFactory::new(kit.clone()), kit.clone())
-        .expect("first");
-    let second = NumberedWalk::new(provider_b, DictionaryFactory::new(kit.clone()), kit.clone())
-        .expect("second");
+    let first =
+        NumberedWalk::from_walk(provider_a, DictionaryFactory::new(kit.clone()), kit.clone())
+            .expect("first");
+    let second =
+        NumberedWalk::from_walk(provider_b, DictionaryFactory::new(kit.clone()), kit.clone())
+            .expect("second");
 
     let pub_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(0_u32));
     let fn_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(1_u32));

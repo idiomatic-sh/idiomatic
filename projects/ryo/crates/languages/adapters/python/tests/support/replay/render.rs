@@ -1,4 +1,5 @@
 //! Verify one public render request using the linked Python walk.
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, LanguageNaming, Lookup as _, NoteRequest, Offset, Position,
     RenderContext, RenderOutcome, RenderRequest, SourcePath, Symbols, TreeRead as _, VisitRequest,

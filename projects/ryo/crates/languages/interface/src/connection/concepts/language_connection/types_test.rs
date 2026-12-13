@@ -6,6 +6,7 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
+use crate::connection::concepts::language_connection::interface::Connected as _;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;

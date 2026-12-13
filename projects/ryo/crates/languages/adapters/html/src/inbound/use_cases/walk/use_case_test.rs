@@ -15,6 +15,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::Connected as _;
 use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

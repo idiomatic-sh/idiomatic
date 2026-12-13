@@ -17,8 +17,7 @@ use crate::author::types::{
     Repository, RootPath, SourcePath,
 };
 use crate::connection::concepts::language_connection::interface::Connected;
-use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
-use crate::connection::concepts::manifest::interface::ProjectEngine as _;
+use crate::connection::concepts::language_connection::interface::NumberedReader;
 use crate::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport, ProjectRequest,
 };
@@ -51,8 +50,7 @@ pub struct ParseMemoryService<'i, I: Instruments, T, C> {
 impl<'i, I: Instruments, T, C> ParseMemoryService<'i, I, T, C>
 where
     T: FileTrees<Instruments = I>,
-    C: Connected,
-    C::Walk: WalkEngine<Instruments = I>,
+    C: Connected<Instruments = I>,
 {
     /// Bind the checker to the adapter worker.
     #[must_use = "use the bound checker to verify a parse budget"]
@@ -120,8 +118,7 @@ where
 impl<I: Instruments, T, C> ParseMemory for ParseMemoryService<'_, I, T, C>
 where
     T: FileTrees<Instruments = I>,
-    C: Connected,
-    C::Walk: WalkEngine<Instruments = I>,
+    C: Connected<Instruments = I>,
 {
     type Report = ParseMemoryReport;
 

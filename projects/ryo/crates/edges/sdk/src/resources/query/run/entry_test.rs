@@ -1044,7 +1044,7 @@ fn check_headings_spec_parity() -> RunVerdict {
     let conn_a = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(
+        NumberedWalk::from_walk(
             NamedWalkA,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
             InstrumentsOff,
@@ -1055,7 +1055,7 @@ fn check_headings_spec_parity() -> RunVerdict {
     let conn_b = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(
+        NumberedWalk::from_walk(
             NamedWalkB,
             ryo_language::DictionaryFactory::new(InstrumentsOff),
             InstrumentsOff,
@@ -1531,7 +1531,7 @@ where
     let mut languages = LanguageRegistrations::instrumented(kit);
     let _ordinal = languages
         .register_provider(|worker, dictionaries, registrar| {
-            let numbered = NumberedWalk::new(
+            let numbered = NumberedWalk::from_walk(
                 MiniWalk {
                     fills: ryo_language::FillService::new(CatalogService, worker.clone()),
                 },

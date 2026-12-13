@@ -2,6 +2,7 @@
 //! every `RustPoint` variant (`WalkSyntax`, `WalkTree`, `WalkFinished`, `ProjectSpread`) in pairs.
 
 use super::tables_fake::Collect;
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory, Instruments,
     LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest, ObservedEntries,

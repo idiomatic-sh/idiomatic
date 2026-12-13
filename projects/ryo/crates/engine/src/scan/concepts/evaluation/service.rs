@@ -44,6 +44,7 @@ use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup as _;
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::Connected as _;
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
 use ryo_operators::run::interface::{WorkerFills as _, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{

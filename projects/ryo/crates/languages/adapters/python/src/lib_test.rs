@@ -3,6 +3,7 @@
 use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::settings::types::PythonTargetVersion;
 use crate::types::PythonPoint;
+use ryo_language::Connected as _;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

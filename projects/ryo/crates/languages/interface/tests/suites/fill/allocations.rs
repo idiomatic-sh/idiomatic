@@ -19,6 +19,7 @@ use crate::subject::{
 use crate::{blocks, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_language::DictionaryFactory;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
@@ -361,8 +362,8 @@ fn a_second_files_fill_allocates_no_column() {
     let walk = PooledFillWalk {
         fills: ryo_language::FillService::new(ryo_language::CatalogService, Off),
     };
-    let numbered =
-        NumberedWalk::new(walk, DictionaryFactory::new(Off), Off).expect("pooled fill walk links");
+    let numbered = NumberedWalk::from_walk(walk, DictionaryFactory::new(Off), Off)
+        .expect("pooled fill walk links");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));

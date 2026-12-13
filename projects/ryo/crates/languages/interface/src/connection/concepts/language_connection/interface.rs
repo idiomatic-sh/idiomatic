@@ -88,3 +88,34 @@ pub trait WalkEngine: Send + Sync {
     /// Static grammar kinds, fields, and fixed names of the language.
     fn vocabulary(&self) -> WalkVocabulary;
 }
+
+/// Access the two shared engines selected at registration.
+pub trait Connected {
+    /// Recorder selected for the shared language worker.
+    type Instruments: instrumentation::Instruments;
+    /// Registered provider name.
+    fn name(&self) -> &ryo_relations::LanguageName;
+    /// Registered provider build.
+    fn build(&self) -> &crate::connection::concepts::vocabulary::types::LanguageBuild;
+    /// Borrow the registered file walk.
+    fn walk(&self) -> &super::types::LinkedWalk<Self::Instruments>;
+    /// Borrow the registered project reader.
+    fn project(&self) -> &super::types::LinkedEngine;
+}
+
+/// Bind the validated walk and project engines at the heterogeneous registry boundary.
+pub trait Connect<I: instrumentation::Instruments>: Send + Sync {
+    /// Connection retained by the registry.
+    type Linked: Connected<Instruments = I>;
+    /// Erase the selected pair after validation.
+    fn connect<W, P>(
+        &self,
+        name: ryo_relations::LanguageName,
+        build: crate::connection::concepts::vocabulary::types::LanguageBuild,
+        walk: W,
+        project: P,
+    ) -> Self::Linked
+    where
+        W: WalkEngine<Instruments = I> + 'static,
+        P: crate::connection::concepts::manifest::interface::ProjectEngine + 'static;
+}

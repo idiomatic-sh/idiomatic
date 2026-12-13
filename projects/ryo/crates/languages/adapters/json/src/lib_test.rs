@@ -14,6 +14,7 @@ use crate::fixtures::reading::reading;
 use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::{JsonPoint, linked, register};
+use ryo_language::Connected as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

@@ -2,6 +2,7 @@
 
 use super::select;
 use crate::fixtures::contract::{QuietKit, SelectedFixture};
+use ryo_language::Connected as _;
 
 #[test]
 fn malformed_and_unsupported_declarations_fail_without_a_default() {

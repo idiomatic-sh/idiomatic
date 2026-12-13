@@ -5,8 +5,8 @@
 use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
-    Languages, NumberedWalk, ProjectEngine,
+    Connected as _, FixedNamesError, LanguageBuild, LanguageConnection, LanguageName,
+    LanguageRegistration, Languages, NumberedWalk, ProjectEngine, RegisteredWalk as _,
 };
 
 /// Paired language connections registered once from the nine linked providers.

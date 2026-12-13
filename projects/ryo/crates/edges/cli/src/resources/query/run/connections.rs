@@ -2,6 +2,7 @@
 //! for `query run`.
 
 use core::fmt;
+use ryo_language::Connected as _;
 use ryo_store::column_pool::interface::ColumnPool;
 use ryo_store::tables::concepts::answer_rows::service::AnswerService;
 use ryo_store::tables::concepts::distinct::service::DistinctService;

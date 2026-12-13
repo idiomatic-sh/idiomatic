@@ -18,6 +18,7 @@ use crate::subject::{
 use crate::{blocks, catalog_shape, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_language::DictionaryFactory;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 
@@ -290,7 +291,7 @@ fn run_baseline(tree: &mut FileTree<Off>, source: ByteSlice<'_>) -> bool {
 /// Runs the allocation row over `language` and returns whether reading allocates no more blocks than the library parse.
 fn held(language: AllocatingLanguage) -> bool {
     let _profiler = dhat::Profiler::builder().testing().build();
-    let Ok(numbered) = NumberedWalk::new(language, DictionaryFactory::new(Off), Off) else {
+    let Ok(numbered) = NumberedWalk::from_walk(language, DictionaryFactory::new(Off), Off) else {
         return false;
     };
     let mut reader = numbered.open_typed();

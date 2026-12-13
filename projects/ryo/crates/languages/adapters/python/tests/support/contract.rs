@@ -1,6 +1,7 @@
 //! Shared typed expectation and cell-decoding helpers for Python conformance tests.
 
 use super::table_fill::ColumnSink;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{
     ByteSlice, CellKind, CellWord, Cells as _, CellsService, FileTree, Flag, FrozenDictionary,
     Integer, Lookup as _, NO_FILE, NO_SPAN, NO_SYMBOL, NameText, Offset, Position, Symbol,

@@ -17,6 +17,7 @@ use crate::outbound::notes::interface::NotesPort as _;
 use crate::outbound::syntax::composition::build_oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
+use ryo_language::Connected as _;
 use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{

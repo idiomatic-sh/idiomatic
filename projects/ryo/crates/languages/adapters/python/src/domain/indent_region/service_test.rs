@@ -1,6 +1,7 @@
 //! Unit tests for Python's named `indent-region` relation.
 
 use super::constants::INDENT_REGION;
+use ryo_language::Connected as _;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::ColumnSink;

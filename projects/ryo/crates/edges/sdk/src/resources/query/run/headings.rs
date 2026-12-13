@@ -3,6 +3,7 @@
 use super::constants::ROOT_SOURCE_ID;
 use core::fmt;
 use instrumentation::Instruments;
+use ryo_language::Connected as _;
 use ryo_language::LanguageConnection;
 use ryo_plan::{Lower, PlanError};
 use ryo_query::outbound::memory::errors::MemoryError;

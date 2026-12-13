@@ -3,6 +3,7 @@
 use super::types::ValidatePoint;
 use crate::domain::validation_languages::interface::ValidationLanguages;
 use instrumentation::Instruments;
+use ryo_language::Connected as _;
 use ryo_language::{LanguageConnection, LanguagePort};
 use ryo_relations::{KindVocabularies, RelationName};
 use ryo_ryoql::NamedRelationSchema;

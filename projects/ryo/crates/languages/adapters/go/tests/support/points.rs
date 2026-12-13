@@ -3,6 +3,7 @@
 //! Go source walks, `go.mod` walks, and declined walks.
 
 use ryo_go::GoPoint;
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,

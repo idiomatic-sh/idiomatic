@@ -4,6 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::types::CssPoint;
 use crate::{linked, register};
+use ryo_language::Connected as _;
 use ryo_language::Fillers as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{

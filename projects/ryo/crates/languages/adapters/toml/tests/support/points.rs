@@ -159,6 +159,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Build the expected partial project answer for an unavailable relation.
 fn partial(cause: &str) -> ryo_language::FactAnswer {
     use ryo_language::{FactAnswer, FillerSentence, Missing, PartialRows};
     FactAnswer::Partial(PartialRows {

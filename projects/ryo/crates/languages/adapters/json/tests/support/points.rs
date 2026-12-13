@@ -3,6 +3,7 @@
 //! declined paths.
 
 use ryo_json::JsonPoint;
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,

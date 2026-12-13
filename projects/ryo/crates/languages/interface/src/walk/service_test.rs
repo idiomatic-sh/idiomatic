@@ -1,7 +1,6 @@
 //! Unit tests for `WalkUseCase`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
 
 use super::concepts::numbered::interface::LanguageRegistration;
-use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
 use super::interface::{WalkScratch as _, WalkUseCase};
 use crate::DiagnosticRows as _;
@@ -9,8 +8,10 @@ use crate::FillDispatch as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
+use crate::composition::NumberedWalk;
 use crate::connection::concepts::file_visit::interface::ParsedVisit;
 use crate::connection::concepts::file_visit::types::ParsedFile;
+use crate::connection::concepts::language_connection::interface::Connected as _;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
@@ -255,7 +256,7 @@ fn syntax_error_shape() -> Shape {
 #[test]
 fn visit_parses_once_per_file() {
     let parses = Arc::new(AtomicUsize::new(0_usize));
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::from_walk(
         CountingWalk {
             parses: Arc::clone(&parses),
             diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, Off),
@@ -349,7 +350,7 @@ fn visit_parses_once_per_file() {
 #[test]
 fn word_request_controls_token_word_population() {
     let parses = Arc::new(AtomicUsize::new(0_usize));
-    let Ok(walk) = NumberedWalk::new(
+    let Ok(walk) = NumberedWalk::from_walk(
         CountingWalk {
             parses,
             diagnostics: crate::DiagnosticRowsService::new(crate::CellsService, Off),

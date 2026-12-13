@@ -3,6 +3,7 @@
 
 use super::contract::all_columns;
 use super::tables_fake::{Collect, ColumnSink};
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Bytes, Catalog as _, CatalogService, FactAnswer, FieldRequest, FileId, FilePath,
     FileTree, FillExtent, GivenProjectInventory, Instruments, LanguageNaming, ManifestFile,

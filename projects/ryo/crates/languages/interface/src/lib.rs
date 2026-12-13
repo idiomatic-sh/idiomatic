@@ -2,6 +2,7 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 pub mod author;
+mod composition;
 pub mod connection;
 pub mod project;
 pub mod walk;
@@ -74,20 +75,25 @@ pub use connection::concepts::file_visit::types::{FileFacts, ParsedFile};
 pub use connection::concepts::filler_writer::interface::{
     FillDispatch, FillItem, FillRows, KeyedFillItem,
 };
-pub use connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
+pub use connection::concepts::language_connection::interface::{
+    Connected, NumberedReader, WalkEngine,
+};
 pub use connection::concepts::language_connection::types::LanguageConnection;
 pub use connection::concepts::language_port::errors::LanguageError;
 pub use connection::concepts::language_port::interface::LanguagePort;
-pub use connection::concepts::language_port::service::LanguagePortService;
+pub use connection::concepts::language_port::service::BoundLanguagePortService;
 pub use connection::concepts::language_port::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
+pub use connection::concepts::language_selection::interface::LanguageSelection;
 pub use connection::concepts::languages::types::Languages;
 pub use connection::concepts::manifest::interface::ProjectEngine;
+pub use connection::concepts::manifest::service::ManifestDemandService;
 pub use connection::concepts::manifest::types::{
     ManifestFile, ManifestInput, ManifestItem, ManifestReader, ManifestText, PerFileSupport,
     ProjectRequest, Refused, Resolved, Support,
 };
+pub use connection::concepts::project_rows::interface::ProjectRows;
 pub use connection::concepts::project_rows::types::ProjectFileRows;
 pub use connection::concepts::source_words::interface::IdentifierTest;
 pub use connection::concepts::source_words::types::SourceWords;
@@ -104,7 +110,8 @@ pub use connection::interface::{
     Connection, FileNotes, Fillers, NamedFills, NamedWriter, NoSyntaxRenderer, ParsedNoteWriter,
     SourceNoteWriter, SyntaxRenderer,
 };
-pub use connection::service::{ConnectionService, WalkFiles};
+pub use connection::service::ConnectionService;
+
 pub use connection::types::{
     Coverage, FactAnswer, FieldRequest, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
     FillCompleteness, FillExtent, FillerSentence, LanguageNaming, NamedRequest, NoteRequest,
@@ -112,26 +119,27 @@ pub use connection::types::{
 };
 pub use walk::service::FillService;
 
-pub use project::concepts::linked::interface::ManifestRoute;
-pub use project::concepts::linked::types::{
-    LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest,
+pub use project::concepts::linked::interface::{ManifestMeasurement, ManifestRoute};
+pub use project::concepts::linked::service::LinkedProjectService;
+pub use project::concepts::linked::types::{ManifestDispatcher, ManifestPlan, RegisteredManifest};
+pub use project::concepts::per_file::interface::PerFileProject;
+pub use project::interface::{
+    NoPerFileProject, PerFileHandle, ProjectEntryCollector, ProjectEntrySource,
 };
-pub use project::interface::{NoPerFileProject, PerFileHandle, PerFileProject, ProjectEntrySource};
 pub use project::service::ProjectEntryService;
-pub use project::service::{absent, reads_manifests};
 
+pub use composition::{LanguagePortService, LinkedProject, NumberedWalk, WalkFiles, language_port};
+pub use connection::concepts::typed_reader::interface::RegisteredWalk;
 pub use walk::concepts::numbered::interface::LanguageRegistration;
-pub use walk::concepts::numbered::types::{NumberedWalk, TypedWalkReader};
+pub use walk::concepts::numbered::types::TypedWalkReader;
+
 pub use walk::concepts::parse_memory::constants::MIN_PARSE_MEMORY_SAMPLE_BYTES;
 pub use walk::concepts::parse_memory::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
-pub use walk::concepts::parse_memory::interface::ParseMemory;
-pub use walk::concepts::parse_memory::service::{
-    ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
-    check_project_wanted_gate, check_render_capability,
-};
+pub use walk::concepts::parse_memory::interface::{ParseMemory, ParseMemoryMetrics};
+pub use walk::concepts::parse_memory::service::ParseMemoryService;
 pub use walk::concepts::parse_memory::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ParseMemorySample,
     ScratchShrinkReport, ScratchShrinkSample,
@@ -145,6 +153,7 @@ pub use ryo_operators::{
 };
 pub use ryo_relations::catalog::service::name_ref_literal;
 pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
+pub use ryo_relations::row_writer::types::ReportScope;
 pub use ryo_relations::terms::service::{
     reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
 };

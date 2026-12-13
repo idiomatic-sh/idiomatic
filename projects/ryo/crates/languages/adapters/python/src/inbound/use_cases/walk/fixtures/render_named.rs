@@ -3,6 +3,7 @@
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
+use ryo_language::Connected as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, FileTree, LanguageNaming, Lookup as _, NoteRequest, Offset,

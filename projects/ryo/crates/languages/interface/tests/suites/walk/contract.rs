@@ -13,6 +13,7 @@ use crate::subject::{
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::{Off, outcome_literal, point_literal};
 use ryo_language::DictionaryFactory;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{RowCount, StoredRead as _, TableColumns as _, Tables};
 
@@ -320,7 +321,7 @@ where
 #[test]
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
-    let numbered = NumberedWalk::new(
+    let numbered = NumberedWalk::from_walk(
         FixtureWalk::new(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
@@ -355,7 +356,7 @@ fn walk_refusals_and_partial_fills() {
         (WalkError::Library, "library propagates intact"),
         (WalkError::Unsupported, "unsupported stays Unsupported"),
     ] {
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::from_walk(
             FixtureWalk::refusing(kit.clone(), error),
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -369,7 +370,7 @@ fn walk_refusals_and_partial_fills() {
     let got = kit.outcomes(point_literal(b"language.walk"));
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
-    let partial = NumberedWalk::new(
+    let partial = NumberedWalk::from_walk(
         FixtureWalk::new(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),

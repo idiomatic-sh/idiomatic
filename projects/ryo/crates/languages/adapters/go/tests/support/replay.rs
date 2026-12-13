@@ -1,5 +1,6 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
 use super::{conformance::FixtureReader, contract::Cell, relations::catalog_fixtures};
+use ryo_language::Connected as _;
 use ryo_language::Relation;
 use ryo_replay::{ComponentKit, ReplayError, Suite, rows::RowProvider};
 use std::{collections::BTreeSet, path::Path};

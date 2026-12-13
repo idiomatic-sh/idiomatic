@@ -8,36 +8,22 @@ use crate::walk::interface::WalkUseCase;
 use core::fmt;
 use instrumentation::{CountAmount, Instruments};
 use ryo_relations::Symbol;
-use ryo_symbols::{Dictionary, FrozenDictionary};
+use ryo_symbols::Dictionary;
 use ryo_table::Count;
 
-/// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
-pub struct NumberedWalk<W, I, D>
-where
-    W: WalkUseCase<Instruments = I>,
-    I: Instruments,
-{
-    /// Underlying language walk implementation.
-    pub(super) walk: W,
-    /// Factory for per-worker dictionaries.
-    pub(super) dictionaries: D,
-    /// Static grammar field names captured once from the supplied vocabulary.
-    pub(super) fields: FieldNames,
-    /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
-    pub(super) base: FrozenDictionary,
-    /// Measuring adapter injected at link time.
-    pub(super) instruments: I,
-}
-
-impl<W, I, D> fmt::Debug for NumberedWalk<W, I, D>
-where
-    W: WalkUseCase<Instruments = I>,
-    I: Instruments,
-{
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct(core::any::type_name::<Self>())
-            .finish_non_exhaustive()
-    }
+/// Collaborators of a registered walk. The root selects all five.
+#[derive(Debug)]
+pub struct NumberedPorts<C, R, T, F, B> {
+    /// Candidate relations.
+    pub catalog: C,
+    /// Tree provenance and optional relation promises.
+    pub description: R,
+    /// Ordered token projection.
+    pub tokens: T,
+    /// Buffered relation dispatch.
+    pub columns: F,
+    /// Shared registry connection builder.
+    pub connections: B,
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
@@ -78,13 +64,12 @@ where
 }
 
 /// Bridges the worker-bound `FileVisit::visit` to `NumberedConsumer::consume`.
-pub(super) struct Lend<'a, W, I, C>
+pub(super) struct Lend<'a, S, I, C>
 where
-    W: WalkUseCase<Instruments = I>,
     I: Instruments,
 {
     /// Language policy selected at registration.
-    pub walk: &'a W,
+    pub sources: &'a S,
     /// Field names frozen at registration.
     pub fields: &'a FieldNames,
     /// Recording kit chosen by the root.

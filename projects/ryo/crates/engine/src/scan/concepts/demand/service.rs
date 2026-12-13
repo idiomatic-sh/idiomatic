@@ -16,6 +16,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{EnabledRules, FileLanguage, HostSource, ScanOutcome, ScanPoint};
 use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
 use rustc_hash::FxHashMap;
+use ryo_language::Connected as _;
 use ryo_language::FileRelation;
 use ryo_operators::{ColumnSet, Demand};
 use ryo_plan::{BindingNumber, RuleCut};

@@ -1,6 +1,7 @@
 //! The numbered row of the language contract: the linked provider hands out a numbered visit, and
 //! a Python file read through it is lent as a numbered tree.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, TreeRead as _, VisitRequest, WalkRequest,

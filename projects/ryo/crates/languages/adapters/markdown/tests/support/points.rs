@@ -1,6 +1,7 @@
 //! Instrumentation points integration test: verifies `ryo_markdown::linked(log)` enters and leaves
 //! every Markdown point (`markdown.walk.syntax`, `markdown.walk.finished`) in LIFO pairs.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,

@@ -2,6 +2,7 @@
 //! through `ryo_typescript::linked`, exercising every answered catalog relation and checking N vs
 //! 4N time scaling, plus the pinned corpus replay bench.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
     FactAnswer, FieldRequest, FileId, FileTree, Instruments, LanguageConnection, LanguageNaming,

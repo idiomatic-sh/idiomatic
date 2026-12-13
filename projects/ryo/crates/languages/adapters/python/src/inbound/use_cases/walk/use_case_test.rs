@@ -7,6 +7,7 @@ use super::use_case::PythonWalkScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
+use ryo_language::Connected as _;
 use ryo_language::FileSources as _;
 
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};

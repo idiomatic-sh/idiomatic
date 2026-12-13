@@ -5,6 +5,7 @@ use ryo_engine::{
     CrossFileSink, FileAnswers, JobRules, Scan, ScanFile, ScanInputs, ScanResult, ScanWorkers,
     WholeFileOpeners,
 };
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FileProject,
     FileRows, FillCompleteness, LanguageNumber, LanguagePort, NamedRequest, NumberedConsumer,

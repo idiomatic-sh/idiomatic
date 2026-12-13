@@ -11,6 +11,7 @@ use crate::subject::{
 };
 use crate::walk_fixture::DemoWalk;
 use instrumentation::{Instruments, Off};
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{
     Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
     Relation, SourcePath, SymbolTableService, TableFill,
@@ -98,7 +99,7 @@ impl<I: Instruments> DemoOpeners<I> {
     pub(crate) fn new(kit: I) -> Self {
         Self {
             walk: Arc::new(
-                NumberedWalk::new(
+                NumberedWalk::from_walk(
                     DemoWalk(ryo_language::FillService::new(CatalogService, kit.clone())),
                     ryo_symbols::DictionaryFactory::new(kit.clone()),
                     kit,

@@ -30,6 +30,7 @@ use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_language::Connected as _;
 use ryo_language::Coverage;
 use ryo_operators::run::interface::{WorkerFactory, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};

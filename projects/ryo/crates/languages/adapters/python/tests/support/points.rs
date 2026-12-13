@@ -3,6 +3,7 @@
 //! malformed manifests, `ProjectContext` errors), and non-zero measurement counts including `consulted`.
 
 use super::table_fill::ColumnSink;
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Demand, FactAnswer, FieldRequest, FileId, FilePath, FileTree, GivenProjectInventory,
     Instruments, LanguageNaming, ManifestFile, ManifestText, MeasurementCount, NoteRequest,

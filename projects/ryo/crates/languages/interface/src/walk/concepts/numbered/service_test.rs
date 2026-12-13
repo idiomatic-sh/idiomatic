@@ -1,16 +1,16 @@
 //! Unit tests for `NumberedWalk` validation, token spelling, and walk error mapping.
 
-use super::service::token_spelling;
-use super::types::NumberedWalk;
 use crate::DictionaryFactory;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
+use crate::composition::NumberedWalk;
 use crate::connection::concepts::file_visit::interface::ParsedVisit;
 use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::language_connection::interface::WalkEngine as _;
 use crate::connection::concepts::source_words::types::SourceWords;
+use crate::connection::concepts::token_source::interface::TokenSource as _;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
@@ -27,7 +27,7 @@ use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
-use ryo_table::{Count, NameText, Offset, Position};
+use ryo_table::{Count, NameText, Offset};
 use ryo_tree::{FileTreeWriter, KindBits, NO_FIELD, TreeWrite as _, tree_write};
 use std::sync::{
     Arc,
@@ -153,6 +153,9 @@ stub_walk!(
 
 #[test]
 fn only_a_leaf_has_text_whatever_the_kind() {
+    use crate::author::concepts::symbol_table::{
+        interface::SymbolTable as _, service::SymbolTableService, types::SymbolText,
+    };
     let mut tree = FileTreeFactory::new(Off).empty();
     let mut writer = tree_write::service::writer(&mut tree, Count::from(4_usize));
     writer.enter_node(KindBits::from(1_u16), NO_FIELD, Offset::from(0_u32));
@@ -170,19 +173,20 @@ fn only_a_leaf_has_text_whatever_the_kind() {
     let finished = tree_write::service::finished(&mut writer);
 
     let source = ByteSlice::from(&b"one"[..]);
-    let word = |at: u32| {
-        token_spelling(
-            finished,
-            source,
-            Position::from(at),
-            SpelledWalk.spells(KindBits::from(2_u16)),
-        )
-    };
-    assert_eq!(word(1_u32), None, "node with children has no text");
-    for at in [2_u32, 3_u32] {
+    let walk = NumberedWalk::from_walk(SpelledWalk, DictionaryFactory::new(Off), Off)
+        .expect("valid vocabulary");
+    let mut symbols = Symbols::default();
+    let mut words = Vec::new();
+    walk.collect(finished, source, &mut symbols, &mut words);
+    assert_eq!(
+        words[1],
+        ryo_relations::NO_SYMBOL,
+        "node with children has no text"
+    );
+    for at in [2_usize, 3_usize] {
         assert_eq!(
-            word(at),
-            Some(NameText::from("one")),
+            SymbolTableService.text_of(&symbols, source, words[at]),
+            SymbolText::Text(NameText::from("one")),
             "childless nodes and tokens carry their spelling"
         );
     }
@@ -190,7 +194,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
 
 #[test]
 fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
-    let result = NumberedWalk::new(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
+    let result = NumberedWalk::from_walk(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Twice {
@@ -203,7 +207,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
 
 #[test]
 fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
-    let result = NumberedWalk::new(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
+    let result = NumberedWalk::from_walk(DuplicateFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err().map(|error| error.to_string()),
         Some("the fixed name at place 2 is stated before, at place 0".to_owned()),
@@ -213,7 +217,7 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
 
 #[test]
 fn an_empty_fixed_name_is_refused_at_link() {
-    let result = NumberedWalk::new(EmptyFixedWalk, DictionaryFactory::new(Off), Off);
+    let result = NumberedWalk::from_walk(EmptyFixedWalk, DictionaryFactory::new(Off), Off);
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Empty {
@@ -225,7 +229,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
 
 #[test]
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
-    let walk = NumberedWalk::new(SpelledWalk, DictionaryFactory::new(Off), Off)
+    let walk = NumberedWalk::from_walk(SpelledWalk, DictionaryFactory::new(Off), Off)
         .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -261,7 +265,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 
 #[test]
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
-    let walk = NumberedWalk::new(ZeroVisitWalk, DictionaryFactory::new(Off), Off)
+    let walk = NumberedWalk::from_walk(ZeroVisitWalk, DictionaryFactory::new(Off), Off)
         .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut tree = FileTreeFactory::new(Off).empty();
@@ -530,7 +534,7 @@ fn assert_selected_fact_routes(
 fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |reads_words| {
         let kit = Recorder::default();
-        NumberedWalk::new(
+        NumberedWalk::from_walk(
             GatedWalk {
                 reads_words,
                 observed_resets_before_walk: Arc::default(),
@@ -611,7 +615,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let kit = Recorder::default();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::from_walk(
         GatedWalk {
             reads_words: false,
             observed_resets_before_walk: Arc::clone(&resets_seen),
@@ -698,4 +702,75 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     assert_eq!(recorded.outcomes["library"], 1);
     assert_eq!(recorded.outcomes["unsupported"], 1);
     assert_eq!(points["language.walk.clear"].calls, 3);
+}
+
+/// A token worker that leaves an unmistakable symbol for every spelling it receives.
+struct SelectedTokens(Arc<AtomicUsize>);
+
+impl crate::author::concepts::token_words::interface::TokenWords for SelectedTokens {
+    fn collect_words<'s>(
+        &self,
+        _symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        spellings: impl ExactSizeIterator<
+            Item = crate::author::concepts::symbol_table::types::SymbolText<'s>,
+        >,
+        words: &mut Vec<ryo_relations::Symbol>,
+    ) {
+        assert_eq!(<&[u8]>::from(source), b"x");
+        assert_eq!(
+            spellings.collect::<Vec<_>>(),
+            [crate::author::concepts::symbol_table::types::SymbolText::Text(NameText::from("x"))]
+        );
+        let _previous = self.0.fetch_add(1_usize, Ordering::SeqCst);
+        words.clear();
+        words.push(ryo_relations::Symbol::from(73_u32));
+    }
+}
+
+#[test]
+fn registered_reader_runs_the_selected_token_worker_only_when_words_are_wanted() {
+    use super::service::NumberedWalkService;
+    use super::types::NumberedPorts;
+    use crate::connection::concepts::filler_writer::service::ColumnFillService;
+    use crate::connection::concepts::language_connection::service::LanguageConnectionService;
+    let kit = Recorder::default();
+    let calls = Arc::<AtomicUsize>::default();
+    let walk = NumberedWalkService::new(
+        GatedWalk {
+            reads_words: true,
+            observed_resets_before_walk: Arc::default(),
+            observed_buf_cap_before_walk: Arc::default(),
+        },
+        DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+        NumberedPorts {
+            catalog: ryo_relations::CatalogService,
+            description: ryo_relations::DescriptionService,
+            tokens: SelectedTokens(Arc::clone(&calls)),
+            columns: ColumnFillService::new(kit.clone()),
+            connections: LanguageConnectionService::new(kit.clone()),
+        },
+    )
+    .expect("checked walk");
+    let mut reader = walk.open();
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut outputs = Vec::new();
+    for demand in [
+        WordRequest::Wanted,
+        WordRequest::Unwanted,
+        WordRequest::Wanted,
+    ] {
+        let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
+        visit.words = demand;
+        reader
+            .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
+                outputs.push(file.words.to_vec());
+            })
+            .expect("visit");
+    }
+    let marker = ryo_relations::Symbol::from(73_u32);
+    assert_eq!(outputs, [vec![marker], vec![], vec![marker]]);
+    assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
 }

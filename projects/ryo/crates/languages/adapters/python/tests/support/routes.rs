@@ -2,6 +2,7 @@
 //! completeness verdict, node-table projection, token word, language metadata line, and spelled-kind
 //! coverage against the frozen records in `tests/frozen/` and `tests/fixtures/unreachable_kinds.tsv`.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Coverage, Demand, Dictionary, Expansions, FactAnswer, FieldRequest,

@@ -34,6 +34,7 @@ use crate::scan::types::FileLanguage;
 use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
+use ryo_language::Connected as _;
 use ryo_language::{
     Coverage, FileNote, FilePath, FileProject, LanguagePort, NoteRequest, ObservedEntries,
     PerFileSupport, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,

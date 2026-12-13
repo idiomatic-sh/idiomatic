@@ -12,6 +12,7 @@ use crate::subject::{
 use crate::walk_fixture::{FixtureWalk, fixture_tag, named_shape};
 use instrumentation::Off;
 use ryo_language::DictionaryFactory;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_table::{StoredRead as _, TableColumns as _, Tables};
 use sha2::{Digest as _, Sha256};
@@ -183,7 +184,7 @@ where
 /// Renders sorted SHA-256 digests of `fixture_tag` named rows across `samples` in canonical path order.
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::from_walk(
         FixtureWalk::new(kit.clone()),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),

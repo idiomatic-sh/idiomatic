@@ -34,3 +34,24 @@ pub trait TypedReader {
         consume: &mut impl NumberedConsumer<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError>;
 }
+
+/// A validated walk can open a statically dispatched reader or join the registry.
+pub trait RegisteredWalk: Sized {
+    /// Recorder shared by the worker and the linked pair.
+    type Recorder: instrumentation::Instruments;
+    /// Reader borrowing this worker.
+    type Reader<'a>: TypedReader<Instruments = Self::Recorder>
+    where
+        Self: 'a;
+    /// Transfer the checked walk and its project engine to the same registry entry.
+    fn into_connection<P>(
+        self,
+        name: ryo_relations::LanguageName,
+        build: crate::connection::concepts::vocabulary::types::LanguageBuild,
+        project: P,
+    ) -> crate::connection::concepts::language_connection::types::LanguageConnection<Self::Recorder>
+    where
+        P: crate::connection::concepts::manifest::interface::ProjectEngine + 'static;
+    /// Retain static dispatch and reuse the checked vocabulary.
+    fn open_typed(&self) -> Self::Reader<'_>;
+}

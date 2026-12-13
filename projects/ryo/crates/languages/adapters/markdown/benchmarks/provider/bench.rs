@@ -1,6 +1,7 @@
 //! markdown's workloads and the growth of its reading: a generated document and pinned real-world
 //! corpus files, every relation asked, through the linked language.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
     FactAnswer, FieldRequest, FileId, FileTree, Instruments, LanguageConnection, LanguageNaming,

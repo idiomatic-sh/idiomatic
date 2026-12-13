@@ -1,12 +1,12 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
 
-use super::types::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::SourcePath;
+use crate::composition::NumberedWalk;
 use crate::connection::concepts::file_visit::interface::ParsedVisit;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{Fillers, NoSyntaxRenderer};
@@ -19,7 +19,7 @@ use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, OptionalCapability, Relation, UnknownName};
-use ryo_symbols::FrozenDictionary;
+
 use ryo_table::Count;
 use ryo_tree::{FileTreeWriter, KindBits};
 
@@ -108,13 +108,8 @@ impl WalkUseCase for StubWalk {
 
 #[test]
 fn numbered_walk_accessors_and_debug() {
-    let numbered = NumberedWalk {
-        walk: StubWalk,
-        dictionaries: crate::DictionaryFactory::new(Off),
-        fields: FieldNames::default(),
-        base: FrozenDictionary::default(),
-        instruments: Off,
-    };
+    let numbered = NumberedWalk::from_walk(StubWalk, crate::DictionaryFactory::new(Off), Off)
+        .expect("valid checked names");
     assert_eq!(
         numbered.walk.uses_project(),
         ProjectUse::Ignores,

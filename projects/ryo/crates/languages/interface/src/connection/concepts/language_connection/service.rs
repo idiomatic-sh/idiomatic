@@ -1,7 +1,7 @@
 //! Constructor and accessors for `LanguageConnection`.
 
-use super::interface::WalkEngine;
-use super::types::LanguageConnection;
+use super::interface::{Connect, Connected, WalkEngine};
+use super::types::{LanguageConnection, LinkedEngine, LinkedWalk};
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
@@ -24,48 +24,42 @@ impl<I: Instruments> LanguageConnection<I> {
             project: Arc::new(project),
         }
     }
+}
 
-    /// Returns the linked language's name.
-    #[must_use = "discarding the language name drops the borrowed view"]
-    pub const fn name(&self) -> &LanguageName {
+impl<I: Instruments> Connected for LanguageConnection<I> {
+    type Instruments = I;
+
+    fn name(&self) -> &LanguageName {
         &self.name
     }
-
-    /// Returns the linked language crate's build version.
-    #[must_use = "discarding the language build drops the borrowed view"]
-    pub const fn build(&self) -> &LanguageBuild {
+    fn build(&self) -> &LanguageBuild {
         &self.build
     }
-
-    /// Returns the language's walk engine; clones share the same instance.
-    #[must_use = "discarding the walk engine drops the borrowed engine"]
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub fn walk(&self) -> &dyn WalkEngine<Instruments = I> {
+    fn walk(&self) -> &LinkedWalk<I> {
         self.walk.as_ref()
     }
-
-    /// Returns the language's project engine; clones share the same instance.
-    #[must_use = "discarding the project engine drops the borrowed engine"]
-    // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
-    pub fn project(&self) -> &dyn ProjectEngine {
+    fn project(&self) -> &LinkedEngine {
         self.project.as_ref()
     }
 }
 
 /// Builds shared language registrations on the requesting worker.
-pub(crate) struct ConnectionBuilder<I> {
+#[derive(Debug, Clone)]
+pub struct LanguageConnectionService<I> {
     /// Kit selected for this language at the composition root.
     instruments: I,
 }
 
-impl<I: Instruments> ConnectionBuilder<I> {
+impl<I: Instruments> LanguageConnectionService<I> {
     /// Bind the worker independently of the concrete engines being registered.
-    pub(crate) fn new(instruments: I) -> Self {
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Allocate and erase both supplied engines while preserving the registration identity.
-    pub(crate) fn connect<W, P>(
+impl<I: Instruments> Connect<I> for LanguageConnectionService<I> {
+    type Linked = LanguageConnection<I>;
+    fn connect<W, P>(
         &self,
         name: LanguageName,
         build: LanguageBuild,

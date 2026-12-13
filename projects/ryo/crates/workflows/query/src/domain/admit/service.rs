@@ -9,6 +9,7 @@ use super::types::{
     ProducerCompatibility, ProducerSelection, QueryApplicability, RefusalDisposition,
     RelationSchemaEntry, ResolvedSourceLanguage, RuleOrdinalMap, SlotHosted, SourceLanguage,
 };
+use ryo_language::Connected as _;
 use ryo_language::{LanguageConnection, LanguageNumber};
 use ryo_operators::{
     ConstantEntry, ConstantEntryKey, LiteralText, PlanConstant, PlanNumber, RuleOrdinal,

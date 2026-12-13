@@ -9,6 +9,7 @@ use crate::subject::{
 };
 use crate::walk_fixture::FixtureWalk;
 use ryo_language::DictionaryFactory;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use sha2::{Digest as _, Sha256};
 use std::collections::{BTreeSet, HashMap};
@@ -56,7 +57,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         })
         .collect();
 
-    let walk = NumberedWalk::new(provider, DictionaryFactory::new(kit.clone()), kit.clone())
+    let walk = NumberedWalk::from_walk(provider, DictionaryFactory::new(kit.clone()), kit.clone())
         .expect("links");
     let (mut reader, mut tree, mut symbols) = (
         walk.open_typed(),

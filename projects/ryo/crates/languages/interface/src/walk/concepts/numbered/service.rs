@@ -3,24 +3,28 @@
 use super::constants::{
     PROJECTIONS, RETAIN_NOTES_BYTES, RETAIN_WORDS, TRIGGER_NOTES_BYTES, TRIGGER_WORDS,
 };
-use super::types::{ClosureConsumer, Lend, NumberedWalk, TypedWalkReader};
-use crate::author::concepts::symbol_table::service::TokenWordsService;
-use crate::author::concepts::symbol_table::types::Symbols;
+use super::types::{ClosureConsumer, Lend, NumberedPorts, TypedWalkReader};
+use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
+use crate::author::concepts::token_words::interface::TokenWords;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
+use crate::connection::concepts::column_fill::interface::ColumnFill;
 use crate::connection::concepts::fact_source::interface::FactSource;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::interface::{FileSources, ParsedVisit};
 use crate::connection::concepts::file_visit::types::FileFacts;
+use crate::connection::concepts::language_connection::interface::Connect;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
-use crate::connection::concepts::language_connection::service::ConnectionBuilder;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::source_words::types::SourceWords;
+use crate::connection::concepts::token_source::interface::TokenSource;
+use crate::connection::concepts::typed_reader::interface::RegisteredWalk;
 use crate::connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
 use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
@@ -32,9 +36,11 @@ use crate::connection::types::{
     VisitRequest, WordRequest,
 };
 use crate::walk::interface::WalkUseCase;
+use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
+use ryo_symbols::FrozenDictionary;
 
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
@@ -42,8 +48,8 @@ const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount;
 }
 use ryo_operators::TextCarriage;
 use ryo_relations::{
-    AbsenceCause, Catalog as _, CatalogService, Description as _, DescriptionService, Expansions,
-    LanguageName, OptionalCapability, Provenance, Relation, RelationPromise, Symbol, UnknownName,
+    AbsenceCause, Catalog, Description, Expansions, LanguageName, OptionalCapability, Provenance,
+    Relation, RelationPromise, Symbol, UnknownName,
 };
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
@@ -63,10 +69,46 @@ impl<W: WalkUseCase> Drop for WalkCleanup<'_, W> {
     }
 }
 
-impl<W, I, D> FileSources<W> for NumberedWalk<W, I, D>
+/// Wraps a `WalkUseCase` and measuring kit as the `WalkEngine` the engine drives.
+pub struct NumberedWalkService<W, I, D, C, R, T, F, B>
 where
     W: WalkUseCase<Instruments = I>,
     I: Instruments,
+{
+    /// Policies chosen together when this walk is registered.
+    ports: NumberedPorts<C, R, T, F, B>,
+    /// Underlying language walk implementation.
+    pub(super) walk: W,
+    /// Factory for per-worker dictionaries.
+    pub(super) dictionaries: D,
+    /// Static grammar field names captured once from the supplied vocabulary.
+    pub(super) fields: FieldNames,
+    /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
+    pub(super) base: FrozenDictionary,
+    /// Measuring adapter injected at link time.
+    pub(super) instruments: I,
+}
+
+impl<W, I, D, C, R, T, F, B> fmt::Debug for NumberedWalkService<W, I, D, C, R, T, F, B>
+where
+    W: WalkUseCase<Instruments = I>,
+    I: Instruments,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(core::any::type_name::<Self>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W, I, D, C, R, T, F, B> FileSources<W> for NumberedWalkService<W, I, D, C, R, T, F, B>
+where
+    W: WalkUseCase<Instruments = I>,
+    I: Instruments,
+    C: Catalog + Send + Sync + 'static,
+    R: Description + Send + Sync + 'static,
+    T: TokenWords + 'static,
+    F: ColumnFill + 'static,
+    B: Connect<I, Linked = LanguageConnection<I>> + Clone + 'static,
 {
     fn file_source<'a, 'f>(
         &'a self,
@@ -75,7 +117,7 @@ where
     where
         'f: 'a,
     {
-        WalkFactSource::<W, I>::new(&self.walk, &self.instruments, file)
+        WalkFactSource::<W, I, F>::new(&self.walk, &self.instruments, &self.ports.columns, file)
     }
     fn bind<'v>(
         &'v self,
@@ -85,11 +127,12 @@ where
     }
 }
 
-impl<W, I, D> NumberedWalk<W, I, D>
+impl<W, I, D, C, R, T, F, B> NumberedWalkService<W, I, D, C, R, T, F, B>
 where
     W: WalkUseCase<Instruments = I>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
+    Self: WalkEngine<Instruments = I>,
 {
     /// Wraps a language's `WalkUseCase` and measuring kit, validating and freezing its fixed names.
     ///
@@ -101,7 +144,12 @@ where
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
     /// if a fixed name appears more than once in the fixed vocabulary.
     // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
-    pub fn new(walk: W, dictionaries: D, instruments: I) -> Result<Self, FixedNamesError> {
+    pub fn new(
+        walk: W,
+        dictionaries: D,
+        instruments: I,
+        ports: NumberedPorts<C, R, T, F, B>,
+    ) -> Result<Self, FixedNamesError> {
         let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
         let WalkVocabulary { fields, fixed, .. } = walk.vocabulary();
         instruments.leave(vocab_start, &[]);
@@ -111,6 +159,7 @@ where
         let base = FixedVocabulary::new(&dictionaries, &instruments).freeze(checked);
 
         Ok(Self {
+            ports,
             walk,
             dictionaries,
             fields,
@@ -118,10 +167,25 @@ where
             instruments,
         })
     }
+}
 
-    /// Share this checked walk and its paired project engine using the walk's registration kit.
-    #[must_use = "retain the linked language in the registry"]
-    pub fn into_connection<P>(
+impl<W, I, D, C, R, T, F, B> RegisteredWalk for NumberedWalkService<W, I, D, C, R, T, F, B>
+where
+    W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments,
+    C: Catalog + Send + Sync + 'static,
+    R: Description + Send + Sync + 'static,
+    T: TokenWords + 'static,
+    F: ColumnFill + 'static,
+    B: Connect<I, Linked = LanguageConnection<I>> + Clone + 'static,
+{
+    type Recorder = I;
+    type Reader<'a>
+        = TypedWalkReader<'a, W, I, Self>
+    where
+        Self: 'a;
+    fn into_connection<P>(
         self,
         name: LanguageName,
         build: LanguageBuild,
@@ -130,12 +194,13 @@ where
     where
         P: ProjectEngine + 'static,
     {
-        ConnectionBuilder::new(self.instruments.clone()).connect(name, build, self, project)
+        self.ports
+            .connections
+            .clone()
+            .connect(name, build, self, project)
     }
 
-    /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
-    #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, Self> {
+    fn open_typed(&self) -> Self::Reader<'_> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
@@ -157,26 +222,35 @@ where
     }
 }
 
-impl<W, I, D> WalkEngine for NumberedWalk<W, I, D>
+impl<W, I, D, C, R, T, F, B> WalkEngine for NumberedWalkService<W, I, D, C, R, T, F, B>
 where
     W: WalkUseCase<Instruments = I>,
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
+    C: Catalog + Send + Sync + 'static,
+    R: Description + Send + Sync + 'static,
+    T: TokenWords + 'static,
+    F: ColumnFill + 'static,
+    B: Connect<I, Linked = LanguageConnection<I>> + Clone + 'static,
 {
     type Instruments = I;
     fn capabilities(&self) -> Vec<OptionalCapability> {
-        let mut promised: Vec<OptionalCapability> = CatalogService
+        let mut promised: Vec<OptionalCapability> = self
+            .ports
+            .catalog
             .all()
             .iter()
             .copied()
-            .filter(|&relation| DescriptionService.provenance_of(relation) == Provenance::Trees)
+            .filter(|&relation| self.ports.description.provenance_of(relation) == Provenance::Trees)
             .filter(|&relation| {
                 self.walk.coverage(relation) != Coverage::Absent(AbsenceCause::NotYetRead)
             })
-            .filter_map(|relation| match DescriptionService.promise_of(relation) {
-                RelationPromise::Baseline => None,
-                RelationPromise::Optional(capability) => Some(capability),
-            })
+            .filter_map(
+                |relation| match self.ports.description.promise_of(relation) {
+                    RelationPromise::Baseline => None,
+                    RelationPromise::Optional(capability) => Some(capability),
+                },
+            )
             .collect();
         promised.extend_from_slice(self.walk.capabilities());
         promised
@@ -230,9 +304,37 @@ where
     }
 }
 
-impl<W, I, C> FileVisit for Lend<'_, W, I, C>
+impl<W, I, D, C, R, T, F, B> TokenSource<I> for NumberedWalkService<W, I, D, C, R, T, F, B>
 where
     W: WalkUseCase<Instruments = I>,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments,
+    C: Catalog + Send + Sync + 'static,
+    R: Description + Send + Sync + 'static,
+    T: TokenWords + 'static,
+    F: ColumnFill + 'static,
+    B: Connect<I, Linked = LanguageConnection<I>> + Clone + 'static,
+{
+    fn collect(
+        &self,
+        tree: &FileTree<I>,
+        source: ByteSlice<'_>,
+        symbols: &mut Symbols,
+        words: &mut Vec<Symbol>,
+    ) {
+        let spellings = (0..usize::from(tree.element_count())).map(|index| {
+            let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
+            token_spelling(tree, source, at, self.walk.spells(tree.kind_of(at)))
+        });
+        self.ports
+            .tokens
+            .collect_words(symbols, source, spellings, words);
+    }
+}
+
+impl<S, I, C> FileVisit for Lend<'_, S, I, C>
+where
+    S: TokenSource<I>,
     I: Instruments,
     C: NumberedConsumer<Instruments = I>,
 {
@@ -258,16 +360,7 @@ where
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
         if self.words_request == WordRequest::Wanted {
-            let spellings = (0..count).map(|index| {
-                let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                token_spelling(tree, source, at, self.walk.spells(tree.kind_of(at)))
-            });
-            TokenWordsService::new(instruments).collect_words(
-                self.symbols,
-                source,
-                spellings,
-                self.words,
-            );
+            self.sources.collect(tree, source, self.symbols, self.words);
         } else {
             self.words.clear();
         }
@@ -304,7 +397,7 @@ where
 impl<W, I, S> TypedReader for TypedWalkReader<'_, W, I, S>
 where
     W: WalkUseCase<Instruments = I>,
-    S: FileSources<W>,
+    S: FileSources<W> + TokenSource<I>,
     I: Instruments,
 {
     type Instruments = I;
@@ -344,7 +437,7 @@ where
 
         let (outcome, elements, visits) = {
             let mut lend = Lend {
-                walk: self.walk,
+                sources: self.files,
                 fields: self.fields,
                 instruments: self.instruments,
                 notes_request: notes,
@@ -432,7 +525,7 @@ where
 impl<W, I, S> NumberedReader for TypedWalkReader<'_, W, I, S>
 where
     W: WalkUseCase<Instruments = I>,
-    S: FileSources<W>,
+    S: FileSources<W> + TokenSource<I>,
     I: Instruments,
 {
     type Instruments = I;
@@ -473,29 +566,31 @@ fn shrink_reader_buffers(
 }
 
 /// Borrows the decoded or as-written spelling of a text-bearing leaf.
-pub(super) fn token_spelling<'a>(
+fn token_spelling<'a>(
     tree: &'a FileTree<impl Instruments>,
     source: ByteSlice<'a>,
     at: Position,
     carriage: TextCarriage,
-) -> Option<NameText<'a>> {
+) -> SymbolText<'a> {
     if carriage == TextCarriage::Omitted
         || (tree.form_of(at) != ElementForm::Token && !tree.children_of(at).is_empty())
     {
-        return None;
+        return SymbolText::NoBytes;
     }
     match tree.decoded_of(at) {
-        TokenText::Decoded(decoded) => Some(decoded),
+        TokenText::Decoded(decoded) => SymbolText::Text(decoded),
         TokenText::AsWritten => {
             let span = tree.span_of(at);
             let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
             let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
-            <&[u8]>::from(source).get(start..end).and_then(|slice| {
-                match core::str::from_utf8(slice) {
-                    Ok(valid) => Some(NameText::from(valid)),
-                    Err(_) => None,
-                }
-            })
+            <&[u8]>::from(source)
+                .get(start..end)
+                .map_or(SymbolText::NoBytes, |slice| {
+                    match core::str::from_utf8(slice) {
+                        Ok(valid) => SymbolText::Text(NameText::from(valid)),
+                        Err(_) => SymbolText::NotUtf8,
+                    }
+                })
         }
     }
 }

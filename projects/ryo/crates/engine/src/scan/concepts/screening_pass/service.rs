@@ -30,6 +30,7 @@ use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::interface::Screen;
 use crate::screen::types::{NonAsciiBareWord, ParseRecovery, Verdict};
 use instrumentation::Instruments;
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FactSource, FileProject, NumberedFile, SymbolTable, SymbolText, Symbols,
 };

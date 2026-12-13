@@ -3,6 +3,7 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use crate::{RustPoint, linked, register};
+use ryo_language::Connected as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,

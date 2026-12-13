@@ -8,6 +8,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
 use crate::types::TomlPoint;
 use crate::{linked, register};
+use ryo_language::Connected as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,

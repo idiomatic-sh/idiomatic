@@ -20,6 +20,7 @@ use ryo_engine::{
     ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners,
     WorkerState as _,
 };
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{
     LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath, SourcePath,
     SymbolTableService,
@@ -198,7 +199,7 @@ where
     }
     let shared_map = Arc::new(map);
     let walk_arc = Arc::new(
-        NumberedWalk::new(
+        NumberedWalk::from_walk(
             ScanWalk(
                 Arc::clone(&shared_map),
                 ryo_language::FillService::new(CatalogService, kit.clone()),
@@ -208,7 +209,7 @@ where
         )
         .map_err(|err| ReplayError::new(err.to_string()))?,
     );
-    let conn_walk = NumberedWalk::new(
+    let conn_walk = NumberedWalk::from_walk(
         ScanWalk(
             shared_map,
             ryo_language::FillService::new(CatalogService, kit.clone()),

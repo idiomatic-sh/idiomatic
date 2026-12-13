@@ -2,6 +2,7 @@
 //! in-memory `TableFill` decoding helpers, spelled kind coverage, and quiet measuring kit.
 
 use super::tables_fake::ColumnSink;
+use ryo_language::Connected as _;
 use ryo_language::{
     CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, FileTree, Flag,
     FrozenDictionary, Instruments, Integer, KindBits, LanguageConnection, Lookup as _,

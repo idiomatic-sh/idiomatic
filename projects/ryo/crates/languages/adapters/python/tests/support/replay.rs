@@ -6,6 +6,7 @@ use super::{
     relations::catalog_fixtures,
     table_fill::ColumnSink,
 };
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService, Column,
     ColumnNumber, Demand, FactAnswer, FieldRequest, FileId, Intern as _, LanguageNaming,

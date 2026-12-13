@@ -2,6 +2,7 @@
 
 use crate::screen_fixture::DEMO_IDENTIFIERS;
 use instrumentation::Instruments;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
@@ -345,7 +346,7 @@ pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection<I>
 where
     I: Instruments,
 {
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::from_walk(
         DemoWalk(ryo_language::FillService::new(
             ryo_language::CatalogService,
             kit.clone(),

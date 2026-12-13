@@ -8,6 +8,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use crate::outbound::syntax::types::SyntaxSource;
+use ryo_language::Connected as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,

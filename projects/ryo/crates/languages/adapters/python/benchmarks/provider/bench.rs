@@ -2,6 +2,7 @@
 //! `ryo_python::linked`, exercising every answered catalog relation (whole and keyed fills) and
 //! checking N vs 4N time scaling, plus the pinned allocation corpus replay bench.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
     FactAnswer, FieldRequest, FileId, FileTree, Instruments, LanguageConnection, LanguageNaming,

@@ -15,6 +15,7 @@ use ryo_engine::{
     ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
     UnboundedBudget, WholeFileOpeners, WitnessRunService,
 };
+use ryo_language::RegisteredWalk as _;
 use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
@@ -525,7 +526,7 @@ pub(crate) struct ExtLanguagePort {
 
 impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::from_walk(
             ExtWalk {
                 fills: ryo_language::FillService::new(CatalogService, Off),
             },
@@ -759,7 +760,7 @@ impl FullOpeners {
     fn new() -> Self {
         Self {
             walk: Arc::new(
-                NumberedWalk::new(
+                NumberedWalk::from_walk(
                     ExtWalk {
                         fills: ryo_language::FillService::new(CatalogService, Off),
                     },

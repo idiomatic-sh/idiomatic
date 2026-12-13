@@ -2,6 +2,7 @@
 //! in-memory `Rows` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
 
 use super::tables_fake::{Collect, ColumnSink};
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellKind, CellWord, Cells as _, CellsService,
     ColumnNumber, ColumnSet, Demand, FileTree, Flag, FrozenDictionary, Instruments, Integer,

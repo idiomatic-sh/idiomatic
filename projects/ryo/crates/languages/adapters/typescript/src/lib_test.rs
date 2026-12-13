@@ -787,7 +787,8 @@ fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
         },
     );
     let readers = project.ports.manifests.readers().clone();
-    let project = ryo_language::link!(@project project, trace.clone(), TypeScriptManifests, readers);
+    let project =
+        ryo_language::link!(@project project, trace.clone(), TypeScriptManifests, readers);
     let files = &[
         ("app.ts", "import './lib'; import './missing';"),
         ("lib.ts", "export {};"),
