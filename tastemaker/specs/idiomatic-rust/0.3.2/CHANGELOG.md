@@ -1,5 +1,7 @@
 ## 0.3.2
 
+Use public reexports and production methods in composition and factory modules as evidence about types exposed to callers. Root functions remain free to select and wire collaborators.
+
 Read Cargo manifests alongside Rust sources to resolve worker types by their library name or an explicit dependency alias.
 
 Use `no-collaborator-params@0.1.6` to distinguish generic worker data from helper arguments that supply collaborators.
