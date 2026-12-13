@@ -228,7 +228,7 @@ impl ReplayCase<RecordingKit> for ValidationReplay {
         let text = RyoQlQuery::try_from(QueryText::from(source))
             .map_err(|error| ReplayError::new(error.to_string()))?;
         let validator = Validator::instrumented(
-            LanguageRegistrations::<InstrumentsOff>::default(),
+            LanguageRegistrations::default(),
             kit.at_point("sdk.validate.dispatch"),
         );
         Ok(Preparation {

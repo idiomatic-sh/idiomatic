@@ -637,7 +637,12 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
         .register_walk(
             LanguageName::from(String::from("mini")),
             LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(MiniWalk, kit.clone()).expect("valid walk"),
+            NumberedWalk::new(
+                MiniWalk { kit: kit.clone() },
+                ryo_language::DictionaryFactory::new(kit.clone()),
+                kit.clone(),
+            )
+            .expect("valid walk"),
             MiniProjectEngine,
         )
         .expect("unique registration");

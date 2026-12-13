@@ -26,7 +26,7 @@ pub(crate) struct Edge<I> {
     pub(crate) kit: I,
 }
 
-impl<I> Edge<I> {
+impl<I: instrumentation::Instruments> Edge<I> {
     /// Builds the command edge using the registered language set's declared skips.
     #[must_use = "pass Edge to the dispatched resource command"]
     pub(crate) fn new(
