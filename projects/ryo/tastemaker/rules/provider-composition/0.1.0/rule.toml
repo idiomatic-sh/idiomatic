@@ -27,7 +27,11 @@ let project-bound = select b.owner as owner from bound as b join project as p on
 let both = select w.owner as owner from walk-bound as w join project-bound as p on w.owner = p.owner;
 let entries = select id from functions where glob_any(name, "{linked,register,linked_with_settings,register_with_settings}");
 let entry-lets = axis(from=entries, relation="syntax-child", direction=descendant, domain=lets);
-let by-owner = select e.id as owner, e.related as stmt, n.name as name from entry-lets as e join names as n on e.related = n.stmt;
+let pattern-parts = select p.stmt as stmt, p.node as id from parts as p join tree as t on p.node = t.id where glob_any(t.kind, "*-pat");
+let pat-idents = axis(from=pattern-parts, relation="syntax-child", direction=descendant, domain=ids);
+let pat-symbols = select p.stmt as stmt, b.related as node from pattern-parts as p join pat-idents as b on p.id = b.id;
+let reserved = select s.stmt as stmt, t.text as name from pat-symbols as s join ids as t on s.node = t.id;
+let by-owner = select e.id as owner, e.related as stmt, n.name as name from entry-lets as e join reserved as n on e.related = n.stmt;
 let uses = group-count(from=by-owner, keys=["owner","name"], count="total", distinct="stmt");
 let shadow = select owner from uses where (name = "walk" or name = "project") and total > 1;
 let unique = antijoin(left=both, right=shadow, left-on=["owner"], right-on=["owner"]);
@@ -35,8 +39,11 @@ let macros = select id from tree where kind = "macro-call";
 let in-entry = axis(from=entries, relation="syntax-child", direction=descendant, domain=macros);
 let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
 let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
-let path-names = axis(from=paths, relation="syntax-child", direction=descendant, domain=ids);
-let link-paths = select p.id as id from path-names as p join ids as i on p.related = i.id where i.text = "link";
+let path-parts = select p.id as path, e.child as node from paths as p join edges as e on p.id = e.parent;
+let terminal = select p.path as path, p.node as id from path-parts as p join tree as t on p.node = t.id where t.kind = "path-segment";
+let path-names = axis(from=terminal, relation="syntax-child", direction=descendant, domain=ids);
+let named-link = select p.id as id from path-names as p join ids as i on p.related = i.id where i.text = "link";
+let link-paths = select t.path as id from terminal as t join named-link as l on t.id = l.id;
 let links = select p.site as site from paths as p join link-paths as l on p.id = l.id;
 let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
 let arguments = select g.site as site, g.node as node from groups as g join links as l on g.site = l.site;
@@ -70,7 +77,7 @@ emit findings subject "file" key("span", "entry");
 [diagnostic]
 primary = "span"
 message = "provider `{entry}` must use both shared use-case builders"
-help = "Compose WalkUseCase in build_walk and ProjectUseCase in build_project. Call each once from this entry point or its settings-aware delegate."
+help = "Compose WalkUseCase in build_walk and ProjectUseCase in build_project. Call each once from this entry point or its settings-aware delegate. Reserve walk and project for the selected bindings throughout the function, including nested blocks."
 
 [given]
 include = ["**/src/lib.rs"]
@@ -161,5 +168,38 @@ fn build_walk() {}
 fn build_project() {}
 fn linked() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 fn register() { let walk = build_walk(); let project = build_project(); let project = Other::new(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'never-linked'
+scenario = 'Both selected values are discarded before linking.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); drop((walk, project)); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'other-macro'
+scenario = 'A module named link does not identify the link macro.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); link::other!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'tuple-shadow'
+scenario = 'A destructuring pattern shadows the selected project.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); let (project, _) = substitute(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 then.findings = [{ path = "demo/src/lib.rs", line = 1 }]

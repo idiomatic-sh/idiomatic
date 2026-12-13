@@ -4,12 +4,14 @@ content = '''
 //! What every `syntax` adapter must pass.
 
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, Position, TreeRead as _, finished, writer};
 use crate::fixtures::contract::QuietKit;
+{% if scaffold | default(false) %}
+use ryo_language::{Count, FileTree, FileTreeFactory, FileTrees as _, Position, TreeRead as _, finished, writer};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use strum::EnumCount as _;
+{% endif %}
 
 use super::super::interface::SyntaxPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};

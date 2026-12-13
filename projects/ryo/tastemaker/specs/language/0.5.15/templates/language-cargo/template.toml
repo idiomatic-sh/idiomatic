@@ -21,6 +21,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -81,6 +82,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -134,6 +136,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", version = "0.2.0" }
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
 
@@ -200,6 +203,7 @@ strum.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface" }
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
 dhat.workspace = true
 divan.workspace = true
 
