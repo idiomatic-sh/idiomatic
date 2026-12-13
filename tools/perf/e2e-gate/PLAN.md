@@ -14,18 +14,35 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current full scan
 
-At [`6ddfbbe58`](https://github.com/idiomatic-sh/idiomatic/commit/6ddfbbe58), the full local scan found **4,930 findings across 23 crates**. Compared with `09ba51231`, 664 cleared and seven appeared. The gate remains closed. The integrated branch passed strict all-target Clippy, 2,470 library tests and 1,770 replay captures with wrong-answer controls. The latest follow-up code needs another full run.
+At [`afd145948`](https://github.com/idiomatic-sh/idiomatic/commit/afd145948), the full Ryo check returned **4,917 findings across 23 crates**. Relative to `09ba51231`, 670 cleared and zero appeared when comparing rule, path and message with multiplicity. The gate remains closed. Strict all-target Clippy, formatting, 2,469 library tests and 1,770 replay captures with wrong-answer controls passed. A Python test moved into the existing case table.
 
-| Work | Evidence on the integrated revision | Remaining work |
+| Rule | Open |
+|---|---:|
+| service-operations-on-traits | 1,973 |
+| component-construction-at-root | 1,836 |
+| concrete-service-implementation | 254 |
+| no-collaborator-params | 231 |
+| no-operation-dependency-params | 191 |
+| role-construction-at-root | 186 |
+| service-constructor-kit | 174 |
+| no-ignored-port-params | 63 |
+| no-unwrap-or-default | 9 |
+
+| Work | Local evidence | Remaining work |
 |---|---|---|
-| Common language roots | All nine directories receive `provider-composition` through `language-crate`. The initial focused check found ten violations across CSS, JSON, Markdown, Python and TOML. All nine now pass. The rule requires shared builders for both use cases, checks the selected bindings reach the link macro and rejects discarded and shadowed results. | Align the generator and verify real implementations. The structural check cannot prove arbitrary Rust data flow. |
-| Python | 1,260 to 1,117. One injected projection handles modules and embedded annotations. A substitute projection observes both calls. | Three new findings concerned a return-type import and test structure. The case-table and typed-root fix passed Python tests and strict Clippy locally. Recheck TM. |
-| Rust | 571 to 366. The project root selects Cargo discovery and resolution. The walk owns syntax and note services. | Recheck the new closure finding and follow-ups from Opus review. |
+| Common language roots | All nine directories receive `provider-composition` through `language-crate`. The initial check found ten violations across CSS, JSON, Markdown, Python and TOML. All nine now pass. Direct linking and registration each build and forward both WalkUseCase and ProjectUseCase. | A passing structural check cannot prove the selected implementations behave correctly. Verify injected replacements on both routes. |
+| Generator and rule follow-up | On `c51237861`, all 345 definitions validate and all nine roots still pass the focused check. Scenarios cover shadowing, lookalike macros and discarded results. Three rendered contract cases ran against the real language interface using a partial demo provider. | The demo still supplies file, filler and syntax domain code. Repeat the full scan after integrating these template and rule changes. |
+| Python | 1,260 to 1,114. One selected projection handles modules and embedded annotations. A substitute projection observes both calls. | Continue with nested services. |
+| Rust | 571 to 367. The project root selects Cargo discovery and resolution. The walk owns syntax and note services. The three new diagnostics at `e66b9f9a2` cleared. | Continue with the shared fill boundary and nested vocabulary services. |
 | Go | 448 to 194. The root supplies syntax projections, module readers and field classification. | Continue with remaining nested services. |
-| TypeScript | 516 to 458. Walk and project roots select grammar and resolution services. | Validate additional typed walk ports and lazy tree readers. |
-| Shared fill boundary | Static fill items still accept per-call dependencies. | Migrate through the shared walk contract. Do not introduce per-language dispatch wrappers. |
-| Collaborator identity | Three new operator findings name a local data record `Fields` after other crates began injecting traits with that name. | Prove the distinction with a cross-crate control and retain detection for the real trait. |
-| Remote | [#785](https://github.com/idiomatic-sh/idiomatic/pull/785) is open on stack 781 with Opus review. The corrected title passed the pull-request job. [#784](https://github.com/idiomatic-sh/idiomatic/actions/runs/49061129317) passed root checks but lost 11 timing comparisons. | Track CI to completion. Verify the fixture identity repair without changing the regression thresholds. |
+| TypeScript | 516 to 450. Walk and project roots select grammar and resolution services. | Integrate the next typed walk ports and lazy tree reader changes after checking eager prefix measurement. |
+| Shared fill boundary | Static fill items and the connection still accept per-call dependencies. | Prove shared TM checks first, record counts, then migrate through the shared contracts. Avoid separate language dispatch wrappers. |
+| Collaborator identity | Same-module record resolution removed three false positives on `Fields`. Import, conditional declaration and shadowing controls preserve the trait checks. | Conditional and block-local declarations remain conservative. |
+| Worker wiring | The isolated worker branch is based on #786. Its code needs independent verification on that base. | Resolve Opus questions about the timing boundary and panic recovery before publishing. |
+
+### Published checks
+
+The 52 PRs in stack 781 had 33 successful runs, 16 failures, two running and one missing pull-request run (#782) at the latest snapshot. [#785](https://github.com/idiomatic-sh/idiomatic/actions/runs/49065266917) and [#786](https://github.com/idiomatic-sh/idiomatic/actions/runs/49066297996) were running. [#784](https://github.com/idiomatic-sh/idiomatic/actions/runs/49061129317) lost 11 timing comparisons. Opus reviewed the explicit literal file mapping in [#786](https://github.com/idiomatic-sh/idiomatic/pull/786). Locally it restored all 1,549 comparisons, passed 585 CI tests and seven subtests and verified 383 affected-package captures with wrong-answer controls. Track remote results independently.
 
 ### Earlier full scan
 
