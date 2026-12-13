@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+Exclude nested mandatory test guards using Rust cfg syntax. Preserve mixed alternatives and negative guards.
+
 Require production ServicePort methods for every concrete service in selected sources. Follow explicit local paths, imports and type aliases across modules.
 
 ## 0.1.0

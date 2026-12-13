@@ -1,9 +1,27 @@
 description = "Select concrete collaborators at composition roots and inside injected factories."
-why = "A service that constructs another service hardwires an implementation even when it passes the correct kit. Inject the collaborator through its contract or use a bound factory for worker state. This checks written paths and direct import aliases. A typed let binding covers an explicit Default::default call. Other inferred types and macro expansion require compiler checks. The enclosing spec identifies construction sites and the concrete type conventions. The example uses the single-file composition.rs and factory.rs conventions."
+why = "A service that constructs another service hardwires an implementation even when it passes the correct kit. Inject the collaborator through its contract or use a bound factory for worker state. This checks written paths and direct import aliases. A typed let binding covers an explicit Default::default call. Other inferred types and macro expansion require compiler checks. The enclosing spec identifies construction sites and the concrete type conventions. The example uses the single-file composition.rs and factory.rs conventions. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 query = '''
 param concrete: set<string>;
 param constructors: set<string>;
-let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
 let all-exprs = select id from "syntax-tree" where text = "" and glob_any(kind, "{path-expr,record-expr}");
 let testing = axis(from=test-only, relation="syntax-child", direction=descendant, domain=all-exprs);
 let expressions = antijoin(left=all-exprs, right=testing, left-on=["id"], right-on=["related"]);
@@ -23,7 +41,10 @@ let annotations = select l.child as related from "syntax-child" as l join annota
 let inferred = select r.id as id, r.file as file, r.span as span, r.target as target from annotations as l join type-refs as r on l.related = r.id;
 let concrete-paths = union(left=refs, right=calls);
 let uses = union(left=concrete-paths, right=inferred);
-let imported = select l.id as id, l.file as file, l.span as span, r.target as target from uses as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let import-ids = select occurrence as id from "static-import";
+let test-imports = axis(from=test-only, relation="syntax-child", direction=descendant, domain=import-ids);
+let imports = antijoin(left="static-import", right=test-imports, left-on=["occurrence"], right-on=["related"]);
+let imported = select l.id as id, l.file as file, l.span as span, r.target as target from uses as l join imports as r on l.file = r.file and l.target = r.binding;
 let names = union(left=uses, right=imported);
 let leaves = replace(from=names, text="target", pattern="^.*::", replacement="", output="leaf");
 let candidates = select id, file, span, leaf from leaves where glob_any(leaf, $concrete);
@@ -163,4 +184,27 @@ fn wire() {
 then.findings = [
   { path = "src/query/service.rs", line = 2 },
   { path = "src/query/service.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "nested-test-guards"
+scenario = "Test-only construction and import aliases do not affect production. Mixed alternatives and negative guards still apply."
+given.files.'src/read/service.rs' = '''
+#[cfg(all(not(miri), test))]
+fn example() { RenderService::new(); }
+#[cfg(all(not(any(unix, windows)), test))]
+mod preview { fn helper() { RenderService::new(); } }
+#[cfg(all(any(test), unix))]
+fn fixture() { RenderService::new(); }
+#[cfg(all(any(test, unix), not(miri)))]
+fn shared() { RenderService::new(); }
+#[cfg(not(test))]
+fn production() { RenderService::new(); }
+#[cfg(test)] use crate::DrawService as Pixel;
+#[cfg(not(test))] use crate::Color as Pixel;
+fn paint() { Pixel::new(); }
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 8 },
+  { path = "src/read/service.rs", line = 10 },
 ]

@@ -1,11 +1,29 @@
 description = "Each service.rs defines a concrete service. Every concrete service implements a ServicePort with production methods."
-why = "A service exposes behavior through a contract across module boundaries. Check the outer implementation target against its declaration, following type aliases, direct imports and explicit crate or sibling paths within a source tree. Require a method body on the port implementation. Inherent methods, unrelated traits, blanket implementations and test-only code cannot establish the contract. This syntax check assumes conventional Rust source paths and does not expand macros or resolve glob imports."
+why = "A service exposes behavior through a contract across module boundaries. Check the outer implementation target against its declaration, following type aliases, direct imports and explicit crate or sibling paths within a source tree. Require a method body on the port implementation. Inherent methods, unrelated traits, blanket implementations and test-only code cannot establish the contract. This syntax check assumes conventional Rust source paths and does not expand macros or resolve glob imports. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 
 query = '''
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
 let files = select id, file, span from nodes where kind = "source-file";
-let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
 let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
 let descendants = select related as id from gated;
 let tests = union(left=test-only, right=descendants);
@@ -323,3 +341,21 @@ mod images {
 }
 '''
 then.findings = [{ path = "src/output.rs", line = 8 }]
+
+[[scenarios]]
+id = "nested-test-guards"
+scenario = "A nested mandatory test guard cannot witness a production implementation. A mixed alternative and negated test stay eligible."
+given.files.'src/read/service.rs' = '''
+struct LeafService;
+#[cfg(all(not(any(unix, windows)), test))] impl LeafServicePort for LeafService { fn leaf(&self) {} }
+struct CutService;
+impl CutServicePort for CutService { #[cfg(all(any(test), unix))] fn cut(&self) {} }
+struct ShowService;
+#[cfg(all(any(test, unix), not(miri)))] impl ShowServicePort for ShowService { fn show(&self) {} }
+struct ViewService;
+#[cfg(not(test))] impl ViewServicePort for ViewService { fn view(&self) {} }
+'''
+then.findings = [
+  { path = "src/read/service.rs", line = 1 },
+  { path = "src/read/service.rs", line = 3 },
+]

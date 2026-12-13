@@ -1,10 +1,28 @@
 description = "Each concrete *Service has an inherent new constructor accepting an Instruments-bound worker kit directly or through typed Parts."
-why = "A constructor must expose a place for the composing edge to supply its chosen kit. A generic name alone says nothing about its type. Check production service structs, receiverless new functions returning the implementing type and the bounds on the particular parameter or field used by that constructor. This check does not prove visibility, storage, wiring or per-call behavior. Environment traits must show their associated type bound locally. This is a syntactic check of written types and bounds in the same module, without macro expansion or compiler type resolution."
+why = "A constructor must expose a place for the composing edge to supply its chosen kit. A generic name alone says nothing about its type. Check production service structs, receiverless new functions returning the implementing type and the bounds on the particular parameter or field used by that constructor. This check does not prove visibility, storage, wiring or per-call behavior. Environment traits must show their associated type bound locally. This is a syntactic check of written types and bounds in the same module, without macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 
 query = '''
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
-let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
 let under-test = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
 let test-descendants = select related as id from under-test;
 let inactive = union(left=test-only, right=test-descendants);
@@ -58,7 +76,8 @@ let subjects = union(left=inline, right=predicates);
 let bounds = select l.parent as subject, r.id as bound from live as l join live as r on l.id = r.parent where l.kind = "type-bound-list" and r.kind = "type-bound";
 let written = select l.subject as subject, r.target as target from bounds as l join paths as r on l.bound = r.owner;
 let located = select l.subject as subject, l.target as target, r.file as file from written as l join nodes as r on l.subject = r.id;
-let imported = select l.subject as subject, r.target as target from located as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let imports = antijoin(left="static-import", right=inactive, left-on=["occurrence"], right-on=["id"]);
+let imported = select l.subject as subject, r.target as target from located as l join imports as r on l.file = r.file and l.target = r.binding;
 let traits = union(left=written, right=imported);
 let bound = select l.owner as owner, l.name as name, r.target as target from subjects as l join traits as r on l.subject = r.subject;
 let kits = select owner, name from bound where glob_any(target, "{Instruments,*::Instruments}");
@@ -314,3 +333,27 @@ struct ReadService<E: ReadEnv>(E::Instruments);
 impl<E: ReadEnv> ReadService<E> { fn new(kit: E::Instruments) -> Self { Self(kit) } }
 '''
 then.findings = [{ path = "src/service.rs", line = 6 }]
+
+[[scenarios]]
+id = "nested-test-guards"
+scenario = "A kit must survive nested test guards on the impl, method, parameter and imported bound. Mixed guards can still provide a production constructor."
+given.files.'src/service.rs' = '''
+struct LoadService;
+#[cfg(all(not(miri), test))] impl LoadService { fn new<K: Instruments>(kit: K) -> Self { Self } }
+struct BindService;
+impl BindService { #[cfg(all(not(any(unix, windows)), test))] fn new<K: Instruments>(kit: K) -> Self { Self } }
+struct DrawService;
+impl DrawService { fn new<K: Instruments>(#[cfg(all(any(test), unix))] kit: K) -> Self { Self } }
+struct EditService;
+#[cfg(all(any(test, unix), not(miri)))] impl EditService { fn new<K: Instruments>(kit: K) -> Self { Self } }
+#[cfg(test)] use instrumentation::Instruments as Measure;
+#[cfg(not(test))] use core::fmt::Debug as Measure;
+struct ListService;
+impl ListService { fn new<K: Measure>(kit: K) -> Self { Self } }
+'''
+then.findings = [
+  { path = "src/service.rs", line = 1 },
+  { path = "src/service.rs", line = 3 },
+  { path = "src/service.rs", line = 6 },
+  { path = "src/service.rs", line = 12 },
+]
