@@ -36,7 +36,7 @@ pub(crate) struct RunExecutor<'a, U, W> {
 }
 
 impl<'a, U, W> RunExecutor<'a, U, W> {
-    /// Constructs a composed `query run` executor from its wired use case and render adapter.
+    /// Constructs a composed `query run` executor from the use case, report writer and render adapter.
     #[must_use = "invoke execute(), answer(), or deliver() on RunExecutor"]
     pub(crate) fn new(
         rows_use_case: U,

@@ -7,8 +7,9 @@
 #[path = "schemas_test.rs"]
 mod tests;
 
+use crate::output::render::interface::CellDisplay;
 use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
-use ryo_relations::{Cells, Locatedness, UNLOCATED};
+use ryo_relations::{Locatedness, UNLOCATED};
 use ryo_table::RowCount;
 
 use super::RowWriter;
@@ -79,7 +80,7 @@ impl<'a, C> From<(&'a Slot, &'a C)> for CellSchema<'a, C> {
     }
 }
 
-impl<C: Cells> std::fmt::Display for CellSchema<'_, C> {
+impl<C: CellDisplay> std::fmt::Display for CellSchema<'_, C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.slot {
             Slot::Value(Cell::File(path)) => f.write_str(path.as_ref()),
@@ -105,7 +106,7 @@ impl<C: Cells> std::fmt::Display for CellSchema<'_, C> {
     }
 }
 
-impl<C: Cells> serde::Serialize for CellSchema<'_, C> {
+impl<C: CellDisplay> serde::Serialize for CellSchema<'_, C> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
@@ -128,7 +129,7 @@ impl<C: Cells> serde::Serialize for CellSchema<'_, C> {
     }
 }
 
-impl<C: Cells, I: instrumentation::Instruments> crate::output::render::interface::ReportWriter
+impl<C: CellDisplay, I: instrumentation::Instruments> crate::output::render::interface::ReportWriter
     for RowWriter<C, I>
 {
     fn document(&self) -> Document {
@@ -150,7 +151,7 @@ impl<C: Cells, I: instrumentation::Instruments> crate::output::render::interface
     }
 }
 
-impl<C: Cells, I> RowWriter<C, I> {
+impl<C: CellDisplay, I> RowWriter<C, I> {
     /// Writes `report` as one compact JSON document.
     fn write_json(&self, report: &RunReport, mut out: impl std::io::Write) -> std::io::Result<()> {
         let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();

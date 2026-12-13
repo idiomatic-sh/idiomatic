@@ -293,6 +293,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value((0_usize, 0_usize)),
     },
     Case {
+        name: CaseName("query_run_preserves_output_errors"),
+        word: Word::Succeeds,
+        input: || Input::Proof(query_run_preserves_output_errors),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
         name: CaseName("query_run_crosses_lint_once"),
         word: Word::Succeeds,
         input: || Input::Proof(query_run_crosses_lint_once),
@@ -987,4 +993,52 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
         !ok_bytes.lock().expect("lock").is_empty(),
         "finished report was written to output stream"
     );
+}
+
+/// Return the same failure when receiving either a streamed line or a completed document.
+struct FailedOutput(std::io::ErrorKind);
+
+impl std::io::Write for FailedOutput {
+    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::new(self.0, "refused report"))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The command distinguishes downstream closure from a real output failure in both modes.
+fn query_run_preserves_output_errors() {
+    use super::schemas::RunSchemaError;
+    use std::io::ErrorKind;
+
+    let request = RunRequest {
+        root: std::path::PathBuf::from("."),
+        queries: vec![RyoQlQuery::try_from(QueryView::from(FUNCTIONS)).expect("valid query")],
+        limit: RowLimit::default(),
+    };
+    for format in [Format::Json, Format::Terminal] {
+        let edge = edge_of(SAMPLE.to_owned(), format);
+        let executor = RunExecutor::new(
+            FakeRows {
+                answer: Ok(RunReport::default()),
+                calls: Arc::new(AtomicUsize::new(0)),
+            },
+            report_writer(edge.render.document(), Off),
+            edge.render.as_ref(),
+        );
+        let fail = |kind| {
+            executor
+                .answer(request.clone(), Box::new(FailedOutput(kind)))
+                .expect_err("sink refuses output")
+        };
+        assert!(matches!(
+            fail(ErrorKind::BrokenPipe),
+            RunSchemaError::OutputClosed
+        ));
+        assert!(
+            matches!(fail(ErrorKind::StorageFull), RunSchemaError::Output(reason) if reason == "refused report")
+        );
+    }
 }

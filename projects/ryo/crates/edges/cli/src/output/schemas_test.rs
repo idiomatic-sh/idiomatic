@@ -335,3 +335,55 @@ fn refuses() {
 fn fails() {
     run(CASES, Word::Fails, subject);
 }
+
+/// Give real slots a different, observable interpretation from the production codec.
+struct RemappedCells;
+
+impl crate::output::render::interface::CellDisplay for RemappedCells {
+    fn node_position(&self, node: NodeId) -> ryo_table::Position {
+        assert_eq!(node, NodeId::from(3_u64));
+        ryo_table::Position::from(97_u32)
+    }
+
+    fn location(&self, span: ByteSpan) -> ryo_relations::Locatedness {
+        assert_eq!(Slot::Value(Cell::Span(span)), span_slot(2, 5));
+        ryo_relations::Locatedness::Absent
+    }
+}
+
+#[test]
+fn both_encoders_use_the_bound_cell_interpretation() {
+    let mut report = RunReport::default();
+    report.columns = vec![Heading::from("node"), Heading::from("span")];
+    report.rows = vec![TabularRow {
+        cells: vec![
+            Slot::Value(Cell::Node(CellNode {
+                id: NodeId::from(3_u64),
+                file: NodeFile::Known(FilePath::from("lib.rs".to_owned())),
+            })),
+            span_slot(2, 5),
+        ],
+    }];
+    report.total = RowCount::from(1_usize);
+    report.shown = RowCount::from(1_usize);
+    for (document, expected) in [
+        (Document::Lines, "node\tspan\nlib.rs#97\tunlocated\n"),
+        (
+            Document::Whole,
+            "{\"columns\":[\"node\",\"span\"],\"rows\":[[\"lib.rs#97\",null]],\"count\":1,\"shown\":1,\"unread\":[]}\n",
+        ),
+    ] {
+        let kit = instrumentation::recording::Recorder::default();
+        let writer = RowWriter::new(RemappedCells, document, kit.clone());
+        let mut bytes = Vec::new();
+        writer
+            .write_report(&report, &mut bytes)
+            .expect("encode report");
+        assert_eq!(bytes, expected.as_bytes());
+        let snapshot = kit.snapshot().expect("balanced measurements");
+        assert_eq!(
+            snapshot.threads[&std::thread::current().id()].points["cli.render.rows"].calls,
+            1
+        );
+    }
+}

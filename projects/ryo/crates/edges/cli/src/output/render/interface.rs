@@ -66,3 +66,21 @@ pub(crate) trait ReportWriter {
         stream: impl std::io::Write,
     ) -> std::io::Result<()>;
 }
+
+/// Only the cell interpretation needed when printing a query result.
+pub(crate) trait CellDisplay {
+    /// Return the file-local position used in a qualified node identity.
+    fn node_position(&self, node: ryo_relations::NodeId) -> ryo_table::Position;
+    /// Distinguish a missing span from a range in the input file.
+    fn location(&self, span: ryo_table::ByteSpan) -> ryo_relations::Locatedness;
+}
+
+impl<C: ryo_relations::Cells> CellDisplay for C {
+    fn node_position(&self, node: ryo_relations::NodeId) -> ryo_table::Position {
+        ryo_relations::Cells::node_position(self, node)
+    }
+
+    fn location(&self, span: ryo_table::ByteSpan) -> ryo_relations::Locatedness {
+        ryo_relations::Cells::location(self, span)
+    }
+}

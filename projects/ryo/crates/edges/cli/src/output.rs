@@ -32,7 +32,7 @@ pub(crate) struct RowWriter<C, I> {
     cells: C,
     /// Framing selected for this invocation.
     document: Document,
-    /// Recorder selected by the caller.
+    /// Recorder selected by the CLI composition root.
     kit: I,
 }
 
