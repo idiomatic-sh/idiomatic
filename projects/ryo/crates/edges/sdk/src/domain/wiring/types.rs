@@ -146,7 +146,22 @@ pub(crate) struct SdkLowerEnv<K>(PhantomData<K>);
 impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
+    type Expand = ryo_plan::ExpansionService<
+        CatalogService,
+        OperatorCatalogService<K>,
+        ryo_plan::ArgumentsService<K>,
+        ryo_plan::OperatorsService<
+            ryo_plan::ArgumentsService<K>,
+            ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
+            ryo_plan::TextOpsService<
+                ryo_plan::ArgumentsService<K>,
+                ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
+                K,
+            >,
+            K,
+        >,
+        K,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
     type Typing = ryo_plan::TypingService<
         CatalogReader<CatalogService, K>,

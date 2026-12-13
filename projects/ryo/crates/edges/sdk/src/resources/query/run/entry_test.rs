@@ -912,7 +912,19 @@ fn check_headings_spec_parity() -> RunVerdict {
         LowerParts {
             catalog: CatalogService,
             operators: operators.clone(),
-            expand: super::composition::expansion(operators.clone(), kit),
+            expand: {
+                let arguments = ryo_plan::ArgumentsService::new(kit);
+                let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit);
+                let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit);
+                let calls = ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, kit);
+                ryo_plan::ExpansionService::new(
+                    CatalogService,
+                    operators.clone(),
+                    arguments,
+                    calls,
+                    kit,
+                )
+            },
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
                 CompareService::new(ryo_operators::FunctionItems::all(), kit),

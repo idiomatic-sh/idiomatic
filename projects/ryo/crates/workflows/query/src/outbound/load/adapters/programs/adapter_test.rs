@@ -4,10 +4,8 @@
 use super::adapter::LoadProgramsAdapter;
 use super::adapter::PackKey;
 use super::concepts::pack_key::service::PackKeyService;
-use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
-use super::types::{PackDecodeFault, PackGroupKey};
+use super::types::PackGroupKey;
 use super::writer::{pack_file_path, packs_dir};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::load::factory::{programs as programs_factory, programs_with_blake3_cache};
@@ -26,7 +24,6 @@ use ryo_operators::{
 };
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
     TypingService, WrittenText,
@@ -108,13 +105,17 @@ impl LowerEnv for RealTestEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Expand = ExpansionService<
-        Self::Catalog,
-        Self::Operators,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
+        CatalogService,
+        OperatorCatalogService<Off>,
+        ryo_plan::ArgumentsService<Off>,
+        ryo_plan::OperatorsService<
+            ryo_plan::ArgumentsService<Off>,
+            ryo_plan::ParsersService<ryo_plan::ArgumentsService<Off>, Off>,
+            ryo_plan::TextOpsService<
+                ryo_plan::ArgumentsService<Off>,
+                ryo_plan::ParsersService<ryo_plan::ArgumentsService<Off>, Off>,
+                Off,
+            >,
             Off,
         >,
         Off,
@@ -171,10 +172,10 @@ impl CountingRealLoad {
             catalog: CatalogService,
             operators: operators.clone(),
             expand: {
-                let arguments = ArgumentsService::new(Off);
-                let parsers = ParsersService::new(arguments.clone(), Off);
-                let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-                let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
+                let arguments = ryo_plan::ArgumentsService::new(Off);
+                let parsers = ryo_plan::ParsersService::new(arguments.clone(), Off);
+                let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), Off);
+                let calls = ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, Off);
                 ExpansionService::new(CatalogService, operators, arguments, calls, Off)
             },
             kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
@@ -443,33 +444,6 @@ fn project_and_file_inputs_have_distinct_programs() {
     }
 }
 
-/// A test format that requires a trailer after the ordinary binary payload.
-struct MarkedPayload<P>(P);
-
-impl<P: ProgramCodec> ProgramCodec for MarkedPayload<P> {
-    type Instruments = P::Instruments;
-
-    fn encode_programs_payload(
-        &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault> {
-        let mut payload = self.0.encode_programs_payload(programs)?;
-        payload.0.extend_from_slice(b"alternate-payload");
-        Ok(payload)
-    }
-
-    fn decode_programs_payload(
-        &self,
-        raw: WireBytes<'_>,
-    ) -> Result<ryo_programs::ProgramsSnapshot, PackDecodeFault> {
-        let bytes = raw
-            .0
-            .strip_suffix(b"alternate-payload")
-            .ok_or(PackDecodeFault::InvalidPayload)?;
-        self.0.decode_programs_payload(WireBytes(bytes))
-    }
-}
-
 /// Give a second cache namespace to the same build and group.
 struct AlternateKeys<K>(K);
 
@@ -504,19 +478,10 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             build: PackBuild::Explicit(build),
         }),
         AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
-        MarkedPayload(crate::outbound::load::factory::program_codec(
-            CatalogService,
-            recorder.clone(),
-        )),
         recorder.clone(),
     );
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
     assert!(pack_file_path(&directory, alternate).is_file());
-    assert!(
-        read(pack_file_path(&directory, alternate))
-            .expect("persisted group")
-            .ends_with(b"alternate-payload")
-    );
     assert!(!pack_file_path(&directory, canonical).exists());
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
     assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
