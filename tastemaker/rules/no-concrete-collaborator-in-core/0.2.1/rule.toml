@@ -1,0 +1,160 @@
+description = "Core code must not import, reference or construct listed concrete collaborators, including in generic defaults."
+why = "A concrete default in a generic parameter silently chooses an implementation whenever a caller omits that argument. Keep implementation choices at composition roots. Data defaults remain valid."
+
+query = '''
+param concrete-implementers: set<string>;
+let imports = project(from="static-import", columns=["file", "span", "target"]);
+let refs = project(from="reference", columns=["file", "span", "target"]);
+let calls = project(from="static-call", columns=["file", "span", "target"]);
+let refs-and-calls = union(left=refs, right=calls);
+let mentions = union(left=imports, right=refs-and-calls);
+let direct = select l."file" as "file", l."span" as "span", l."target" as "target" from mentions as l where glob_any(l."target", $concrete-implementers);
+let call-heads = capture(from=mentions, path="target", pattern="{*head}::{member}", captures=["head", "member"]);
+let via-member = select l."file" as "file", l."span" as "span", l."head" as "target" from call-heads as l where glob_any(l."head", $concrete-implementers);
+let findings = union(left=direct, right=via-member);
+emit findings subject "file" key("span");
+'''
+
+[params.concrete-implementers]
+type = "set<string>"
+description = "Paths or path globs of concrete adapter or no-op collaborator implementers forbidden inside core/domain/engine code (e.g. `[\"metrics::Off\", \"*::InMemoryStore\"]`)."
+
+[diagnostic]
+primary = "span"
+message = "concrete collaborator `{target}` referenced directly inside core code"
+help = "Depend on the collaborator trait (DIP). Select `{target}` at the composition root and supply it through constructor injection (DI)."
+
+[given]
+include = ['src/**/*.rs']
+exclude = ['**/composition.rs', '**/factory.rs', '**/main.rs', '**/adapters/**', '**/*_test.rs', '**/test.rs', '**/*_test/**', '**/tests/**', '**/benches/**', '**/fixtures.rs', '**/fixtures/**']
+params = { concrete-implementers = ['metrics::Off', '*::InMemoryStore'] }
+files.'src/lib.rs' = '''
+pub mod query;
+'''
+
+[[scenarios]]
+id = 'injected-trait-passes'
+scenario = 'Core code accepting collaborators via trait bounds and &self passes.'
+given.files.'src/query/service.rs' = '''
+pub trait Metrics {
+    fn record(&self, event: &str);
+}
+
+pub struct QueryService<M> {
+    metrics: M,
+}
+
+impl<M: Metrics> QueryService<M> {
+    pub fn new(metrics: M) -> Self {
+        Self { metrics }
+    }
+
+    pub fn run(&self) {
+        self.metrics.record("run");
+    }
+}
+'''
+
+[[scenarios]]
+id = 'default-generic-collaborator-rejected'
+scenario = 'A struct, enum or type alias cannot implicitly select its collaborator.'
+given.files.'src/query/types.rs' = '''
+pub struct Tree<M = metrics::Off> {
+    pub metrics: M,
+}
+
+pub enum Runner<M = metrics::Off> {
+    Live(M),
+}
+
+pub type DefaultTree<M = metrics::Off> = Tree<M>;
+'''
+then.findings = [
+  { path = 'src/query/types.rs', line = 1 },
+  { path = 'src/query/types.rs', line = 5 },
+  { path = 'src/query/types.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'inherited-kit-and-plain-data'
+scenario = 'An explicit collaborator argument travels into a child type. Ordinary data may default.'
+given.files.'src/query/types.rs' = '''
+pub struct Worker<C, Payload = ()> {
+    state: Payload,
+    child: Child<C>,
+}
+'''
+
+[[scenarios]]
+id = 'non-instrument-collaborator'
+scenario = 'A storage implementation is subject to the same restriction as a recorder.'
+given.files.'src/query/types.rs' = '''
+pub struct Database<S = store::InMemoryStore>(S);
+'''
+then.findings = [{ path = 'src/query/types.rs', line = 1 }]
+
+[[scenarios]]
+id = 'import-qualified-reference-impl-and-static-call-flagged'
+scenario = 'Importing, referencing in values/impls/signatures, or calling an associated function on a concrete implementer in core code is reported.'
+given.files.'src/query/service.rs' = '''
+use metrics::Off;
+
+pub struct Tree<M = metrics::Off> {
+    metrics: M,
+}
+
+impl Default for Tree<metrics::Off> {
+    fn default() -> Self {
+        Self { metrics: metrics::Off }
+    }
+}
+
+pub fn with_qualified_call() {
+    let _ = store::InMemoryStore::new();
+}
+
+pub fn with_return() -> metrics::Off {
+    metrics::Off
+}
+'''
+then.findings = [
+  { path = 'src/query/service.rs', line = 1 },
+  { path = 'src/query/service.rs', line = 3 },
+  { path = 'src/query/service.rs', line = 7 },
+  { path = 'src/query/service.rs', line = 9 },
+  { path = 'src/query/service.rs', line = 14 },
+  { path = 'src/query/service.rs', line = 17 },
+  { path = 'src/query/service.rs', line = 18 },
+]
+
+[[scenarios]]
+id = 'edge-composition-and-tests-excluded'
+scenario = 'Composition roots, factories, adapters, and tests may wire concrete implementers.'
+given.files.'src/composition.rs' = '''
+use metrics::Off;
+
+pub fn wire() -> Off {
+    Off
+}
+'''
+given.files.'src/query/service_test.rs' = '''
+use metrics::Off;
+
+#[test]
+fn exercises_with_off() {
+    let _ = Off;
+    let _ = store::InMemoryStore::new();
+}
+'''
+
+[[scenarios]]
+id = 'empty-implementers-passes'
+scenario = 'When concrete-implementers is empty, no findings are emitted.'
+given.params = { concrete-implementers = [] }
+given.files.'src/query/service.rs' = '''
+use metrics::Off;
+
+pub fn wire() -> Off {
+    Off
+}
+'''
