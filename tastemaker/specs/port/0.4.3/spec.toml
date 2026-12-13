@@ -7,12 +7,12 @@ templates = [
   { template = "adapters", file = "adapters.rs", count = { min = 0 }, description = "Declares the port's adapters." },
   { template = "factory", file = "factory.rs", count = { min = 0 }, description = "Edge-only constructors for each adapter." },
   { template = "idiomatic.arch/adapter-module@0.2.0", file = "adapters/{implementation}.rs", count = { min = 0 }, description = "Module file for one adapter." },
-  { template = "idiomatic.arch/interface@0.1.1", file = "interface.rs", params = { kind = "port", exposed = { param = "exposed" }, methods = "one" }, description = "The port's trait `<Part>OutboundPort`." },
+  { template = "idiomatic.arch/interface@0.1.1", file = "interface.rs", params = { kind = "port", methods = "one" }, description = "The port's trait `<Part>OutboundPort`." },
   { template = "fixtures", file = "fixtures.rs", description = "Declares contract and fake under #[cfg(test)]." },
   { template = "contract", file = "fixtures/contract.rs", description = "Shared contract check run by the fake and every adapter." },
   { template = "port-fixture", file = "fixtures/{name}.rs", count = { min = 0 }, description = "Additional port test fixture." },
   { template = "fake-test", file = "fixtures/fake_test.rs", description = "Plain #[test] running contract::check(&Fake)." },
-  { template = "fake", file = "fixtures/fake.rs", params = { exposed = { param = "exposed" } }, description = "Test fake of the port." },
+  { template = "fake", file = "fixtures/fake.rs", description = "Test fake of the port." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "port" }, description = "Plain port types." },
   { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "port" }, description = "Port error enum." },
   { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "Port constants." },
@@ -23,7 +23,7 @@ rules = [
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "fixtures/*_test.rs"], description = "Proofs execute a real subject." },
   { rule = "factory-name", include = ["factory.rs"], description = "Each factory function matches an adapter directory." },
   { rule = "factory-must-use", include = ["factory.rs"], description = "Every public factory function carries `#[must_use]`." },
-  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "port", exposed = { param = "exposed" } }, description = "Port trait is `<Dir>OutboundPort` (or plain noun when exposed)." },
+  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "port", exposed = [] }, description = "Port trait is `<Dir>OutboundPort`." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "Declares one port trait plus handles only." },
   { rule = "plain-port-types", include = ["types.rs"], description = "Port types are plain data." },
   { rule = "no-round-trip", include = ["interface.rs", "types.rs"], description = "No non-plain type round-trips through the port." },
@@ -43,14 +43,11 @@ rules = [
   { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["composition.rs", "fixtures.rs", "*_test.rs"], description = "Only edges and tests call factories." },
 ]
 
-[params]
-exposed = { type = "list<string>", description = "Ports exposed by the SDK (plain noun trait names)." }
 
 [[scenarios]]
 id = 'complete-plain-test-port'
 scenario = 'A complete port with plain #[test] contract check, fake, and memory adapter passes.'
 given.at = 'src/outbound/{port}'
-given.params = { exposed = [] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "demo-greeting"
@@ -142,7 +139,6 @@ fn passes_contract() { check(&NamesFake); }
 id = 'rejects-config-in-port-method'
 scenario = 'A port method taking Settings is refused.'
 given.at = 'src/outbound/{port}'
-given.params = { exposed = [] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "demo-greeting"
@@ -164,9 +160,8 @@ then.findings = [{ rule = 'idiomatic.arch/port/config-in-factory', path = 'src/o
 
 [[scenarios]]
 id = 'rejects-wrong-port-trait-suffix'
-scenario = 'A non-exposed port trait missing the OutboundPort suffix is refused.'
+scenario = 'A port trait missing the OutboundPort suffix is refused.'
 given.at = 'src/outbound/{port}'
-given.params = { exposed = [] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "demo-greeting"
@@ -186,7 +181,6 @@ then.findings = [{ rule = 'idiomatic.arch/kind-suffix', path = 'src/outbound/nam
 id = 'rejects-inherent-impl-in-port-types'
 scenario = 'An inherent impl in a port types.rs is refused.'
 given.at = 'src/outbound/{port}'
-given.params = { exposed = [] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "demo-greeting"
@@ -205,7 +199,6 @@ then.findings = [{ rule = 'idiomatic.arch/no-inherent-impls', path = 'src/outbou
 id = 'rejects-factory-missing-must-use'
 scenario = 'A factory pub fn without #[must_use] is refused.'
 given.at = 'src/outbound/{port}'
-given.params = { exposed = [] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "demo-greeting"

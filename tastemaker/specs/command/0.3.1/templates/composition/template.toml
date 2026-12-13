@@ -1,0 +1,71 @@
+description = "A command's composition module: wires the command's adapters and services without performing I/O."
+why = "Keeps composition distinct from connections and command dispatch while supporting both function-based (`compose`) and composer-struct (`*Composer`) wiring."
+content = '''
+//! Composition root for `{{ resource }} {{ part }}`.
+{% if scaffold | default(false) %}
+use {{ resource }}::inbound::use_cases::{{ part }}::interface::{{ part | pascal }}UseCase;
+use super::command::{{ part | pascal }}Command;
+{% if present["connections"] | default(false) %}
+use super::connections::{{ resource | pascal }}{{ part | pascal }}Connections;
+{% endif %}
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts<U: {{ part | pascal }}UseCase> {
+    pub(crate) workflow: U,
+    pub(crate) root: ryo_language::RootPath,
+    pub(crate) machine: ryo_query::WorkerCount,
+    pub(crate) output: crate::output::FormatSwitch,
+}
+
+pub(crate) fn compose<U: {{ part | pascal }}UseCase>(
+    parts: {{ resource | pascal }}{{ part | pascal }}Parts<U>,
+) -> {{ part | pascal }}Command<U> {
+    {{ part | pascal }}Command::new(parts.workflow, parts.root, parts.machine, parts.output)
+}
+
+pub(crate) fn build<I: instrumentation::Instruments>(
+    {% if present["connections"] | default(false) %}connections: {{ resource | pascal }}{{ part | pascal }}Connections,
+    {% endif %}edge: crate::edge::Edge<I>,
+) -> {{ part | pascal }}Command<impl {{ part | pascal }}UseCase> {
+    // Select implementations here and pass the caller's kit to every worker.
+    let crate::edge::Edge { root, machine, output, kit } = edge;
+    let operation = {{ resource }}::application::{{ part }}::service::{{ part | pascal }}Service::new(
+        {% if present["connections"] | default(false) %}connections,
+        {% endif %}kit.clone(),
+    );
+    let workflow = {{ resource }}::inbound::use_cases::{{ part }}::use_case::{{ part | pascal }}UseCaseImpl::new(operation, kit);
+    compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow, root, machine, output })
+}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[[scenarios]]
+id = 'composition-passes'
+scenario = 'A command composition file passes.'
+given.file = 'src/resources/query/run/composition.rs'
+given.params = { resource = 'query', part = 'run' }
+given.files.'src/resources/query/run/composition.rs' = '''
+//! Wiring for `query run`.
+use query::inbound::use_cases::run::interface::RunUseCase;
+use super::command::RunCommand;
+
+pub(crate) fn compose<U: RunUseCase>(workflow: U) -> RunCommand<U> {
+    RunCommand::new(workflow)
+}
+
+pub(crate) fn build<I: instrumentation::Instruments>(kit: I) -> RunCommand<impl RunUseCase> {
+    let operation = query::application::run::service::RunService::new(kit.clone());
+    compose(query::inbound::use_cases::run::use_case::RunUseCaseImpl::new(operation, kit))
+}
+'''
+
+[[scenarios]]
+id = 'composition-missing'
+scenario = 'A missing composition file fails.'
+given.file = 'src/resources/query/run/composition.rs'
+given.params = { resource = 'query', part = 'run' }
+then.findings = [
+  { rule = 'composition#count', path = '.' },
+]

@@ -7,8 +7,9 @@ content = '''
 //! Port methods receive only the data for the call.
 {% for implementation in captures.implementation | default([]) %}
 /// The {{ implementation }} {{ port }} adapter, built from the clients the edge passes.
-pub fn {{ implementation }}() -> impl crate::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort {
-    super::adapters::{{ implementation }}::adapter::{{ port | pascal }}{{ implementation | pascal }}Adapter
+{% if scaffold | default(false) %}#[must_use]
+{% endif %}pub fn {{ implementation }}{% if scaffold | default(false) %}<I: instrumentation::Instruments>(kit: I){% else %}(){% endif %} -> impl crate::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort {
+    super::adapters::{{ implementation }}::adapter::{{ port | pascal }}{{ implementation | pascal }}Adapter{% if scaffold | default(false) %}::new(kit){% endif %}
 }
 {%- endfor %}
 '''
@@ -43,7 +44,7 @@ use super::adapters::memory::adapter::NamesMemoryAdapter;
 
 /// The memory names adapter, built from the clients the edge passes.
 #[must_use]
-pub fn memory() -> NamesMemoryAdapter {
+pub fn memory() -> impl crate::outbound::names::interface::NamesOutboundPort {
     NamesMemoryAdapter
 }
 '''
@@ -85,6 +86,6 @@ given.files.'factory.rs' = '''
 /// The disk names adapter, built from the clients the edge passes.
 #[must_use = "Pass the names port into the use case."]
 pub fn disk(root: crate::outbound::names::types::Root, budget: crate::outbound::names::types::Budget) -> impl crate::outbound::names::interface::NamesOutboundPort {
-    super::adapters::disk::adapter::NamesDiskAdapter { root, budget }
+    super::adapters::disk::adapter::NamesDiskAdapter::new(root, budget)
 }
 '''

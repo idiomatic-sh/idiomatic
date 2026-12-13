@@ -1,0 +1,28 @@
+description = "One implementation of a collection contract."
+why = "Each member implements the Item trait defined by the collection."
+content = '''
+//! The `{{ entry }}` member of `{{ collection }}`.
+{% if scaffold | default(false) %}
+pub(crate) struct {{ entry | pascal }}Item;
+
+impl super::super::interface::{{ collection | pascal }}Item for {{ entry | pascal }}Item {}
+{% endif %}
+'''
+
+[params]
+collection = { type = "identifier", from = "directory-name", description = "The parent collection." }
+entry = { type = "identifier", description = "The member directory." }
+
+[given]
+file = "{entry}/item.rs"
+params = { collection = "shapes" }
+
+[[scenarios]]
+id = "member"
+scenario = "One member implements its collection’s contract."
+given.files.'circle/item.rs' = 'pub struct CircleItem; impl super::super::interface::ShapesItem for CircleItem {}'
+
+[[scenarios]]
+id = "missing"
+scenario = "A required member cannot disappear."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

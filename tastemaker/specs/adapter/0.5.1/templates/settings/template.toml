@@ -6,7 +6,7 @@ content = '''
 /// The {{ part }} {{ port }} adapter's settings: the values and parts its
 /// composition chooses.
 #[derive(Debug)]
-struct {{ port | pascal }}{{ part | pascal }}Settings {}
+{% if scaffold | default(false) %}pub(crate) {% endif %}struct {{ port | pascal }}{{ part | pascal }}Settings {}
 '''
 
 [params]

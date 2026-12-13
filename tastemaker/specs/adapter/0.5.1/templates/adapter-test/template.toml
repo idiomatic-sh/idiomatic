@@ -7,7 +7,7 @@ use {{ core }}::outbound::{{ port }}::fixtures::contract::check;
 
 #[test]
 fn passes_contract() {
-    let _ = check;
+    check(&super::adapter::{{ port | pascal }}{{ part | pascal }}Adapter::new({% if present.settings | default(false) %}super::fixtures::settings(), {% endif %}instrumentation::Off));
 }
 {% endif %}
 '''

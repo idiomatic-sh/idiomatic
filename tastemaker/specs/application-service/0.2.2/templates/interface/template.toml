@@ -1,0 +1,27 @@
+description = "The contract of this application operation."
+why = "When the operation owns the contract, callers can name it independently from the implementation."
+content = '''
+//! The application operation’s contract.
+{% if scaffold | default(false) %}
+pub trait {{ part | pascal }}ServicePort {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error>;
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+params = { part = "short" }
+file = "interface.rs"
+
+[[scenarios]]
+id = "operation-contract"
+scenario = "A local contract declares operations."
+given.files.'interface.rs' = "pub trait ShortServicePort { fn apply(&self, value: u8) -> u8; }"
+
+[[scenarios]]
+id = "missing"
+scenario = "The requested interface is absent."
+then.findings = [{ rule = "interface#count", path = "." }]

@@ -6,32 +6,34 @@ content = '''
 
 /// What `{{ part }}` offers its callers.
 pub trait {{ part | pascal }}UseCase {
+{%- if scaffold | default(false) %}
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error>;
+{%- endif %}
 }
 {%- else -%}
 //! What the `{{ part }}` port asks of the outside, in the core's own vocabulary: plain data in and out,
 //! and the handles (traits this file declares) it hands back. It never takes an adapter's
 //! configuration (a directory, a budget, a client): the port's factory takes that.
 
-{% if part in (exposed | default([])) -%}
-/// What every `{{ part }}` implementation outside the core implements.
-pub trait {{ part | pascal }} {}
-{%- else -%}
 /// What every `{{ part }}` adapter implements.
-pub trait {{ part | pascal }}OutboundPort {}
+pub trait {{ part | pascal }}OutboundPort {
+{%- if scaffold | default(false) %}
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error>;
 {%- endif %}
+}
+
 {%- endif %}
 '''
 
 [params]
 kind = { type = "string", description = "What the part is: use-case or port." }
-exposed = { type = "list<string>", description = "The ports the product's SDK exposes: a listed port's trait is its plain noun (`Language`), every other port's ends in `OutboundPort`. Read only for a port." }
 part = { type = "identifier", from = "directory-name", description = "The part's directory name: the stem of every name in it." }
 
 [[scenarios]]
 id = 'example-use-case'
 scenario = 'The rendered template passes for a use case.'
 given.file = 'interface.rs'
-given.params = { kind = 'use-case', exposed = [], part = 'greet' }
+given.params = { kind = 'use-case', part = 'greet' }
 given.files.'interface.rs' = '''
 //! What the `greet` use case promises its callers, in the core's own vocabulary.
 
@@ -46,7 +48,7 @@ pub trait GreetUseCase {
 id = 'example-port'
 scenario = 'The rendered template passes for a port.'
 given.file = 'interface.rs'
-given.params = { kind = 'port', exposed = [], part = 'names' }
+given.params = { kind = 'port', part = 'names' }
 given.files.'interface.rs' = '''
 //! What the `names` port asks of the outside, in the core's own vocabulary: plain data in and out,
 //! and the handles (traits this file declares) it hands back. It never takes an adapter's
@@ -60,7 +62,7 @@ pub trait NamesOutboundPort {}
 id = 'extra-content'
 scenario = 'A file may carry more than its template: the vocabulary and a full signature.'
 given.file = 'interface.rs'
-given.params = { kind = 'use-case', exposed = [], part = 'greet' }
+given.params = { kind = 'use-case', part = 'greet' }
 given.files.'interface.rs' = '''
 //! What the `greet` use case promises its callers, in the core's own vocabulary.
 
@@ -82,7 +84,7 @@ pub trait GreetUseCase: std::fmt::Debug {
 id = 'multi-word-use-case'
 scenario = 'The stem of a multi-word name is its PascalCase for a use case.'
 given.file = 'interface.rs'
-given.params = { kind = 'use-case', exposed = [], part = 'list_names' }
+given.params = { kind = 'use-case', part = 'list_names' }
 given.files.'interface.rs' = '''
 //! What the `list_names` use case promises its callers, in the core's own vocabulary.
 
@@ -97,7 +99,7 @@ pub trait ListNamesUseCase {
 id = 'multi-word-port'
 scenario = 'The stem of a multi-word name is its PascalCase for a port.'
 given.file = 'interface.rs'
-given.params = { kind = 'port', exposed = [], part = 'name_store' }
+given.params = { kind = 'port', part = 'name_store' }
 given.files.'interface.rs' = '''
 //! What the `name_store` port asks of the outside, in the core's own vocabulary: plain data in and out,
 //! and the handles (traits this file declares) it hands back. It never takes an adapter's
@@ -111,7 +113,7 @@ pub trait NameStoreOutboundPort {}
 id = 'file-missing'
 scenario = 'The file is missing.'
 given.file = 'interface.rs'
-given.params = { kind = 'use-case', exposed = [], part = 'greet' }
+given.params = { kind = 'use-case', part = 'greet' }
 then.findings = [
   { rule = 'interface#count', path = 'tastemaker.toml' },
 ]
@@ -120,7 +122,7 @@ then.findings = [
 id = 'no-trait'
 scenario = 'The use case declares no trait.'
 given.file = 'interface.rs'
-given.params = { kind = 'use-case', exposed = [], part = 'greet' }
+given.params = { kind = 'use-case', part = 'greet' }
 given.files.'interface.rs' = '''
 //! What the `greet` use case promises its callers, in the core's own vocabulary.
 
@@ -134,7 +136,7 @@ then.findings = [
 id = 'old-use-case-suffix'
 scenario = "A use case's trait still carries the retired Interface suffix."
 given.file = 'interface.rs'
-given.params = { kind = 'use-case', exposed = [], part = 'greet' }
+given.params = { kind = 'use-case', part = 'greet' }
 given.files.'interface.rs' = '''
 //! What the `greet` use case promises its callers, in the core's own vocabulary.
 
@@ -152,7 +154,7 @@ then.findings = [
 id = 'old-port-suffix'
 scenario = "A port's trait still carries the retired Interface suffix."
 given.file = 'interface.rs'
-given.params = { kind = 'port', exposed = [], part = 'names' }
+given.params = { kind = 'port', part = 'names' }
 given.files.'interface.rs' = '''
 //! What the `names` port asks of the outside, in the core's own vocabulary: plain data in and out,
 //! and the handles (traits this file declares) it hands back. It never takes an adapter's
@@ -169,7 +171,7 @@ then.findings = [
 id = 'port-named-as-use-case'
 scenario = "A port's trait carries a use case's suffix."
 given.file = 'interface.rs'
-given.params = { kind = 'port', exposed = [], part = 'names' }
+given.params = { kind = 'port', part = 'names' }
 given.files.'interface.rs' = '''
 //! What the `names` port asks of the outside, in the core's own vocabulary: plain data in and out,
 //! and the handles (traits this file declares) it hands back. It never takes an adapter's
@@ -186,7 +188,7 @@ then.findings = [
 id = 'private-trait'
 scenario = 'The port is not public, so no other crate can implement it.'
 given.file = 'interface.rs'
-given.params = { kind = 'port', exposed = [], part = 'names' }
+given.params = { kind = 'port', part = 'names' }
 given.files.'interface.rs' = '''
 //! What the `names` port asks of the outside, in the core's own vocabulary: plain data in and out,
 //! and the handles (traits this file declares) it hands back. It never takes an adapter's
@@ -194,54 +196,6 @@ given.files.'interface.rs' = '''
 
 /// What every `names` adapter implements.
 pub(crate) trait NamesOutboundPort {}
-'''
-then.findings = [
-  { rule = 'interface#template', path = 'interface.rs' },
-]
-
-[[scenarios]]
-id = 'exposed-port'
-scenario = 'A port the SDK exposes is declared under its plain noun.'
-given.file = 'interface.rs'
-given.params = { kind = 'port', part = 'language', exposed = ['language'] }
-given.files.'interface.rs' = '''
-//! What the `language` port asks of the outside, in the core's own vocabulary: plain data in and out,
-//! and the handles (traits this file declares) it hands back. It never takes an adapter's
-//! configuration (a directory, a budget, a client): the port's factory takes that.
-
-/// What every `language` implementation outside the core implements.
-pub trait Language {}
-'''
-
-[[scenarios]]
-id = 'exposed-port-with-suffix'
-scenario = 'A port the SDK exposes keeps the OutboundPort suffix.'
-given.file = 'interface.rs'
-given.params = { kind = 'port', part = 'language', exposed = ['language'] }
-given.files.'interface.rs' = '''
-//! What the `language` port asks of the outside, in the core's own vocabulary: plain data in and out,
-//! and the handles (traits this file declares) it hands back. It never takes an adapter's
-//! configuration (a directory, a budget, a client): the port's factory takes that.
-
-/// What every `language` adapter implements.
-pub trait LanguageOutboundPort {}
-'''
-then.findings = [
-  { rule = 'interface#template', path = 'interface.rs' },
-]
-
-[[scenarios]]
-id = 'unlisted-port-plain-noun'
-scenario = 'A port the SDK does not expose loses its Port suffix.'
-given.file = 'interface.rs'
-given.params = { kind = 'port', part = 'names', exposed = ['language'] }
-given.files.'interface.rs' = '''
-//! What the `names` port asks of the outside, in the core's own vocabulary: plain data in and out,
-//! and the handles (traits this file declares) it hands back. It never takes an adapter's
-//! configuration (a directory, a budget, a client): the port's factory takes that.
-
-/// What every `names` adapter implements.
-pub trait Names {}
 '''
 then.findings = [
   { rule = 'interface#template', path = 'interface.rs' },

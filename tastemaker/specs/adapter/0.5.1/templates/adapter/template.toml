@@ -1,10 +1,32 @@
 description = "An adapter: one implementation of one outbound port of the core, which it imports from the core crate."
-why = "Holds one implementation of the core's port behind the port's name, so the core's use cases depend on the promise and the edge alone picks the implementation. The port is the core's, imported from the crate the entry names in `core`: the adapter holds nothing of the core's logic and no interface of its own. Its struct is `<Port><Part>Adapter` and it implements `<Port>OutboundPort`, so the port and the kind can be read from the name. A store adapter is built from its settings (the directory and the build, which its factory takes and no port method does), reads empty when its file is absent, was written by another build or does not decode (never migrated), and writes each `keep_…` once, when the run succeeds, to a temporary file renamed over the store."
+why = "Holds one implementation of the core's port behind the port's name, so the core's use cases depend on the promise and the edge alone picks the implementation. The port is the core's, imported from the crate the entry names in `core`: the adapter holds nothing of the core's logic and no interface of its own. Its struct is `<Port><Part>Adapter` and it implements `<Port>OutboundPort`, so the port and the kind can be read from the name. The adapter reports I/O and decoding failures. The wrapper owns cache and publication policy."
 content = '''
 //! The {{ port }} port, implemented with {{ part }}.
 
 use {{ core }}::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort;
-{%- if present.settings | default(false) %}
+{% if scaffold | default(false) %}
+{% if present.settings | default(false) %}use super::settings::{{ port | pascal }}{{ part | pascal }}Settings;
+{% endif %}
+#[derive(Debug)]
+pub(crate) struct {{ port | pascal }}{{ part | pascal }}Adapter<I: instrumentation::Instruments> {
+    {% if present.settings | default(false) %}settings: {{ port | pascal }}{{ part | pascal }}Settings,
+    {% endif %}kit: I,
+}
+
+impl<I: instrumentation::Instruments> {{ port | pascal }}{{ part | pascal }}Adapter<I> {
+    pub(crate) fn new({% if present.settings | default(false) %}settings: {{ port | pascal }}{{ part | pascal }}Settings, {% endif %}kit: I) -> Self {
+        Self { {% if present.settings | default(false) %}settings, {% endif %}kit }
+    }
+}
+
+impl<I: instrumentation::Instruments> {{ port | pascal }}OutboundPort for {{ port | pascal }}{{ part | pascal }}Adapter<I> {
+    fn {{ port }}(&self, request: {{ port | pascal }}Request) -> Result<{{ port | pascal }}Report, {{ port | pascal }}Error> {
+        self.kit.measure(instrumentation::point_literal(b"adapter.{{ port }}.{{ part }}"), || {
+            perform({% if present.settings | default(false) %}&self.settings, {% endif %}request)
+        })
+    }
+}
+{% else %}{%- if present.settings | default(false) %}
 use super::settings::{{ port | pascal }}{{ part | pascal }}Settings;
 
 /// The {{ part }} {{ port }} adapter, configured by its settings.
@@ -27,6 +49,7 @@ pub(crate) struct {{ port | pascal }}{{ part | pascal }}Adapter;
 {%- endif %}
 
 impl {{ port | pascal }}OutboundPort for {{ port | pascal }}{{ part | pascal }}Adapter {}
+{% endif %}
 '''
 
 [params]
@@ -110,19 +133,17 @@ impl CheckStorePostcardAdapter {
 }
 
 impl CheckStoreOutboundPort for CheckStorePostcardAdapter {
-    fn findings(&self) -> Vec<crate::domain::findings::types::Finding> {
+    fn findings(&self) -> std::io::Result<Vec<crate::domain::findings::types::Finding>> {
         let file = self.settings.directory.join("check.postcard");
-        std::fs::read(&file)
-            .ok()
-            .and_then(|bytes| super::schemas::read(&bytes, &self.settings.build))
-            .unwrap_or_default()
+        let bytes = std::fs::read(file)?;
+        super::schemas::read(&bytes, &self.settings.build)
     }
 
     fn keep_findings(&self, findings: &[crate::domain::findings::types::Finding]) -> std::io::Result<()> {
         let file = self.settings.directory.join("check.postcard");
         let written = self.settings.directory.join("check.postcard.tmp");
         std::fs::create_dir_all(&self.settings.directory)?;
-        std::fs::write(&written, super::schemas::write(findings, &self.settings.build))?;
+        std::fs::write(&written, super::schemas::write(findings, &self.settings.build)?)?;
         std::fs::rename(&written, &file)
     }
 }

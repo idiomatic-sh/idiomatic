@@ -1,7 +1,27 @@
-description = "One domain concept's service: the implementation of its interface, for its `<Concept>Service` or a value of the concept, with no IO and no ports."
-why = "Gives each rule across a domain's types one place, named for its concept, that use cases and adapters both call, importing only the domain's own types and errors, so a business rule is never an adapter's private helper, never reaches the outside world, and never shares one file with every other rule. It holds the `impl <Interface> for` blocks, the struct `<Concept>Service` with its `new`, private free functions and `macro_rules!`, and the one `<Concept>Env` (`service-shape`); a value's own behaviour is its value.rs and plain data its types.rs."
+description = "One domain service implementing a consumer-owned service port."
+why = "The composition root injects collaborators and the kit. Pure helpers stay private."
 content = '''
-//! The `{{ part }}` service: the implementation of the concept's interface, with no IO and no ports.
+//! The `{{ part }}` service implements its consumer’s contract.
+{% if scaffold | default(false) %}
+// Bind the selected instruments and any additional ports once at the edge.
+pub struct {{ part | pascal }}Service<I: instrumentation::Instruments> {
+    kit: I,
+}
+
+impl<I: instrumentation::Instruments> {{ part | pascal }}Service<I> {
+    #[must_use]
+    pub fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: instrumentation::Instruments> super::interface::{{ part | pascal }}ServicePort for {{ part | pascal }}Service<I> {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        // Define the pure operation on this concept’s own request and result types.
+        self.kit.measure(instrumentation::point_literal(b"service.{{ part }}"), || evaluate(request))
+    }
+}
+{% endif %}
 '''
 
 [params]
@@ -15,14 +35,14 @@ params = { part = 'short' }
 id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.files.'service.rs' = '''
-//! The `short` service: the implementation of the concept's interface, with no IO and no ports.
+//! The `short` service: the implementation of the concept's service port.
 '''
 
 [[scenarios]]
 id = 'extra-content'
 scenario = "A file may carry more than its template: the service's struct and its impl."
 given.files.'service.rs' = '''
-//! The `short` service: the implementation of the concept's interface, with no IO and no ports.
+//! The `short` service: the implementation of the concept's service port.
 
 use super::interface::ShortServicePort;
 

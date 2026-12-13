@@ -1,7 +1,7 @@
 description = "One adapter: an implementation of one outbound port of a core, its plain #[test] proof running the port's contract, and its settings, schemas, types and errors."
 why = "An adapter holds one implementation of the core's port behind the port's name, so the core's use cases depend on the promise and the edge alone picks the implementation. Its struct is `<Port><Name>Adapter` implementing `<Port>OutboundPort`, keeps no process-global state, and proves conformance via the port's shared contract check."
 specs = [
-  { spec = "idiomatic.arch/subconcept@0.1.0", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts inside this adapter." },
+  { spec = "idiomatic.arch/subconcept@0.1.2", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts inside this adapter." },
 ]
 templates = [
   { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "writer", file = "writer.rs", count = { min = 0 }, description = "Optional adapter-owned external traversal and serialization." },

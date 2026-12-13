@@ -6,7 +6,10 @@ content = '''
 use super::super::interface::{{ part | pascal }}OutboundPort;
 
 /// Runs the shared behavioral contract against any `{{ part | pascal }}OutboundPort` implementation.
-pub(crate) fn check(_adapter: &impl {{ part | pascal }}OutboundPort) {}
+pub(crate) fn check(adapter: &impl {{ part | pascal }}OutboundPort) {
+    // Exercise every method here, including its failure paths.
+    assert_eq!(adapter.{{ part }}(request()), expected());
+}
 {% endif %}
 '''
 
@@ -24,7 +27,9 @@ given.files.'src/outbound/names/fixtures/contract.rs' = '''
 use super::super::interface::NamesOutboundPort;
 
 pub(crate) fn check(adapter: &impl NamesOutboundPort) {
-    let _ = adapter;
+    use super::super::types::{Asked, Greeting};
+    assert_eq!(adapter.stored(&Asked("Ada")), Some(Greeting("hello, Ada")));
+    assert_eq!(adapter.stored(&Asked("Lin")), None);
 }
 '''
 

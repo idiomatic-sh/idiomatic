@@ -1,0 +1,45 @@
+description = "A concrete cohesive application operation; fill in its injected contracts and explicitly owned state."
+why = "The operation owns its related structures and states invocation, worker or session lifetimes explicitly. It need not be shared or reusable. Ports are supplied at construction; domain behavior is accessed through service ports. Use cases may call application, domain and outbound directly and own workflow/publication."
+content = '''
+//! The `{{ part }}` service implements its consumer’s contract.
+{% if scaffold | default(false) %}
+// Bind the selected instruments and any additional ports once at the edge.
+pub struct {{ part | pascal }}Service<I: instrumentation::Instruments> {
+    kit: I,
+}
+
+impl<I: instrumentation::Instruments> {{ part | pascal }}Service<I> {
+    #[must_use]
+    pub fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+
+impl<I: instrumentation::Instruments> super::interface::{{ part | pascal }}ServicePort for {{ part | pascal }}Service<I> {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        // Define the pure operation on this concept’s own request and result types.
+        self.kit.measure(instrumentation::point_literal(b"service.{{ part }}"), || evaluate(request))
+    }
+}
+{% endif %}
+'''
+[params]
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = 'service.rs'
+params = { part = 'short' }
+
+[[scenarios]]
+id = 'service-file-names-its-operation'
+scenario = 'The service file of an operation says which operation it holds.'
+given.files.'service.rs' = '''
+//! The `short` application operation.
+'''
+
+[[scenarios]]
+id = 'service-file-missing'
+scenario = 'An operation without a service file is reported.'
+then.findings = [
+  { rule = 'service#count', path = '.' },
+]

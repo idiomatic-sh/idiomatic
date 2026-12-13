@@ -2,10 +2,10 @@ description = "Domain owns core concepts, invariants, algorithms and data models
 why = "Dependency inversion (DIP) keeps workflow policy behind inbound contracts and independent of outbound adapters. Each edge owns its composition root and supplies configured implementations through dependency injection (DI). Makes the core the hexagon with zero manifest boilerplate: drops dead/mirror parameters (`plugins`, `exposed`, `implements`, `concept-implements`, `item-trait`) and checks outbound plugin schemas structurally via paired `schemas.rs` / `schemas_test.rs`."
 conditions = { library-only = { description = "The crate's library root declares its domain or its application public and no inbound module.", rule = { rule = "library-only", include = ["src/lib.rs"] } } }
 specs = [
-  { spec = "idiomatic.arch/application-service@0.2.1", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
-  { spec = "idiomatic.arch/use-case@0.2.2", include = ["src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = { param = "domain-libraries" } }, description = "The use cases of the core, one part each." },
-  { spec = "idiomatic.arch/port@0.4.3", include = ["src/outbound/{port}"], count = { min = 0 }, params = { exposed = [] }, description = "The outbound ports of the core, one part each." },
-  { spec = "idiomatic.arch/concept@0.3.3", include = ["src/domain/{concept}"], count = { min = 0 }, description = "The domain concepts of the core, one part each: pure role filenames plus optional single-level private sub-concepts under `concepts/`." },
+  { spec = "idiomatic.arch/application-service@0.2.2", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
+  { spec = "idiomatic.arch/use-case@0.2.3", include = ["src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = { param = "domain-libraries" } }, description = "The use cases of the core, one part each." },
+  { spec = "idiomatic.arch/port@0.4.3", include = ["src/outbound/{port}"], count = { min = 0 }, description = "The outbound ports of the core, one part each." },
+  { spec = "idiomatic.arch/concept@0.3.4", include = ["src/domain/{concept}"], count = { min = 0 }, description = "The domain concepts of the core, one part each: pure role filenames plus optional single-level private sub-concepts under `concepts/`." },
 ]
 templates = [
   { template = "idiomatic.arch/application@0.1.0", file = "src/application.rs", count = { min = 0 }, description = "The optional application service namespace; absent when no service is needed." },
@@ -140,13 +140,20 @@ use crate::outbound::names::interface::NamesOutboundPort;
 use crate::outbound::names::types::Asked;
 pub(crate) struct NamesMemoryAdapter;
 impl NamesOutboundPort for NamesMemoryAdapter {
-    fn stored(&self, _asked: &Asked) -> Result<usize, NamesError> { Ok(1) }
+    fn stored(&self, asked: &Asked) -> Result<usize, NamesError> {
+        match asked.0 {
+            "Ada" => Ok(1),
+            _ => Err(NamesError::Missing),
+        }
+    }
 }
 '''
 files.'greeting/src/outbound/names/adapters/memory/adapter_test.rs' = '''
 //! Memory adapter test.
 #[test]
-fn succeeds() {}
+fn succeeds() {
+    crate::outbound::names::fixtures::contract::check(&super::adapter::NamesMemoryAdapter);
+}
 '''
 files.'greeting/src/outbound/names/fixtures.rs' = '''
 pub(crate) mod contract;
@@ -155,7 +162,11 @@ pub(crate) mod fake;
 files.'greeting/src/outbound/names/fixtures/contract.rs' = '''
 //! Contract.
 use super::super::interface::NamesOutboundPort;
-pub(crate) fn check(adapter: &impl NamesOutboundPort) { let _ = adapter; }
+use super::super::{errors::NamesError, types::Asked};
+pub(crate) fn check(adapter: &impl NamesOutboundPort) {
+    assert!(matches!(adapter.stored(&Asked("Ada")), Ok(1)));
+    assert!(matches!(adapter.stored(&Asked("Lin")), Err(NamesError::Missing)));
+}
 '''
 files.'greeting/src/outbound/names/fixtures/fake.rs' = '''
 //! Fake.
@@ -164,13 +175,20 @@ use crate::outbound::names::interface::NamesOutboundPort;
 use crate::outbound::names::types::Asked;
 pub(crate) struct NamesFake;
 impl NamesOutboundPort for NamesFake {
-    fn stored(&self, _asked: &Asked) -> Result<usize, NamesError> { Ok(1) }
+    fn stored(&self, asked: &Asked) -> Result<usize, NamesError> {
+        match asked.0 {
+            "Ada" => Ok(1),
+            _ => Err(NamesError::Missing),
+        }
+    }
 }
 '''
 files.'greeting/src/outbound/names/fixtures/fake_test.rs' = '''
 //! Fake test.
 #[test]
-fn succeeds() {}
+fn succeeds() {
+    super::contract::check(&super::fake::NamesFake);
+}
 '''
 
 [[scenarios]]

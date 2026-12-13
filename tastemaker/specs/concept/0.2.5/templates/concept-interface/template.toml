@@ -2,7 +2,9 @@ description = "A domain concept's public contract and the handles it names."
 why = "New services start with a public ServicePort. The kind-suffix rule checks the name against the directory and the methods declared by the interface, allowing plain names for markers and associated data. Existing contracts can have restricted visibility."
 content = '''
 {% if scaffold | default(false) -%}
-pub trait {{ part | pascal }}ServicePort {}
+pub trait {{ part | pascal }}ServicePort {
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error>;
+}
 {%- endif %}
 '''
 

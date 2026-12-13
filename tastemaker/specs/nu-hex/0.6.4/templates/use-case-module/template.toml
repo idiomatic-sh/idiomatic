@@ -6,6 +6,9 @@ content = '''
 pub mod interface;
 {%- endif %}
 pub mod use_case;
+{%- if present["use-case-service"] | default(false) %}
+pub mod service;
+{%- endif %}
 {%- if present["types"] | default(false) %}
 pub mod types;
 {%- endif %}

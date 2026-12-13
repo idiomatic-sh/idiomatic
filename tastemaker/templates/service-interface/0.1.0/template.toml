@@ -1,0 +1,27 @@
+description = "The consumer's service contract."
+why = "Keep the consumer independent of the implementation and declare only the operations it needs."
+content = '''
+//! The `{{ concept }}` contract.
+{% if scaffold | default(false) %}
+pub trait {{ concept | pascal }}ServicePort {
+    fn {{ concept }}(&self, request: {{ concept | pascal }}Request) -> Result<{{ concept | pascal }}Report, {{ concept | pascal }}Error>;
+}
+{% endif %}
+'''
+
+[params]
+concept = { type = "identifier", from = "directory-name", description = "The contract owner." }
+
+[given]
+file = "interface.rs"
+params = { concept = "short" }
+
+[[scenarios]]
+id = "contract"
+scenario = "The consumer names its contract."
+given.files.'interface.rs' = 'pub trait ShortServicePort { fn scale(&self, value: u8) -> u8; }'
+
+[[scenarios]]
+id = "missing"
+scenario = "A required contract cannot disappear."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]
