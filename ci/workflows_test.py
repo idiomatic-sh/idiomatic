@@ -857,10 +857,14 @@ def test_a_linux_job_that_builds_rust_without_mold_is_refused() -> None:
 
 
 def test_documented_ryo_checks_are_selectable() -> None:
-    """Focused development checks must still name tools from the Ryo manifest."""
+    """The documented focused and stacked PR commands must select declared tools and groups."""
     skill = (ROOT / ".agents/skills/asymptote/SKILL.md").read_text()
     commands = [line for line in skill.splitlines() if line.startswith("asymptote check --root projects/ryo ")]
-    selected = set(re.findall(r"--tool ([\w/-]+)", "\n".join(commands)))
+    examples = "\n".join(commands)
+    tools = set(re.findall(r"--tool(?:=| )(\S+)", examples))
+    groups = {group for names in re.findall(r"--groups(?:=| )(\S+)", examples) for group in names.split(",")}
     declared = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())["tools"]
-    assert selected
-    assert selected <= {tool["id"] for tool in declared}
+    assert tools
+    assert groups
+    assert tools <= {tool["id"] for tool in declared}
+    assert groups <= {group for tool in declared for group in tool["groups"]}
