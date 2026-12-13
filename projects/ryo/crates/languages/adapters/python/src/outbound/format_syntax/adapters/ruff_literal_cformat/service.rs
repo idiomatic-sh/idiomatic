@@ -10,7 +10,7 @@ use crate::domain::format_syntax::types::{
 };
 
 /// Begin reading one decoded input.
-pub(super) fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
+fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
     Cursor {
         characters: input.0.chars().enumerate(),
         peeked: None,
@@ -18,7 +18,7 @@ pub(super) fn cursor(input: FormatInput<'_>) -> Cursor<'_> {
 }
 
 /// Borrow the next scalar without consuming it.
-pub(super) fn peek(cursor: &mut Cursor<'_>) -> Option<Character> {
+fn peek(cursor: &mut Cursor<'_>) -> Option<Character> {
     if cursor.peeked.is_none() {
         cursor.peeked = cursor.characters.next().map(|(index, value)| Character {
             index: FormatScalarIndex(index),
@@ -29,7 +29,7 @@ pub(super) fn peek(cursor: &mut Cursor<'_>) -> Option<Character> {
 }
 
 /// Consume the next scalar, including any retained lookahead.
-pub(super) fn advance(cursor: &mut Cursor<'_>) -> Option<Character> {
+fn advance(cursor: &mut Cursor<'_>) -> Option<Character> {
     cursor.peeked.take().or_else(|| {
         cursor.characters.next().map(|(index, value)| Character {
             index: FormatScalarIndex(index),
@@ -117,7 +117,21 @@ fn quantity(cursor: &mut Cursor<'_>) -> Result<FormatQuantityMode, Failure> {
     }
 }
 
-impl<I, F: ReadFlags> super::types::PercentGrammar<'_, I, F> {
+/// Percent-format grammar bound to the selected flag policy and recorder.
+#[derive(Debug)]
+pub(super) struct PercentGrammarService<I, F> {
+    /// Python flag recognition selected at composition.
+    flags: F,
+    /// Recorder shared with the enclosing adapter.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, F: ReadFlags> PercentGrammarService<I, F> {
+    /// Bind the policy and recorder once across all decoded strings.
+    pub(super) const fn new(flags: F, instruments: I) -> Self {
+        Self { flags, instruments }
+    }
+
     /// Consume one complete conversion specification after the percent sign.
     fn parse_field(
         &self,
@@ -202,11 +216,10 @@ pub(super) trait ParsePercent {
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
 }
 
-impl<I: ryo_language::Instruments, F: ReadFlags> ParsePercent
-    for super::types::PercentGrammar<'_, I, F>
-{
+impl<I: ryo_language::Instruments, F: ReadFlags> ParsePercent for PercentGrammarService<I, F> {
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
-        self.instruments.measure_leaf(
+        // Keep the original grammar point ID for replay.
+        self.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

@@ -8,7 +8,5 @@ pub(crate) fn ruff_literal_braceformat<I>(instruments: I) -> impl BraceFormatPor
 where
     I: ryo_language::Instruments,
 {
-    super::adapters::ruff_literal_braceformat::adapter::BraceFormatRuffLiteralBraceformatAdapter {
-        instruments,
-    }
+    super::adapters::ruff_literal_braceformat::composition::parser(instruments)
 }

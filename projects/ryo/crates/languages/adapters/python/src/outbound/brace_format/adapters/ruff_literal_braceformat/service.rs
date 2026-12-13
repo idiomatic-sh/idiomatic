@@ -224,8 +224,23 @@ pub(super) trait ParseBraces {
     fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError>;
 }
 
-impl<I: ryo_language::Instruments> ParseBraces for super::types::BraceGrammar<'_, I> {
+/// Brace-format grammar bound to the provider's recorder.
+#[derive(Debug)]
+pub(super) struct BraceGrammarService<I> {
+    /// Recorder shared with the enclosing adapter.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> BraceGrammarService<I> {
+    /// Bind the recorder once across all decoded strings.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> ParseBraces for BraceGrammarService<I> {
     fn parse(&self, input: FormatInput<'_>) -> Result<ParsedBraceFormat, BraceFormatError> {
+        // Keep the original grammar point ID for replay.
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),

@@ -190,6 +190,8 @@ fn flags_are_preserved_without_reordering_the_grammar_or_applying_precedence() {
 /// Which of the file's cases a row runs.
 #[derive(Clone, Copy, Debug)]
 enum Body {
+    /// Reuse the selected grammar and preserve its failure kind.
+    SelectedGrammar,
     /// The case `escaped_percent_is_a_valid_zero_field_format`.
     EscapedPercentIsAValidZeroFieldFormat,
     /// The case `dynamic_width_and_precision_each_consume_positional_values`.
@@ -206,6 +208,12 @@ enum Body {
 
 /// The rows of the cases whose bodies assert for themselves.
 const CASES: &[Case<Body, (), ()>] = &[
+    Case {
+        name: CaseName("selected_grammar_is_reused_and_its_failure_is_preserved"),
+        word: Word::Succeeds,
+        input: || Body::SelectedGrammar,
+        expect: Expect::Value(()),
+    },
     Case {
         name: CaseName("escaped_percent_is_a_valid_zero_field_format"),
         word: Word::Succeeds,
@@ -247,6 +255,7 @@ const CASES: &[Case<Body, (), ()>] = &[
 /// Runs the body of one case.
 fn body(given: Body) {
     match given {
+        Body::SelectedGrammar => selected_grammar(),
         Body::EscapedPercentIsAValidZeroFieldFormat => {
             escaped_percent_is_a_valid_zero_field_format();
         }
@@ -315,4 +324,45 @@ fn check_selected_flags() {
             .0,
         " "
     );
+}
+
+/// Refuse the first request and return a diagnostic on retry.
+#[derive(Default)]
+struct RefusingGrammar(std::sync::atomic::AtomicBool);
+
+impl super::service::ParsePercent for RefusingGrammar {
+    fn parse_percent_string(
+        &self,
+        input: crate::domain::format_syntax::types::FormatInput<'_>,
+    ) -> Result<ParsedFormat, super::types::Failure> {
+        assert_eq!(input.0, "%(name)s");
+        if self.0.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            Err(super::types::Failure::Malformed(FormatParseError {
+                kind: FormatErrorKind::IncompleteFormat,
+                character: None,
+                index: crate::domain::format_syntax::types::FormatScalarIndex(6),
+            }))
+        } else {
+            Err(super::types::Failure::Unavailable)
+        }
+    }
+}
+
+/// Confirm the adapter distinguishes a selected grammar refusal from malformed input.
+fn selected_grammar() {
+    let parser = super::adapter::FormatSyntaxRuffLiteralCformatAdapter::new(
+        RefusingGrammar::default(),
+        QuietKit,
+    );
+    let input = crate::domain::format_syntax::types::FormatInput("%(name)s");
+    assert_eq!(
+        parser.parse(input, FormatDialect::PercentString),
+        FormatParseResult::Unavailable
+    );
+    let FormatParseResult::Malformed(retry) = parser.parse(input, FormatDialect::PercentString)
+    else {
+        panic!("the selected grammar must retain its state on retry");
+    };
+    assert_eq!(retry.kind, FormatErrorKind::IncompleteFormat);
+    assert_eq!(retry.index.0, 6);
 }

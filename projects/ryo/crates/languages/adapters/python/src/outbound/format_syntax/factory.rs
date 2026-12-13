@@ -11,8 +11,5 @@ pub(crate) fn ruff_literal_cformat<I>(
 where
     I: ryo_language::Instruments,
 {
-    super::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter {
-        flags,
-        instruments,
-    }
+    super::adapters::ruff_literal_cformat::composition::parser(flags, instruments)
 }

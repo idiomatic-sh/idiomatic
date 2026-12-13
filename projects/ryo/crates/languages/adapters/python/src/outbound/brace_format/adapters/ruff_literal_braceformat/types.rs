@@ -26,9 +26,3 @@ pub(super) enum FieldType {
     /// A keyword selector.
     Keyword(BraceSelectorText),
 }
-
-/// The grammar pass borrows its adapter's worker.
-pub(super) struct BraceGrammar<'i, I> {
-    /// Same instruments as the caller.
-    pub(super) instruments: &'i I,
-}

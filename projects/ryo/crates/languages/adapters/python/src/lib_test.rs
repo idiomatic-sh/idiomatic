@@ -284,3 +284,59 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
         );
     }
 }
+
+/// Every decoded input completes one grammar pass inside its adapter, including failures.
+#[test]
+fn linked_formats_finish_the_selected_grammar_before_the_adapter() {
+    use crate::fixtures::contract::{SampleText, read_relation};
+    use ryo_language::{Relation, SourcePath};
+
+    let kit = RecordingKit::default();
+    let language = crate::linked(kit.clone()).expect("linked provider");
+    for (relation, sources, grammar, adapter) in [
+        (
+            Relation::BraceFormatParse,
+            ["'{name}'\n", "'{name'\n"],
+            "ryo_python::outbound::brace_format::adapters::ruff_literal_braceformat::service::BraceGrammar.parse",
+            "ryo_python::outbound::brace_format::adapters::ruff_literal_braceformat::adapter::BraceFormatRuffLiteralBraceformatAdapter.parse",
+        ),
+        (
+            Relation::FormatParse,
+            ["'%(name)s'\n", "'é%'\n"],
+            "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::service::PercentGrammar.parse_percent_string",
+            "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter.parse",
+        ),
+    ] {
+        let pair = [PointName::from(grammar), PointName::from(adapter)];
+        for source in sources {
+            kit.0.lock().expect("provider points").clear();
+            let caller = RecordingKit::default();
+            let result = read_relation(
+                &language,
+                caller.clone(),
+                SourcePath::from("input.py"),
+                SampleText(source),
+                relation,
+            )
+            .expect("read format parse result");
+            assert_eq!(result.rows, 1);
+            let completed: Vec<_> = kit
+                .0
+                .lock()
+                .expect("provider points")
+                .iter()
+                .copied()
+                .filter(|point| pair.contains(point))
+                .collect();
+            assert_eq!(completed, pair, "{relation:?} for {source:?}");
+            assert!(
+                !caller
+                    .0
+                    .lock()
+                    .expect("caller points")
+                    .iter()
+                    .any(|point| pair.contains(point))
+            );
+        }
+    }
+}
