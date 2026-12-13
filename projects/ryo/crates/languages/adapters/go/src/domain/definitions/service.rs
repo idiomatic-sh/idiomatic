@@ -57,7 +57,7 @@ impl<
     P: Specs,
 > DefinitionsService<I, A, N, R, S, G, P>
 {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(
         instruments: I,
         assignments: A,

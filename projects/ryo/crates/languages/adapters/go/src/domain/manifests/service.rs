@@ -1,6 +1,7 @@
 //! Implementation of `Manifests` for Go project demand classification.
 
-use super::interface::{LinksDemand, Manifests};
+use super::interface::Manifests;
+use super::types::LinksDemand;
 use crate::domain::modules::constants::MANIFESTS;
 use ryo_language::{ManifestName, Relation};
 

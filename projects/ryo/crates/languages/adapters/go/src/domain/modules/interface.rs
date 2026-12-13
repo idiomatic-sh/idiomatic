@@ -11,6 +11,8 @@ use ryo_language::{FileId, FilePath, Position};
 
 /// Operations over Go module/workspace manifests and `go.mod` trees.
 pub(crate) trait Modules {
+    /// Project the rows of the resulting model on demand.
+    type Projection: ModuleProjection;
     /// Classifies a path as `go.mod`, `go.work`, or other.
     fn manifestness_of(&self, path: &FilePath) -> Manifestness;
     /// Returns the containing directory of a manifest path.

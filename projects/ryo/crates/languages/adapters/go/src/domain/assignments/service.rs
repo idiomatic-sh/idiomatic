@@ -22,7 +22,7 @@ pub(crate) struct AssignmentsService<I, N, S> {
 }
 
 impl<I: ryo_language::Instruments, N: GoNames, S: Scopes> AssignmentsService<I, N, S> {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I, names: N, scopes: S) -> Self {
         Self {
             instruments,

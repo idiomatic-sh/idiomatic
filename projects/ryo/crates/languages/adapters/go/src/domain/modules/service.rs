@@ -9,9 +9,9 @@ use super::constants::{
 };
 use super::interface::{ModuleProjection, Modules};
 use super::types::{
-    Cause, Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
-    ManifestRefusal, Manifestness, ModuleMapping, Part, Relative, Replacement, Replacing,
-    RequiredLine, Verb, Wired, Wiring, WorkspaceMembership,
+    Cause, Diagnosed, Directory, FilePlacement, GoModuleProjection, GoModules, Located, Manifest,
+    ManifestPath, ManifestRefusal, Manifestness, ModuleMapping, Part, Relative, Replacement,
+    Replacing, RequiredLine, Verb, Wired, Wiring, WorkspaceMembership,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
@@ -31,7 +31,7 @@ pub(crate) struct ModulesService<I, L> {
 }
 
 impl<I: ryo_language::Instruments, L: Literals> ModulesService<I, L> {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I, literals: L) -> Self {
         Self {
             instruments,
@@ -89,6 +89,7 @@ fn words<'a>(
 }
 
 impl<I: ryo_language::Instruments, L: Literals> Modules for ModulesService<I, L> {
+    type Projection = GoModuleProjection;
     fn manifestness_of(&self, path: &FilePath) -> Manifestness {
         manifestness_of(path)
     }
@@ -215,10 +216,6 @@ fn module_in<'a>(modules: &'a GoModules, directory: Directory<'_>) -> Option<&'a
         .iter()
         .find(|each| each.declared.module.is_some() && directory_of(&each.manifest) == directory)
 }
-
-/// Project module rows on demand from the assembled workspace.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GoModuleProjection;
 
 impl ModuleProjection for GoModuleProjection {
     fn resolve(&self, from: Directory<'_>, relative: Relative<'_>) -> Option<Located> {

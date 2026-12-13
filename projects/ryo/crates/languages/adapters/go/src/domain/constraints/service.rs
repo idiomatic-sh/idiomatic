@@ -18,7 +18,7 @@ pub(crate) struct ConstraintsService<I> {
 }
 
 impl<I: ryo_language::Instruments> ConstraintsService<I> {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }

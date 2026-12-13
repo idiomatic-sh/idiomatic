@@ -11,12 +11,12 @@ use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, Trees};
 use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::Output;
+use crate::domain::file_view::types::GoTreeWriter;
 use crate::domain::grammar::interface::Grammar;
 use crate::domain::grammar::types::{
     ByteIndex, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
-use crate::domain::modfile::interface::Output;
-use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::Pieces;
 use crate::domain::pieces::types::AstPieces;
@@ -162,9 +162,8 @@ fn records<'a>(
 /// The library's tree of a file as plain data in the words of Go, and what the library says of it, in the order it meets the nodes.
 #[cfg(test)]
 pub(super) fn concrete(text: GoText<'_>) -> Option<crate::domain::grammar::types::Concrete<'_>> {
-    let mut parser = match parser() {
-        Ok(parser) => parser,
-        Err(error) => panic!("Go test grammar setup failed: {error}"),
+    let Ok(mut parser) = parser() else {
+        return None;
     };
     let tree = parser.parse(text.0, None)?;
     let mut nodes = Vec::new();

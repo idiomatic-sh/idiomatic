@@ -3,8 +3,8 @@
 use super::constants::{GO, ROOT, SEPARATOR, TEST, UNREAD_CAUSE, UNRESOLVED_CAUSE};
 use super::interface::{LinkProjection, Links};
 use super::types::{
-    Doubt, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest, Root,
-    UnlinkedFile,
+    Doubt, GoFileIndex, GoLinkProjection, ImportOutcome, Layout, Linked, Owner, PackageImportLink,
+    Rest, Root, UnlinkedFile,
 };
 use crate::domain::fact_notes::types::{ImportPath, Note};
 use crate::domain::modules::constants::MODULE_FILE;
@@ -19,16 +19,6 @@ pub(crate) struct LinksService<I, M> {
     instruments: I,
     /// Selected modules for this provider.
     modules: M,
-}
-
-impl<I: ryo_language::Instruments, M: Modules> LinksService<I, M> {
-    /// Bind the worker instruments and readers at provider construction.
-    pub(crate) const fn new(instruments: I, modules: M) -> Self {
-        Self {
-            instruments,
-            modules,
-        }
-    }
 }
 
 /// The directory the file at `path` is in.
@@ -62,11 +52,20 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
     }
 }
 
-impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
-    fn file_id(&self, place: GoFileIndex) -> FileId {
+impl<I: ryo_language::Instruments, M: Modules> LinksService<I, M> {
+    /// Bind this provider's instruments and readers.
+    pub(crate) const fn new(instruments: I, modules: M) -> Self {
+        Self {
+            instruments,
+            modules,
+        }
+    }
+    /// Convert the position in repository order to the corresponding file id.
+    fn file_id(place: GoFileIndex) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
 
+    /// Index each package and module by its directory.
     fn layout_of<'a>(&self, files: &'a [FilePath], modules: &'a GoModules) -> Layout<'a> {
         let mut layout = Layout::default();
         for (place, file) in files.iter().enumerate() {
@@ -76,7 +75,7 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
                     .packages
                     .entry(Located(directory(file).0.to_owned()))
                     .or_default()
-                    .push(self.file_id(GoFileIndex(place)));
+                    .push(Self::file_id(GoFileIndex(place)));
             }
         }
         for manifest in &modules.manifests {
@@ -99,7 +98,8 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
         layout
     }
 
-    fn owner_of<'a>(&self, layout: &Layout<'a>, directory: Directory<'_>) -> Owner<'a> {
+    /// Locate the nearest enclosing module.
+    fn owner_of<'a>(layout: &Layout<'a>, directory: Directory<'_>) -> Owner<'a> {
         let mut at = Some(directory);
         while let Some(each) = at {
             match layout.roots.get(&Located(each.0.to_owned())) {
@@ -111,6 +111,7 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
         Owner::Nothing
     }
 
+    /// Resolve an import path within its module.
     fn outcome<'a>(
         &self,
         layout: &'a Layout<'_>,
@@ -132,7 +133,7 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
         };
         let target = joined(self.modules.directory_of(&module.manifest), Rest(rest));
         let own = matches!(
-            self.owner_of(layout, Directory(&target.0)),
+            Self::owner_of(layout, Directory(&target.0)),
             Owner::Module(found) if found.manifest == module.manifest
         );
         if !own {
@@ -145,7 +146,9 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
                 ImportOutcome::Files(files)
             })
     }
-
+}
+impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
+    type Projection = GoLinkProjection;
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
         let start = self
             .instruments
@@ -161,8 +164,8 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
                 let Some(note) = note else {
                     continue;
                 };
-                let source = self.file_id(GoFileIndex(place));
-                let module = match self.owner_of(&layout, directory(file)) {
+                let source = Self::file_id(GoFileIndex(place));
+                let module = match Self::owner_of(&layout, directory(file)) {
                     Owner::Module(module) => Some(module),
                     Owner::Refused(manifest) => {
                         found.unresolved.push(UnlinkedFile {
@@ -210,10 +213,6 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
         found
     }
 }
-
-/// Project import spans and unresolved-file diagnostics.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct GoLinkProjection;
 
 impl LinkProjection for GoLinkProjection {
     fn link_span(&self, link: &PackageImportLink) -> ByteSpan {

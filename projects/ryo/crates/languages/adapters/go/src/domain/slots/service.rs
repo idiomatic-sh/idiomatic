@@ -28,7 +28,7 @@ pub(crate) struct SlotsService<I, A, N, S> {
 }
 
 impl<I: ryo_language::Instruments, A: Definitions, N: GoNames, S: Scopes> SlotsService<I, A, N, S> {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I, definitions: A, names: N, scopes: S) -> Self {
         Self {
             instruments,

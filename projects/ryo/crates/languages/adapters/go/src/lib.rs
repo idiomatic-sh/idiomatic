@@ -10,6 +10,9 @@ mod types;
 use domain::grammar::service::GrammarService;
 use domain::pieces::service::PiecesService;
 use domain::tree_shapes::interface::TreeShapes;
+// Measurement names retain the original writer names, including StringDecoder,
+// ModuleAssembler, SignatureWriter and ResolutionWriter. Existing captures and
+// baseline comparisons use those names even when ownership moves to a reader.
 pub use types::GoPoint;
 
 use crate::domain::fact_notes::service::FactNotesService;
@@ -22,7 +25,7 @@ use domain::assignments::service::AssignmentsService;
 use domain::constraints::service::ConstraintsService;
 use domain::definitions::service::DefinitionsService;
 use domain::go_names::service::GoNamesService;
-use domain::links::service::GoLinkProjection;
+use domain::links::types::GoLinkProjection;
 use domain::literals::service::LiteralsService;
 use domain::manifests::collections::manifests::{
     file_package::item::FilePackageItem, workspace_member::item::WorkspaceMemberItem,
@@ -32,7 +35,7 @@ use domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
 };
 use domain::manifests::types::{ManifestLinks, ManifestModules, ManifestSymbols};
-use domain::modules::service::GoModuleProjection;
+use domain::modules::types::GoModuleProjection;
 use domain::scopes::service::ScopesService;
 use domain::signatures::service::SignaturesService;
 use domain::slots::service::SlotsService;

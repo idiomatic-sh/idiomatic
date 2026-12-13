@@ -1,6 +1,7 @@
 //! Implementation of `FileView`.
 
-use super::interface::FileView;
+use super::interface::{FileView, Output};
+use super::types::GoTreeWriter;
 use super::types::SourceCoordinate;
 use super::types::{GoFile, GoFillScratch, WalkWords, WalkedTree};
 use crate::domain::language::types::GoFileKind;
@@ -11,6 +12,7 @@ use crate::domain::syntax::{
 };
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Intern as _, NameText, Symbol, TextBytes, TreeText as _};
+use ryo_language::{FieldCode, TreeWrite as _};
 
 use ryo_language::{
     ByteSlice, Dictionary, Integer, Offset, Position, SourceLocationRow, TreeRead as _,
@@ -27,7 +29,7 @@ pub(crate) struct FileViewService<I, C> {
 }
 
 impl<I: ryo_language::Instruments, C: ryo_language::Cells + Sync> FileViewService<I, C> {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I, cells: C) -> Self {
         Self { instruments, cells }
     }
@@ -37,6 +39,12 @@ impl<I: ryo_language::Instruments, C: ryo_language::Cells + Sync> FileView
     for FileViewService<I, C>
 {
     type Kit = I;
+    fn writer<'b, 'w>(&self, builder: &'b mut ryo_language::FileTreeWriter<'w, I>) -> impl Output
+    where
+        'w: 'b,
+    {
+        GoTreeWriter { builder }
+    }
     fn node_id(&self, file: ryo_language::FileId, at: Position) -> ryo_language::NodeId {
         self.cells.node_id(file, at)
     }
@@ -243,5 +251,30 @@ impl<K: ryo_language::Instruments> ReadWords for WalkWords<'_, K> {
             .borrow_mut()
             .intern(TextBytes::from(raw.as_bytes()));
         Symbol::from(u32::from(text_id))
+    }
+}
+
+impl<I: ryo_language::Instruments> Output for GoTreeWriter<'_, '_, I> {
+    fn enter(&mut self, kind: Kind, start: Offset) {
+        self.builder
+            .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);
+    }
+
+    fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
+        let field = FieldCode::from(0_u16);
+        match decoded {
+            Some(text) => self
+                .builder
+                .decoded_token(kind_bits(kind), field, start, end, text),
+            None => self.builder.token(kind_bits(kind), field, start, end),
+        }
+    }
+
+    fn leave(&mut self, end: Offset) {
+        self.builder.leave_node(end);
+    }
+
+    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+        self.builder.diagnose(start, end, message);
     }
 }

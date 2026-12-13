@@ -103,3 +103,7 @@ pub(crate) struct GoFileIndex(pub usize);
 /// the module's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rest<'a>(pub &'a str);
+
+/// Project import spans and unresolved-file diagnostics.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GoLinkProjection;

@@ -15,8 +15,8 @@ pub(crate) fn oracle() -> Oracle {
     crate::outbound::syntax::adapters::tree_sitter_go::fixtures::oracle::oracle
 }
 
-/// The library's tree of `text` as plain data in the words of Go: what the services of the domain are run on; none when the library
-/// gives no tree.
+/// The library's tree of `text` as plain data in the words of Go: what the services of the domain are run on; none on a grammar version mismatch
+/// or when the library gives no tree.
 #[must_use = "returns a value that should be used by the caller"]
 pub(crate) fn concreted(text: &str) -> Option<crate::domain::grammar::types::Concrete<'_>> {
     crate::outbound::syntax::adapters::tree_sitter_go::fixtures::concreted(

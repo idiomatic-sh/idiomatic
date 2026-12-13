@@ -2,7 +2,6 @@
 //! are Go, has the syntax port walk a file into the file tree writer (a module's `go.mod` is read by
 //! the language itself), classifies written field roles, and lends the file to `ParsedVisit`.
 
-use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::field_classification::interface::FieldClassification;
 use crate::domain::file_view::interface::FileView;
@@ -11,10 +10,8 @@ use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::interface::Language;
 use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::Modfile;
-use crate::domain::modfile::types::GoTreeWriter;
-use crate::domain::nodes::types::Node;
+
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -24,9 +21,7 @@ use ryo_language::{
     Count, Expansions, FileRelation, FileTreeWriter, Instruments, OptionalCapability,
     ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, ProjectUse, Recognition,
     Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
-    count_from_le_bytes,
 };
-use strum::EnumCount as _;
 
 /// Go walk over its linked provider's reader graph.
 #[derive(Debug)]
@@ -120,8 +115,7 @@ where
 {
     type Scratch = GoScratch<S::Scratch>;
 
-    const KIND_COUNT: Count =
-        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+    const KIND_COUNT: Count = crate::domain::syntax::service::KIND_COUNT;
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -177,7 +171,7 @@ where
             if file_kind == GoFileKind::Module {
                 self.ports
                     .modfile
-                    .read(request.source, &mut GoTreeWriter { builder: tree });
+                    .read(request.source, &mut self.ports.views.writer(tree));
             } else {
                 let bytes = <&[u8]>::from(request.source);
                 self.ports

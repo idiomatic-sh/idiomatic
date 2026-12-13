@@ -2,38 +2,13 @@
 
 use super::constants::{COMMENT_OPEN, UNCLOSED};
 use super::interface::Modfile;
-use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
+use super::types::{Opened, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
+use crate::domain::file_view::interface::Output;
 use crate::domain::grammar::types::ByteIndex;
-use crate::domain::modfile::interface::Output;
-use crate::domain::syntax::service::kind_bits;
+
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeWrite as _};
-
-impl<I: ryo_language::Instruments> Output for GoTreeWriter<'_, '_, I> {
-    fn enter(&mut self, kind: Kind, start: Offset) {
-        self.builder
-            .enter_node(kind_bits(kind), FieldCode::from(0_u16), start);
-    }
-
-    fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
-        let field = FieldCode::from(0_u16);
-        match decoded {
-            Some(text) => self
-                .builder
-                .decoded_token(kind_bits(kind), field, start, end, text),
-            None => self.builder.token(kind_bits(kind), field, start, end),
-        }
-    }
-
-    fn leave(&mut self, end: Offset) {
-        self.builder.leave_node(end);
-    }
-
-    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
-        self.builder.diagnose(start, end, message);
-    }
-}
+use ryo_language::{ByteSlice, Count, NameText, Offset};
 
 /// Reads a module file with one measurement covering the complete syntax output.
 #[derive(Debug)]

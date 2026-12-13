@@ -1,6 +1,6 @@
 //! The `syntax` service's cases.
 
-use super::service::{kind_bits, kind_name, kind_of, kinds};
+use super::service::{KIND_COUNT, kind_bits, kind_name, kind_of, kinds};
 use super::types::{Kind, Rootness, SiblingOrder};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -115,9 +115,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(question: Input) -> Value {
     let answer = match question {
         Question::Every => {
-            let round = kinds().all(|kind| {
-                kind_of(kind_bits(kind)) == kind && !<&str>::from(kind_name(kind)).is_empty()
-            });
+            let round = usize::from(KIND_COUNT) == kinds().count()
+                && kinds().all(|kind| {
+                    kind_of(kind_bits(kind)) == kind && !<&str>::from(kind_name(kind)).is_empty()
+                });
             format!("{round} {}", kinds().count())
         }
         Question::Extra(extra) => <&str>::from(kind_name(Kind::Extra(extra))).to_owned(),

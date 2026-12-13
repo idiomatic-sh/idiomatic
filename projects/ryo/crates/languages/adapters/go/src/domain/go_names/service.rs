@@ -35,7 +35,7 @@ pub(crate) struct GoNamesService<I, S, L, T> {
 impl<I: ryo_language::Instruments, S: Scopes, L: Literals, T: ryo_language::Terms>
     GoNamesService<I, S, L, T>
 {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I, scopes: S, literals: L, terms: T) -> Self {
         Self {
             instruments,

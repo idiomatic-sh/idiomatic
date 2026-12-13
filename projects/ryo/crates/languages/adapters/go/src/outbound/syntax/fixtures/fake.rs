@@ -3,8 +3,8 @@
 use super::super::interface::SyntaxPort;
 use super::super::types::SyntaxSource;
 use crate::domain::extras::types::Extra;
-use crate::domain::modfile::interface::Output as _;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::file_view::interface::Output as _;
+use crate::domain::file_view::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{FileTreeWriter, Offset};

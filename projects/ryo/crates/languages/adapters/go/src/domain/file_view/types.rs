@@ -2,7 +2,7 @@
 //! fillers read, and the buffers a worker keeps from file to file.
 
 use crate::domain::language::types::GoFileKind;
-use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
+use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, FileTreeWriter, Offset};
 use std::cell::RefCell;
 
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
@@ -68,4 +68,11 @@ pub(super) struct SourceCoordinate {
     pub(super) line: ryo_language::Integer,
     /// 0-based byte offset from the start of the line.
     pub(super) column: ryo_language::Integer,
+}
+
+/// The walk's file tree writer, written through `Output`: every element with no field; the fields are given to the tree when it is
+/// written, by `classify_written_fields`, which reads each element's role from the finished siblings.
+pub(crate) struct GoTreeWriter<'b, 'w, I> {
+    /// What it is written through.
+    pub builder: &'b mut FileTreeWriter<'w, I>,
 }

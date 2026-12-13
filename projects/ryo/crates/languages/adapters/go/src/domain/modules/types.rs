@@ -226,3 +226,7 @@ pub(crate) enum Verb {
     /// Any other directive.
     Other,
 }
+
+/// Project module rows on demand from the assembled workspace.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GoModuleProjection;

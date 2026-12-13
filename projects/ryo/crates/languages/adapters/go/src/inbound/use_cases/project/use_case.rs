@@ -11,7 +11,8 @@ use crate::domain::manifests::collections::manifests::manifest_diagnostic::item:
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::manifests::interface::Manifests;
+use crate::domain::manifests::types::LinksDemand;
 use crate::domain::modules::interface::Modules;
 use crate::domain::modules::types::{
     GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,

@@ -3,9 +3,9 @@
 use super::interface::Signatures as _;
 use super::types::Listing;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::Output as _;
+use crate::domain::file_view::types::GoTreeWriter;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::interface::Output as _;
-use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Kind;

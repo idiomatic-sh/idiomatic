@@ -24,7 +24,7 @@ pub(crate) struct SpecsService<I, N, C> {
 }
 
 impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> SpecsService<I, N, C> {
-    /// Bind the worker instruments and readers at provider construction.
+    /// Bind this provider's instruments and readers.
     pub(crate) const fn new(instruments: I, names: N, cells: C) -> Self {
         Self {
             cells,
