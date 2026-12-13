@@ -1,7 +1,7 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
 
 use super::walk::service::SyntaxWalk;
-use crate::domain::node::types::WalkBuffers;
+use crate::domain::node_projection::types::WalkBuffers;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
 use ryo_language::{FileTreeWriter, Position};
@@ -32,7 +32,7 @@ impl<I: ryo_language::Instruments, W: SyntaxWalk<I> + Send + Sync> SyntaxPort<I>
         builder: &mut FileTreeWriter<'_, I>,
         buffers: WalkBuffers,
         on_walked: &mut impl FnMut(
-            crate::domain::node::types::Walked<'_, '_, '_, I>,
+            crate::domain::node_projection::types::Walked<'_, '_, '_, I>,
             &mut Vec<Position>,
         ),
     ) -> WalkBuffers {

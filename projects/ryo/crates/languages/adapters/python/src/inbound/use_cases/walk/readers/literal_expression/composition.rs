@@ -8,13 +8,13 @@ use crate::domain::literal_expression_parsing::types::{
 };
 use crate::domain::literal_facts::interface::LiteralFacts;
 
-use crate::domain::node::interface::{NodeWords, SemanticNodes};
+use crate::domain::node_projection::interface::{NodeWords, SemanticNodes};
 use crate::domain::raw_format::interface::RawFormat;
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::model::types::TextBuffer;
 
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 
 use crate::domain::raw_format::types::RawFormatToken;

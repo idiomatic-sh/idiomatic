@@ -3,7 +3,7 @@
 
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::node::types::{SyntaxFile, Wholeness};
+use crate::domain::node_projection::types::{SyntaxFile, Wholeness};
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{AnyNodeRef, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
 use ryo_language::{FileId, FileTree, NameText, Position, SyntaxCompleteness, TreeRead as _};

@@ -44,18 +44,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Reads the role or the vocabulary the row names.
 fn subject(given: Input) -> (u16, &'static str) {
-    let labels = LabelsService::new();
+    let labels = LabelsService::new(crate::fixtures::contract::QuietKit);
     match given {
         Given::Role(field) => (
             u16::from(labels.field_bits(field)),
             <&str>::from(labels.field_name(field)),
         ),
         Given::Vocabulary => {
-            let names = super::types::OrderedFields {
-                labels,
-                instruments: crate::fixtures::contract::QuietKit,
-            }
-            .names();
+            let names = labels.names();
             let count = u16::try_from(names.0.len()).unwrap_or(u16::MAX);
             let numbered = names.0.len() == labels.fields().count()
                 && labels.fields().enumerate().all(|(at, field)| {

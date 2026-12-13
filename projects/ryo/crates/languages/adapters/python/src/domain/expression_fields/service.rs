@@ -3,7 +3,7 @@
 
 use super::interface::ExpressionFields;
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::ChildField;
+use crate::domain::node_projection::types::ChildField;
 use ruff_python_ast::{AnyNodeRef, Expr, FStringPartRef};
 
 /// Places expression children in source order using the parser worker's instruments.

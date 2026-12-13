@@ -4,7 +4,7 @@ use crate::domain::expression_types::types::Resolution;
 use crate::domain::nodes::types::Node;
 
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// The `expression_types` concept interface.
 pub(crate) trait ExpressionTypes: WriteExpressionTypes {

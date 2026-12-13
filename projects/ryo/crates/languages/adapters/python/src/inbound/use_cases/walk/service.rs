@@ -6,7 +6,7 @@ use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use crate::domain::model_view::types::{PythonScratch, QualifiedPath};
-use crate::domain::node::types::WalkBuffers;
+use crate::domain::node_projection::types::WalkBuffers;
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_NAMES, LOCAL, UNRESOLVED,
 };
@@ -20,8 +20,8 @@ use crate::domain::model_lexical::types::TypedTree;
 
 use crate::domain::model::interface::Model;
 use crate::domain::model_view::types::{ModelInput, PythonWalk};
-use crate::domain::node::interface::IndexAst as _;
-use crate::domain::node::types::{SyntaxFile, Wholeness};
+use crate::domain::node_projection::interface::IndexAst as _;
+use crate::domain::node_projection::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 
 use super::readers::{
@@ -30,7 +30,8 @@ use super::readers::{
 };
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
-use crate::domain::syntax::service::{kind_names, kind_of};
+use crate::domain::syntax::interface::Syntax;
+use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts};
 
@@ -347,28 +348,31 @@ fn format_batch(relation: Relation, demand: &Demand) -> FormatBatch {
     }
 }
 
-/// Bind vocabulary generation to the field projection and kit selected at registration.
-pub(crate) struct WalkMetadataService<I, V> {
+/// Bind the grammar and field vocabulary chosen for this worker.
+pub(crate) struct WalkMetadataService<S, V> {
     /// Field names in code order.
     fields: V,
-    /// Recorder for the syntax vocabulary.
-    instruments: I,
+    /// Syntax kinds in code order.
+    syntax: S,
 }
 
-impl<I: Instruments, V: OrderedFieldNames> WalkMetadataService<I, V> {
-    /// Bind both vocabularies for the lifetime of the provider.
-    pub(crate) const fn new(fields: V, instruments: I) -> Self {
+impl<S: Syntax, V: OrderedFieldNames> WalkMetadataService<S, V> {
+    /// Bind the supplied grammar to this provider's recorder.
+    pub(crate) fn new<I>(fields: V, grammar: impl FnOnce(I) -> S, instruments: I) -> Self
+    where
+        I: Instruments,
+    {
         Self {
             fields,
-            instruments,
+            syntax: grammar(instruments),
         }
     }
 }
 
-impl<I: Instruments, V: OrderedFieldNames> WalkMetadata for WalkMetadataService<I, V> {
+impl<S: Syntax, V: OrderedFieldNames> WalkMetadata for WalkMetadataService<S, V> {
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: kind_names(&self.instruments),
+            kinds: self.syntax.names(),
             fields: self.fields.names(),
             fixed: fixed_names(),
         }

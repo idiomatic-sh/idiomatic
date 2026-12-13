@@ -1,12 +1,13 @@
 //! Syntax and model policies selected by the Python provider root.
 use crate::domain;
+use crate::domain::labels::service::LabelsService;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::types::RowProjection;
+use crate::domain::node_projection::service::NodeProjectionService;
+use crate::domain::node_projection::types::RowProjection;
 use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::syntax::service::SyntaxService;
 use crate::types::{PythonSemantics, SemanticProvider};
-use crate::{PythonNodes, python_nodes};
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::expression_shapes::service::ExpressionShapesService;
 use domain::expression_types::service::ExpressionTypesService;
@@ -28,37 +29,45 @@ use domain::numeric_literals::service::NumericLiteralsService;
 use domain::terminal_flow::service::TerminalFlowService;
 use domain::type_facts::service::TypeFactsService;
 use domain::unresolved_names::service::UnresolvedNamesService;
-use ryo_language::{Cells as _, FileId, Instruments, NodeId, Position};
+use ryo_language::Instruments;
 
-impl domain::node::interface::NodeCells for ryo_language::CellsService {
-    fn encode_node(&self, file: FileId, position: Position) -> NodeId {
-        self.node_id(file, position)
-    }
+/// Node keys, identifier projection and field vocabulary of this provider.
+type PythonNodes<I> = NodeProjectionService<I, ryo_language::CellsService, LabelsService<I>>;
 
-    fn decode_position(&self, node: NodeId) -> Position {
-        self.node_position(node)
-    }
+/// Select the cell encoding and field vocabulary used by every Python projection.
+pub(crate) fn python_nodes<I>(instruments: &I) -> PythonNodes<I>
+where
+    I: Instruments,
+{
+    NodeProjectionService::new(
+        ryo_language::CellsService,
+        LabelsService::new(instruments.clone()),
+        instruments.clone(),
+    )
 }
 
 /// Token traversal and row projection for the selected vocabulary.
 type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
     I,
-    PythonNodes,
-    domain::token_links::service::TokenLinksService<I, PythonNodes, W>,
+    PythonNodes<I>,
+    domain::token_links::service::TokenLinksService<I, PythonNodes<I>, W>,
 >;
 
 /// Named indentation projection over the same physical layout policy.
 type Indentation<I, W> = domain::indent_region::service::IndentRegionService<
     I,
     Layout<I, W>,
-    PythonNodes,
+    PythonNodes<I>,
     ryo_language::CellsService,
 >;
 
 /// Syntax and vocabulary for all row writers in a linked walk.
-fn projection<W>(names: W) -> RowProjection<PythonNodes, W> {
+fn projection<I, W>(names: W, instruments: &I) -> RowProjection<PythonNodes<I>, W>
+where
+    I: Instruments,
+{
     RowProjection {
-        nodes: python_nodes(),
+        nodes: python_nodes(instruments),
         names,
     }
 }
@@ -70,9 +79,9 @@ where
     W: ModelNames,
 {
     domain::layout_facts::service::LayoutFactsService::new(
-        python_nodes(),
+        python_nodes(&instruments),
         domain::token_links::service::TokenLinksService::new(
-            projection(names),
+            projection(names, &instruments),
             instruments.clone(),
         ),
         instruments,
@@ -87,7 +96,7 @@ where
 {
     domain::indent_region::service::IndentRegionService::new(
         layout_facts(names, instruments.clone()),
-        python_nodes(),
+        python_nodes(&instruments),
         ryo_language::CellsService,
         instruments,
     )
@@ -97,25 +106,32 @@ where
 pub(crate) fn format_syntax<I, W>(
     names: W,
     instruments: I,
-) -> domain::format_syntax::service::FormatSyntaxService<I, PythonNodes, W>
+) -> domain::format_syntax::service::FormatSyntaxService<I, PythonNodes<I>, W>
 where
     I: Instruments,
     W: ModelNames,
 {
-    domain::format_syntax::service::FormatSyntaxService::new(projection(names), instruments)
+    domain::format_syntax::service::FormatSyntaxService::new(
+        projection(names, &instruments),
+        instruments,
+    )
 }
 
 /// Bind the literal expression projection.
 pub(crate) fn literal_expression_parsing<I, W>(
     names: W,
     instruments: I,
-) -> domain::literal_expression_parsing::service::LiteralExpressionParsingService<I, PythonNodes, W>
+) -> domain::literal_expression_parsing::service::LiteralExpressionParsingService<
+    I,
+    PythonNodes<I>,
+    W,
+>
 where
     I: Instruments,
     W: ModelNames,
 {
     domain::literal_expression_parsing::service::LiteralExpressionParsingService::new(
-        projection(names),
+        projection(names, &instruments),
         instruments,
     )
 }
@@ -124,12 +140,15 @@ where
 pub(crate) fn semantic_syntax<I, W>(
     names: W,
     instruments: I,
-) -> domain::semantic_syntax::service::SemanticSyntaxService<I, PythonNodes, W>
+) -> domain::semantic_syntax::service::SemanticSyntaxService<I, PythonNodes<I>, W>
 where
     I: Instruments,
     W: ModelNames,
 {
-    domain::semantic_syntax::service::SemanticSyntaxService::new(projection(names), instruments)
+    domain::semantic_syntax::service::SemanticSyntaxService::new(
+        projection(names, &instruments),
+        instruments,
+    )
 }
 
 /// Bind name facts to the provider kit.
@@ -137,7 +156,7 @@ pub(crate) fn name_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvi
 where
     I: Instruments,
 {
-    NameFactsService::new(python_nodes(), instruments)
+    NameFactsService::new(python_nodes(&instruments), instruments)
 }
 
 /// Bind standard library to the provider kit.
@@ -147,51 +166,56 @@ pub(crate) fn standard<I>(
 where
     I: Instruments,
 {
-    StandardLibraryService::new(python_nodes(), name_facts(instruments.clone()), instruments)
+    StandardLibraryService::new(
+        python_nodes(&instruments),
+        name_facts(instruments.clone()),
+        instruments,
+    )
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type AnnotationEvaluation = AnnotationEvaluationService<I, PythonNodes>;
+    type AnnotationEvaluation = AnnotationEvaluationService<I, PythonNodes<I>>;
     type ShapeFacts = domain::shape_facts::service::ShapeFactsService<
         I,
-        PythonNodes,
+        PythonNodes<I>,
         ryo_language::KeysService,
-        ModelService,
-        <ModelService as domain::model::interface::Model>::Preparer<I>,
-        domain::labels::service::LabelsService,
+        ModelService<I>,
+        ModelService<I>,
+        LabelsService<I>,
         Self::ExpressionShapes,
     >;
     type KeyFacts = domain::key_facts::service::KeyFactsService<
         I,
-        PythonNodes,
+        PythonNodes<I>,
         ryo_language::KeysService,
-        ModelService,
-        <ModelService as domain::model::interface::Model>::Preparer<I>,
+        ModelService<I>,
+        ModelService<I>,
         domain::constant_numbers::service::ConstantNumbersService<I>,
     >;
-    type TypeFacts = TypeFactsService<I, PythonNodes, Self::LiteralFacts, Self::ExpressionTypes>;
+    type TypeFacts = TypeFactsService<I, PythonNodes<I>, Self::LiteralFacts, Self::ExpressionTypes>;
     type TerminalFacts = domain::terminal_facts::service::TerminalFactsService<
         I,
-        PythonNodes,
+        PythonNodes<I>,
         Names<I>,
         TerminalFlowService<I>,
     >;
-    type Nodes = PythonNodes;
+    type Nodes = PythonNodes<I>;
     type Children = domain::node_categories::service::NodeCategoriesService<I>;
     type Unresolved = Unresolved<I>;
     type Names = Names<I>;
 
-    type ExpressionShapes = ExpressionShapesService<I, PythonNodes, SyntaxService>;
-    type ExpressionTypes = ExpressionTypesService<I, PythonNodes, Names<I>, SyntaxService>;
-    type NameFacts = NameFactsService<I, PythonNodes>;
-    type StandardLibrary = StandardLibraryService<I, PythonNodes, Self::NameFacts>;
-    type Indexer = PythonNodes;
-    type Identifiers = <PythonNodes as domain::node::interface::Node>::Writer<I>;
+    type ExpressionShapes = ExpressionShapesService<I, PythonNodes<I>, SyntaxService<I>>;
+    type ExpressionTypes = ExpressionTypesService<I, PythonNodes<I>, Names<I>, SyntaxService<I>>;
+    type NameFacts = NameFactsService<I, PythonNodes<I>>;
+    type StandardLibrary = StandardLibraryService<I, PythonNodes<I>, Self::NameFacts>;
+    type Indexer = PythonNodes<I>;
+    type Identifiers = PythonNodes<I>;
     type Language = domain::language::service::LanguageService<I, ryo_language::FilesService<I>>;
-    type Numbers = NumericLiteralsService<I, PythonNodes, Names<I>, ryo_language::DecodedService>;
+    type Numbers =
+        NumericLiteralsService<I, PythonNodes<I>, Names<I>, ryo_language::DecodedService>;
     type LiteralFacts = domain::literal_facts::service::LiteralFactsService<
         I,
-        PythonNodes,
+        PythonNodes<I>,
         Names<I>,
         Unresolved<I>,
     >;
@@ -405,7 +429,7 @@ where
     I: Instruments,
 {
     domain::literal_facts::service::LiteralFactsService::new(
-        python_nodes(),
+        python_nodes(&instruments),
         model_names(&instruments),
         unresolved(&instruments),
         instruments,
@@ -419,7 +443,11 @@ pub(crate) fn shape_rows<I>(
 where
     I: Instruments,
 {
-    ExpressionShapesService::new(python_nodes(), SyntaxService::new(), instruments)
+    ExpressionShapesService::new(
+        python_nodes(&instruments),
+        SyntaxService::new(instruments.clone()),
+        instruments,
+    )
 }
 
 /// Bind expression types to the provider kit.
@@ -430,8 +458,8 @@ where
     I: Instruments,
 {
     ExpressionTypesService::new(
-        python_nodes(),
-        SyntaxService::new(),
+        python_nodes(&instruments),
+        SyntaxService::new(instruments.clone()),
         model_names(&instruments),
         instruments,
     )

@@ -3,13 +3,13 @@
 //! `metaclass=` is no base.
 
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::node::interface::NodeLookup as _;
+use crate::domain::node_projection::interface::NodeLookup as _;
 
-use crate::domain::node::interface::{IndexNodes as _, NodeRows as _, NodeWords as _};
+use crate::domain::node_projection::interface::{IndexNodes as _, NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 
 use crate::domain::nodes::types::Node;
 

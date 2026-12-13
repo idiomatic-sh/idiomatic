@@ -2,7 +2,7 @@
 
 use crate::domain::tokens::types::Token;
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// The `expression_shapes` concept interface.
 pub(crate) trait ExpressionShapes: WriteExpressionShapes {

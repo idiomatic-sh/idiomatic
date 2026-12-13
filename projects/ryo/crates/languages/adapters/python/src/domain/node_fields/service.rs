@@ -6,7 +6,7 @@ use super::interface::NodeFields;
 use crate::domain::expression_fields::interface::ExpressionFields;
 
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::{ChildField, Placed};
+use crate::domain::node_projection::types::{ChildField, Placed};
 use ruff_python_ast::{AnyNodeRef, Stmt};
 
 /// Place statement and expression fields with one root-selected expression writer.

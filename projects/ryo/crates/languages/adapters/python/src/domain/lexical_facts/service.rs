@@ -15,7 +15,7 @@ use crate::domain::model_resolution::interface::ModelResolution;
 use crate::domain::model_view::interface::ReadModel;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
-use crate::domain::node::interface::NodeIdentity;
+use crate::domain::node_projection::interface::NodeIdentity;
 use crate::domain::qualification::interface::Qualification;
 use crate::domain::unresolved_names::interface::UnresolvedOrigins;
 

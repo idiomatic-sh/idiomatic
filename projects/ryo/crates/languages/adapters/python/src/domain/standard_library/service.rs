@@ -5,8 +5,8 @@ use super::constants;
 use super::interface::StandardLibrary;
 use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::types::Numbered;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::Numbered;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
@@ -32,7 +32,8 @@ impl<I: ryo_language::Instruments, N, F> StandardLibraryService<I, N, F> {
 }
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords,
     F: crate::domain::name_facts::interface::NameFacts,
 > StandardLibrary for StandardLibraryService<I, N, F>
 {
@@ -67,7 +68,8 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords,
     F: crate::domain::name_facts::interface::NameFacts,
 > super::interface::WriteStandardLibrary for StandardLibraryService<I, N, F>
 {

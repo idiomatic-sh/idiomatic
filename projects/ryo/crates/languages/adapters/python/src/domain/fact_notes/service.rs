@@ -3,9 +3,9 @@
 
 use super::interface::FactNotes;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
-use crate::domain::node::interface::{IndexNodes, NodeRows};
+use crate::domain::node_projection::interface::{IndexNodes, NodeRows};
 
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;

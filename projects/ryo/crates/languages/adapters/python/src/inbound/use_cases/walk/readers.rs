@@ -8,7 +8,7 @@ pub(crate) mod raw_format;
 pub(crate) mod source_location;
 pub(crate) mod token_link;
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::relations::types::PythonFile;
 use ryo_language::{
     ByteSlice, Bytes, Coverage, Dictionary, FileTree, Instruments, KindBits, Relation, Rows,

@@ -13,7 +13,7 @@ use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::unresolved_names::constants::DOT;
 use crate::domain::unresolved_names::types::{Dottedness, Unresolved};
 
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword, Expr, Parameter};
@@ -51,12 +51,12 @@ impl<I: ryo_language::Instruments, N> NameFactsService<I, N> {
 }
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::SemanticNodes
-        + crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::NodeLookup
-        + crate::domain::node::interface::IndexNodes,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords
+        + crate::domain::node_projection::interface::SemanticNodes
+        + crate::domain::node_projection::interface::NodeIdentity
+        + crate::domain::node_projection::interface::NodeLookup
+        + crate::domain::node_projection::interface::IndexNodes,
 > NameFacts for NameFactsService<I, N>
 {
     fn dotted(&self, expression: &Expr, dotted_name: &mut TextBuffer) -> Dottedness {
@@ -293,12 +293,12 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::SemanticNodes
-        + crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::NodeLookup
-        + crate::domain::node::interface::IndexNodes,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords
+        + crate::domain::node_projection::interface::SemanticNodes
+        + crate::domain::node_projection::interface::NodeIdentity
+        + crate::domain::node_projection::interface::NodeLookup
+        + crate::domain::node_projection::interface::IndexNodes,
 > super::interface::WriteNameFacts for NameFactsService<I, N>
 {
     fn call_argument_rows(

@@ -13,7 +13,7 @@ use crate::domain::constant_numbers::types::{
 use crate::domain::model::types::{KeyTable, KeyTableState};
 
 use crate::domain::model_view::types::PartState;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
 use ryo_language::{Count, KeyWordPush, NameText, Position};
 use std::fmt::Write as _;
@@ -28,9 +28,9 @@ const fn real(value: RealKey) -> NumberKey {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodePositions
-        + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
     P: crate::domain::model::interface::PrepareKeyTable,
@@ -162,9 +162,9 @@ impl<I: ryo_language::Instruments, N, K, M, P, C> KeyFactsService<I, N, K, M, P,
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodePositions
-        + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
     P: crate::domain::model::interface::PrepareKeyTable,

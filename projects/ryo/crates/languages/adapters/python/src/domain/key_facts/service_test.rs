@@ -5,8 +5,8 @@ use super::types::KeyBuild;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_view::types::PartState;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::interface::{IndexNodes as _, NodeWords as _};
+use crate::domain::node_projection::interface::NodeProjection as _;
+use crate::domain::node_projection::interface::{IndexNodes as _, NodeWords as _};
 
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
@@ -129,9 +129,10 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 text: &mut text,
             },
         );
-        for numbered in crate::python_nodes().typed_nodes(file) {
+        for numbered in crate::python_nodes(&crate::fixtures::contract::QuietKit).typed_nodes(file)
+        {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = crate::python_nodes()
+                let class = crate::python_nodes(&crate::fixtures::contract::QuietKit)
                     .id_of(&*statement.value)
                     .and_then(|id| {
                         index
@@ -143,8 +144,11 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
                     |found| {
-                        <&str>::from(crate::python_nodes().written(file, found.representative))
-                            .to_owned()
+                        <&str>::from(
+                            crate::python_nodes(&crate::fixtures::contract::QuietKit)
+                                .written(file, found.representative),
+                        )
+                        .to_owned()
                     },
                 ));
             }

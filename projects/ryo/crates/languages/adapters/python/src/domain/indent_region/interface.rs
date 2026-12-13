@@ -1,7 +1,7 @@
 //! The `indent_region` concept's interface.
 
 use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 use ryo_language::{Dictionary, FileRows, TableFill};
 

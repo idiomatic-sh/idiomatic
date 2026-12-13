@@ -4,10 +4,7 @@ use super::types::{KeyTable, KeyTableState};
 use ryo_language::Count;
 
 /// Interface for managing shared semantic model tables.
-pub(crate) trait Model {
-    /// Worker bound at provider construction.
-    type Preparer<I: ryo_language::Instruments>: PrepareKeyTable;
-
+pub(crate) trait Model: PrepareKeyTable {
     /// Reserve space for additional staged words, invalidating the file on refusal.
     fn reserve_pending<Class, Word>(
         &self,

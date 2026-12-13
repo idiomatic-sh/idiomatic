@@ -4,7 +4,7 @@
 use super::interface::SpecFacts as _;
 use super::service::SpecFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::interface::NodeWords as _;
+use crate::domain::node_projection::interface::NodeWords as _;
 
 use crate::fixtures::syntax_files::with_file;
 
@@ -33,7 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&crate::fixtures::contract::QuietKit);
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut owned = Vec::new();

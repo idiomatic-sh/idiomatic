@@ -11,11 +11,11 @@ use super::constants;
 use super::interface::LiteralExpressionParsing;
 use super::types::{LiteralAnswer, LiteralParseOutcome};
 use crate::domain::model_names::interface::ModelNames;
-use crate::domain::node::interface::NodeRows;
-use crate::domain::node::types::RowProjection;
+use crate::domain::node_projection::interface::NodeRows;
+use crate::domain::node_projection::types::RowProjection;
 
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ryo_language::NameText;
 
 /// Missing logical carriers must remain observable through a partial relation read.

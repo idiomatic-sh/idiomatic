@@ -5,8 +5,8 @@ use crate::domain::format_syntax::interface::FormatSyntax as _;
 use crate::domain::literal_facts::interface::LiteralFacts;
 
 use crate::domain::model_names::interface::ModelNames;
-use crate::domain::node::interface::NodeIdentity;
-use crate::domain::node::interface::{NodeRows, NodeWords, SemanticNodes};
+use crate::domain::node_projection::interface::NodeIdentity;
+use crate::domain::node_projection::interface::{NodeRows, NodeWords, SemanticNodes};
 use crate::domain::raw_format::interface::{RawFormat, SegmentStream, WriteRawFields as _};
 use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
@@ -17,7 +17,7 @@ use crate::domain::format_syntax::types::{
 
 use crate::domain::model_names::types::FixedWords;
 
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::constants::INCOMPLETE;
 

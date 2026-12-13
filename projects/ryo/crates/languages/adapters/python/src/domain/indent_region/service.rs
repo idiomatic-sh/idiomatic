@@ -3,7 +3,7 @@
 use super::interface::IndentRegion;
 use crate::domain::indent_region::constants::INCOMPLETE;
 use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 use ryo_language::{
     Cells, Dictionary, FileRows, Integer, SyntaxCompleteness, TableFill, ToolMessage, Value,
@@ -25,7 +25,8 @@ pub(crate) struct IndentRegionService<I, L, N, C> {
 impl<
     I: ryo_language::Instruments,
     L,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords,
     C: Cells,
 > IndentRegionService<I, L, N, C>
 {
@@ -106,7 +107,8 @@ impl<
 impl<
     I: ryo_language::Instruments,
     L: crate::domain::layout_facts::interface::LayoutFacts,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords,
     C: Cells,
 > IndentRegion for IndentRegionService<I, L, N, C>
 {

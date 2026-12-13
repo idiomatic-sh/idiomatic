@@ -1,4 +1,4 @@
-//! The types of the `node` concept: the parser's own tree of one file, read in place. A syntax node has the id the walk gave it as it
+//! The types of the `node_projection` concept: the parser's own tree of one file, read in place. A syntax node has the id the walk gave it as it
 //! opened (pre-order, from zero), which the walk also keeps in the parser's own node index, so a typed child answers its id; the
 //! typed node of each id is kept beside the engine's node table.
 
@@ -181,15 +181,6 @@ pub(crate) struct TypedIndex<'t> {
 pub(super) struct NodeCollector<'t, 'v> {
     /// Destination vector of pre-order typed nodes.
     pub nodes: &'v mut Vec<AnyNodeRef<'t>>,
-}
-
-/// Project identifier rows for physical and embedded syntax.
-#[derive(Debug)]
-pub(crate) struct IdentifierWriter<I, N> {
-    /// Node projections chosen by the provider.
-    pub(crate) nodes: N,
-    /// Recording kit for the worker.
-    pub(crate) instruments: I,
 }
 
 /// Node identities and vocabulary selected together for syntax projections.

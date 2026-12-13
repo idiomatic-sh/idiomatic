@@ -2,7 +2,7 @@
 use super::super::SpecificationRows;
 use super::constants::PARTIAL_CAUSE;
 use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
+use crate::domain::node_projection::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::standard_format_spec::interface::StandardFormatSpec;
 
 use crate::domain::standard_format_spec::types::FStringInput;

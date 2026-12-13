@@ -8,11 +8,11 @@ use crate::domain::lexical_facts::interface::QualifyName;
 use crate::domain::lexical_facts::types::NameProvenance;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::interface::NodeWords as _;
+use crate::domain::node_projection::interface::NodeProjection as _;
+use crate::domain::node_projection::interface::NodeWords as _;
 use crate::fixtures::contract::QuietKit;
 
-use crate::domain::node::types::{AnnotationSeed, StringSite};
+use crate::domain::node_projection::types::{AnnotationSeed, StringSite};
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::Position;
@@ -76,7 +76,7 @@ impl QualifyName for UnknownForms {
 }
 
 fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&QuietKit);
     let annotations = StringAnnotationsService::new(
         crate::model_builder(QuietKit),
         facts,

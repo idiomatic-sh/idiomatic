@@ -2,7 +2,7 @@
 
 use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// The `standard_library` concept interface.
 pub(crate) trait StandardLibrary: WriteStandardLibrary {

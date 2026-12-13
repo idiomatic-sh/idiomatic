@@ -2,7 +2,7 @@
 
 use super::types::{FileLines, LinePlace, LinkIndex};
 use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::token_links::types::{Opener, Pairing, TokenAt, TokenLink};
 use ryo_language::{Count, Offset, Position, SyntaxCompleteness};
 

@@ -84,19 +84,20 @@ const fn field_index(field: Field) -> ryo_language::FieldCode {
 }
 
 /// The `labels` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LabelsService;
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LabelsService<I> {
+    /// Recorder selected at provider construction.
+    instruments: I,
+}
 
-impl LabelsService {
+impl<I: ryo_language::Instruments> LabelsService<I> {
     /// Select Python's labels policy.
-    pub(crate) const fn new() -> Self {
-        Self
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl Labels for LabelsService {
-    type Vocabulary<I: ryo_language::Instruments> = super::types::OrderedFields<I, Self>;
-
+impl<I: ryo_language::Instruments> Labels for LabelsService<I> {
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
         field_index(field)
     }
@@ -111,9 +112,7 @@ impl Labels for LabelsService {
     }
 }
 
-impl<I: ryo_language::Instruments, L: Labels> super::interface::OrderedFieldNames
-    for super::types::OrderedFields<I, L>
-{
+impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames for LabelsService<I> {
     fn names(&self) -> ryo_language::FieldNames {
         let mark = self
             .instruments
@@ -122,12 +121,8 @@ impl<I: ryo_language::Instruments, L: Labels> super::interface::OrderedFieldName
                 stringify!(::),
                 stringify!(OrderedFields.names)
             )));
-        let names = ryo_language::FieldNames(
-            self.labels
-                .fields()
-                .map(|field| self.labels.field_name(field))
-                .collect(),
-        );
+        let names =
+            ryo_language::FieldNames(self.fields().map(|field| self.field_name(field)).collect());
         self.instruments.leave(mark, &[]);
         names
     }

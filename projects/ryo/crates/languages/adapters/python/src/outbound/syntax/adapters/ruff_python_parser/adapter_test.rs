@@ -3,11 +3,11 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use crate::domain::node::interface::{NodeIdentity, NodePositions, NodeTraversal};
+use crate::domain::node_projection::interface::{NodeIdentity, NodePositions, NodeTraversal};
 use ryo_language::{CellWord, FieldCode, FileId, Position};
 
-use crate::domain::node::types::{ChildField, Placed, WalkBuffers, Walked};
 use crate::domain::node_fields::interface::NodeFields;
+use crate::domain::node_projection::types::{ChildField, Placed, WalkBuffers, Walked};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
@@ -129,7 +129,7 @@ fn subject(ask: Input) -> Value {
         PythonParserSettings::default(),
         QuietKit,
         crate::node_fields(QuietKit),
-        crate::python_nodes(),
+        crate::python_nodes(&QuietKit),
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
@@ -175,7 +175,7 @@ fn subject(ask: Input) -> Value {
                 PythonParserSettings::default(),
                 observer.clone(),
                 crate::node_fields(observer.clone()),
-                crate::python_nodes(),
+                crate::python_nodes(&QuietKit),
             );
             let trees = FileTreeFactory::new(observer.clone());
             let parsed = elements_in(&configured, trees.empty(), "def good():\n    pass\n");
@@ -230,7 +230,7 @@ fn succeeds() {
         PythonParserSettings::default(),
         QuietKit,
         crate::node_fields(QuietKit),
-        crate::python_nodes(),
+        crate::python_nodes(&QuietKit),
     );
     check(&adapter);
     assert_eq!(
@@ -278,7 +278,7 @@ fn check_selected_projection() -> String {
         PythonParserSettings::default(),
         QuietKit,
         &fields,
-        crate::python_nodes(),
+        crate::python_nodes(&QuietKit),
     );
     let mut tree = FileTreeFactory::new(QuietKit).empty();
     let mut builder = writer(
@@ -357,7 +357,7 @@ fn annotation_validation_reuses_the_target_of_the_single_module_parse() {
             &options,
             QuietKit,
             crate::node_fields(QuietKit),
-            crate::python_nodes(),
+            crate::python_nodes(&QuietKit),
         );
 
         let mut tree = FileTreeFactory::new(QuietKit).empty();
@@ -546,7 +546,7 @@ fn one_traversal_writes_the_module_and_nested_annotations() {
     use crate::domain::syntax::{service::kind_bits, types::Kind};
     use ryo_language::{TreeRead as _, finished};
     let probe = TraversalProbe {
-        nodes: crate::python_nodes(),
+        nodes: crate::python_nodes(&QuietKit),
         modules: AtomicUsize::new(0),
         expressions: AtomicUsize::new(0),
         hosts: AtomicUsize::new(0),
@@ -587,7 +587,7 @@ fn one_traversal_writes_the_module_and_nested_annotations() {
     );
     assert_eq!(
         fields,
-        vec![crate::python_nodes().field_code(Field::Returns); 3]
+        vec![crate::python_nodes(&QuietKit).field_code(Field::Returns); 3]
     );
     assert_eq!(probe.names.load(Ordering::Relaxed), 3);
     assert_eq!(probe.modules.load(Ordering::Relaxed), 1);

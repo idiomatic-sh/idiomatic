@@ -2,7 +2,7 @@
 
 use super::types::{TypeContext, TypingForm};
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use ryo_language::Position;
 

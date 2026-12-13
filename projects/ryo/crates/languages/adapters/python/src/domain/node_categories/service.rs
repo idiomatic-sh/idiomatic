@@ -1,6 +1,6 @@
 //! Classify a node by the ASDL type it constructs.
 use super::interface::NodeCategories;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
 use crate::domain::syntax::{service::kind_of, types::Kind};
 use ryo_language::Position;

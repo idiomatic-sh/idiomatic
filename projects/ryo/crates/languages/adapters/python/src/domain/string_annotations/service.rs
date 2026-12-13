@@ -17,7 +17,7 @@ use crate::domain::lexical_facts::types::NameProvenance;
 use crate::domain::model_lexical::types::TypedTree;
 
 use crate::domain::model_view::types::ModelPart;
-use crate::domain::node::types::{AnnotationSeed, StringSite};
+use crate::domain::node_projection::types::{AnnotationSeed, StringSite};
 use crate::domain::nodes::types::Category;
 use crate::domain::semantic_syntax::constants::{BOUND, DEFAULT, NEW_TYPE_KEYWORD, TYPE_KEYWORD};
 

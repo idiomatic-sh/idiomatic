@@ -178,11 +178,11 @@ pub(super) struct Walker<'b, 'w, 't, I, N, T> {
     /// How many annotations are open: a string literal under one stands where the language writes a type.
     pub annotating: Depth,
     /// The string literals met.
-    pub literals: Vec<crate::domain::node::types::StringSite>,
+    pub literals: Vec<crate::domain::node_projection::types::StringSite>,
     /// The imported names met: the places of the aliases.
     pub imports: Vec<ryo_language::Position>,
     /// The fields the open nodes hand their children, one run for each open node.
-    pub fields: Vec<crate::domain::node::types::ChildField<'t>>,
+    pub fields: Vec<crate::domain::node_projection::types::ChildField<'t>>,
     /// Whether the caller requested grammar field codes on emitted tree elements.
     pub emit_fields: ryo_language::FieldRequest,
 }
@@ -227,9 +227,9 @@ pub(super) struct EmbeddedDone {
     /// What a declaration without a value does to its name.
     pub declarations: crate::domain::model::types::AnnotatedDeclarations,
     /// Syntax and lexical completeness of the walked file.
-    pub completeness: crate::domain::node::types::Wholeness,
+    pub completeness: crate::domain::node_projection::types::Wholeness,
     /// Bounded reusable buffers to return to the caller after `Walked::Whole`.
-    pub buffers: crate::domain::node::types::WalkBuffers,
+    pub buffers: crate::domain::node_projection::types::WalkBuffers,
 }
 
 /// The text the offsets of a string's nodes are of, and how its bytes map to the file's.

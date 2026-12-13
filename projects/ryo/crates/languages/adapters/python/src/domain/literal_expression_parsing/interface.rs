@@ -2,7 +2,7 @@
 
 use super::types::{LiteralAnswer, LiteralParseOutcome};
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ryo_language::NameText;
 
 /// The `literal_expression_parsing` concept interface.

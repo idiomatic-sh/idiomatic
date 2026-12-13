@@ -6,7 +6,7 @@ use crate::domain::model_names::interface::ModelNames as _;
 
 use crate::domain::relations::types::PythonFile;
 
-use crate::domain::node::interface::NodeRows as _;
+use crate::domain::node_projection::interface::NodeRows as _;
 
 /// Reads when each element of an annotation is evaluated.
 pub(crate) struct AnnotationEvaluationItem<I>(core::marker::PhantomData<I>);

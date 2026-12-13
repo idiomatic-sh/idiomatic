@@ -4,8 +4,8 @@
 
 use super::super::types::{ByteIndex, ParsedString, TextAround};
 use super::super::writer::service::SegmentWriter;
-use crate::domain::node::interface::NodePositions;
-use crate::domain::node::types::WalkedTree;
+use crate::domain::node_projection::interface::NodePositions;
+use crate::domain::node_projection::types::WalkedTree;
 
 use ruff_python_ast::{AnyNodeRef, ModExpression};
 use ruff_python_parser::{parse_expression, parse_string_annotation};

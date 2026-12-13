@@ -163,12 +163,3 @@ pub(crate) enum Field {
     /// `asname`: the name an import binds after `as`.
     Asname,
 }
-
-/// Field vocabulary on the walk's worker.
-#[derive(Debug)]
-pub(crate) struct OrderedFields<I, L> {
-    /// Field names and numbering selected at registration.
-    pub(crate) labels: L,
-    /// Kit supplied by the linked provider.
-    pub(crate) instruments: I,
-}

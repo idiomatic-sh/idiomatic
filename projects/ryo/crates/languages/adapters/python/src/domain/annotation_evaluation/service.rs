@@ -37,7 +37,7 @@ fn parent_of(tree: &FileTree<impl ryo_language::Instruments>, pos: Position) -> 
     (u32::from(pos) != 0_u32 && parent != pos).then_some(parent)
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node::interface::NodePositions>
+impl<I: ryo_language::Instruments, N: crate::domain::node_projection::interface::NodePositions>
     AnnotationEvaluationService<I, N>
 {
     /// Returns whether `pos` is strictly below `count`.
@@ -411,7 +411,7 @@ impl<I: ryo_language::Instruments, N> AnnotationEvaluationService<I, N> {
     }
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node::interface::NodePositions>
+impl<I: ryo_language::Instruments, N: crate::domain::node_projection::interface::NodePositions>
     AnnotationEvaluation for AnnotationEvaluationService<I, N>
 {
     fn future_annotations(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Option<Flag> {

@@ -5,13 +5,15 @@
 use crate::domain::keyed_rows::interface::PrepareLexical;
 
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::node::interface::{NodePositions as _, NodeRows as _, NodeWords as _};
+use crate::domain::node_projection::interface::{
+    NodePositions as _, NodeRows as _, NodeWords as _,
+};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 
 use crate::domain::unresolved_names::types::Unresolved;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::domain::nodes::types::Node;
 
 use crate::domain::syntax::types::Kind;

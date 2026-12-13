@@ -1,7 +1,7 @@
 //! What the `syntax` port asks of the outside: Python text in, the file tree of its syntax tree out.
 
 use super::types::{SyntaxSource, WalkOptions};
-use crate::domain::node::types::{WalkBuffers, Walked};
+use crate::domain::node_projection::types::{WalkBuffers, Walked};
 use ryo_language::{FileTreeWriter, Position};
 
 /// What every `syntax` adapter implements.

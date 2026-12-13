@@ -8,7 +8,7 @@ use crate::domain::expression_types::constants::literal_type;
 
 use crate::domain::expression_types::types::{BasicType, Resolution};
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use ruff_python_ast::{AnyNodeRef, Expr, Operator, UnaryOp};
 
@@ -84,7 +84,8 @@ impl<I: ryo_language::Instruments, N, V, E> TypeFactsService<I, N, V, E> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::IndexNodes + crate::domain::node::interface::NodePositions,
+    N: crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions,
     V: crate::domain::literal_facts::interface::PrimitiveProperties,
     E: crate::domain::expression_types::interface::ExpressionTypes,
 > TypeFacts for TypeFactsService<I, N, V, E>

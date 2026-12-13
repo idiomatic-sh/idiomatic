@@ -68,8 +68,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies annotation evaluation mode for `(future, version)`.
 fn subject((future, version): Input) -> Value {
-    AnnotationEvaluationService::new(crate::python_nodes(), crate::fixtures::contract::QuietKit)
-        .target(future, version)
+    AnnotationEvaluationService::new(
+        crate::python_nodes(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+    )
+    .target(future, version)
 }
 
 #[test]
@@ -84,8 +87,8 @@ fn succeeds() {
 
 /// Swap the annotation and assignment fields for the test tree.
 struct ReversedFields<N>(N);
-impl<N: crate::domain::node::interface::NodePositions> crate::domain::node::interface::NodePositions
-    for ReversedFields<N>
+impl<N: crate::domain::node_projection::interface::NodePositions>
+    crate::domain::node_projection::interface::NodePositions for ReversedFields<N>
 {
     fn index_of(&self, position: ryo_language::Position) -> ryo_language::Count {
         self.0.index_of(position)
@@ -103,9 +106,9 @@ impl<N: crate::domain::node::interface::NodePositions> crate::domain::node::inte
 }
 
 fn selected_fields_determine_which_subtree_is_evaluated() {
-    use crate::domain::node::interface::NodeWords as _;
+    use crate::domain::node_projection::interface::NodeWords as _;
     let reader = AnnotationEvaluationService::new(
-        ReversedFields(crate::python_nodes()),
+        ReversedFields(crate::python_nodes(&crate::fixtures::contract::QuietKit)),
         crate::fixtures::contract::QuietKit,
     );
     crate::fixtures::syntax_files::with_file("result: int\n", &mut |file| {
@@ -120,7 +123,10 @@ fn selected_fields_determine_which_subtree_is_evaluated() {
             &mut super::types::AnnotationScratch::default(),
             &mut |row| {
                 if row.id == row.root {
-                    roots.push(<&str>::from(crate::python_nodes().written(file, row.root)));
+                    roots.push(<&str>::from(
+                        crate::python_nodes(&crate::fixtures::contract::QuietKit)
+                            .written(file, row.root),
+                    ));
                 }
             },
         );
@@ -146,7 +152,7 @@ fn module_flag_metadata() {
     };
     use crate::fixtures::contract::QuietKit;
     use ryo_language::{Count, FieldCode, FileTrees as _, NameText, Offset, TreeWrite as _};
-    let reader = AnnotationEvaluationService::new(crate::python_nodes(), QuietKit);
+    let reader = AnnotationEvaluationService::new(crate::python_nodes(&QuietKit), QuietKit);
     for (property, expected) in [
         (None, None),
         (Some("mistyped"), None),

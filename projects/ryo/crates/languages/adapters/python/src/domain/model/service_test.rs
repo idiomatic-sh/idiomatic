@@ -46,7 +46,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Populates a key table, clears it via `ModelService`, and returns the combined remaining length.
 fn subject(input: Input) -> usize {
-    let model = ModelService::new();
+    let model = ModelService::new(crate::fixtures::contract::QuietKit);
     let mut table: KeyTable<u32, KeyWord> = KeyTable::default();
     table.classes.push(Some(1_u32));
     table
@@ -54,22 +54,14 @@ fn subject(input: Input) -> usize {
         .push(KeyWord::Literal(LiteralKind::Null, None));
     if matches!(input, Scenario::Oversized) {
         assert_eq!(
-            super::types::KeyTablePreparer {
-                model,
-                instruments: crate::fixtures::contract::QuietKit
-            }
-            .prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
+            model.prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
             KeyTableState::Partial
         );
         assert_eq!(table.state, KeyTableState::Partial);
         assert_eq!(table.classes.len(), 0);
         assert_eq!(table.pending.len(), 0);
         assert_eq!(
-            super::types::KeyTablePreparer {
-                model,
-                instruments: crate::fixtures::contract::QuietKit
-            }
-            .prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
+            model.prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
             KeyTableState::Whole
         );
         assert_eq!(table.classes, [None, None]);

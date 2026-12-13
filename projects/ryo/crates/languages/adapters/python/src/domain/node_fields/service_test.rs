@@ -5,7 +5,7 @@ use super::interface::NodeFields as _;
 use super::service::NodeFieldsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::Placed;
+use crate::domain::node_projection::types::Placed;
 use ruff_python_ast::AnyNodeRef;
 
 /// Select the whole module or its first statement for field projection.

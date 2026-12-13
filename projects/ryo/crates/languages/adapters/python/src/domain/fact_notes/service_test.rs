@@ -31,9 +31,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> usize {
     let mut count = 0_usize;
     with_file(source, &mut |syntax| {
-        let note =
-            FactNotesService::new(crate::python_nodes(), crate::fixtures::contract::QuietKit)
-                .noted_walk(syntax, syntax.table, ByteSlice::from(source.as_bytes()));
+        let note = FactNotesService::new(
+            crate::python_nodes(&crate::fixtures::contract::QuietKit),
+            crate::fixtures::contract::QuietKit,
+        )
+        .noted_walk(syntax, syntax.table, ByteSlice::from(source.as_bytes()));
         let valid_forms = note
             .imports
             .iter()

@@ -3,10 +3,10 @@
 
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
+use crate::domain::node_projection::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::domain::nodes::types::Node;
 
 use crate::domain::syntax::types::Kind;

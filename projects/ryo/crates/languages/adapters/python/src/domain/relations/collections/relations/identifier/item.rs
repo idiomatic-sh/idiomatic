@@ -1,5 +1,5 @@
 //! Emit parser-normalized spelling without changing lossless source tokens.
-use crate::domain::node::interface::WriteNode as _;
+use crate::domain::node_projection::interface::WriteNode as _;
 
 use crate::domain::relations::types::PythonFile;
 

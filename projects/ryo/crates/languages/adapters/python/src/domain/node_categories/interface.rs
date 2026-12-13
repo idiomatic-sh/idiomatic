@@ -1,6 +1,6 @@
 //! Classification of the parser's typed nodes.
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
 use ryo_language::Position;
 

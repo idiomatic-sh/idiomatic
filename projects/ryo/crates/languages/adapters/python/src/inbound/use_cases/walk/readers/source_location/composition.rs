@@ -3,7 +3,7 @@
 //! language fills it here, beside its walk.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::node::interface::NodeRows as _;
+use crate::domain::node_projection::interface::NodeRows as _;
 use crate::domain::relations::types::PythonFile;
 
 use ryo_language::{Integer, Position, TreeRead as _};

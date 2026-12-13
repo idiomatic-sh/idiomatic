@@ -1,7 +1,7 @@
 //! Read one classification row per original expression and union member.
 use crate::domain::expression_types::interface::{ExpressionTypes as _, WriteExpressionTypes as _};
-use crate::domain::node::interface::NodeIdentity as _;
-use crate::domain::node::interface::NodePositions as _;
+use crate::domain::node_projection::interface::NodeIdentity as _;
+use crate::domain::node_projection::interface::NodePositions as _;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
 

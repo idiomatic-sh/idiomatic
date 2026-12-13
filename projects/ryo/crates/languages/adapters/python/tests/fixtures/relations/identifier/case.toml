@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "436f534cf9ad48dfcf20974880d134a63e01bb271c175d6d2e15c43c6258071b"
 
 [components]
-"rows.identifier" = "src/domain/node/service.rs"
+"rows.identifier" = "src/domain/node_projection/service.rs"
 "fill.identifier" = "src/domain/relations/collections/relations/identifier/item.rs"
 
 [operations]

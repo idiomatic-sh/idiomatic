@@ -6,7 +6,7 @@ use super::types::{
 };
 use super::types::{FlagRecognition, FlagSpelling, FormatCharacter, FormatFlags, FormatProperty};
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// The `format_syntax` concept interface.
 pub(crate) trait FormatSyntax: WriteFormats + ReadFlags {

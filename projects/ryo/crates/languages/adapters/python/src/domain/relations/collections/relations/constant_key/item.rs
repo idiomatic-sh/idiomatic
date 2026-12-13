@@ -4,8 +4,8 @@ use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::node::interface::NodeIdentity as _;
-use crate::domain::node::interface::{NodePositions as _, NodeRows as _};
+use crate::domain::node_projection::interface::NodeIdentity as _;
+use crate::domain::node_projection::interface::{NodePositions as _, NodeRows as _};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::key_facts::types::KeyBuild;

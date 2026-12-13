@@ -29,9 +29,9 @@ use super::types::{FlagRecognition, FlagSpelling, FormatCharacter, FormatFlags, 
 use super::types::{FormatErrorKind, FormatSummary};
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::{NodeRows, NodeWords};
-use crate::domain::node::types::RowProjection;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::interface::{NodeRows, NodeWords};
+use crate::domain::node_projection::types::RowProjection;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// The `format_syntax` concept's implementation.
 #[derive(Clone, Debug)]

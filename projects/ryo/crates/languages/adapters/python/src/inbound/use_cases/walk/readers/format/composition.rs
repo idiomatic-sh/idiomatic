@@ -6,8 +6,8 @@ use crate::domain::literal_facts::interface::LiteralValues;
 
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::SemanticNodes;
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node_projection::interface::SemanticNodes;
+use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;

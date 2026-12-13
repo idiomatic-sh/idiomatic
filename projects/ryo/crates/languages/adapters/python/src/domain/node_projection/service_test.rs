@@ -1,10 +1,10 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 
 use super::interface::{
-    IndexNodes as _, Node as _, NodeLookup as _, NodeTraversal as _, NodeWords as _,
+    IndexNodes as _, NodeLookup as _, NodeProjection as _, NodeTraversal as _, NodeWords as _,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::token::TokenKind;
@@ -74,7 +74,7 @@ fn first_expression(body: &[Stmt]) -> Option<&Expr> {
 }
 
 fn subject(asked: Input) -> Result<Value, Failure> {
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&crate::fixtures::contract::QuietKit);
     match asked {
         Asked::Projections => {
             projections();
@@ -112,30 +112,12 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
 
-/// Use the high half for the local position and the low half for the file.
-#[derive(Clone, Copy)]
-struct SwappedCells;
-
-impl super::interface::NodeCells for SwappedCells {
-    fn encode_node(&self, file: ryo_language::FileId, position: Position) -> ryo_language::NodeId {
-        ryo_language::NodeId::from(
-            (u64::from(u32::from(position)) << 32_u32) | u64::from(u32::from(file)),
-        )
-    }
-
-    fn decode_position(&self, node: ryo_language::NodeId) -> Position {
-        Position::from(u32::try_from(u64::from(node) >> 32_u32).expect("upper half"))
-    }
-}
-
 /// A small vocabulary with an identifier at code one.
 #[derive(Clone, Copy)]
 struct SelectedLabels;
 
 use crate::domain::labels::types::Field;
 impl crate::domain::labels::interface::Labels for SelectedLabels {
-    type Vocabulary<I: ryo_language::Instruments> =
-        crate::domain::labels::types::OrderedFields<I, Self>;
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
         ryo_language::FieldCode::from(u16::from(field == Field::Id))
     }
@@ -151,18 +133,25 @@ impl crate::domain::labels::interface::Labels for SelectedLabels {
     }
 }
 
+impl crate::domain::labels::interface::OrderedFieldNames for SelectedLabels {
+    fn names(&self) -> ryo_language::FieldNames {
+        use crate::domain::labels::interface::Labels as _;
+        ryo_language::FieldNames(self.fields().map(|field| self.field_name(field)).collect())
+    }
+}
+
 /// Verify key validation, row projection and token labels against the selected dependencies.
 fn projections() {
     use super::interface::{NodeIdentity as _, NodePositions as _, NodeRows as _};
-    use crate::domain::labels::{interface::OrderedFieldNames as _, types::OrderedFields};
+    use crate::domain::labels::interface::OrderedFieldNames as _;
     use ryo_language::{CellWord, FileId};
     let labels = SelectedLabels;
-    let reader = super::service::NodeService::new(SwappedCells, labels);
-    let vocabulary = OrderedFields {
+    let reader = super::service::NodeProjectionService::new(
+        ryo_language::CellsService,
         labels,
-        instruments: crate::fixtures::contract::QuietKit,
-    }
-    .names();
+        crate::fixtures::contract::QuietKit,
+    );
+    let vocabulary = labels.names();
     with_file("x = 1\n", &mut |file| {
         let name = file
             .nodes
@@ -179,10 +168,14 @@ fn projections() {
             Some(&ryo_language::NameText::from("selected-id"))
         );
         let position = Position::from(1_u32);
-        let id = reader.node_cell(file, position);
-        assert_eq!(u64::from(id), 1_u64 << 32_u32);
+        let numbered = crate::domain::node_projection::types::SyntaxFile {
+            file: FileId::from(12_u32),
+            ..*file
+        };
+        let id = reader.node_cell(&numbered, position);
+        assert_eq!(u64::from(id), (12_u64 << 32_u32) | 1_u64);
         let key = CellWord::from(u64::from(id));
-        assert_eq!(reader.keyed_id(file.file, key), Some(position));
-        assert_eq!(reader.keyed_id(FileId::from(1_u32), key), None);
+        assert_eq!(reader.keyed_id(numbered.file, key), Some(position));
+        assert_eq!(reader.keyed_id(file.file, key), None);
     });
 }

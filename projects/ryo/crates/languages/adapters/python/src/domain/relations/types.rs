@@ -1,7 +1,7 @@
 //! Concrete file views of the Python relation catalog.
 
 use crate::domain::model_view::types::{Analysed, Built, FillBuffers, SemanticModel};
-use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
+use crate::domain::node_projection::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::standard_library::types::TargetVersion;
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::{FileId, FileTree};

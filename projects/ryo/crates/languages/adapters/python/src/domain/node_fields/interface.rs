@@ -1,6 +1,6 @@
 //! The `node_fields` concept's interface.
 
-use crate::domain::node::types::{ChildField, Placed};
+use crate::domain::node_projection::types::{ChildField, Placed};
 
 /// The `node_fields` concept interface.
 pub(crate) trait NodeFields {

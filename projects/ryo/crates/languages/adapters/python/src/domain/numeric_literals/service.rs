@@ -5,8 +5,8 @@ use super::interface::NumericLiterals;
 use super::types::NumberFacts;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::Numbered;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::Numbered;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{FLOAT_SCALAR, INTEGER_SCALAR};
 use crate::domain::syntax::types::Kind;
@@ -84,9 +84,9 @@ impl<I: ryo_language::Instruments, N, W, D> NumericLiteralsService<I, N, W, D> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::SemanticNodes,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords
+        + crate::domain::node_projection::interface::SemanticNodes,
     W: crate::domain::model_names::interface::ModelNames,
     D: ryo_language::Decoded,
 > NumericLiterals for NumericLiteralsService<I, N, W, D>
@@ -124,9 +124,9 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::SemanticNodes,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeWords
+        + crate::domain::node_projection::interface::SemanticNodes,
     W: crate::domain::model_names::interface::ModelNames,
     D: ryo_language::Decoded,
 > super::interface::WriteNumericLiterals for NumericLiteralsService<I, N, W, D>

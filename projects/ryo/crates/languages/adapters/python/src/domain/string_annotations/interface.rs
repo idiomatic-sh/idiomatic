@@ -2,7 +2,7 @@
 
 use super::types::{FormImports, FormSource};
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::node::types::StringSite;
+use crate::domain::node_projection::types::StringSite;
 use crate::domain::semantic_syntax::types::TypeContext;
 use ryo_language::Position;
 

@@ -4,8 +4,8 @@ use super::interface::ShapeFacts as _;
 use super::types::ShapeBuild;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::interface::{IndexNodes as _, NodeWords as _};
+use crate::domain::node_projection::interface::NodeProjection as _;
+use crate::domain::node_projection::interface::{IndexNodes as _, NodeWords as _};
 
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
@@ -56,7 +56,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&crate::fixtures::contract::QuietKit);
     let Input::Source(source) = input else {
         return Err(preflight());
     };

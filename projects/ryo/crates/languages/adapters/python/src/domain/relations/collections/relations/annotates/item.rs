@@ -1,14 +1,14 @@
 //! The `annotates` relation of the language: the type of each annotated parameter, the result of each annotated function and the
 //! type of each annotated assignment target, as written; a quoted annotation is its text with the quotes.
 
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::node_categories::interface::NodeCategories as _;
+use crate::domain::node_projection::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::nodes::types::Node;
 
 use crate::domain::relations::types::PythonFile;
 use crate::domain::syntax::types::Kind;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 
 /// Reads the `annotates` rows of one Python file from its syntax tree.
 pub(crate) struct AnnotatesItem<I>(core::marker::PhantomData<I>);

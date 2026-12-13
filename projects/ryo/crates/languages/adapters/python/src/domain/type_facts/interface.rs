@@ -1,7 +1,7 @@
 //! The `type_facts` concept's interface.
 
 use crate::domain::expression_types::types::Resolution;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ruff_python_ast::AnyNodeRef;
 
 /// The `type_facts` concept interface.

@@ -4,7 +4,7 @@ use super::super::interface::SyntaxPort;
 use super::super::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
-use crate::domain::node::types::{WalkBuffers, Walked};
+use crate::domain::node_projection::types::{WalkBuffers, Walked};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;

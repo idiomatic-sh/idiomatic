@@ -5,7 +5,7 @@
 use super::constants::{LIST_SEPARATOR, UNRENDERED};
 use super::interface::Rendering;
 use super::types::{RenderRead, RenderRole, RenderedText};
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ruff_python_ast::{ExprContext, ExprRef};
 use ruff_text_size::Ranged as _;
 use ryo_language::{

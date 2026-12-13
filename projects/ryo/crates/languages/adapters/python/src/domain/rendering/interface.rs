@@ -1,7 +1,7 @@
 //! The `rendering` concept's interface.
 
 use super::types::{RenderRole, RenderedText};
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ruff_python_ast::ExprRef;
 use ryo_language::{Dictionary, Flag, Instruments, NameText, RenderOutcome, RenderRequest};
 

@@ -2,7 +2,7 @@
 
 use super::types::{KeyBuild, KeyOutcome};
 use crate::domain::model_view::types::PartState;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, ExprBinOp, ExprUnaryOp};
 
 /// The `key_facts` concept interface.

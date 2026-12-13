@@ -54,16 +54,7 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Sync
         + 'static;
     /// Project syntax rows for relation items.
-    type Nodes: crate::domain::node::interface::SemanticNodes
-        + crate::domain::node::interface::NodeLookup
-        + crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::NodePositions
-        + Send
-        + Sync
-        + 'static;
+    type Nodes: crate::domain::node_projection::interface::NodeProjection + Send + Sync + 'static;
     /// Read expression children using the provider's category policy.
     type Children: crate::domain::node_categories::interface::NodeCategories + Send + Sync + 'static;
     /// Unknown syntax values.
@@ -91,9 +82,9 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Sync
         + 'static;
     /// Build the typed index once per file.
-    type Indexer: crate::domain::node::interface::IndexAst + Send + Sync + 'static;
+    type Indexer: crate::domain::node_projection::interface::IndexAst + Send + Sync + 'static;
     /// File identifier projection.
-    type Identifiers: crate::domain::node::interface::WriteNode + Send + Sync + 'static;
+    type Identifiers: crate::domain::node_projection::interface::WriteNode + Send + Sync + 'static;
     /// Worker for numeric literals.
     type Numbers: crate::domain::numeric_literals::interface::NumericLiterals
         + Send

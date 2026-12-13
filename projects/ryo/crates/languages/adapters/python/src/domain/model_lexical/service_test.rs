@@ -149,8 +149,8 @@ fn subject(input: Input) -> Value {
                 source,
                 FileId::from(0),
                 &mut |view| {
-                    use crate::domain::node::interface::NodeLookup as _;
-                    let nodes = crate::python_nodes();
+                    use crate::domain::node_projection::interface::NodeLookup as _;
+                    let nodes = crate::python_nodes(&QuietKit);
                     let reader = crate::lexical_reader(&QuietKit);
                     let tree = view.tree;
                     let root = Position::from(0);

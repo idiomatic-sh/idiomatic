@@ -13,8 +13,8 @@ use super::super::options::service::ModuleOptions;
 use super::super::types::{ByteIndex, EmbeddedDone, FutureAnnotations, FutureDirectives, Readable};
 use super::super::writer::service::{ModuleProperties, ModuleWriter, WrittenModule};
 use crate::domain::model::types::BindingAnnotationTiming;
-use crate::domain::node::interface::NodeTraversal;
-use crate::domain::node::types::{
+use crate::domain::node_projection::interface::NodeTraversal;
+use crate::domain::node_projection::types::{
     StringSite, WalkBuffers, Walked, WalkedAst, WalkedTree, Wholeness,
 };
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource};

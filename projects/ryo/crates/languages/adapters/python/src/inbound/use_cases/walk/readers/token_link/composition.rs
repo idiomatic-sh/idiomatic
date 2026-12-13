@@ -2,7 +2,7 @@
 use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_view::types::PartState;
-use crate::domain::node::interface::NodeIdentity as _;
+use crate::domain::node_projection::interface::NodeIdentity as _;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::token_links::interface::TokenLinks as _;
 use crate::domain::token_links::types::Pairing;

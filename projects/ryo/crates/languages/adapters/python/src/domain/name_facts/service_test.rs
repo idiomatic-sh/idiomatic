@@ -3,9 +3,9 @@
 use super::interface::NameFacts as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node_projection::interface::NodeProjection as _;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::{AnyNodeRef, ArgOrKeyword};
 
@@ -45,7 +45,9 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut names = TextBuffer::default();
-        for Numbered { id, node } in crate::python_nodes().typed_nodes(file) {
+        for Numbered { id, node } in
+            crate::python_nodes(&crate::fixtures::contract::QuietKit).typed_nodes(file)
+        {
             if let Some(found) = crate::name_facts(crate::fixtures::contract::QuietKit)
                 .imported(file, id, &mut names)
             {

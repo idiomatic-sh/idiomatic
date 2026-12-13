@@ -2,7 +2,7 @@
 //! Writer point names stay stable for replay across changes to service ownership.
 
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::interface::Syntax;
 use ryo_language::TreeRead as _;
@@ -56,7 +56,8 @@ impl<I: ryo_language::Instruments, N, W, S: Syntax> ExpressionTypesService<I, N,
 impl<
     S: Syntax,
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeIdentity,
     W: crate::domain::model_names::interface::ModelNames,
 > ExpressionTypes for ExpressionTypesService<I, N, W, S>
 {
@@ -240,7 +241,8 @@ impl<
 impl<
     S: Syntax,
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeIdentity,
     W: crate::domain::model_names::interface::ModelNames,
 > super::interface::WriteExpressionTypes for ExpressionTypesService<I, N, W, S>
 {

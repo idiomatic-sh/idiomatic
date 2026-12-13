@@ -10,7 +10,7 @@ const POINT_SCAN: &str = concat!(
 use super::constants;
 use super::interface::TokenLinks;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
-use crate::domain::node::types::RowProjection;
+use crate::domain::node_projection::types::RowProjection;
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
 
@@ -18,8 +18,8 @@ use ryo_language::NameText;
 
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::NodeRows;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::interface::NodeRows;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// Scan tokens and project links using the worker's row policies.
 #[derive(Debug)]

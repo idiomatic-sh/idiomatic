@@ -3,7 +3,7 @@
 use super::interface::LayoutFacts;
 use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
@@ -23,7 +23,8 @@ pub(crate) struct LayoutFactsService<I, N, T> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodePositions + crate::domain::node::interface::NodeRange,
+    N: crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeRange,
     T: crate::domain::token_links::interface::TokenLinks,
 > LayoutFactsService<I, N, T>
 {
@@ -115,7 +116,8 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodePositions + crate::domain::node::interface::NodeRange,
+    N: crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeRange,
     T: crate::domain::token_links::interface::TokenLinks,
 > LayoutFacts for LayoutFactsService<I, N, T>
 {

@@ -1,6 +1,6 @@
 //! The `spec_facts` concept's interface.
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 use ryo_language::Position;
 

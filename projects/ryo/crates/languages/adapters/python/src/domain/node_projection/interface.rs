@@ -1,4 +1,4 @@
-//! The `node` concept's interface.
+//! The `node_projection` concept's interface.
 
 use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::labels::types::Field;
@@ -14,9 +14,10 @@ use ryo_language::{
     Symbol,
 };
 
-/// The `node` concept interface.
-pub(crate) trait Node:
-    NodeIdentity
+/// The `node_projection` concept interface.
+pub(crate) trait NodeProjection:
+    WriteNode
+    + NodeIdentity
     + NodeTraversal
     + IndexNodes
     + NodeRows
@@ -26,9 +27,6 @@ pub(crate) trait Node:
     + NodeLookup
     + IndexAst
 {
-    /// Worker bound at provider construction.
-    type Writer<I: ryo_language::Instruments>: WriteNode;
-
     /// The syntax nodes of the file, in id order.
     #[cfg(test)]
     fn typed_nodes<'f, K>(
@@ -231,12 +229,4 @@ pub(crate) trait NodeLookup {
         scope_of: &[Position],
         id: Position,
     ) -> Position;
-}
-
-/// Project node keys without depending on the wider row codec.
-pub(crate) trait NodeCells {
-    /// Encode the file and position of a node.
-    fn encode_node(&self, file: FileId, position: Position) -> NodeId;
-    /// Decode the local position of an encoded node.
-    fn decode_position(&self, node: NodeId) -> Position;
 }

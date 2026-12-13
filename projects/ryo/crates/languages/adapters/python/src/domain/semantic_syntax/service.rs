@@ -14,12 +14,12 @@ use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
 use super::interface::SemanticSyntax;
 use super::types::{TypeContext, TypingForm};
 use crate::domain::model_names::interface::ModelNames;
-use crate::domain::node::interface::{NodeIdentity, NodeRows};
-use crate::domain::node::types::RowProjection;
+use crate::domain::node_projection::interface::{NodeIdentity, NodeRows};
+use crate::domain::node_projection::types::RowProjection;
 use ryo_language::TreeRead as _;
 
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use ryo_language::Position;
 

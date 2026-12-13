@@ -1,7 +1,7 @@
 //! Lazily intern bottom-up parsed expression keys; source formatting and runtime value equality are separate.
 //! Writer point names stay stable for replay across changes to service ownership.
 use super::interface::ExpressionShapes;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Category;
 use crate::domain::syntax::interface::Syntax;
 use crate::domain::tokens::types::Token;
@@ -30,7 +30,8 @@ impl<I: ryo_language::Instruments, N, S: Syntax> ExpressionShapesService<I, N, S
 impl<
     S: Syntax,
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeIdentity,
 > ExpressionShapes for ExpressionShapesService<I, N, S>
 {
     fn shape_row(
@@ -81,7 +82,8 @@ impl<
 impl<
     S: Syntax,
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeIdentity,
+    N: crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeIdentity,
 > super::interface::WriteExpressionShapes for ExpressionShapesService<I, N, S>
 {
     fn expression_shape_rows(

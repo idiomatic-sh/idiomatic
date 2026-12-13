@@ -30,9 +30,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+/// Run a syntax classification or vocabulary case.
+fn subject(input: Input) -> Value {
+    input()
+}
+
 /// Checks every syntax kind's bit round-trip and name uniqueness.
 fn kinds_roundtrip() -> Value {
-    let syntax = SyntaxService::new();
+    let syntax = SyntaxService::new(crate::fixtures::contract::QuietKit);
     let mut seen_names = BTreeSet::new();
     let mut seen_bits = BTreeSet::new();
     for kind in kinds() {
@@ -64,7 +69,7 @@ fn kinds_roundtrip() -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(input()));
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Treat the module root as an expression for both row writers.
@@ -72,6 +77,9 @@ fn succeeds() {
 struct ModuleExpression;
 
 impl super::interface::Syntax for ModuleExpression {
+    fn names(&self) -> ryo_language::WalkKinds {
+        super::service::kind_names(&crate::fixtures::contract::QuietKit)
+    }
     fn category_of(&self, bits: ryo_language::KindBits) -> Category {
         assert_eq!(
             bits,
@@ -111,9 +119,9 @@ fn projections() -> String {
         types::{BasicType, Resolution},
     };
     use crate::domain::model_names::types::FixedWords;
-    use crate::domain::node::interface::NodeRows as _;
+    use crate::domain::node_projection::interface::NodeRows as _;
     use crate::fixtures::contract::QuietKit;
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&QuietKit);
     let shapes = ExpressionShapesService::new(nodes, ModuleExpression, QuietKit);
     let types = ExpressionTypesService::new(
         nodes,

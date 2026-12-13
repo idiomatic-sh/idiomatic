@@ -3,7 +3,7 @@
 use super::super::interface::SyntaxPort;
 use super::super::types::{SyntaxSource, WalkOptions};
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
-use crate::domain::node::types::{WalkBuffers, Walked, WalkedAst, Wholeness};
+use crate::domain::node_projection::types::{WalkBuffers, Walked, WalkedAst, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;

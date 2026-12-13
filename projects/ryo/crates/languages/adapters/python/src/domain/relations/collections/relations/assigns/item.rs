@@ -5,9 +5,9 @@ use crate::domain::literal_facts::interface::LiteralValues as _;
 
 use crate::domain::keyed_rows::interface::PrepareLexical;
 
-use crate::domain::node::interface::{NodeIdentity as _, NodeLookup as _};
-use crate::domain::node::interface::{NodePositions as _, NodeRows as _};
 use crate::domain::node_categories::interface::NodeCategories as _;
+use crate::domain::node_projection::interface::{NodeIdentity as _, NodeLookup as _};
+use crate::domain::node_projection::interface::{NodePositions as _, NodeRows as _};
 use crate::domain::nodes::types::Node;
 use ryo_language::TreeRead as _;
 
@@ -16,7 +16,7 @@ use crate::domain::syntax::types::Kind;
 
 use crate::domain::literal_facts::types::StringValue;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `assigns` rows of one Python file from its syntax tree.

@@ -4,11 +4,11 @@
 
 use super::interface::SpecFacts;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::NodePositions;
+use crate::domain::node_projection::interface::NodePositions;
 
 use crate::domain::spec_facts::types::{OwnedField, SpecOrdinal};
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;

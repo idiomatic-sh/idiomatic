@@ -13,8 +13,10 @@ use super::super::types::{
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::EmbeddedSite;
-use crate::domain::node::interface::{NodeIdentity, NodeTraversal};
-use crate::domain::node::types::{AnnotationSeed, Placed, StringSite, WalkBuffers, WalkedTree};
+use crate::domain::node_projection::interface::{NodeIdentity, NodeTraversal};
+use crate::domain::node_projection::types::{
+    AnnotationSeed, Placed, StringSite, WalkBuffers, WalkedTree,
+};
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,

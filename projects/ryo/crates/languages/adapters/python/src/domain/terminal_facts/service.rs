@@ -4,7 +4,7 @@
 
 use super::interface::{StatementFlow, TerminalFacts};
 use super::types::{AlternativeCoverage, Ending};
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::domain::terminal_flow::constants::{
     CONDITIONAL_RETURN, IMPLICIT, RAISE, RETURN_OR_RAISE,
 };
@@ -70,7 +70,7 @@ impl<I: ryo_language::Instruments, N, W, F> TerminalFactsService<I, N, W, F> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeRows,
+    N: crate::domain::node_projection::interface::NodeRows,
     W: crate::domain::model_names::interface::ModelNames,
     F: StatementFlow,
 > TerminalFacts for TerminalFactsService<I, N, W, F>
@@ -90,7 +90,10 @@ impl<
 
     fn rows(
         &self,
-        file: &crate::domain::node::types::SyntaxFile<'_, impl ryo_language::Instruments>,
+        file: &crate::domain::node_projection::types::SyntaxFile<
+            '_,
+            impl ryo_language::Instruments,
+        >,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         memo: &mut crate::domain::model_names::types::FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FunctionTerminalRow>,

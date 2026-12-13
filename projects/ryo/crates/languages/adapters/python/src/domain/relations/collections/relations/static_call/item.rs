@@ -4,9 +4,9 @@
 use crate::domain::keyed_rows::interface::PrepareLexical;
 
 use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::node::interface::NodeLookup as _;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::node_categories::interface::NodeCategories as _;
+use crate::domain::node_projection::interface::NodeLookup as _;
+use crate::domain::node_projection::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::types::Unresolved;
 
@@ -17,7 +17,7 @@ use crate::domain::syntax::types::Kind;
 
 use crate::domain::unresolved_names::types::Dottedness;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
 /// Reads the `static-call` rows of one Python file from its syntax tree.

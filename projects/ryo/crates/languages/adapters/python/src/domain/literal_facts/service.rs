@@ -5,7 +5,7 @@
 
 use super::interface::{LiteralFacts, LiteralValues, PrimitiveProperties};
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::unresolved_names::types::Unresolved;
@@ -17,7 +17,7 @@ use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
 use ryo_language::TreeRead as _;
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
 };
@@ -238,12 +238,12 @@ impl<I: ryo_language::Instruments, N, W, U> LiteralFactsService<I, N, W, U> {
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodePositions
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::SemanticNodes,
+    N: crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeWords
+        + crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeIdentity
+        + crate::domain::node_projection::interface::SemanticNodes,
     W: crate::domain::model_names::interface::ModelNames,
     U: crate::domain::unresolved_names::interface::UnresolvedNames,
 > LiteralFacts for LiteralFactsService<I, N, W, U>
@@ -343,12 +343,12 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodePositions
-        + crate::domain::node::interface::NodeWords
-        + crate::domain::node::interface::NodeRows
-        + crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::SemanticNodes,
+    N: crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeWords
+        + crate::domain::node_projection::interface::NodeRows
+        + crate::domain::node_projection::interface::NodeIdentity
+        + crate::domain::node_projection::interface::SemanticNodes,
     W: crate::domain::model_names::interface::ModelNames,
     U: crate::domain::unresolved_names::interface::UnresolvedNames,
 > super::interface::WriteLiteralFacts for LiteralFactsService<I, N, W, U>

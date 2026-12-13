@@ -3,8 +3,8 @@
 use super::interface::TypeFacts as _;
 use super::service::TypeFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::interface::IndexNodes as _;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node_projection::interface::IndexNodes as _;
+use crate::domain::node_projection::interface::NodeProjection as _;
 
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
@@ -44,7 +44,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&crate::fixtures::contract::QuietKit);
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut types = Vec::new();
@@ -100,7 +100,7 @@ impl crate::domain::literal_facts::interface::PrimitiveProperties for NumbersAsT
 fn selected_primitive_policy_reaches_operands_of_a_binary_expression() {
     use crate::domain::expression_types::types::{BasicType, Resolution};
     let reader = TypeFactsService::new(
-        crate::python_nodes(),
+        crate::python_nodes(&crate::fixtures::contract::QuietKit),
         NumbersAsText,
         crate::type_rows(crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,

@@ -6,10 +6,10 @@ use super::service::LiteralFactsService;
 use super::types::StringValue;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node_projection::interface::NodeProjection as _;
 use crate::domain::numeric_literals::interface::WriteNumericLiterals as _;
 
-use crate::domain::node::types::Numbered;
+use crate::domain::node_projection::types::Numbered;
 use crate::fixtures::syntax_files::with_file;
 use ryo_language::Flag;
 
@@ -40,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> &'static str {
-    let nodes = crate::python_nodes();
+    let nodes = crate::python_nodes(&crate::fixtures::contract::QuietKit);
     let mut shown: Vec<String> = Vec::new();
     let literals = LiteralFactsService::new(
         nodes,

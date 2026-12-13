@@ -10,7 +10,7 @@ use super::types::{FieldCounts, OutcomeLabels};
 use crate::domain::literal_facts::interface::LiteralValues;
 
 use crate::domain::model_names::interface::ModelNames;
-use crate::domain::node::interface::{NodeRows, NodeWords, SemanticNodes};
+use crate::domain::node_projection::interface::{NodeRows, NodeWords, SemanticNodes};
 
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
 use crate::domain::relations::types::PythonFile;
@@ -24,7 +24,7 @@ use crate::domain::raw_format::types::{
 use crate::domain::literal_facts::types::StringValue;
 use crate::domain::model::types::TextBuffer;
 
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 

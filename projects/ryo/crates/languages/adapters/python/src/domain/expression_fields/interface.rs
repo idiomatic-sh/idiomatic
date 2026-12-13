@@ -1,7 +1,7 @@
 //! The `expression_fields` concept's interface.
 
 use crate::domain::labels::types::Field;
-use crate::domain::node::types::ChildField;
+use crate::domain::node_projection::types::ChildField;
 use ruff_python_ast::{AnyNodeRef, Expr};
 
 /// The `expression_fields` concept interface.

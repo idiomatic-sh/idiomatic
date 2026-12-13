@@ -181,12 +181,3 @@ pub(crate) struct KeyClass {
 /// A text a filler builds for one row and reuses for the next.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextBuffer(pub String);
-
-/// Reserve the worker's class table before a reverse pass.
-#[derive(Debug)]
-pub(crate) struct KeyTablePreparer<I, M> {
-    /// Provider's recording kit.
-    pub(crate) instruments: I,
-    /// Reservation failure policy.
-    pub(crate) model: M,
-}

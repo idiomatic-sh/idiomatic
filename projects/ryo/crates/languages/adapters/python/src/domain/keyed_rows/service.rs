@@ -10,7 +10,7 @@ use crate::domain::layout_facts::interface::LayoutFacts;
 use crate::domain::lexical_facts::interface::LexicalFacts;
 use crate::domain::model_flow::interface::FlowIndex as _;
 use crate::domain::model_names::interface::{FindName, ModelNames};
-use crate::domain::node::interface::NodeIdentity;
+use crate::domain::node_projection::interface::NodeIdentity;
 use crate::domain::semantic_syntax::interface::WriteSemanticSyntax;
 
 use crate::domain::model_view::types::QualifiedPath;

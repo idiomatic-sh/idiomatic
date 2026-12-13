@@ -1,7 +1,7 @@
 //! The `shape_facts` concept's interface.
 
 use super::types::ShapeBuild;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 
 /// The `shape_facts` concept interface.
 pub(crate) trait ShapeFacts {

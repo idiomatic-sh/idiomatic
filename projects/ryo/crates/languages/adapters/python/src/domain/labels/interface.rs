@@ -3,9 +3,7 @@
 use super::types::Field;
 
 /// The `labels` concept interface.
-pub(crate) trait Labels {
-    /// Collect the complete field vocabulary for the registering walk.
-    type Vocabulary<I: ryo_language::Instruments>: OrderedFieldNames;
+pub(crate) trait Labels: OrderedFieldNames {
     /// The number the element table holds for a role.
     #[must_use = "caller writes this field code into the file tree"]
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode;

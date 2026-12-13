@@ -12,7 +12,7 @@ use crate::domain::extras::types::Extra;
 
 use crate::domain::labels::types::Field;
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use crate::domain::syntax::constants::{
     BOOLEAN_SCALAR, BYTES_SCALAR, COMPLEX_SCALAR, ELLIPSIS_SCALAR, FLOAT_SCALAR, INTEGER_SCALAR,
     INTERPOLATION_CONVERSION, INTERPOLATION_DEBUG, NONE_SCALAR, SCALAR_IMAGINARY, SCALAR_KIND,
@@ -30,10 +30,10 @@ use std::fmt::Write as _;
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodePositions
-        + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::NodeIdentity
+        + crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
     P: crate::domain::model::interface::PrepareKeyTable,
@@ -399,10 +399,10 @@ impl<I: ryo_language::Instruments, N, K, M, P, L, E> ShapeFactsService<I, N, K, 
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::NodeIdentity
-        + crate::domain::node::interface::IndexNodes
-        + crate::domain::node::interface::NodePositions
-        + crate::domain::node::interface::NodeWords,
+    N: crate::domain::node_projection::interface::NodeIdentity
+        + crate::domain::node_projection::interface::IndexNodes
+        + crate::domain::node_projection::interface::NodePositions
+        + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
     P: crate::domain::model::interface::PrepareKeyTable,

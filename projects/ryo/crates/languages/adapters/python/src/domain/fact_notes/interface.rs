@@ -1,7 +1,7 @@
 //! The `fact_notes` concept's interface.
 
 use super::types::Note;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ryo_language::{ByteSlice, FileTree};
 
 /// The `fact_notes` concept interface.

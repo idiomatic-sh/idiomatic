@@ -6,8 +6,8 @@ use crate::domain::model_view::types::PartState;
 use crate::domain::expression_shapes::interface::{
     ExpressionShapes as _, WriteExpressionShapes as _,
 };
-use crate::domain::node::interface::NodeIdentity as _;
-use crate::domain::node::interface::NodePositions as _;
+use crate::domain::node_projection::interface::NodeIdentity as _;
+use crate::domain::node_projection::interface::NodePositions as _;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
 

@@ -24,11 +24,19 @@ use std::sync::{
 };
 
 /// Record the two table resets, retaining the model's real cleanup behavior.
-struct ObservedModel(Arc<AtomicUsize>, ModelService);
+struct ObservedModel(Arc<AtomicUsize>, ModelService<QuietKit>);
+
+impl crate::domain::model::interface::PrepareKeyTable for ObservedModel {
+    fn prepare_key_table<Class, Word>(
+        &self,
+        table: &mut KeyTable<Class, Word>,
+        count: Count,
+    ) -> KeyTableState {
+        self.1.prepare_key_table(table, count)
+    }
+}
 
 impl Model for ObservedModel {
-    type Preparer<I: ryo_language::Instruments> = <ModelService as Model>::Preparer<I>;
-
     fn reserve_pending<Class, Word>(
         &self,
         table: &mut KeyTable<Class, Word>,
@@ -87,8 +95,12 @@ pub(in super::super) fn substitutions() {
     let walk = PythonWalk {
         ports: WalkPorts {
             formats,
-            metadata: WalkMetadataService::new(SelectedFields, QuietKit),
-            model: ObservedModel(Arc::clone(&resets), ModelService::new()),
+            metadata: WalkMetadataService::new(
+                SelectedFields,
+                crate::domain::syntax::service::SyntaxService::new,
+                QuietKit,
+            ),
+            model: ObservedModel(Arc::clone(&resets), ModelService::new(QuietKit)),
             fills: registered.ports.fills,
             indexer: registered.ports.indexer,
             nodes: registered.ports.nodes,

@@ -98,7 +98,7 @@ fn subject(input: Input) -> Value {
     match input {
         Input::Token(token) => Value::Body(
             super::service::RawFormatService::new(
-                crate::python_nodes(),
+                crate::python_nodes(&QuietKit),
                 crate::model_names(&QuietKit),
                 crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
                 QuietKit,
@@ -121,7 +121,7 @@ fn shared_format() {
     use crate::domain::format_syntax::interface::FormatSyntax as _;
     use crate::domain::format_syntax::types::{FormatFlags, FormatProperty};
     let grammar = super::service::RawFormatService::new(
-        crate::python_nodes(),
+        crate::python_nodes(&QuietKit),
         crate::model_names(&QuietKit),
         crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
         QuietKit,
@@ -185,7 +185,7 @@ fn partial_fields(source: SyntaxCompleteness, segment: Segment) -> Value {
     use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
     use ryo_language::{Position, TreeRead as _};
     let grammar = super::service::RawFormatService::new(
-        crate::python_nodes(),
+        crate::python_nodes(&QuietKit),
         crate::model_names(&QuietKit),
         crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
         QuietKit,

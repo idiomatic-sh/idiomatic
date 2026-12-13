@@ -12,7 +12,7 @@ use crate::domain::model_view::types::Built;
 use crate::domain::model_view::types::QualifiedPath;
 
 use crate::domain::model_view::types::{Analysed, PythonScratch, PythonWalk, SemanticModel};
-use crate::domain::node::types::{WalkBuffers, Walked, WalkedTree};
+use crate::domain::node_projection::types::{WalkBuffers, Walked, WalkedTree};
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::types::PythonWalkFile;
 use crate::domain::standard_library::types::TargetVersion;

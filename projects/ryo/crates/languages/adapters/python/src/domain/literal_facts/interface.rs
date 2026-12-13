@@ -3,7 +3,7 @@
 use super::types::{LiteralPiece, StringValue};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{Flag, Position};
 

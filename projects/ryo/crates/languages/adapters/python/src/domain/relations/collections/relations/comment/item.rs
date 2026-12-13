@@ -2,7 +2,7 @@
 //! a docstring, a string the language reads as `__doc__`, which is a `string_literal` row and no comment.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
+use crate::domain::node_projection::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::token_links::types::TokenAt;

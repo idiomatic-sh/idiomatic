@@ -440,7 +440,7 @@ where
             );
         }
     }
-    let labels = LabelsService::new();
+    let labels = LabelsService::new(QuietKit);
     if names.fields.0.len() != labels.fields().count() || names.fields.0.is_empty() {
         let _written: std::fmt::Result = writeln!(
             found,

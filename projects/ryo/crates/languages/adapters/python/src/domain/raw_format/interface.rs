@@ -4,7 +4,7 @@ use super::types::RawSegments;
 use super::types::{RawFormatBody, RawFormatToken};
 use crate::domain::format_syntax::types::FormatParseResult;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node_projection::types::SyntaxFile;
 use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 
 /// The `raw_format` concept interface.
