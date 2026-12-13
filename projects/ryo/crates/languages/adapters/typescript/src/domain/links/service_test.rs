@@ -180,8 +180,11 @@ fn subject((path, specifier): Input) -> Value {
         .collect();
     let resolver = LinkResolver {
         instruments: crate::fixtures::contract::QuietKit,
-        links: LinksService,
-        packages: crate::domain::packages::service::PackagesService,
+        links: LinksService::new(
+            crate::fixtures::contract::QuietKit,
+            crate::fixtures::packages(),
+        ),
+        packages: crate::fixtures::packages(),
     };
     match resolver.outcome(
         &files,
@@ -203,7 +206,10 @@ fn succeeds() {
 
     let relocated = LinkResolver {
         instruments: crate::fixtures::contract::QuietKit,
-        links: LinksService,
+        links: LinksService::new(
+            crate::fixtures::contract::QuietKit,
+            crate::fixtures::packages(),
+        ),
         packages: LibraryRoot,
     };
     assert_eq!(
@@ -223,8 +229,11 @@ fn succeeds() {
     ];
     let resolver = LinkResolver {
         instruments: crate::fixtures::contract::QuietKit,
-        links: LinksService,
-        packages: crate::domain::packages::service::PackagesService,
+        links: LinksService::new(
+            crate::fixtures::contract::QuietKit,
+            crate::fixtures::packages(),
+        ),
+        packages: crate::fixtures::packages(),
     };
     let found = resolver.linked(
         &files,

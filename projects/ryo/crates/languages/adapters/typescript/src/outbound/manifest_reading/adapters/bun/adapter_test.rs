@@ -16,7 +16,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         check(&ManifestReadingBunAdapter::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::catalogs::service::CatalogsService,
+            crate::fixtures::catalogs(),
         ));
         Ok(())
     });

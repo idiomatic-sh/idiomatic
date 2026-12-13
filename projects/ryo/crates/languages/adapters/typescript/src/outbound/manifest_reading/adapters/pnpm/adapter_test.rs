@@ -18,8 +18,8 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         let adapter = ManifestReadingPnpmAdapter::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
-            crate::domain::catalogs::service::CatalogsService,
+            crate::fixtures::packages(),
+            crate::fixtures::catalogs(),
         );
         check(&adapter);
         let read = |text: &str| {

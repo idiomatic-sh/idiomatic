@@ -1,6 +1,7 @@
 //! Request each relation alone for a linked workspace and a refused manifest with an unresolved import.
 use super::projects::{read_requested, shown};
-use crate::domain::links::types::Linked;
+use crate::domain::manifests::interface::ProjectRows;
+use crate::fixtures::contracts::QuietReaders;
 use ryo_language::{CatalogMembership, ManifestItem, Missing, Relation, RelationsItem, Symbols};
 
 /// The sorted file IDs are app.ts (0), lib/index.ts (1), lib/package.json (2) and package.json (3).
@@ -100,7 +101,7 @@ pub(crate) fn check<Item>(
     broken: &[&str],
     reports: &[(Option<u32>, &str)],
 ) where
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = ProjectRows<QuietReaders>>,
     CatalogMembership: From<[Item::Relation; 0]>,
     <Item::Relation as RelationsItem>::Row: Describe,
 {

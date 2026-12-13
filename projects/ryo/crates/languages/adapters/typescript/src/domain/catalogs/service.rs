@@ -17,9 +17,27 @@ use ryo_language::{
 };
 use std::collections::BTreeMap;
 
-/// Stateless service implementing `Catalogs`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct CatalogsService;
+/// Worker-bound operations implementing `Catalogs`.
+#[derive(Clone, Debug)]
+pub(crate) struct CatalogsService<I, P, R> {
+    /// Workspace catalog resolution with the same kit and path policies.
+    resolver: CatalogResolver<I, P, R>,
+}
+
+impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements>
+    CatalogsService<I, P, R>
+{
+    /// Bind the worker and its collaborators once at provider composition.
+    pub(crate) const fn new(instruments: I, packages: P, requirements: R) -> Self {
+        Self {
+            resolver: CatalogResolver {
+                requirements,
+                instruments,
+                packages,
+            },
+        }
+    }
+}
 
 /// Directory named by `spec` (`file:`, `link:`, `./`, `../`).
 fn directory_of(spec: Spec<'_>) -> Option<RepositoryPath<'_>> {
@@ -80,9 +98,13 @@ fn spec_of<'a>(
     }
 }
 
-impl Catalogs for CatalogsService {
-    type Resolver<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> =
-        CatalogResolver<I, P, R>;
+impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> Catalogs
+    for CatalogsService<I, P, R>
+{
+    type Resolver = CatalogResolver<I, P, R>;
+    fn into_resolver(self) -> Self::Resolver {
+        self.resolver
+    }
 
     fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
         if origin != DependencyOrigin::Git {

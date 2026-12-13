@@ -1,7 +1,6 @@
 //! Unit cases for `SyntaxReadingService` and `WordSink`.
 
 use super::interface::SyntaxReading as _;
-use super::service::SyntaxReadingService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
 use ryo_language::{ByteSlice, FrozenDictionary, Intern as _, NameText, Offset, Symbol, TextBytes};
@@ -32,18 +31,24 @@ fn subject(scenario: Scenario) -> String {
                 &FrozenDictionary::default(),
             );
             let mut buf = WordBuffer::default();
-            let mut sink = SyntaxReadingService.word_sink(&mut words, &mut buf);
+            let mut sink = crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+                .word_sink(&mut words, &mut buf);
             let src = ByteSlice::from(&b"alpha.beta"[..]);
-            let mark = SyntaxReadingService.begin_name(&mut sink);
-            SyntaxReadingService.push_text(&mut sink, NameText::from("pre:"));
-            SyntaxReadingService.push_span(
+            let mark =
+                crate::fixtures::syntax(crate::fixtures::contract::QuietKit).begin_name(&mut sink);
+            crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+                .push_text(&mut sink, NameText::from("pre:"));
+            crate::fixtures::syntax(crate::fixtures::contract::QuietKit).push_span(
                 &mut sink,
                 src,
                 Offset::from(0_u32),
                 Offset::from(5_u32),
             );
-            let sym = SyntaxReadingService.end_name(&mut sink, mark);
-            let got = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
+            let sym = crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+                .end_name(&mut sink, mark);
+            let got = crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+                .text_of(&sink, sym)
+                .map(<&str>::from);
             assert_eq!(got, Some("pre:alpha"), "composite name must match");
             assert!(sink.built.0.is_empty(), "end_name must truncate buffer");
             String::new()
@@ -62,14 +67,20 @@ fn succeeds() {
         words.intern(TextBytes::from(b"part\xff".as_slice())),
     ));
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut words, &mut buf);
-    let empty = SyntaxReadingService.derived(&mut sink, NameText::from(""));
+    let mut sink = crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+        .word_sink(&mut words, &mut buf);
+    let empty = crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+        .derived(&mut sink, NameText::from(""));
     assert_eq!(
-        SyntaxReadingService.text_of(&sink, empty),
+        crate::fixtures::syntax(crate::fixtures::contract::QuietKit).text_of(&sink, empty),
         Some(NameText::from(""))
     );
-    assert_eq!(SyntaxReadingService.text_of(&sink, bad), None);
-    SyntaxReadingService.push_text(&mut sink, NameText::from("known"));
-    SyntaxReadingService.push_name(&mut sink, bad);
+    assert_eq!(
+        crate::fixtures::syntax(crate::fixtures::contract::QuietKit).text_of(&sink, bad),
+        None
+    );
+    crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+        .push_text(&mut sink, NameText::from("known"));
+    crate::fixtures::syntax(crate::fixtures::contract::QuietKit).push_name(&mut sink, bad);
     assert_eq!(sink.built.0, "known");
 }

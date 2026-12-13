@@ -5,7 +5,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::relations::interface::ReadPrologues as _;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::FrozenDictionary;
 
 type Input = ();
@@ -25,11 +24,12 @@ fn subject((): ()) -> String {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
+    let mut sink =
+        crate::fixtures::syntax(crate::fixtures::contract::QuietKit).word_sink(&mut dict, &mut buf);
     let sym = crate::fixtures::quiet_readers()
         .prologues()
         .argument(&mut sink);
-    SyntaxReadingService
+    crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
         .text_of(&sink, sym)
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }

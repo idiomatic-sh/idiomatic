@@ -10,7 +10,6 @@ use crate::domain::relations::interface::ReadDecorations as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FrozenDictionary, Offset, Position, TreeWrite as _,
@@ -59,13 +58,14 @@ fn subject((): ()) -> String {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
+    let mut sink =
+        crate::fixtures::syntax(crate::fixtures::contract::QuietKit).word_sink(&mut dict, &mut buf);
     let sym = crate::fixtures::quiet_readers().decorations().arguments(
         &file,
         &mut sink,
         Position::from(0_u32),
     );
-    SyntaxReadingService
+    crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
         .text_of(&sink, sym)
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())
 }

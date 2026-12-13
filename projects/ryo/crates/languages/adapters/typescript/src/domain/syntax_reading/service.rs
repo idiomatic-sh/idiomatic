@@ -17,12 +17,33 @@ use ryo_language::{
 };
 use ryo_language::{Decoded, Flag, FloatBits};
 
-/// Stateless service implementing `SyntaxReading`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SyntaxReadingService;
+/// Worker-bound operations implementing `SyntaxReading`.
+#[derive(Clone, Debug)]
+pub(crate) struct SyntaxReadingService<I, V, D> {
+    /// Literal projection bound to the selected file view and decoder.
+    numbers: NumericWriter<I, V, D>,
+}
 
-impl SyntaxReading for SyntaxReadingService {
-    type Numbers<I: ryo_language::Instruments, V: FileView, D: Decoded> = NumericWriter<I, V, D>;
+impl<I: ryo_language::Instruments, V: FileView, D: Decoded> SyntaxReadingService<I, V, D> {
+    /// Bind the worker and its collaborators once at provider composition.
+    pub(crate) const fn new(instruments: I, views: V, decoded: D) -> Self {
+        Self {
+            numbers: NumericWriter {
+                instruments,
+                decoded,
+                views,
+            },
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, V: FileView, D: Decoded> SyntaxReading
+    for SyntaxReadingService<I, V, D>
+{
+    type Numbers = NumericWriter<I, V, D>;
+    fn into_numbers(self) -> Self::Numbers {
+        self.numbers
+    }
 
     fn word_sink<'w, K>(
         &self,
@@ -75,7 +96,7 @@ impl SyntaxReading for SyntaxReadingService {
     }
 
     fn children<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
@@ -152,7 +173,7 @@ impl SyntaxReading for SyntaxReadingService {
     }
 
     fn positions<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
     ) -> impl Iterator<Item = Position> + 'a {
         (0..usize::from(file.table.element_count()))
@@ -282,18 +303,6 @@ const WRITTEN_DIGITS_CAPACITY: usize = 1026;
 impl<I: ryo_language::Instruments, V: FileView, D: Decoded> super::interface::WriteNumbers
     for NumericWriter<I, V, D>
 {
-    type Kit = I;
-    type Views = V;
-    type Decoder = D;
-
-    fn new(instruments: Self::Kit, views: Self::Views, decoded: Self::Decoder) -> Self {
-        Self {
-            instruments,
-            decoded,
-            views,
-        }
-    }
-
     fn exactness_of(&self, kind: NameText<'_>, value: NameText<'_>, raw: NameText<'_>) -> Flag {
         if <&str>::from(kind) != FLOAT_NUMBER {
             return Flag::Raised;

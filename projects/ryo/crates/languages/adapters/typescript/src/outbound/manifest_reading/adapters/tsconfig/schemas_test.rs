@@ -40,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(text: Input) -> Result<Value, Failure> {
     ManifestReadingTsconfigAdapter::new(
         crate::fixtures::contract::QuietKit,
-        crate::domain::packages::service::PackagesService,
+        crate::fixtures::packages(),
     )
     .read(&ManifestFile {
         path: FilePath::from("tsconfig.json".to_owned()),

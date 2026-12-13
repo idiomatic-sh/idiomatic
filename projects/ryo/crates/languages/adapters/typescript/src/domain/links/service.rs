@@ -15,15 +15,30 @@ use crate::domain::packages::interface::PackageLocations;
 use crate::domain::packages::types::{
     AliasPattern, Directory, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
 };
-use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+use ryo_language::{ByteSpan, FileId, FilePath};
 
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
+/// Worker-bound operations implementing `Links`.
+#[derive(Clone, Debug)]
+pub(crate) struct LinksService<I, P> {
+    /// Recorder selected for this worker.
+    instruments: I,
+    /// Paths relative to a declaring package.
+    packages: P,
+}
 
-impl LinksService {
+impl<I: ryo_language::Instruments, P: PackageLocations> LinksService<I, P> {
+    /// Bind the worker and its collaborators once at provider composition.
+    pub(crate) const fn new(instruments: I, packages: P) -> Self {
+        Self {
+            instruments,
+            packages,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, P: PackageLocations + Clone> LinksService<I, P> {
     /// Binary-searches `files` for `path`.
-    fn listed(self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+    fn listed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
         match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
             Ok(place) => Some(self.file_id(FilePlace(place))),
             Err(_) => None,
@@ -97,8 +112,15 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
     }
 }
 
-impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments, P: PackageLocations> = LinkResolver<I, Self, P>;
+impl<I: ryo_language::Instruments, P: PackageLocations + Clone> Links for LinksService<I, P> {
+    type Resolver = LinkResolver<I, Self, P>;
+    fn into_resolver(self) -> Self::Resolver {
+        LinkResolver {
+            instruments: self.instruments.clone(),
+            packages: self.packages.clone(),
+            links: self,
+        }
+    }
 
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
@@ -113,14 +135,6 @@ impl Links for LinksService {
 
     fn cause_of(&self, unresolved: &Unresolved) -> Cause {
         Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.specifier.0).into())
-    }
-
-    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
-        input.derived.clone()
-    }
-
-    fn packages_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a PackageSet {
-        &input.derived.packages
     }
 
     fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {

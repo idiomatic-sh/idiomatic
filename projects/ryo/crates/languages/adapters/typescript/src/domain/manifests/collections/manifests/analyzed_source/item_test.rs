@@ -27,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, _) = read::<AnalyzedSourceItem>(files);
+    let (written, _) = read::<AnalyzedSourceItem<crate::fixtures::contracts::QuietReaders>>(files);
     let rows: Vec<u32> = written.rows.iter().map(|row| u32::from(row.path)).collect();
     // The rows are leaked: a case compares them with rows that live for the whole run.
     (Box::leak(rows.into_boxed_slice()), written.partial)
@@ -37,7 +37,7 @@ fn subject(files: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
-        &AnalyzedSourceItem,
+        &AnalyzedSourceItem::<crate::fixtures::contracts::QuietReaders>(core::marker::PhantomData),
         ryo_language::Relation::AnalyzedSource,
         &["0", "1"],
         &["0"],

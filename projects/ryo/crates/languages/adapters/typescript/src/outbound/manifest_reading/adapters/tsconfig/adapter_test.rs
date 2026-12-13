@@ -16,7 +16,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         check(&ManifestReadingTsconfigAdapter::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
+            crate::fixtures::packages(),
         ));
         Ok(())
     });

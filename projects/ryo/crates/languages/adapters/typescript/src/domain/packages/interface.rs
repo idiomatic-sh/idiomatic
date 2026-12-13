@@ -6,10 +6,18 @@ use super::types::{
 };
 use ryo_language::{FileId, FilePackageRow, FilePath, Symbol, Symbols, WorkspaceMemberRow};
 
+/// Intern only derived manifest spellings, independent of any source file.
+pub(crate) trait ManifestSymbols {
+    /// Store one spelling in the project dictionary.
+    fn intern(&self, symbols: &mut Symbols, text: ryo_language::NameText<'_>) -> Symbol;
+}
+
 /// Pure operations over TypeScript package manifests and repository files.
 pub(crate) trait Packages: PackageLocations {
     /// The project operation bound to its root-selected collaborators.
-    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations>: AssemblePackages;
+    type Assembler: AssemblePackages;
+    /// Bind the declarations and the kit for package assembly.
+    fn assembler(&self) -> Self::Assembler;
 
     /// Resolves `path` relative to `base`, normalizing `.` and `..`.
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath;

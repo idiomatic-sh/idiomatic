@@ -17,7 +17,7 @@ pub(crate) struct WordSink<'w, I> {
 }
 
 /// Whole-file numeric literal projection.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct NumericWriter<I, V, D> {
     /// Worker kit chosen by the provider's caller.
     pub(crate) instruments: I,

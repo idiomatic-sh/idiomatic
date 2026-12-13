@@ -5,7 +5,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BoundName, WordBuffer};
 use crate::domain::relations::interface::ReadBindings as _;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::{FrozenDictionary, Offset, Position};
 
 type Input = usize;
@@ -40,11 +39,14 @@ fn subject(count: usize) -> &'static str {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
+    let mut sink =
+        crate::fixtures::syntax(crate::fixtures::contract::QuietKit).word_sink(&mut dict, &mut buf);
     let sym = crate::fixtures::quiet_readers()
         .bindings()
         .certainty(&mut sink, &candidates);
-    let word = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
+    let word = crate::fixtures::syntax(crate::fixtures::contract::QuietKit)
+        .text_of(&sink, sym)
+        .map(<&str>::from);
     if word == Some("unique") {
         "unique"
     } else {

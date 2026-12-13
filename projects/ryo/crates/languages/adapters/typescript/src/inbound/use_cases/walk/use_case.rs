@@ -7,7 +7,6 @@ use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
 use crate::domain::model::interface::Model;
-use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -139,9 +138,20 @@ fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     shrink_vec(&mut buffers.sibling_ends, items_cap);
 }
 
+/// The wrapper creates empty scratch before the first request and resets it after each walk.
+#[derive(Debug)]
+enum Visit<M> {
+    /// No walk is pending cleanup.
+    Idle,
+    /// The walk's selected model must clear its indexes, even on error.
+    Active(M),
+}
+
 /// Reusable per-worker scratch kept across files so repeated walks do not reallocate buffers.
-#[derive(Debug, Default)]
-pub(crate) struct TypeScriptScratch<P = ()> {
+#[derive(Debug)]
+pub(crate) struct TypeScriptScratch<P, M> {
+    /// Model selected by the current walk.
+    visit: Visit<M>,
     /// Per-file lazy indexes (bindings, expression shapes, line starts, word assembly buffer).
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
@@ -150,9 +160,22 @@ pub(crate) struct TypeScriptScratch<P = ()> {
     pub(crate) syntax: P,
 }
 
-impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
+impl<P: Default, M> Default for TypeScriptScratch<P, M> {
+    fn default() -> Self {
+        Self {
+            visit: Visit::Idle,
+            model: ReadIndexes::default(),
+            walk: WalkBuffers::default(),
+            syntax: P::default(),
+        }
+    }
+}
+
+impl<P: WalkScratch, M: Model + Send + 'static> WalkScratch for TypeScriptScratch<P, M> {
     fn reset_after_file(&mut self) {
-        ModelService.clear(&mut self.model);
+        if let Visit::Active(model) = core::mem::replace(&mut self.visit, Visit::Idle) {
+            model.clear(&mut self.model);
+        }
         clear_and_shrink_walk_buffers(&mut self.walk);
         self.syntax.reset_after_file();
     }
@@ -171,10 +194,10 @@ where
     N: NotesPort + 'static,
     V: OpenFile<I> + Send + Sync + 'static,
     F: FactNotes + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    M: Model + Clone + Send + Sync + 'static,
     I: Instruments,
 {
-    type Scratch = TypeScriptScratch<S::Scratch>;
+    type Scratch = TypeScriptScratch<S::Scratch, M>;
 
     const KIND_COUNT: Count = count_from_le_bytes(
         (Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT).to_le_bytes(),
@@ -306,6 +329,7 @@ where
         scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
+        scratch.visit = Visit::Active(self.ports.model.clone());
         let scripting = self.ports.scripts.select(request.path, request.source)?;
         let (script_bytes, dialect) = match &scripting {
             Scripting::Own(dialect) => (request.source, *dialect),

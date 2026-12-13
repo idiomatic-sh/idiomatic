@@ -75,6 +75,11 @@ impl WorkerTrace {
                 | "NameWriter.annotates_rows"
                 | "NameWriter.inherits_rows"
                 | "TracedNumbers.exactness_of"
+                | "LineIndexer.line_starts"
+                | "NumericWriter.numeric_literal_rows"
+                | "PackageAssembler.assembled"
+                | "CatalogResolver.resolved"
+                | "LinkResolver.linked"
         ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
@@ -142,7 +147,7 @@ fn notes_and_name_rows_record_on_the_linked_worker() {
             path: SourcePath::from("names.ts"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(
-                b"import {Base} from './base'; class Child extends Base {} function id(value: string) {return value;}"
+                b"import {Base} from './base'; class Child extends Base {} function id(value: string) {return value;} const n = 1;"
                     .as_slice(),
             ),
             fields: FieldRequest::Wanted,
@@ -161,7 +166,13 @@ fn notes_and_name_rows_record_on_the_linked_worker() {
             assert_eq!(&*import.specifier.0, "./base");
             assert_eq!(u32::from(import.start), 0);
             assert_eq!(u32::from(import.end), 28);
-            for relation in [Relation::Parameter, Relation::Annotates, Relation::Inherits] {
+            for relation in [
+                Relation::Parameter,
+                Relation::Annotates,
+                Relation::Inherits,
+                Relation::SourceLocation,
+                Relation::NumericLiteral,
+            ] {
                 let mut sink = ColumnSink::default();
                 let answer = file
                     .facts
@@ -184,6 +195,10 @@ fn notes_and_name_rows_record_on_the_linked_worker() {
             ("NameWriter.annotates_rows", false),
             ("NameWriter.inherits_rows", true),
             ("NameWriter.inherits_rows", false),
+            ("LineIndexer.line_starts", true),
+            ("LineIndexer.line_starts", false),
+            ("NumericWriter.numeric_literal_rows", true),
+            ("NumericWriter.numeric_literal_rows", false),
         ]
     );
 }
@@ -360,8 +375,10 @@ fn numeric_projection_uses_the_selected_syntax_reader() {
     let readers = crate::relation_readers(
         trace.clone(),
         crate::fixtures::name_facts(trace.clone()),
-        TokenChildrenOnly,
+        TokenChildrenOnly::new(trace.clone()),
         FileViewService::new(trace.clone(), ryo_language::CellsService),
+        crate::domain::model::service::ModelService::new(trace.clone(), ryo_language::KeysService),
+        ryo_language::KeysService,
     );
     assert_eq!(
         readers.numbers().exactness_of(
@@ -457,4 +474,185 @@ fn only_the_host_recognizes_a_document_without_a_supported_script() {
             ("typescript.walk.recognize", false)
         ]
     );
+}
+
+/// Observe the real key policy through both preparation and wrapper cleanup.
+#[derive(Clone, Default)]
+struct TracedKeys(Arc<AtomicUsize>);
+
+impl ryo_language::Keys for TracedKeys {
+    fn clear_keys<C, W>(&self, index: &mut ryo_language::RetainedKeyIndex<C, W>) {
+        let _prior = self.0.fetch_add(1, Ordering::Relaxed);
+        ryo_language::KeysService.clear_keys(index);
+    }
+
+    fn intern_key<C, W>(
+        &self,
+        index: &mut ryo_language::RetainedKeyIndex<C, W>,
+        at: ryo_language::Position,
+    ) -> ryo_language::InternedKey
+    where
+        W: std::hash::Hash + Eq + Clone,
+    {
+        ryo_language::KeysService.intern_key(index, at)
+    }
+
+    fn push_key_word<C, W>(
+        &self,
+        index: &mut ryo_language::RetainedKeyIndex<C, W>,
+        word: W,
+    ) -> ryo_language::KeyWordPush {
+        ryo_language::KeysService.push_key_word(index, word)
+    }
+}
+
+#[test]
+fn walk_uses_selected_keys_on_success_and_rejected_host_cleanup() {
+    use ryo_language::{
+        ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, VisitRequest, WalkError,
+        WalkRequest, WordRequest,
+    };
+    let keys = TracedKeys::default();
+    let kit = RootQuietInstruments;
+    let walk = NumberedWalk::new(
+        crate::build_walk(kit, keys.clone()),
+        ryo_language::DictionaryFactory::new(kit),
+        kit,
+    )
+    .expect("linked vocabulary");
+    let mut reader = walk.open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    for (path, text, clears) in [
+        ("a.ts", "let a=1;", 2),
+        ("empty.vue", "<p/>", 3),
+        ("b.ts", "let b=2;", 5),
+    ] {
+        let request = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(path),
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(text.as_bytes()),
+                fields: FieldRequest::Wanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Wanted,
+            words: WordRequest::Unwanted,
+        };
+        let result = reader.visit(request, &mut tree, &mut symbols, &mut |_, _| {
+            visits += 1;
+        });
+        if path == "empty.vue" {
+            assert!(matches!(result, Err(WalkError::Unsupported)));
+        } else {
+            result.expect("walk TypeScript");
+        }
+        assert_eq!(keys.0.load(Ordering::Relaxed), clears, "{path}");
+    }
+    assert_eq!(visits, 2);
+}
+
+/// Make all names emitted by the selected manifest readers observable.
+#[derive(Clone, Default)]
+struct RecordedNames(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl crate::domain::packages::interface::ManifestSymbols for RecordedNames {
+    fn intern(
+        &self,
+        symbols: &mut ryo_language::Symbols,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol {
+        self.0
+            .lock()
+            .expect("names")
+            .push(<&str>::from(text).to_owned());
+        ryo_language::SymbolTableService.intern(symbols, text)
+    }
+}
+
+#[test]
+fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
+    use crate::inbound::use_cases::project::use_case::TypeScriptManifests;
+    use ryo_language::{LinkedProject, ProjectFileRows, Relation, Symbols};
+    let names = RecordedNames::default();
+    let kit = RootQuietInstruments;
+    let project = LinkedProject::<_, _, TypeScriptManifests>::with_manifests(
+        crate::build_project(kit, names.clone()),
+        kit,
+    );
+    let files = &[
+        ("package.json", r#"{"dependencies":{"alias":"npm:core@1"}}"#),
+        ("bad/package.json", "{"),
+    ];
+    let mut symbols = Symbols::default();
+    for (relation, expected) in [
+        (
+            Relation::PackageDependency,
+            &["alias", "core", "npm:core@1", "", "", ""][..],
+        ),
+        (
+            Relation::ManifestDiagnostic,
+            &[
+                "file-origin",
+                "parse",
+                "package.json",
+                "unreadable-manifest",
+                "EOF while parsing an object at line 1 column 1",
+            ][..],
+        ),
+    ] {
+        let request = crate::fixtures::projects::request(files, vec![relation]);
+        let rows = request.with_request(|input| {
+            let mut rows = ProjectFileRows::default();
+            let result = project
+                .project(input, &mut symbols, &mut rows)
+                .expect("manifest resolution");
+            assert_eq!(result.refused.len(), 1);
+            rows
+        });
+        assert_ne!(rows, ProjectFileRows::default());
+        assert_eq!(
+            std::mem::take(&mut *names.0.lock().expect("names")),
+            expected
+        );
+    }
+}
+
+#[test]
+fn linked_project_measures_selected_workers_only_when_requested() {
+    use ryo_language::{ProjectFileRows, Relation, Symbols};
+    let trace = WorkerTrace::default();
+    let connection = crate::linked(trace.clone()).expect("link TypeScript");
+    trace.assert_complete();
+    for relation in [Relation::PackageDependency, Relation::SourceDependency] {
+        let owned =
+            crate::fixtures::projects::request(crate::fixtures::projects::IMPORTS, vec![relation]);
+        let mut rows = ProjectFileRows::default();
+        let result = owned
+            .with_request(|request| {
+                connection
+                    .project()
+                    .project(request, &mut Symbols::default(), &mut rows)
+            })
+            .expect("resolve project");
+        assert_eq!(result.refused, []);
+        assert_ne!(rows, ProjectFileRows::default());
+        let mut expected = vec![
+            ("PackageAssembler.assembled", true),
+            ("PackageAssembler.assembled", false),
+            ("CatalogResolver.resolved", true),
+            ("CatalogResolver.resolved", false),
+        ];
+        if relation == Relation::SourceDependency {
+            expected.extend([
+                ("LinkResolver.linked", true),
+                ("LinkResolver.linked", false),
+            ]);
+        }
+        assert_eq!(
+            std::mem::take(&mut *trace.0.lock().expect("trace lock")),
+            expected
+        );
+    }
 }

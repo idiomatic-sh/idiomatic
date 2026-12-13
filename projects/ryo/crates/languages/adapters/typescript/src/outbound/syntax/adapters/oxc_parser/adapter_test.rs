@@ -661,7 +661,9 @@ impl Instruments for RootTrace {
 fn check_root_prefix() -> Result<(), String> {
     use Event::{Enter, Leave};
     let log = RootTrace::default();
-    let adapter = crate::build_walk(log.clone()).ports.syntax;
+    let adapter = crate::build_walk(log.clone(), ryo_language::KeysService)
+        .ports
+        .syntax;
     let source = SyntaxSource(b"const pattern = /ab+/;");
     let dialect = Dialect::TypeScript;
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));

@@ -10,7 +10,7 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::manifests::interface::{LinksDemand, Manifests, ProjectRows, RowReaders};
 use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
@@ -39,7 +39,9 @@ pub(crate) trait ManifestReaders: Send + Sync + 'static {
 
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F> {
+pub(crate) struct ProjectPorts<R, N, M, P, C, L, X, F, A> {
+    /// Manifest row operations selected at composition.
+    pub(crate) rows: A,
     /// Classifies files from the registered manifest basenames.
     pub(crate) files: F,
     /// Select whether project resolution must link source imports.
@@ -74,8 +76,8 @@ impl<I, Ports> ProjectContract<I, Ports> {
     }
 }
 
-impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
-    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
+impl<I, R, N, M, P, C, L, X, F, A> ProjectUseCase
+    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F, A>>
 where
     I: ryo_language::Instruments,
     R: ManifestReaders,
@@ -86,8 +88,9 @@ where
     L: ResolveLinks + Send + Sync,
     X: ProjectContext + Send + Sync,
     F: Files + Send + Sync,
+    A: RowReaders + Clone,
 {
-    type Derived = Linked;
+    type Derived = ProjectRows<A>;
     type PerFile = NoPerFileProject;
 
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
@@ -117,7 +120,10 @@ where
         ryo_language::ProjectEntrySource::Absent
     }
 
-    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         let mut packages = PackageSet::default();
         let candidates: Vec<FilePath> = request
             .manifests
@@ -162,13 +168,16 @@ where
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            derived,
+            derived: ProjectRows {
+                linked: derived,
+                readers: self.ports.rows.clone(),
+            },
         })
     }
 
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::PackageDependency, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -180,7 +189,7 @@ where
 
     fn workspace_member<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -192,7 +201,7 @@ where
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -204,7 +213,7 @@ where
 
     fn module_identity<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -213,7 +222,7 @@ where
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -222,7 +231,7 @@ where
 
     fn file_package<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::FilePackage, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -232,7 +241,7 @@ where
 
     fn source_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::SourceDependency, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -244,7 +253,7 @@ where
 
     fn analyzed_source<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Linked, Worker>>
+    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -258,16 +267,16 @@ where
 /// Compile each manifest dispatch against the TypeScript project model.
 pub(crate) struct TypeScriptManifests;
 
-impl<I, Ports> ryo_language::ManifestPlan<ProjectContract<I, Ports>> for TypeScriptManifests
+impl<I, Ports, A> ryo_language::ManifestPlan<ProjectContract<I, Ports>> for TypeScriptManifests
 where
-    ProjectContract<I, Ports>: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
+    ProjectContract<I, Ports>: ProjectUseCase<Derived = ProjectRows<A>, PerFile = NoPerFileProject>,
 {
-    type AnalyzedSource = AnalyzedSourceItem;
-    type FilePackage = FilePackageItem;
-    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type AnalyzedSource = AnalyzedSourceItem<A>;
+    type FilePackage = FilePackageItem<A>;
+    type ManifestDiagnostic = ManifestDiagnosticItem<A>;
     type ModuleIdentity = ryo_language::RegisteredManifest;
-    type PackageDependency = PackageDependencyItem;
+    type PackageDependency = PackageDependencyItem<A>;
     type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
-    type SourceDependency = SourceDependencyItem;
-    type WorkspaceMember = WorkspaceMemberItem;
+    type SourceDependency = SourceDependencyItem<A>;
+    type WorkspaceMember = WorkspaceMemberItem<A>;
 }

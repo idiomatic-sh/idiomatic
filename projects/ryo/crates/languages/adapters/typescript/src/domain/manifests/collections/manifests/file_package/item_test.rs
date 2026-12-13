@@ -44,7 +44,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject((files, expected): Input) -> Value {
-    let (written, _) = read::<FilePackageItem>(files);
+    let (written, _) = read::<FilePackageItem<crate::fixtures::contracts::QuietReaders>>(files);
     written.partial == 0
         && written
             .rows
@@ -57,7 +57,7 @@ fn subject((files, expected): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
-        &FilePackageItem,
+        &FilePackageItem::<crate::fixtures::contracts::QuietReaders>(core::marker::PhantomData),
         ryo_language::Relation::FilePackage,
         &["0 in 3", "1 in 2", "2 in 2", "3 in 3"],
         &[],

@@ -2,7 +2,7 @@
 
 use super::interface::Model;
 use super::types::{IndexState, ReadIndexes, ShapeTable};
-use ryo_language::{Keys as _, KeysService, Offset, RetainedKeyIndex};
+use ryo_language::{Keys, Offset, RetainedKeyIndex};
 
 /// Soft capacity retained in `BindingIndex::names` and `ReadIndexes::lines` between files.
 const SOFT_CAP_NAMES_AND_LINES: usize = 4_096;
@@ -13,12 +13,29 @@ const SOFT_CAP_SHAPE_CLASSES: usize = 16_384;
 /// Soft byte capacity retained in `ReadIndexes::word_buf` between files (`4 KiB`).
 const SOFT_CAP_WORD_BUF_BYTES: usize = 4_096;
 
-/// Stateless service implementing `Model`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelService;
+/// Worker-bound operations implementing `Model`.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelService<I, K> {
+    /// Recorder selected for this worker.
+    instruments: I,
+    /// Lifecycle operations for retained structural keys.
+    keys: K,
+}
 
-impl Model for ModelService {
-    type Lines<I: ryo_language::Instruments> = super::types::LineIndexer<I>;
+impl<I: ryo_language::Instruments, K: Keys> ModelService<I, K> {
+    /// Bind the worker and its collaborators once at provider composition.
+    pub(crate) const fn new(instruments: I, keys: K) -> Self {
+        Self { instruments, keys }
+    }
+}
+
+impl<I: ryo_language::Instruments, K: Keys> Model for ModelService<I, K> {
+    type Lines = super::types::LineIndexer<I>;
+    fn lines(&self) -> Self::Lines {
+        Self::Lines {
+            instruments: self.instruments.clone(),
+        }
+    }
 
     fn clear(&self, indexes: &mut ReadIndexes) {
         let bindings = indexes.bindings.get_mut();
@@ -43,7 +60,7 @@ impl Model for ModelService {
             shapes.classes.shrink_to(SOFT_CAP_SHAPE_CLASSES);
             shapes.index = RetainedKeyIndex::default();
         } else {
-            KeysService.clear_keys(&mut shapes.index);
+            self.keys.clear_keys(&mut shapes.index);
         }
     }
 
@@ -56,12 +73,6 @@ impl Model for ModelService {
 }
 
 impl<I: ryo_language::Instruments> super::interface::IndexLines for super::types::LineIndexer<I> {
-    type Kit = I;
-
-    fn new(instruments: Self::Kit) -> Self {
-        Self { instruments }
-    }
-
     fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let mark = self
             .instruments

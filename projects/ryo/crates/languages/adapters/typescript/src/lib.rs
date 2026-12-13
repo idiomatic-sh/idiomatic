@@ -19,9 +19,7 @@ pub(crate) mod fixtures;
 mod lib_test;
 
 use crate::domain::catalogs::{
-    interface::Catalogs,
-    service::CatalogsService,
-    types::{CatalogResolver, RequirementReader},
+    interface::Catalogs as _, service::CatalogsService, types::RequirementReader,
 };
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::field_placing::service::FieldPlacingService;
@@ -30,17 +28,16 @@ use crate::domain::file_view::interface::{FileView, WriteDiagnostics as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
-use crate::domain::model::interface::IndexLines as _;
+use crate::domain::manifests::interface::RowParts;
 use crate::domain::model::{interface::Model, service::ModelService};
 use crate::domain::packages::constants::SEPARATOR;
-use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
-use crate::domain::packages::{interface::Packages, service::PackagesService};
+use crate::domain::packages::types::{Fact, ManifestPath};
+use crate::domain::packages::{interface::Packages as _, service::PackagesService};
 use crate::domain::patterns::interface::{DetectCarriers as _, Patterns};
 use crate::domain::patterns::service::PatternsService;
 use crate::domain::relations::interface::RelationReaders;
 use crate::domain::syntax::types::{Stretch, Written};
 use crate::domain::syntax_reading::interface::SyntaxReading;
-use crate::domain::syntax_reading::interface::WriteNumbers as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
@@ -55,7 +52,7 @@ use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::composition::build_oxc_parser;
-use domain::links::{interface::Links, service::LinksService, types::LinkResolver};
+use domain::links::{interface::Links as _, service::LinksService};
 use ryo_language::{ByteSlice, Count, Recognition, SourcePath};
 use ryo_language::{
     FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, ManifestFile,
@@ -230,11 +227,13 @@ where
 }
 
 /// Compose the relation readers once for the lifetime of the linked walk.
-fn relation_readers<I, N, S, V>(
+fn relation_readers<I, N, S, V, M, K>(
     instruments: I,
     names: N,
     syntax: S,
     views: V,
+    model: M,
+    keys: K,
 ) -> impl RelationReaders
 where
     I: Instruments,
@@ -242,7 +241,10 @@ where
     S: SyntaxReading + Clone + Send + Sync,
     V: FileView<Kit = I> + Clone + Send + Sync,
     V::Encoding: Clone + Send + Sync,
-    S::Numbers<I, V, ryo_language::DecodedService>: Send + Sync,
+    S::Numbers: Send + Sync,
+    M: Model + Clone + Send + Sync,
+    M::Lines: Send + Sync,
+    K: ryo_language::Keys + Send + Sync,
     V::Diagnostics<ryo_language::DiagnosticRowsService<V::Encoding, I>>: Send + Sync,
 {
     let readers = domain::file_view::types::SyntaxReaders {
@@ -257,17 +259,13 @@ where
         syntax.clone(),
         scopes.clone(),
     );
-    let numbers = S::Numbers::<I, V, ryo_language::DecodedService>::new(
-        instruments.clone(),
-        views.clone(),
-        ryo_language::DecodedService,
-    );
+    let numbers = syntax.clone().into_numbers();
     let diagnostics = V::Diagnostics::<ryo_language::DiagnosticRowsService<V::Encoding, I>>::new(
         instruments.clone(),
         views.encoding().clone(),
         ryo_language::DiagnosticRowsService::new(views.encoding().clone(), instruments.clone()),
     );
-    let lines = <ModelService as Model>::Lines::<I>::new(instruments.clone());
+    let lines = model.lines();
     domain::relations::interface::RelationParts {
         flags: domain::syntax::service::SyntaxService::new(instruments.clone()),
         decorations: domain::decorations::service::DecorationsService::new(
@@ -300,8 +298,8 @@ where
         shapes: domain::expression_shapes::service::ExpressionShapesService::new(
             instruments.clone(),
             readers,
-            ModelService,
-            ryo_language::KeyBatchService::new(ryo_language::KeysService, instruments.clone()),
+            model.clone(),
+            ryo_language::KeyBatchService::new(keys, instruments.clone()),
         ),
         numbers,
         diagnostics,
@@ -309,7 +307,7 @@ where
             ryo_language::FlowService,
             instruments,
         ),
-        model: ModelService,
+        model,
         lines,
         scopes,
         bindings,
@@ -320,8 +318,9 @@ where
 }
 
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
-fn build_walk<I>(
+fn build_walk<I, K>(
     instruments: I,
+    keys: K,
 ) -> TypeScriptWalk<
     WalkPorts<
         impl outbound::syntax::interface::SyntaxPort<I>,
@@ -330,7 +329,7 @@ fn build_walk<I>(
         I,
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::FactNotes,
-        impl Model,
+        impl Model + Clone,
         ryo_language::FillService<I, ryo_language::CatalogService, impl RelationReaders>,
         impl domain::fields::interface::Fields,
         impl domain::patterns::interface::DetectCarriers,
@@ -339,20 +338,31 @@ fn build_walk<I>(
 >
 where
     I: Instruments,
+    K: ryo_language::Keys + Clone + Send + Sync + 'static,
 {
     // The provider root selects independent readers, both recording on the linked kit.
     let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
     let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
     let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
+    let model = ModelService::new(instruments.clone(), keys.clone());
+    let syntax = SyntaxReadingService::new(
+        instruments.clone(),
+        views.clone(),
+        ryo_language::DecodedService,
+    );
     let names = domain::name_facts::service::NameFactsService::new(
-        SyntaxReadingService,
+        syntax.clone(),
         views.clone(),
         ryo_language::TermsService,
         instruments.clone(),
     );
     let carriers = <PatternsService<
         I,
-        SyntaxReadingService,
+        SyntaxReadingService<
+            I,
+            FileViewService<I, ryo_language::CellsService>,
+            ryo_language::DecodedService,
+        >,
         FileViewService<I, ryo_language::CellsService>,
     > as Patterns>::Carriers::<ryo_language::TreesService>::new(
         ryo_language::TreesService
@@ -370,11 +380,13 @@ where
                 relation_readers(
                     instruments.clone(),
                     names.clone(),
-                    SyntaxReadingService,
+                    syntax.clone(),
                     views,
+                    model.clone(),
+                    keys,
                 ),
             ),
-            model: ModelService,
+            model,
             syntax: build_oxc_parser(
                 instruments.clone(),
                 FieldsService::new(instruments.clone()),
@@ -392,7 +404,7 @@ where
                 },
             ),
             notes: WalkNotes {
-                facts: FactNotesService::new(instruments.clone(), names, SyntaxReadingService),
+                facts: FactNotesService::new(instruments.clone(), names, syntax),
                 codec: postcard(instruments.clone()),
             },
             instruments,
@@ -400,9 +412,18 @@ where
     }
 }
 
+/// Reader choices shared by the resolver and manifest items.
+type ProjectReaders<I, T> = RowParts<
+    PackagesService<I, T>,
+    CatalogsService<I, PackagesService<I, T>, RequirementReader<PackagesService<I, T>>>,
+    LinksService<I, PackagesService<I, T>>,
+    T,
+>;
+
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
-fn build_project<I>(
+fn build_project<I, T>(
     instruments: I,
+    symbols: T,
 ) -> ProjectContract<
     I,
     ProjectPorts<
@@ -414,47 +435,45 @@ fn build_project<I>(
         impl domain::links::interface::ResolveLinks,
         impl ryo_language::ProjectContext,
         impl ryo_language::Files,
+        ProjectReaders<I, T>,
     >,
 >
 where
     I: Instruments,
+    T: domain::packages::interface::ManifestSymbols + Clone + Send + Sync + 'static,
 {
+    let packages = PackagesService::new(instruments.clone(), symbols.clone());
     let requirements = RequirementReader {
-        packages: PackagesService,
+        packages: packages.clone(),
     };
-    let packages: <PackagesService as Packages>::Assembler<I, _> = PackageAssembler {
-        declarations: PackagesService,
-        instruments: instruments.clone(),
-    };
-    let catalogs: <CatalogsService as Catalogs>::Resolver<I, _, _> = CatalogResolver {
-        requirements,
-        instruments: instruments.clone(),
-        packages: PackagesService,
-    };
-    let links: <LinksService as Links>::Resolver<I, _> = LinkResolver {
-        instruments: instruments.clone(),
-        links: LinksService,
-        packages: PackagesService,
-    };
+    let catalogs =
+        CatalogsService::new(instruments.clone(), packages.clone(), requirements.clone());
+    let links = LinksService::new(instruments.clone(), packages.clone());
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
             files: ryo_language::FilesService::new(instruments.clone()),
             manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
-            packages,
-            catalogs,
-            links,
+            rows: RowParts {
+                symbols,
+                packages: packages.clone(),
+                catalogs: catalogs.clone(),
+                links: links.clone(),
+            },
+            packages: packages.assembler(),
+            catalogs: catalogs.clone().into_resolver(),
+            links: links.into_resolver(),
             context: ryo_language::ProjectContextService,
             readers: TypeScriptManifestReaders {
                 npm: npm(
                     instruments.clone(),
-                    PackagesService,
-                    CatalogsService,
+                    packages.clone(),
+                    catalogs.clone(),
                     requirements,
                 ),
-                pnpm: pnpm(instruments.clone(), PackagesService, CatalogsService),
-                bun: bun(instruments.clone(), CatalogsService),
-                tsconfig: tsconfig(instruments.clone(), PackagesService),
+                pnpm: pnpm(instruments.clone(), packages.clone(), catalogs.clone()),
+                bun: bun(instruments.clone(), catalogs),
+                tsconfig: tsconfig(instruments.clone(), packages),
             },
             notes: postcard(instruments),
         },
@@ -470,8 +489,8 @@ pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesErro
 where
     I: Instruments,
 {
-    let walk = build_walk(instruments.clone());
-    let project = build_project(instruments.clone());
+    let walk = build_walk(instruments.clone(), ryo_language::KeysService);
+    let project = build_project(instruments.clone(), ryo_language::SymbolTableService);
     ryo_language::link!(
         NAME,
         walk: walk,
@@ -496,8 +515,8 @@ where
     I: Instruments,
     R: LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
-    let project = build_project(instruments.clone());
+    let walk = build_walk(instruments.clone(), ryo_language::KeysService);
+    let project = build_project(instruments.clone(), ryo_language::SymbolTableService);
     ryo_language::link!(
         NAME,
         walk: walk,

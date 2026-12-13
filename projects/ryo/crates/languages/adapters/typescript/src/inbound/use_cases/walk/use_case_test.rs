@@ -10,7 +10,6 @@ use crate::domain::file_view::types::{
     FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
 };
 use crate::domain::syntax::types::{Dialect, Stretch};
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::factory::postcard;
@@ -363,14 +362,14 @@ fn selected_syntax() -> Result<Value, Failure> {
         source,
         relations,
         names.clone(),
-        SyntaxReadingService,
+        crate::fixtures::syntax(QuietKit),
         NoteRequest::Unwanted,
     )?;
     let (_, filtered) = probe_lazy_walk(
         source,
         relations,
         names,
-        TokenChildrenOnly,
+        TokenChildrenOnly::new(QuietKit),
         NoteRequest::Unwanted,
     )?;
     let ([normal_directives, 1], [filtered_directives, 1]) =
@@ -422,7 +421,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             source,
             relations,
             crate::fixtures::name_facts(QuietKit),
-            SyntaxReadingService,
+            crate::fixtures::syntax(QuietKit),
             NoteRequest::Unwanted,
         )
         .map(|(outcome, _)| outcome),
@@ -434,11 +433,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 source,
                 relations,
                 crate::fixtures::name_facts(QuietKit),
-                SyntaxReadingService,
+                crate::fixtures::syntax(QuietKit),
                 NoteRequest::Wanted,
             )?;
             let names = crate::domain::name_facts::service::NameFactsService::new(
-                TokenChildrenOnly,
+                TokenChildrenOnly::new(QuietKit),
                 FileViewService::new(QuietKit, ryo_language::CellsService),
                 ryo_language::TermsService,
                 QuietKit,
@@ -447,7 +446,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 source,
                 relations,
                 names,
-                SyntaxReadingService,
+                crate::fixtures::syntax(QuietKit),
                 NoteRequest::Wanted,
             )?;
             let ([normal_parameters, 3], [substituted_parameters, 3]) =
@@ -680,11 +679,7 @@ fn probe_lazy_walk<'a, S>(
 ) -> Result<(Outcome, FillListVisit<'a>), WalkError>
 where
     S: crate::domain::syntax_reading::interface::SyntaxReading + Clone + Send + Sync + 'static,
-    S::Numbers<
-        QuietKit,
-        FileViewService<QuietKit, ryo_language::CellsService>,
-        ryo_language::DecodedService,
-    >: Send + Sync,
+    S::Numbers: Send + Sync,
 {
     let syntax = CountingSyntax {
         inner: build_oxc_parser(
@@ -716,6 +711,11 @@ where
                     names.clone(),
                     traversal.clone(),
                     FileViewService::new(QuietKit, ryo_language::CellsService),
+                    crate::domain::model::service::ModelService::new(
+                        QuietKit,
+                        ryo_language::KeysService,
+                    ),
+                    ryo_language::KeysService,
                 ),
             ),
             scripts: super::service::ScriptSelectionService::new(
@@ -727,7 +727,10 @@ where
                 inner: FileViewService::new(QuietKit, ryo_language::CellsService),
                 calls: AtomicUsize::new(0),
             },
-            model: crate::domain::model::service::ModelService,
+            model: crate::domain::model::service::ModelService::new(
+                QuietKit,
+                ryo_language::KeysService,
+            ),
             syntax,
             notes: WalkNotes {
                 facts: FactNotesService::new(QuietKit, names, traversal),

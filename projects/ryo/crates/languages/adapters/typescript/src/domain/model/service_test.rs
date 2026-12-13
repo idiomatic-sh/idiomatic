@@ -62,7 +62,11 @@ fn subject(scenario: Scenario) -> bool {
             let mut indexes = ReadIndexes::default();
             indexes.bindings.get_mut().state = IndexState::Indexed;
             indexes.lines.get_mut().push(Offset::from(42_u32));
-            ModelService.clear(&mut indexes);
+            ModelService::new(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::KeysService,
+            )
+            .clear(&mut indexes);
             indexes.bindings.get_mut().state == IndexState::Pending
                 && indexes.lines.get_mut().is_empty()
                 && indexes.lines.get_mut().capacity() >= 1
@@ -83,7 +87,11 @@ fn subject(scenario: Scenario) -> bool {
                 .get_mut()
                 .0
                 .push_str(&"x".repeat(32_768_usize));
-            ModelService.clear(&mut indexes);
+            ModelService::new(
+                crate::fixtures::contract::QuietKit,
+                ryo_language::KeysService,
+            )
+            .clear(&mut indexes);
             let shrunk = indexes.lines.get_mut().capacity() <= 4_096_usize
                 && indexes.shapes.get_mut().classes.capacity() <= 16_384_usize
                 && indexes.word_buf.get_mut().0.capacity() <= 4_096_usize;

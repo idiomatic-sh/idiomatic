@@ -53,10 +53,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject((path, text): Input) -> Result<Value, Failure> {
     let declared = ManifestReadingNpmAdapter::new(
         crate::fixtures::contract::QuietKit,
-        crate::domain::packages::service::PackagesService,
-        crate::domain::catalogs::service::CatalogsService,
+        crate::fixtures::packages(),
+        crate::fixtures::catalogs(),
         crate::domain::catalogs::types::RequirementReader {
-            packages: crate::domain::packages::service::PackagesService,
+            packages: crate::fixtures::packages(),
         },
     )
     .read(

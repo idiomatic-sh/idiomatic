@@ -1,7 +1,9 @@
 //! Implementation of `Packages`: pure repository package edges and nearest-package file ownership.
 
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
-use super::interface::{AssemblePackages, CombineDeclarations, PackageLocations, Packages};
+use super::interface::{
+    AssemblePackages, CombineDeclarations, ManifestSymbols, PackageLocations, Packages,
+};
 use super::types::PackageAssembler;
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
@@ -10,13 +12,27 @@ use super::types::{
 };
 use ryo_language::{
     ByteSlice, DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, NO_FILE,
-    NameText, Optionality, Refused, Symbol, SymbolTable as _, SymbolTableService, Symbols,
-    ToolMessage, WorkspaceMemberRow,
+    NameText, Optionality, Refused, Symbol, SymbolTable, Symbols, ToolMessage, WorkspaceMemberRow,
 };
 
-/// Stateless service implementing `Packages`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PackagesService;
+/// Worker-bound operations implementing `Packages`.
+#[derive(Clone, Debug)]
+pub(crate) struct PackagesService<I, T> {
+    /// Recorder selected for this worker.
+    instruments: I,
+    /// Intern manifest spellings in the project's dictionary.
+    symbols: T,
+}
+
+impl<I: ryo_language::Instruments, T: ManifestSymbols> PackagesService<I, T> {
+    /// Bind the worker and its collaborators once at provider composition.
+    pub(crate) const fn new(instruments: I, symbols: T) -> Self {
+        Self {
+            instruments,
+            symbols,
+        }
+    }
+}
 
 /// Override spec replacing `name` for `package`, read from the workspace root or standalone manifest.
 fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) -> Version {
@@ -36,7 +52,7 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
         .unwrap_or_else(|| Version(Box::default()))
 }
 
-impl PackageLocations for PackagesService {
+impl<I: ryo_language::Instruments, T: ManifestSymbols> PackageLocations for PackagesService<I, T> {
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
         Directory(
             path.0
@@ -59,8 +75,14 @@ impl PackageLocations for PackagesService {
     }
 }
 
-impl Packages for PackagesService {
-    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations> = PackageAssembler<I, D>;
+impl<I: ryo_language::Instruments, T: ManifestSymbols + Clone> Packages for PackagesService<I, T> {
+    type Assembler = PackageAssembler<I, Self>;
+    fn assembler(&self) -> Self::Assembler {
+        PackageAssembler {
+            instruments: self.instruments.clone(),
+            declarations: self.clone(),
+        }
+    }
 
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
         if path.0.starts_with(SEPARATOR) {
@@ -273,11 +295,8 @@ impl Packages for PackagesService {
     }
 
     fn named(&self, symbols: &mut Symbols, name: &PackageName) -> Symbol {
-        SymbolTableService.intern_derived(
-            symbols,
-            ByteSlice::from(&[][..]),
-            NameText::from(name.0.as_ref()),
-        )
+        self.symbols
+            .intern(symbols, NameText::from(name.0.as_ref()))
     }
 
     fn projected<Row>(&self, packages: &PackageSet, rows: Vec<Row>) -> PackageProjection<Row> {
@@ -288,7 +307,9 @@ impl Packages for PackagesService {
     }
 }
 
-impl CombineDeclarations for PackagesService {
+impl<I: ryo_language::Instruments, T: ManifestSymbols> CombineDeclarations
+    for PackagesService<I, T>
+{
     fn combined(&self, mut left: Declared, right: Declared) -> Declared {
         left.name = left.name.or(right.name);
         left.members.extend(right.members);
@@ -340,5 +361,11 @@ impl<I: ryo_language::Instruments, P: CombineDeclarations> AssemblePackages
         }
         self.instruments.leave(start, &[]);
         packages
+    }
+}
+
+impl<T: SymbolTable> ManifestSymbols for T {
+    fn intern(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
+        self.intern_derived(symbols, ByteSlice::from(&[][..]), text)
     }
 }

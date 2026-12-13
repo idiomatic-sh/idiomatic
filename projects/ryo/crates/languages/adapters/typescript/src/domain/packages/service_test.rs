@@ -1,7 +1,6 @@
 //! Relative configuration paths normalize segments before package ownership.
 
 use super::interface::{AssemblePackages as _, Packages as _};
-use super::service::PackagesService;
 use super::types::{Declared, Fact, ManifestPath, Package, PackageName};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -45,7 +44,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((base, path, expected): Input) -> Value {
-    PackagesService
+    crate::fixtures::packages()
         .relative(
             super::types::Directory(base),
             super::types::RepositoryPath(path),
@@ -62,7 +61,7 @@ fn succeeds() {
     // Secondary configuration can precede its package. A configuration alone
     // must never create a package for a missing manifest.
     let assembler = super::types::PackageAssembler {
-        declarations: PackagesService,
+        declarations: crate::fixtures::packages(),
         instruments: crate::fixtures::contract::QuietKit,
     };
     let manifest = ManifestPath("app/package.json".into());

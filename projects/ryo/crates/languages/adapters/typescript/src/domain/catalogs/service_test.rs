@@ -2,11 +2,11 @@
 //! and npm and Yarn workspaces unchanged, each with the control that shows what the case rests on.
 
 use super::interface::Catalogs as _;
-use super::service::CatalogsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
+use crate::fixtures::contracts::QuietReaders;
 use crate::fixtures::projects::{read, shown};
 use crate::fixtures::workspaces::{
     BUN_NO_CATALOG, BUN_TOP_LEVEL_CATALOGS, BUN_WORKSPACES_CATALOG, MEMBER_OVERRIDES,
@@ -228,8 +228,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(ask: Input) -> Value {
     match ask {
         Ask::Exactness(spec) => {
-            let exact =
-                CatalogsService.exactness(&crate::domain::packages::types::Version(spec.into()));
+            let exact = crate::fixtures::catalogs()
+                .exactness(&crate::domain::packages::types::Version(spec.into()));
             (
                 if exact == ryo_language::Flag::Raised {
                     "exact"
@@ -240,7 +240,7 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Members(files) => {
-            let (written, _) = read::<WorkspaceMemberItem>(files);
+            let (written, _) = read::<WorkspaceMemberItem<QuietReaders>>(files);
             (
                 Box::leak(
                     written
@@ -257,7 +257,7 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Ownership(files) => {
-            let (written, _) = read::<FilePackageItem>(files);
+            let (written, _) = read::<FilePackageItem<QuietReaders>>(files);
             (
                 Box::leak(
                     written
@@ -272,7 +272,7 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Written(files) => {
-            let (written, symbols) = read::<PackageDependencyItem>(files);
+            let (written, symbols) = read::<PackageDependencyItem<QuietReaders>>(files);
             (
                 Box::leak(
                     written
@@ -303,7 +303,7 @@ fn subject(ask: Input) -> Value {
             )
         }
         Ask::Dependencies(files) => {
-            let (written, symbols) = read::<PackageDependencyItem>(files);
+            let (written, symbols) = read::<PackageDependencyItem<QuietReaders>>(files);
             (
                 Box::leak(
                     written

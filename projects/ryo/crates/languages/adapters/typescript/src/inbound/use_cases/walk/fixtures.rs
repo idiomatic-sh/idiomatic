@@ -9,7 +9,6 @@ use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::Stretch;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::syntax_reading::interface::{SyntaxReading, WriteNumbers};
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::syntax_reading::types::{NameMark, WordSink};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
@@ -70,8 +69,13 @@ pub(crate) fn fake_walk()
                 crate::relation_readers(
                     WalkQuietInstruments,
                     crate::fixtures::name_facts(WalkQuietInstruments),
-                    SyntaxReadingService,
+                    crate::fixtures::syntax(WalkQuietInstruments),
                     FileViewService::new(WalkQuietInstruments, ryo_language::CellsService),
+                    crate::domain::model::service::ModelService::new(
+                        WalkQuietInstruments,
+                        ryo_language::KeysService,
+                    ),
+                    ryo_language::KeysService,
                 ),
             ),
             scripts: super::service::ScriptSelectionService::new(
@@ -80,13 +84,16 @@ pub(crate) fn fake_walk()
                 EmptyEmbeddedReaders,
             ),
             views: FileViewService::new(WalkQuietInstruments, ryo_language::CellsService),
-            model: crate::domain::model::service::ModelService,
+            model: crate::domain::model::service::ModelService::new(
+                WalkQuietInstruments,
+                ryo_language::KeysService,
+            ),
             syntax: SyntaxFake,
             notes: WalkNotes {
                 facts: FactNotesService::new(
                     WalkQuietInstruments,
                     crate::fixtures::name_facts(WalkQuietInstruments),
-                    SyntaxReadingService,
+                    crate::fixtures::syntax(WalkQuietInstruments),
                 ),
                 codec: NotesFake,
             },
@@ -96,15 +103,38 @@ pub(crate) fn fake_walk()
 }
 
 /// Keep token children visible to name decoding while hiding AST child nodes.
-#[derive(Clone, Copy)]
-pub(crate) struct TokenChildrenOnly;
+#[derive(Clone)]
+pub(crate) struct TokenChildrenOnly<I> {
+    instruments: I,
+    syntax: crate::domain::syntax_reading::service::SyntaxReadingService<
+        I,
+        FileViewService<I, ryo_language::CellsService>,
+        ryo_language::DecodedService,
+    >,
+}
 
-impl SyntaxReading for TokenChildrenOnly {
-    type Numbers<
-        I: Instruments,
-        V: crate::domain::file_view::interface::FileView,
-        D: ryo_language::Decoded,
-    > = TracedNumbers<I, V, D>;
+impl<I: Instruments> TokenChildrenOnly<I> {
+    pub(crate) fn new(instruments: I) -> Self {
+        Self {
+            instruments: instruments.clone(),
+            syntax: crate::fixtures::syntax(instruments),
+        }
+    }
+}
+
+impl<I: Instruments> SyntaxReading for TokenChildrenOnly<I> {
+    type Numbers = TracedNumbers<
+        I,
+        FileViewService<I, ryo_language::CellsService>,
+        ryo_language::DecodedService,
+    >;
+
+    fn into_numbers(self) -> Self::Numbers {
+        TracedNumbers {
+            inner: self.syntax.into_numbers(),
+            instruments: self.instruments,
+        }
+    }
 
     fn word_sink<'w, K>(
         &self,
@@ -114,41 +144,42 @@ impl SyntaxReading for TokenChildrenOnly {
     where
         K: Instruments,
     {
-        SyntaxReadingService.word_sink(words, built)
+        self.syntax.word_sink(words, built)
     }
 
     fn kind_bits(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> KindBits {
-        SyntaxReadingService.kind_bits(file, at)
+        self.syntax.kind_bits(file, at)
     }
 
     fn kind(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Kind {
-        SyntaxReadingService.kind(file, at)
+        self.syntax.kind(file, at)
     }
 
     fn is_token(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Leaf {
-        SyntaxReadingService.is_token(file, at)
+        self.syntax.is_token(file, at)
     }
 
     fn parent(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Position {
-        SyntaxReadingService.parent(file, at)
+        self.syntax.parent(file, at)
     }
 
     fn children<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        SyntaxReadingService
+        let reader = &self.syntax;
+        reader
             .children(file, at)
-            .filter(move |child| !matches!(SyntaxReadingService.kind(file, *child), Kind::Node(_)))
+            .filter(move |child| !matches!(reader.kind(file, *child), Kind::Node(_)))
     }
 
     fn start_of(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Offset {
-        SyntaxReadingService.start_of(file, at)
+        self.syntax.start_of(file, at)
     }
 
     fn end_of(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Offset {
-        SyntaxReadingService.end_of(file, at)
+        self.syntax.end_of(file, at)
     }
 
     fn decoded_of<'a>(
@@ -156,7 +187,7 @@ impl SyntaxReading for TokenChildrenOnly {
         file: &'a TypeScriptFile<'_, impl Instruments>,
         at: Position,
     ) -> Option<NameText<'a>> {
-        SyntaxReadingService.decoded_of(file, at)
+        self.syntax.decoded_of(file, at)
     }
 
     fn property_of<'a>(
@@ -165,18 +196,18 @@ impl SyntaxReading for TokenChildrenOnly {
         at: Position,
         property: PropertyId,
     ) -> Option<NameText<'a>> {
-        SyntaxReadingService.property_of(file, at, property)
+        self.syntax.property_of(file, at, property)
     }
 
     fn last(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Position {
-        SyntaxReadingService.last(file, at)
+        self.syntax.last(file, at)
     }
 
     fn positions<'a>(
-        &self,
+        &'a self,
         file: &'a TypeScriptFile<'_, impl Instruments>,
     ) -> impl Iterator<Item = Position> + 'a {
-        SyntaxReadingService.positions(file)
+        self.syntax.positions(file)
     }
 
     fn written<'a>(
@@ -184,7 +215,7 @@ impl SyntaxReading for TokenChildrenOnly {
         file: &TypeScriptFile<'a, impl Instruments>,
         at: Position,
     ) -> NameText<'a> {
-        SyntaxReadingService.written(file, at)
+        self.syntax.written(file, at)
     }
 
     fn spelling(
@@ -193,7 +224,7 @@ impl SyntaxReading for TokenChildrenOnly {
         words: &mut WordSink<'_, impl Instruments>,
         at: Position,
     ) -> Symbol {
-        SyntaxReadingService.spelling(file, words, at)
+        self.syntax.spelling(file, words, at)
     }
 
     fn kind_symbol(
@@ -202,7 +233,7 @@ impl SyntaxReading for TokenChildrenOnly {
         words: &mut WordSink<'_, impl Instruments>,
         at: Position,
     ) -> Symbol {
-        SyntaxReadingService.kind_symbol(file, words, at)
+        self.syntax.kind_symbol(file, words, at)
     }
 
     fn parameter_kind(
@@ -210,11 +241,11 @@ impl SyntaxReading for TokenChildrenOnly {
         file: &TypeScriptFile<'_, impl Instruments>,
         at: Position,
     ) -> ParameterKind {
-        SyntaxReadingService.parameter_kind(file, at)
+        self.syntax.parameter_kind(file, at)
     }
 
     fn derived(&self, words: &mut WordSink<'_, impl Instruments>, text: NameText<'_>) -> Symbol {
-        SyntaxReadingService.derived(words, text)
+        self.syntax.derived(words, text)
     }
 
     fn text_of<'a>(
@@ -222,15 +253,15 @@ impl SyntaxReading for TokenChildrenOnly {
         words: &'a WordSink<'_, impl Instruments>,
         symbol: Symbol,
     ) -> Option<NameText<'a>> {
-        SyntaxReadingService.text_of(words, symbol)
+        self.syntax.text_of(words, symbol)
     }
 
     fn begin_name(&self, words: &mut WordSink<'_, impl Instruments>) -> NameMark {
-        SyntaxReadingService.begin_name(words)
+        self.syntax.begin_name(words)
     }
 
     fn push_text(&self, words: &mut WordSink<'_, impl Instruments>, text: NameText<'_>) {
-        SyntaxReadingService.push_text(words, text);
+        self.syntax.push_text(words, text);
     }
 
     fn push_span(
@@ -240,15 +271,15 @@ impl SyntaxReading for TokenChildrenOnly {
         start: Offset,
         end: Offset,
     ) {
-        SyntaxReadingService.push_span(words, source, start, end);
+        self.syntax.push_span(words, source, start, end);
     }
 
     fn push_name(&self, words: &mut WordSink<'_, impl Instruments>, symbol: Symbol) {
-        SyntaxReadingService.push_name(words, symbol);
+        self.syntax.push_name(words, symbol);
     }
 
     fn end_name(&self, words: &mut WordSink<'_, impl Instruments>, from: NameMark) -> Symbol {
-        SyntaxReadingService.end_name(words, from)
+        self.syntax.end_name(words, from)
     }
 }
 
@@ -263,21 +294,6 @@ pub(crate) struct TracedNumbers<I, V, D> {
 impl<I: Instruments, V: crate::domain::file_view::interface::FileView, D: ryo_language::Decoded>
     WriteNumbers for TracedNumbers<I, V, D>
 {
-    type Kit = I;
-    type Views = V;
-    type Decoder = D;
-
-    fn new(instruments: I, views: V, decoded: D) -> Self {
-        Self {
-            inner: crate::domain::syntax_reading::types::NumericWriter::new(
-                instruments.clone(),
-                views,
-                decoded,
-            ),
-            instruments,
-        }
-    }
-
     fn exactness_of(
         &self,
         kind: NameText<'_>,

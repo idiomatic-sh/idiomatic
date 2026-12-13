@@ -54,11 +54,16 @@ pub(crate) fn quiet_readers() -> impl crate::domain::relations::interface::Relat
     crate::relation_readers(
         contract::QuietKit,
         name_facts(contract::QuietKit),
-        crate::domain::syntax_reading::service::SyntaxReadingService,
+        syntax(contract::QuietKit),
         crate::domain::file_view::service::FileViewService::new(
             contract::QuietKit,
             ryo_language::CellsService,
         ),
+        crate::domain::model::service::ModelService::new(
+            contract::QuietKit,
+            ryo_language::KeysService,
+        ),
+        ryo_language::KeysService,
     )
 }
 
@@ -70,12 +75,55 @@ where
     I: ryo_language::Instruments,
 {
     crate::domain::name_facts::service::NameFactsService::new(
-        crate::domain::syntax_reading::service::SyntaxReadingService,
+        syntax(instruments.clone()),
         crate::domain::file_view::service::FileViewService::new(
             instruments.clone(),
             ryo_language::CellsService,
         ),
         ryo_language::TermsService,
         instruments,
+    )
+}
+
+/// The worker's syntax reader with the standard decoder.
+pub(crate) fn syntax<I>(
+    instruments: I,
+) -> crate::domain::syntax_reading::service::SyntaxReadingService<
+    I,
+    crate::domain::file_view::service::FileViewService<I, ryo_language::CellsService>,
+    ryo_language::DecodedService,
+>
+where
+    I: ryo_language::Instruments,
+{
+    crate::domain::syntax_reading::service::SyntaxReadingService::new(
+        instruments.clone(),
+        crate::domain::file_view::service::FileViewService::new(
+            instruments,
+            ryo_language::CellsService,
+        ),
+        ryo_language::DecodedService,
+    )
+}
+
+/// Manifest path and symbol operations used by the project fixtures.
+pub(crate) fn packages() -> crate::domain::packages::service::PackagesService<
+    contract::QuietKit,
+    ryo_language::SymbolTableService,
+> {
+    crate::domain::packages::service::PackagesService::new(
+        contract::QuietKit,
+        ryo_language::SymbolTableService,
+    )
+}
+
+/// Catalog policy bound to the fixture's package operations.
+pub(crate) fn catalogs() -> impl crate::domain::catalogs::interface::Catalogs + Clone {
+    crate::domain::catalogs::service::CatalogsService::new(
+        contract::QuietKit,
+        packages(),
+        crate::domain::catalogs::types::RequirementReader {
+            packages: packages(),
+        },
     )
 }

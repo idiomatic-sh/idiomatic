@@ -10,7 +10,6 @@ use crate::domain::relations::interface::ReadArguments as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSlice, Count, FieldCode, FileId, FrozenDictionary, NO_SYMBOL, Offset, Position,
@@ -59,7 +58,8 @@ fn subject((): ()) -> usize {
         &FrozenDictionary::default(),
     );
     let mut buf = WordBuffer::default();
-    let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
+    let mut sink =
+        crate::fixtures::syntax(crate::fixtures::contract::QuietKit).word_sink(&mut dict, &mut buf);
     assert_eq!(
         crate::fixtures::quiet_readers().arguments().passed(
             &file,

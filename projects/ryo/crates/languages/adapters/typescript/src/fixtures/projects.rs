@@ -2,7 +2,8 @@
 
 use super::contract::QuietKit;
 use super::contracts;
-use crate::domain::links::types::Linked;
+use crate::domain::manifests::interface::ProjectRows;
+use crate::fixtures::contracts::QuietReaders;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, GivenProjectInventory, LanguageNaming,
@@ -58,7 +59,7 @@ pub(crate) const IMPORTS: &[(&str, &str)] = &[
 
 /// The project contract over the real adapters and notes, for the tests of the contract.
 #[must_use = "constructs the real TypeScript project use case for unit tests"]
-pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
+pub(crate) fn project() -> impl ProjectUseCase<Derived = ProjectRows<QuietReaders>> {
     contracts::project()
 }
 
@@ -206,7 +207,7 @@ pub(crate) fn read<Item>(
     files: &[(&str, &str)],
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, Derived = ProjectRows<QuietReaders>>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     read_requested::<Item>(
@@ -221,7 +222,7 @@ pub(crate) fn read_requested<Item>(
     wanted: Vec<Relation>,
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<QuietKit, Derived = Linked>,
+    Item: ManifestItem<QuietKit, Derived = ProjectRows<QuietReaders>>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let owned = request(files, wanted);

@@ -61,10 +61,10 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
         let adapter = ManifestReadingNpmAdapter::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
-            crate::domain::catalogs::service::CatalogsService,
+            crate::fixtures::packages(),
+            crate::fixtures::catalogs(),
             crate::domain::catalogs::types::RequirementReader {
-                packages: crate::domain::packages::service::PackagesService,
+                packages: crate::fixtures::packages(),
             },
         );
         check(&adapter);
@@ -94,13 +94,13 @@ fn succeeds() {
             Some(&Version("3".into()))
         );
         let requirements = PinnedRequirements(crate::domain::catalogs::types::RequirementReader {
-            packages: crate::domain::packages::service::PackagesService,
+            packages: crate::fixtures::packages(),
         });
         let linked = ManifestReadingNpmAdapter::new(
             crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
-            crate::domain::catalogs::service::CatalogsService,
-            requirements,
+            crate::fixtures::packages(),
+            crate::fixtures::catalogs(),
+            requirements.clone(),
         );
         let manifest = ManifestFile {
             path: FilePath::from("package.json".to_owned()),

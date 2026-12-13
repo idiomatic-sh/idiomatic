@@ -51,7 +51,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    let (written, symbols) = read::<ManifestDiagnosticItem>(files);
+    let (written, symbols) =
+        read::<ManifestDiagnosticItem<crate::fixtures::contracts::QuietReaders>>(files);
     let lines: Vec<String> = written
         .rows
         .iter()
@@ -77,7 +78,9 @@ fn subject(files: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     crate::fixtures::manifest::check(
-        &ManifestDiagnosticItem,
+        &ManifestDiagnosticItem::<crate::fixtures::contracts::QuietReaders>(
+            core::marker::PhantomData,
+        ),
         ryo_language::Relation::ManifestDiagnostic,
         &[],
         &[
