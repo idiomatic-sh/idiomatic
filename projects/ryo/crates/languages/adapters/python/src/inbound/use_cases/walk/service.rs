@@ -18,14 +18,14 @@ use crate::domain::labels::interface::OrderedFieldNames;
 
 use crate::domain::model_lexical::types::TypedTree;
 
-use crate::domain::model::interface::Model;
+use crate::domain::model::interface::ResetKeyTable;
 use crate::domain::model_view::types::{ModelInput, PythonWalk};
 use crate::domain::node_projection::interface::IndexAst as _;
 use crate::domain::node_projection::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 
 use super::readers::{
-    BraceRows, FormatBatch, LiteralRows, PercentRows, RawRows, SpecificationRows, WalkMetadata,
+    BraceRows, FormatBatch, LiteralRows, PercentRows, RawRows, SpecificationRows, WalkPublication,
     WriteNotes,
 };
 use crate::domain::standard_library::interface::StandardLibrary as _;
@@ -348,28 +348,39 @@ fn format_batch(relation: Relation, demand: &Demand) -> FormatBatch {
     }
 }
 
-/// Bind the grammar and field vocabulary chosen for this worker.
-pub(crate) struct WalkMetadataService<S, V> {
+/// Publish the completed syntax tree and the vocabulary that decodes it.
+pub(crate) struct WalkPublicationService<I, S, V> {
     /// Field names in code order.
     fields: V,
     /// Syntax kinds in code order.
     syntax: S,
+    /// Observer of the transition from a writable tree to a readable one.
+    instruments: I,
 }
 
-impl<S: Syntax, V: OrderedFieldNames> WalkMetadataService<S, V> {
-    /// Bind the supplied grammar to this provider's recorder.
-    pub(crate) fn new<I>(fields: V, grammar: impl FnOnce(I) -> S, instruments: I) -> Self
-    where
-        I: Instruments,
-    {
+impl<I: Instruments, S: Syntax, V: OrderedFieldNames> WalkPublicationService<I, S, V> {
+    /// Bind the selected field and syntax projections alongside the walk recorder.
+    pub(crate) const fn new(fields: V, syntax: S, instruments: I) -> Self {
         Self {
             fields,
-            syntax: grammar(instruments),
+            syntax,
+            instruments,
         }
     }
 }
 
-impl<S: Syntax, V: OrderedFieldNames> WalkMetadata for WalkMetadataService<S, V> {
+impl<I: Instruments, S: Syntax, V: OrderedFieldNames> WalkPublication<I>
+    for WalkPublicationService<I, S, V>
+{
+    fn finish<'w>(&self, writer: &'w mut ryo_language::FileTreeWriter<'_, I>) -> &'w FileTree<I> {
+        let mark = self.instruments.enter(ryo_language::PointName::from(
+            crate::types::PythonPoint::WalkFinished,
+        ));
+        let tree = ryo_language::finished(writer);
+        self.instruments.leave(mark, &[]);
+        tree
+    }
+
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: self.syntax.names(),
@@ -503,8 +514,8 @@ where
     Q: SpecificationRows + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     R: crate::domain::rendering::interface::Rendering<Instruments = I> + Send + Sync + 'static,
-    V: WalkMetadata + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    V: WalkPublication<I> + Send + Sync + 'static,
+    M: ResetKeyTable + Send + Sync + 'static,
     P: RawRows + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
@@ -534,8 +545,8 @@ where
     Q: SpecificationRows + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     R: crate::domain::rendering::interface::Rendering<Instruments = I> + Send + Sync + 'static,
-    V: WalkMetadata + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    V: WalkPublication<I> + Send + Sync + 'static,
+    M: ResetKeyTable + Send + Sync + 'static,
     P: RawRows + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
@@ -697,7 +708,7 @@ where
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
-        self.ports.metadata.coverage(relation)
+        self.ports.publication.coverage(relation)
     }
 
     fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
@@ -760,10 +771,10 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        self.ports.metadata.spells(kind)
+        self.ports.publication.spells(kind)
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        self.ports.metadata.vocabulary()
+        self.ports.publication.vocabulary()
     }
 }

@@ -36,10 +36,9 @@ impl<
         + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
-    P: crate::domain::model::interface::PrepareKeyTable,
     L: crate::domain::labels::interface::Labels,
     E: crate::domain::expression_shapes::interface::ExpressionShapes,
-> ShapeFactsService<I, N, K, M, P, L, E>
+> ShapeFactsService<I, N, K, M, L, E>
 {
     /// The class a node was found to have.
     fn class_of(
@@ -355,15 +354,13 @@ impl<
 
 /// The `shape_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct ShapeFactsService<I, N, K, M, P, L, E> {
+pub(crate) struct ShapeFactsService<I, N, K, M, L, E> {
     /// Syntax positions and projections.
     nodes: N,
     /// Intern structural keys.
     keys: K,
     /// Key table lifecycle.
     model: M,
-    /// Preflight key table storage.
-    preparer: P,
     /// Field codes.
     labels: L,
     /// Significant token classification.
@@ -373,14 +370,13 @@ pub(crate) struct ShapeFactsService<I, N, K, M, P, L, E> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, N, K, M, P, L, E> ShapeFactsService<I, N, K, M, P, L, E> {
+impl<I: ryo_language::Instruments, N, K, M, L, E> ShapeFactsService<I, N, K, M, L, E> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
     pub(crate) const fn new(
         nodes: N,
         keys: K,
         model: M,
-        preparer: P,
         labels: L,
         expressions: E,
         instruments: I,
@@ -389,7 +385,6 @@ impl<I: ryo_language::Instruments, N, K, M, P, L, E> ShapeFactsService<I, N, K, 
             nodes,
             keys,
             model,
-            preparer,
             labels,
             expressions,
             instruments,
@@ -405,10 +400,9 @@ impl<
         + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
-    P: crate::domain::model::interface::PrepareKeyTable,
     L: crate::domain::labels::interface::Labels,
     E: crate::domain::expression_shapes::interface::ExpressionShapes,
-> ShapeFacts for ShapeFactsService<I, N, K, M, P, L, E>
+> ShapeFacts for ShapeFactsService<I, N, K, M, L, E>
 {
     fn shapes(
         &self,
@@ -423,7 +417,7 @@ impl<
                 stringify!(ShapeFactsService.shapes)
             )));
         self.keys.clear_keys(&mut build.index.index);
-        if self.preparer.prepare_key_table(
+        if self.model.prepare_key_table(
             build.index,
             ryo_language::Count::from(file.tree.nodes.len()),
         ) == KeyTableState::Partial

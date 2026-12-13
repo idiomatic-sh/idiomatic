@@ -127,8 +127,10 @@ pub(crate) trait WriteNotes<I: Instruments> {
     );
 }
 
-/// Catalog declarations used by both linked and registered Python walks.
-pub(crate) trait WalkMetadata {
+/// Publish complete trees with the provider vocabulary and coverage declarations.
+pub(crate) trait WalkPublication<I: Instruments> {
+    /// Close the writer before exposing its tree to row readers.
+    fn finish<'w>(&self, writer: &'w mut ryo_language::FileTreeWriter<'_, I>) -> &'w FileTree<I>;
     /// Names in provider code order.
     fn vocabulary(&self) -> WalkVocabulary;
     /// Relations answered by this walk.

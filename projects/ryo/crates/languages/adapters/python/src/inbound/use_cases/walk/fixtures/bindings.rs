@@ -1,10 +1,10 @@
 //! Substitute walk dependencies and exercise the public fill and reset contracts.
 
-use super::super::service::WalkMetadataService;
+use super::super::service::WalkPublicationService;
 use super::super::use_case::{PythonWalkScratch, WalkPorts};
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::labels::interface::OrderedFieldNames;
-use crate::domain::model::interface::Model;
+use crate::domain::model::interface::ResetKeyTable;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::{KeyTable, KeyTableState};
 use crate::domain::model_view::types::PythonWalk;
@@ -14,9 +14,8 @@ use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{declared_keys, walk_words, whole_demand, with_parsed};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 use ryo_language::{
-    CellWord, ColumnNumber, Count, Demand, FactAnswer, FactSource as _, FieldNames,
-    FileSources as _, FillExtent, Fillers as _, NameText, Relation, WalkFiles,
-    walk::interface::WalkUseCase as _,
+    CellWord, ColumnNumber, Demand, FactAnswer, FactSource as _, FieldNames, FileSources as _,
+    FillExtent, Fillers as _, NameText, Relation, WalkFiles, walk::interface::WalkUseCase as _,
 };
 use std::sync::{
     Arc,
@@ -26,27 +25,7 @@ use std::sync::{
 /// Record the two table resets, retaining the model's real cleanup behavior.
 struct ObservedModel(Arc<AtomicUsize>, ModelService<QuietKit>);
 
-impl crate::domain::model::interface::PrepareKeyTable for ObservedModel {
-    fn prepare_key_table<Class, Word>(
-        &self,
-        table: &mut KeyTable<Class, Word>,
-        count: Count,
-    ) -> KeyTableState {
-        self.1.prepare_key_table(table, count)
-    }
-}
-
-impl Model for ObservedModel {
-    fn reserve_pending<Class, Word>(
-        &self,
-        table: &mut KeyTable<Class, Word>,
-        additional: Count,
-    ) -> KeyTableState {
-        self.1.reserve_pending(table, additional)
-    }
-    fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
-        self.1.refuse_key_table(table);
-    }
+impl ResetKeyTable for ObservedModel {
     fn clear_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
         assert_eq!(table.state, KeyTableState::Partial);
         let _previous = self.0.fetch_add(1, Ordering::Relaxed);
@@ -95,9 +74,9 @@ pub(in super::super) fn substitutions() {
     let walk = PythonWalk {
         ports: WalkPorts {
             formats,
-            metadata: WalkMetadataService::new(
+            publication: WalkPublicationService::new(
                 SelectedFields,
-                crate::domain::syntax::service::SyntaxService::new,
+                crate::domain::syntax::service::SyntaxService::new(QuietKit),
                 QuietKit,
             ),
             model: ObservedModel(Arc::clone(&resets), ModelService::new(QuietKit)),

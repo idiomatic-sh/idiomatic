@@ -7,6 +7,7 @@ use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::settings::parser_settings::value::PythonParserSettings;
+use crate::types::{ProviderCells, PythonSemantics};
 use ryo_language::project::interface::ProjectUseCase;
 
 /// Walk Python with default parser settings and a quiet worker.
@@ -20,14 +21,14 @@ pub(crate) fn walk() -> crate::ProviderWalk<
     impl LiteralExpressionPort,
     impl crate::domain::keyed_rows::interface::KeyedRows + Send + Sync,
     impl crate::domain::string_annotations::interface::StringAnnotations + Send + Sync,
-    <crate::types::PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Names,
+    <PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Names,
     impl crate::domain::indent_region::interface::IndentRegion + Send + Sync,
 > {
     crate::build_walk(
         PythonParserSettings::default(),
         QuietKit,
         crate::model_names(&QuietKit),
-        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit),
+        ryo_language::DiagnosticRowsService::new(PythonSemantics::CELLS, QuietKit),
     )
 }
 

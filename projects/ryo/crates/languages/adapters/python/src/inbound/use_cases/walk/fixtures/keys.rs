@@ -173,7 +173,7 @@ pub(in super::super) fn check_keys(asked: KeyCheck) -> Result<String, WalkError>
     Ok(faults.join("\n"))
 }
 
-use crate::domain::model::interface::Model as _;
+use crate::domain::model::interface::ResetKeyTable as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
 use crate::domain::model_view::types::Analysed;

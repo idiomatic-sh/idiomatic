@@ -33,9 +33,8 @@ impl<
         + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
-    P: crate::domain::model::interface::PrepareKeyTable,
     C: crate::domain::constant_numbers::interface::ConstantNumbers,
-> KeyFactsService<I, N, K, M, P, C>
+> KeyFactsService<I, N, K, M, C>
 {
     /// The class of an operand, when it has a key.
     fn class_of(&self, index: &KeyTable<KeyClass, KeyWord>, operand: &Expr) -> Option<KeyClass> {
@@ -122,15 +121,13 @@ impl<
 
 /// The `key_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct KeyFactsService<I, N, K, M, P, C> {
+pub(crate) struct KeyFactsService<I, N, K, M, C> {
     /// Syntax positions and projections.
     nodes: N,
     /// Intern structural keys.
     keys: K,
     /// Key table lifecycle.
     model: M,
-    /// Preflight key table storage.
-    preparer: P,
     /// Numeric normalization.
     numbers: C,
 
@@ -138,22 +135,14 @@ pub(crate) struct KeyFactsService<I, N, K, M, P, C> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, N, K, M, P, C> KeyFactsService<I, N, K, M, P, C> {
+impl<I: ryo_language::Instruments, N, K, M, C> KeyFactsService<I, N, K, M, C> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(
-        nodes: N,
-        keys: K,
-        model: M,
-        preparer: P,
-        numbers: C,
-        instruments: I,
-    ) -> Self {
+    pub(crate) const fn new(nodes: N, keys: K, model: M, numbers: C, instruments: I) -> Self {
         Self {
             nodes,
             keys,
             model,
-            preparer,
             numbers,
             instruments,
         }
@@ -167,9 +156,8 @@ impl<
         + crate::domain::node_projection::interface::NodeWords,
     K: ryo_language::Keys,
     M: crate::domain::model::interface::Model,
-    P: crate::domain::model::interface::PrepareKeyTable,
     C: crate::domain::constant_numbers::interface::ConstantNumbers,
-> KeyFacts for KeyFactsService<I, N, K, M, P, C>
+> KeyFacts for KeyFactsService<I, N, K, M, C>
 {
     fn keyed(
         &self,
@@ -189,7 +177,7 @@ impl<
             )));
         self.keys.clear_keys(&mut build.index.index);
         if self
-            .preparer
+            .model
             .prepare_key_table(build.index, Count::from(file.tree.nodes.len()))
             == KeyTableState::Partial
         {

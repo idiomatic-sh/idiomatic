@@ -5,7 +5,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
 use crate::domain::language::interface::Language as _;
 
-use crate::domain::model::interface::Model;
+use crate::domain::model::interface::ResetKeyTable;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
 
@@ -19,7 +19,7 @@ use crate::domain::standard_library::types::TargetVersion;
 use crate::types::{PythonSemantics, SemanticProvider};
 
 use super::readers::{
-    BraceRows, LiteralRows, PercentRows, RawRows, SpecificationRows, WalkMetadata, WriteNotes,
+    BraceRows, LiteralRows, PercentRows, RawRows, SpecificationRows, WalkPublication, WriteNotes,
 };
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::tokens::types::Token;
@@ -34,7 +34,7 @@ use ryo_language::{
     Instruments, MeasurementCount, NameText, OptionalCapability, ParseConfigurationIdentity,
     ParsedFile, ParsedVisit, PointName, Position, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, TreeRead as _, UnknownName, WalkError, WalkRequest,
-    WordForm, count_from_le_bytes, finished,
+    WordForm, count_from_le_bytes,
 };
 
 use strum::EnumCount as _;
@@ -135,8 +135,8 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, D, A, P, R, V, M, Q, 
     pub(crate) renderer: R,
     /// Key table lifecycle bound to this walk.
     pub(crate) model: M,
-    /// Vocabulary, spelling and coverage of the provider.
-    pub(crate) metadata: V,
+    /// Tree publication, vocabulary, spelling and coverage of the provider.
+    pub(crate) publication: V,
     /// Whole-file expression types.
     pub(crate) types: <PythonSemantics as SemanticProvider<I>>::TypeFacts,
     /// The reader for the named indentation relation.
@@ -262,8 +262,8 @@ where
     Q: SpecificationRows + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     R: crate::domain::rendering::interface::Rendering<Instruments = I> + Send + Sync + 'static,
-    V: WalkMetadata + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    V: WalkPublication<I> + Send + Sync + 'static,
+    M: ResetKeyTable + Send + Sync + 'static,
     P: RawRows + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -433,12 +433,7 @@ where
                 self.type_hosts(scratch, &mut built, walked_tree, hosts);
             }
             Walked::Whole(written, walked_ast) => {
-                let finish_mark = self
-                    .ports
-                    .instruments
-                    .enter(PointName::from(PythonPoint::WalkFinished));
-                let finalized = finished(written);
-                self.ports.instruments.leave(finish_mark, &[]);
+                let finalized = self.ports.publication.finish(written);
                 elements_written =
                     u64::try_from(usize::from(finalized.element_count())).unwrap_or(u64::MAX);
                 let target = scratch.file.model.target;
@@ -514,8 +509,8 @@ where
     Q: SpecificationRows + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     R: crate::domain::rendering::interface::Rendering<Instruments = I> + Send + Sync + 'static,
-    V: WalkMetadata + Send + Sync + 'static,
-    M: Model + Send + Sync + 'static,
+    V: WalkPublication<I> + Send + Sync + 'static,
+    M: ResetKeyTable + Send + Sync + 'static,
     P: RawRows + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations,
     S: SyntaxPort<I>,

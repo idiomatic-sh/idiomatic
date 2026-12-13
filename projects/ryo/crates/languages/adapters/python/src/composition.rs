@@ -7,7 +7,7 @@ use crate::domain::node_projection::service::NodeProjectionService;
 use crate::domain::node_projection::types::RowProjection;
 use crate::domain::standard_library::service::StandardLibraryService;
 use crate::domain::syntax::service::SyntaxService;
-use crate::types::{PythonSemantics, SemanticProvider};
+use crate::types::{ProviderCells, PythonSemantics, SemanticProvider};
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::expression_shapes::service::ExpressionShapesService;
 use domain::expression_types::service::ExpressionTypesService;
@@ -31,8 +31,14 @@ use domain::type_facts::service::TypeFactsService;
 use domain::unresolved_names::service::UnresolvedNamesService;
 use ryo_language::Instruments;
 
+impl ProviderCells for PythonSemantics {
+    type Codec = ryo_language::CellsService;
+    const CELLS: Self::Codec = ryo_language::CellsService;
+}
+
 /// Node keys, identifier projection and field vocabulary of this provider.
-type PythonNodes<I> = NodeProjectionService<I, ryo_language::CellsService, LabelsService<I>>;
+type PythonNodes<I> =
+    NodeProjectionService<I, <PythonSemantics as ProviderCells>::Codec, LabelsService<I>>;
 
 /// Select the cell encoding and field vocabulary used by every Python projection.
 pub(crate) fn python_nodes<I>(instruments: &I) -> PythonNodes<I>
@@ -40,7 +46,7 @@ where
     I: Instruments,
 {
     NodeProjectionService::new(
-        ryo_language::CellsService,
+        PythonSemantics::CELLS,
         LabelsService::new(instruments.clone()),
         instruments.clone(),
     )
@@ -58,7 +64,7 @@ type Indentation<I, W> = domain::indent_region::service::IndentRegionService<
     I,
     Layout<I, W>,
     PythonNodes<I>,
-    ryo_language::CellsService,
+    <PythonSemantics as ProviderCells>::Codec,
 >;
 
 /// Syntax and vocabulary for all row writers in a linked walk.
@@ -97,7 +103,7 @@ where
     domain::indent_region::service::IndentRegionService::new(
         layout_facts(names, instruments.clone()),
         python_nodes(&instruments),
-        ryo_language::CellsService,
+        PythonSemantics::CELLS,
         instruments,
     )
 }
@@ -180,7 +186,6 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
         PythonNodes<I>,
         ryo_language::KeysService,
         ModelService<I>,
-        ModelService<I>,
         LabelsService<I>,
         Self::ExpressionShapes,
     >;
@@ -188,7 +193,6 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
         I,
         PythonNodes<I>,
         ryo_language::KeysService,
-        ModelService<I>,
         ModelService<I>,
         domain::constant_numbers::service::ConstantNumbersService<I>,
     >;

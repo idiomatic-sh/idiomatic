@@ -41,7 +41,7 @@ use domain::terminal_flow::service::TerminalFlowService;
 use domain::type_facts::service::TypeFactsService;
 use ryo_language::{ManifestFile, ManifestName};
 pub use types::PythonPoint;
-use types::{PythonSemantics, SemanticProvider};
+use types::{ProviderCells, PythonSemantics, SemanticProvider};
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -98,7 +98,7 @@ where
         names.clone(),
         resolution(names, &instruments),
         python_nodes(&instruments),
-        ryo_language::CellsService,
+        PythonSemantics::CELLS,
         ports,
         instruments,
     )
@@ -187,7 +187,6 @@ where
         python_nodes(&instruments),
         ryo_language::KeysService,
         ModelService::new(instruments.clone()),
-        ModelService::new(instruments.clone()),
         domain::constant_numbers::service::ConstantNumbersService::new(instruments.clone()),
         instruments,
     )
@@ -201,7 +200,6 @@ where
     domain::shape_facts::service::ShapeFactsService::new(
         python_nodes(&instruments),
         ryo_language::KeysService,
-        ModelService::new(instruments.clone()),
         ModelService::new(instruments.clone()),
         LabelsService::new(instruments.clone()),
         shape_rows(instruments.clone()),
@@ -239,7 +237,7 @@ type PythonNodes<I> = <PythonSemantics as SemanticProvider<I>>::Nodes;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::literal_expression::factory::ruff_string_annotation;
 use domain::spec_facts::service::SpecFactsService;
-use inbound::use_cases::walk::service::WalkMetadataService;
+use inbound::use_cases::walk::service::WalkPublicationService;
 use std::sync::Arc;
 
 /// Formatting projection selected with the walk vocabulary.
@@ -376,7 +374,7 @@ type ProviderWalk<I, S, N, B, F, L, R, A, W, J> = PythonWalk<
         A,
         RawFormatReader<F, Literals<I>, PythonNodes<I>, W, RawGrammar<I, W>>,
         domain::rendering::service::RenderingService<I>,
-        WalkMetadataService<SyntaxService<I>, LabelsService<I>>,
+        WalkPublicationService<I, SyntaxService<I>, LabelsService<I>>,
         ModelService<I>,
         FormatSpecificationReader<Braces<I, B, W>, FormatSpec<I, W>>,
         J,
@@ -475,9 +473,9 @@ where
                 codec: postcard(instruments.clone()),
             },
             instruments: instruments.clone(),
-            metadata: WalkMetadataService::new(
+            publication: WalkPublicationService::new(
                 LabelsService::new(instruments.clone()),
-                SyntaxService::new,
+                SyntaxService::new(instruments.clone()),
                 instruments.clone(),
             ),
             model: ModelService::new(instruments.clone()),
@@ -519,7 +517,7 @@ where
         settings,
         instruments.clone(),
         model_names(&instruments),
-        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone()),
+        ryo_language::DiagnosticRowsService::new(PythonSemantics::CELLS, instruments.clone()),
     );
     let project = build_project(instruments.clone());
     ryo_language::link!(
@@ -573,7 +571,7 @@ where
         settings,
         instruments.clone(),
         model_names(&instruments),
-        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone()),
+        ryo_language::DiagnosticRowsService::new(PythonSemantics::CELLS, instruments.clone()),
     );
     let project = build_project(instruments.clone());
     ryo_language::link!(

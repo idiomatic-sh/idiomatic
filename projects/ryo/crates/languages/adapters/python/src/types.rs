@@ -108,3 +108,11 @@ pub(crate) trait ManifestSymbols {
     /// Shared policy for file and project symbol interning.
     const TABLE: Self::Table;
 }
+
+/// File and node cell encoding shared by all Python provider paths.
+pub(crate) trait ProviderCells {
+    /// Codec used for node projection, diagnostics, indentation and lexical facts.
+    type Codec: ryo_language::Cells + Clone + Send + Sync + 'static;
+    /// Immutable codec selected at the composition root.
+    const CELLS: Self::Codec;
+}

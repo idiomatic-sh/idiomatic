@@ -1,6 +1,6 @@
 //! Unit tests for the `model` concept service.
 
-use super::interface::{Model as _, PrepareKeyTable as _};
+use super::interface::{Model as _, ResetKeyTable as _};
 use super::service::ModelService;
 use super::types::{KeyTable, KeyTableState, KeyWord, LiteralKind};
 use crate::cases::{Case, CaseName, Expect, Word, run};

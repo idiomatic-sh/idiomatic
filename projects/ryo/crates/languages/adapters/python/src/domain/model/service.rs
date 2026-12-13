@@ -1,6 +1,6 @@
 //! The `model` service: the implementation of the concept's interface, with no IO and no ports.
 
-use super::interface::Model;
+use super::interface::{Model, ResetKeyTable};
 use super::types::{KeyTable, KeyTableState};
 use ryo_language::Count;
 
@@ -36,14 +36,6 @@ impl<I: ryo_language::Instruments> Model for ModelService<I> {
         self.clear_key_table(table);
         table.state = KeyTableState::Partial;
     }
-    fn clear_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
-        table.state = KeyTableState::Whole;
-        table.classes.clear();
-        table.pending.clear();
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::PrepareKeyTable for ModelService<I> {
     fn prepare_key_table<Class, Word>(
         &self,
         table: &mut KeyTable<Class, Word>,
@@ -69,5 +61,13 @@ impl<I: ryo_language::Instruments> super::interface::PrepareKeyTable for ModelSe
         }
         self.instruments.leave(mark, &[]);
         table.state
+    }
+}
+
+impl<I: ryo_language::Instruments> ResetKeyTable for ModelService<I> {
+    fn clear_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
+        table.state = KeyTableState::Whole;
+        table.classes.clear();
+        table.pending.clear();
     }
 }
