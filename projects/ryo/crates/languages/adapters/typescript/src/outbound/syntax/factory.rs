@@ -1,4 +1,4 @@
-//! Only the provider composition root and its test equivalents call this factory.
+//! Only `syntax::composition::build_oxc_parser` and its test equivalents call this factory.
 //! They supply every pass and select its lifetime and instruments.
 
 use super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter;
@@ -24,7 +24,7 @@ where
     F: OxcGraphCollection + Send + Sync,
     P: PatternCollection + Send + Sync,
     L: LeafProjection + Send + Sync,
-    S: SemanticAnalysis + Send + Sync,
+    S: std::ops::Deref<Target: SemanticAnalysis> + Send + Sync,
     W: TreeProjection + Send + Sync,
 {
     SyntaxOxcParserAdapter::new(instruments, source, passes)

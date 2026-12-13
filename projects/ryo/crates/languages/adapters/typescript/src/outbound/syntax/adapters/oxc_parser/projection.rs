@@ -1,3 +1,3 @@
 //! The projection of the adapter.
 
-pub(crate) mod service;
+pub(in crate::outbound::syntax) mod service;

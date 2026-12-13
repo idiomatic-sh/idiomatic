@@ -56,7 +56,7 @@ impl<
     F: OxcGraphCollection + Send + Sync,
     P: PatternCollection + Send + Sync,
     L: LeafProjection + Send + Sync,
-    S: SemanticAnalysis + Send + Sync,
+    S: std::ops::Deref<Target: SemanticAnalysis> + Send + Sync,
     W: TreeProjection + Send + Sync,
 > SyntaxPort<I> for SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W>
 {
@@ -178,7 +178,7 @@ impl<
     F: OxcGraphCollection + Send + Sync,
     P: PatternCollection + Send + Sync,
     L: LeafProjection + Send + Sync,
-    S: SemanticAnalysis + Send + Sync,
+    S: std::ops::Deref<Target: SemanticAnalysis> + Send + Sync,
     W: TreeProjection + Send + Sync,
 > SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W>
 {

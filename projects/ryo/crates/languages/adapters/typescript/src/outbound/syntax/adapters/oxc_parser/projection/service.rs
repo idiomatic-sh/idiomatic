@@ -1,15 +1,12 @@
 //! Place tokens, comments and gaps into the projected syntax tree.
-use super::super::arena::service::LeafPlacement;
+use super::super::arena::service::{LeafPlacement, LeafTarget};
 use super::super::constants::{NO_INDEX, SCRATCH_RETAIN_LIMIT};
 use super::super::schemas::token_kind;
-use super::super::types::{
-    DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcWalkScratch, RawLeaf,
-};
+use super::super::types::{DecodedIndex, NodeIndex, OxcDecoded, OxcWalkScratch, RawLeaf};
 use super::super::writer::service::{NumberedWriter, ProjectionOutput as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::types::SiblingHandle;
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
 use ryo_language::{NameText, Offset};
@@ -35,15 +32,7 @@ where
 
 impl<I, A: LeafPlacement> ProjectionService<I, A> {
     /// Preserve unlexed bytes as whitespace only when ECMAScript classifies them that way.
-    fn gap(
-        &self,
-        arena: &mut FlatArena,
-        cursors: &mut [SiblingHandle],
-        root: NodeIndex,
-        text: NameText<'_>,
-        start: Offset,
-        end: Offset,
-    ) {
+    fn gap(&self, target: &mut LeafTarget<'_>, text: NameText<'_>, start: Offset, end: Offset) {
         let (text, start, end) = (<&str>::from(text), u32::from(start), u32::from(end));
         let Some(source) = text.get(
             usize::try_from(start).unwrap_or(usize::MAX)
@@ -64,9 +53,7 @@ impl<I, A: LeafPlacement> ProjectionService<I, A> {
                 && before != kind
             {
                 self.arena.insert_leaf(
-                    arena,
-                    cursors,
-                    root,
+                    target,
                     RawLeaf {
                         kind: Kind::Extra(before),
                         span: Span::new(from, at),
@@ -79,9 +66,7 @@ impl<I, A: LeafPlacement> ProjectionService<I, A> {
         }
         if let Some(kind) = previous {
             self.arena.insert_leaf(
-                arena,
-                cursors,
-                root,
+                target,
                 RawLeaf {
                     kind: Kind::Extra(kind),
                     span: Span::new(from, end),
@@ -195,38 +180,28 @@ impl<I: ryo_language::Instruments, A: LeafPlacement> LeafProjection for Projecti
         collect_raw_leaves(parsed, &scratch.decoded, out, &mut scratch.raw_leaves);
         let arena = &mut scratch.arena;
         let cursors = out.sibling_scratch();
-        cursors.clear();
-        cursors.extend(
-            arena
-                .nodes
-                .iter()
-                .map(|node| SiblingHandle(node.first_child.0)),
-        );
         let needed_leaves = scratch.raw_leaves.len().saturating_mul(2_usize);
         if arena.leaves.capacity() < needed_leaves {
             arena.leaves.reserve(needed_leaves);
         }
+        let mut target = LeafTarget::new(arena, cursors, root);
         let mut end = 0_u32;
         for &token in &scratch.raw_leaves {
             if token.span.start > end {
                 self.gap(
-                    arena,
-                    cursors,
-                    root,
+                    &mut target,
                     source,
                     Offset::from(end),
                     Offset::from(token.span.start),
                 );
             }
             end = token.span.end;
-            self.arena.insert_leaf(arena, cursors, root, token);
+            self.arena.insert_leaf(&mut target, token);
         }
         let readable = u32::try_from(<&str>::from(source).len()).unwrap_or(u32::MAX);
         if end < readable {
             self.gap(
-                arena,
-                cursors,
-                root,
+                &mut target,
                 source,
                 Offset::from(end),
                 Offset::from(readable),
@@ -235,9 +210,7 @@ impl<I: ryo_language::Instruments, A: LeafPlacement> LeafProjection for Projecti
         let length_bytes = u32::from(length);
         if readable < length_bytes {
             self.arena.insert_leaf(
-                arena,
-                cursors,
-                root,
+                &mut target,
                 RawLeaf {
                     kind: Kind::Extra(Extra::Error),
                     span: Span::new(readable, length_bytes),

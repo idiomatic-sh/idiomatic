@@ -35,6 +35,49 @@ where
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+
+    /// Assigns exact `FileTree` preorder node positions onto `positions[sem_id]` by walking `arena` in
+    /// the identical `(span.start, Reverse(span.end))` child order used by `NumberedWriter`.
+    fn assign_flow_positions(
+        &self,
+        arena: &FlatArena,
+        handle: PieceHandle,
+        sibling_buf: &mut Vec<SiblingHandle>,
+        next_node: &mut Position,
+        positions: &mut [WrittenNodePosition],
+    ) {
+        let Some(PieceRef::Node(node_idx)) = piece_ref(handle) else {
+            return;
+        };
+        let Some(&node) = node_at(arena, node_idx) else {
+            return;
+        };
+        if !matches!(node.kind, Kind::Node(_)) {
+            return;
+        }
+        let current = u32::from(*next_node);
+        if let Some(sem_id) = semantic_id_of(arena, node_idx)
+            && let Some(slot) = positions.get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
+        {
+            *slot = WrittenNodePosition(current);
+        }
+        *next_node = Position::from(current.saturating_add(1_u32));
+        let base = sibling_buf.len();
+        self.children(arena, node.first_child, sibling_buf);
+        let count = sibling_buf.len().saturating_sub(base);
+        for idx in 0..count {
+            if let Some(&raw) = sibling_buf.get(base + idx) {
+                self.assign_flow_positions(
+                    arena,
+                    PieceHandle(raw.0),
+                    sibling_buf,
+                    next_node,
+                    positions,
+                );
+            }
+        }
+        sibling_buf.truncate(base);
+    }
 }
 
 /// Converts an AST `NodeIndex` into a `PieceHandle`.
@@ -344,74 +387,68 @@ fn has_literal_child(arena: &FlatArena, node: NodeIndex, span: Span) -> LiteralM
     LiteralMatch::Absent
 }
 
-/// Assigns exact `FileTree` preorder node positions onto `positions[sem_id]` by walking `arena` in
-/// the identical `(span.start, Reverse(span.end))` child order used by `NumberedWriter`.
-fn assign_flow_positions(
-    arena: &FlatArena,
-    handle: PieceHandle,
-    sibling_buf: &mut Vec<SiblingHandle>,
-    next_node: &mut Position,
-    positions: &mut [WrittenNodePosition],
-) {
-    let Some(PieceRef::Node(node_idx)) = piece_ref(handle) else {
-        return;
-    };
-    let Some(&node) = node_at(arena, node_idx) else {
-        return;
-    };
-    if !matches!(node.kind, Kind::Node(_)) {
-        return;
-    }
-    let current = u32::from(*next_node);
-    if let Some(sem_id) = semantic_id_of(arena, node_idx)
-        && let Some(slot) = positions.get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
-    {
-        *slot = WrittenNodePosition(current);
-    }
-    *next_node = Position::from(current.saturating_add(1_u32));
-    let base = sibling_buf.len();
-    let mut cur = node.first_child;
-    while cur.0 != NO_INDEX {
-        sibling_buf.push(SiblingHandle(cur.0));
-        cur = next_sibling(arena, cur);
-    }
-    if let Some(slice) = sibling_buf.get_mut(base..) {
-        slice.sort_by_key(|&raw| {
-            let span = span_of(arena, PieceHandle(raw.0));
-            (span.start, std::cmp::Reverse(span.end))
-        });
-    }
-    let count = sibling_buf.len().saturating_sub(base);
-    for idx in 0..count {
-        if let Some(&raw) = sibling_buf.get(base + idx) {
-            assign_flow_positions(arena, PieceHandle(raw.0), sibling_buf, next_node, positions);
+/// A placement operation may append fresh leaves without editing existing links.
+pub(crate) struct LeafTarget<'a> {
+    /// Storage owned by the current projection.
+    arena: &'a mut FlatArena,
+    /// Next child to inspect for each node.
+    cursors: &'a mut [SiblingHandle],
+    /// The current program node.
+    root: NodeIndex,
+}
+
+impl<'a> LeafTarget<'a> {
+    /// Initialize the child cursors for one file.
+    pub(in super::super) fn new(
+        arena: &'a mut FlatArena,
+        cursors: &'a mut Vec<SiblingHandle>,
+        root: NodeIndex,
+    ) -> Self {
+        cursors.clear();
+        cursors.extend(
+            arena
+                .nodes
+                .iter()
+                .map(|node| SiblingHandle(node.first_child.0)),
+        );
+        Self {
+            arena,
+            cursors,
+            root,
         }
     }
-    sibling_buf.truncate(base);
+}
+
+/// Link a fresh leaf while preserving the arena's first, last and sibling handles.
+pub(crate) trait LeafOutput {
+    /// Program containing the leaves.
+    fn root(&self) -> NodeIndex;
+    /// Append one leaf to an existing node.
+    fn append(&mut self, parent: NodeIndex, raw: RawLeaf);
+}
+
+impl LeafOutput for LeafTarget<'_> {
+    fn root(&self) -> NodeIndex {
+        self.root
+    }
+    fn append(&mut self, parent: NodeIndex, raw: RawLeaf) {
+        let leaf_idx = alloc_leaf(self.arena, raw);
+        append_child(self.arena, parent, leaf_handle(leaf_idx));
+    }
 }
 
 /// Insert a token into the innermost containing node.
 pub(crate) trait LeafPlacement {
     /// Put a leaf under the first deepest AST node containing its range, iteratively without stack recursion.
-    fn insert_leaf(
-        &self,
-        arena: &mut FlatArena,
-        cursors: &mut [SiblingHandle],
-        root: NodeIndex,
-        raw: RawLeaf,
-    );
+    fn insert_leaf(&self, target: &mut LeafTarget<'_>, raw: RawLeaf);
 }
 
 impl<I: ryo_language::Instruments> LeafPlacement for ArenaService<I> {
     /// Put a leaf under the first deepest AST node containing its range, iteratively without stack recursion.
-    fn insert_leaf(
-        &self,
-        arena: &mut FlatArena,
-        cursors: &mut [SiblingHandle],
-        root: NodeIndex,
-        mut raw: RawLeaf,
-    ) {
-        let mut current = root;
+    fn insert_leaf(&self, target: &mut LeafTarget<'_>, mut raw: RawLeaf) {
+        let mut current = target.root();
+        let arena = &mut *target.arena;
+        let cursors = &mut *target.cursors;
         loop {
             let Some(node_kind) = node_at(arena, current).map(|node| node.kind) else {
                 return;
@@ -427,8 +464,8 @@ impl<I: ryo_language::Instruments> LeafPlacement for ArenaService<I> {
                 .get(cursor_slot)
                 .map_or(PieceHandle(NO_INDEX), |handle| PieceHandle(handle.0));
             let mut descend = None;
-            while let Some(target) = piece_ref(cursor) {
-                let child_idx = match target {
+            while let Some(child_ref) = piece_ref(cursor) {
+                let child_idx = match child_ref {
                     PieceRef::Leaf(_) => {
                         cursor = next_sibling(arena, cursor);
                         if let Some(slot) = cursors.get_mut(cursor_slot) {
@@ -476,8 +513,7 @@ impl<I: ryo_language::Instruments> LeafPlacement for ArenaService<I> {
             {
                 raw.kind = Kind::Token(Token::Identifier);
             }
-            let leaf_idx = alloc_leaf(arena, raw);
-            append_child(arena, current, leaf_handle(leaf_idx));
+            target.append(current, raw);
             return;
         }
     }
@@ -578,8 +614,13 @@ pub(crate) trait FlowArena {
         node_count: Count,
         scratch: &mut OxcWalkScratch,
     ) -> NodeIndex;
-    /// Assign positions in the same order as the tree writer.
-    fn assign_positions(&self, scratch: &mut OxcWalkScratch, root: NodeIndex) -> Position;
+    /// Reset the position table for `node_count` semantic IDs and assign positions in tree order.
+    fn assign_positions(
+        &self,
+        scratch: &mut OxcWalkScratch,
+        root: NodeIndex,
+        node_count: Count,
+    ) -> Position;
 }
 
 impl<I: ryo_language::Instruments> FlowArena for ArenaService<I> {
@@ -612,10 +653,21 @@ impl<I: ryo_language::Instruments> FlowArena for ArenaService<I> {
         projection.root.unwrap_or(NodeIndex(0_u32))
     }
 
-    /// Assign positions in the same order as the tree writer.
-    fn assign_positions(&self, scratch: &mut OxcWalkScratch, root: NodeIndex) -> Position {
+    /// Reset the position table for `node_count` semantic IDs and assign positions in tree order.
+    fn assign_positions(
+        &self,
+        scratch: &mut OxcWalkScratch,
+        root: NodeIndex,
+        node_count: Count,
+    ) -> Position {
+        scratch.flow_positions.0.clear();
+        scratch
+            .flow_positions
+            .0
+            .resize(usize::from(node_count), WrittenNodePosition(NO_INDEX));
+        scratch.flow_sibling.clear();
         let mut next_node = Position::from(0_u32);
-        assign_flow_positions(
+        self.assign_flow_positions(
             &scratch.arena,
             node_handle(root),
             &mut scratch.flow_sibling,

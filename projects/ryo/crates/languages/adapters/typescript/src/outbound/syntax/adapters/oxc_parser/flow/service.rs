@@ -7,7 +7,7 @@ use super::super::arena::service::FlowArena;
 use super::super::constants::NO_INDEX;
 use super::super::schemas::{parse_options, source_type_of};
 use super::super::semantics::service::FlowBindings;
-use super::super::types::{DraftStep, FlowDraft, NodeIndex, OxcWalkScratch, WrittenNodePosition};
+use super::super::types::{DraftStep, FlowDraft, OxcWalkScratch, WrittenNodePosition};
 use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use oxc_ast::AstKind;
@@ -316,7 +316,7 @@ pub(crate) struct OxcFlowService<I, T, A, S> {
     /// Access to the projected syntax arena.
     arena: A,
     /// Maps Oxc bindings to the finalized tree.
-    semantics: std::sync::Arc<S>,
+    semantics: S,
 }
 
 impl<I, T, A, S> OxcFlowService<I, T, A, S>
@@ -328,7 +328,7 @@ where
         instruments: I,
         trees: std::sync::Arc<T>,
         arena: A,
-        semantics: std::sync::Arc<S>,
+        semantics: S,
     ) -> Self {
         Self {
             instruments,
@@ -339,8 +339,12 @@ where
     }
 }
 
-impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
-    OxcFlowService<I, T, A, S>
+impl<
+    I: ryo_language::Instruments,
+    T: ryo_language::Trees,
+    A: FlowArena,
+    S: std::ops::Deref<Target: FlowBindings>,
+> OxcFlowService<I, T, A, S>
 {
     /// Project a completed control-flow graph into blocks and edges.
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
@@ -354,25 +358,20 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: Flow
         collect_flow_graph(semantic, out);
         self.instruments.leave(mark, &[]);
     }
-    /// Assigns `FileTree` preorder positions from `scratch.arena`, releases arena scratch, remaps
+    /// Checks the projected node count, releases arena scratch, remaps
     /// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
     fn finalize_flow_positions(
         &self,
         input: FlowInput<ryo_language::NameText<'_>>,
         tree: &FileTree<impl ryo_language::Instruments>,
-        root: NodeIndex,
+        next_node: Position,
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_target: Option<&mut SemanticFacts>,
     ) {
-        let next_node = self.arena.assign_positions(scratch, root);
         scratch.clear_and_shrink_arena_scratch();
         let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
         let expected_nodes = usize::from(tree.node_count());
-        debug_assert_eq!(
-            walked_nodes, expected_nodes,
-            "lazy CFG projection node count diverged from FileTree node_count"
-        );
         if walked_nodes != expected_nodes {
             if input.scope == FlowScope::Full {
                 out.blocks.clear();
@@ -391,6 +390,11 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: Flow
                 scratch.return_allocator(fallback_alloc);
             }
             scratch.clear_and_shrink_lazy_scratch();
+            // Keep the invariant check after recovery so both build modes exercise cleanup.
+            debug_assert_eq!(
+                walked_nodes, expected_nodes,
+                "lazy CFG projection node count diverged from FileTree node_count"
+            );
             return;
         }
         remap_flow_and_semantics(
@@ -416,8 +420,12 @@ pub(crate) trait OxcGraphCollection {
     );
 }
 
-impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
-    OxcGraphCollection for OxcFlowService<I, T, A, S>
+impl<
+    I: ryo_language::Instruments,
+    T: ryo_language::Trees,
+    A: FlowArena,
+    S: std::ops::Deref<Target: FlowBindings>,
+> OxcGraphCollection for OxcFlowService<I, T, A, S>
 {
     /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
     fn collect_flow(
@@ -492,12 +500,7 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: Flow
             .project_flow_root(&parsed.program, node_count, scratch);
         drop(parsed);
         scratch.return_allocator(allocator);
-        scratch.flow_positions.0.clear();
-        scratch
-            .flow_positions
-            .0
-            .resize(usize::from(node_count), WrittenNodePosition(NO_INDEX));
-        scratch.flow_sibling.clear();
+        let next_node = self.arena.assign_positions(scratch, root, node_count);
         self.finalize_flow_positions(
             FlowInput {
                 text: readable,
@@ -505,7 +508,7 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: Flow
                 scope: input.scope,
             },
             tree,
-            root,
+            next_node,
             scratch,
             out,
             semantics_target,

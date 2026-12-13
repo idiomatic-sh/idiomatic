@@ -399,7 +399,7 @@ pub(crate) struct ParserPasses<A, F, P, L, S, W> {
     /// The projection pass.
     pub(crate) projection: L,
     /// The semantics pass.
-    pub(crate) semantics: std::sync::Arc<S>,
+    pub(crate) semantics: S,
     /// The writer pass.
     pub(crate) writer: W,
 }
