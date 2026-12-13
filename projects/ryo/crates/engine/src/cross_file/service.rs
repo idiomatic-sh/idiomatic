@@ -9,6 +9,7 @@ use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
+use super::concepts::population::interface::BuildPopulation as _;
 use super::concepts::population::service::ProjectPopulationService;
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,

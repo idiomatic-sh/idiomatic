@@ -240,9 +240,9 @@ impl CrossFile for AllocCrossFile {
     type Host = RequestHosts;
     type Instruments = AllocOff;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = ryo_relations::FormService<
+        ryo_relations::RowEncoder<Self::Instruments>,
+        ryo_relations::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
 
@@ -292,9 +292,9 @@ impl CrossFile for AllocCrossFile {
             spread: SerialSpread::new(AllocOff),
             budget: UnboundedBudget::new(AllocOff),
             missing: AllocMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(AllocOff),
-                ryo_relations::row_writer::service::RowWriterService::new(AllocOff),
+            projector: ryo_relations::FormService::new(
+                ryo_relations::RowEncoder::new(AllocOff),
+                ryo_relations::RowWriterService::new(AllocOff),
                 AllocOff,
             ),
             instruments: AllocOff,

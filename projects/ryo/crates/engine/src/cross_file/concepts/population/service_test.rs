@@ -1,5 +1,6 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
+use super::interface::BuildPopulation as _;
 use super::service::ProjectPopulationService;
 use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};

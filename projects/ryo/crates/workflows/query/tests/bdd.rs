@@ -296,9 +296,9 @@ impl CrossFile for BddCrossFile {
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = ryo_relations::FormService<
+        ryo_relations::RowEncoder<Self::Instruments>,
+        ryo_relations::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
 
@@ -350,9 +350,9 @@ impl CrossFile for BddCrossFile {
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
             missing: BddMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
+            projector: ryo_relations::FormService::new(
+                ryo_relations::RowEncoder::new(rec.clone()),
+                ryo_relations::RowWriterService::new(rec.clone()),
                 rec.clone(),
             ),
             instruments: rec,

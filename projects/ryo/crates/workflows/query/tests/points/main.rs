@@ -349,9 +349,9 @@ impl CrossFile for PointsCrossFile {
     type Host = RequestHosts;
     type Instruments = InnerOff;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+    type Projector = ryo_relations::FormService<
+        ryo_relations::RowEncoder<Self::Instruments>,
+        ryo_relations::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
 
@@ -401,9 +401,9 @@ impl CrossFile for PointsCrossFile {
             spread: SerialSpread::new(InnerOff),
             budget: UnboundedBudget::new(InnerOff),
             missing: PointsMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+            projector: ryo_relations::FormService::new(
+                ryo_relations::RowEncoder::new(InnerOff),
+                ryo_relations::RowWriterService::new(InnerOff),
                 InnerOff,
             ),
             instruments: InnerOff,
@@ -860,9 +860,9 @@ fn exercise_spread_point(kit: &TestInstruments) {
         spread: SchedulerCrossFileSpread::new(sched, kit.clone()),
         budget: UnboundedBudget::new(InnerOff),
         missing: PointsMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(InnerOff),
-            ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+        projector: ryo_relations::FormService::new(
+            ryo_relations::RowEncoder::new(InnerOff),
+            ryo_relations::RowWriterService::new(InnerOff),
             InnerOff,
         ),
         instruments: InnerOff,
