@@ -1,5 +1,5 @@
 description = "Register each language provider exactly once through its public factory."
-why = "Discover providers from files below each adapter directory, including unfinished crates. A test-only call cannot wire the production CLI. Count distinct call sites, not references or matching text."
+why = "Discover providers from each crate manifest or library root. Leave malformed parser fixtures outside the registry check. A test-only call cannot wire the production CLI. Count distinct call sites, not references or matching text."
 query = '''
 let files = select path from "filesystem.file";
 let nested = capture(from=files, path="path", pattern="{*root}/crates/languages/adapters/{name}/{*tail}", captures=["root","name","tail"]);
@@ -29,7 +29,7 @@ message = "Provider `{name}` needs exactly one production call to `{target}(...)
 help = "Register the provider in crates/edges/cli/src/languages.rs through its public factory."
 
 [given]
-include = ["crates/languages/adapters/**", "crates/edges/cli/src/languages.rs"]
+include = ["crates/languages/adapters/*/Cargo.toml", "crates/languages/adapters/*/src/lib.rs", "crates/edges/cli/src/languages.rs"]
 files.'crates/languages/adapters/cedar/Cargo.toml' = ''
 files.'crates/languages/adapters/cedar/src/lib.rs' = ''
 
@@ -75,4 +75,11 @@ then.findings = [{ path = "crates/languages/adapters/cedar/Cargo.toml" }]
 [[scenarios]]
 id = "missing-registry"
 scenario = "Deleting the registry cannot remove the provider's obligation."
+then.findings = [{ path = "crates/languages/adapters/cedar/Cargo.toml" }]
+
+[[scenarios]]
+id = "unrelated-inputs"
+scenario = "Incomplete parser fixtures cannot hide provider obligations or register a phantom provider."
+given.files.'crates/languages/adapters/cedar/tests/fixtures/invalid.rs' = 'fn incomplete('
+given.files.'crates/languages/adapters/other/tests/fixtures/bad.toml' = '[['
 then.findings = [{ path = "crates/languages/adapters/cedar/Cargo.toml" }]

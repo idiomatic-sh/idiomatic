@@ -1,3 +1,7 @@
+## 0.3.13
+
+Discover providers by manifest or library root without querying incomplete parser fixtures.
+
 ## 0.3.12
 
 Require one production factory call per discovered provider.
