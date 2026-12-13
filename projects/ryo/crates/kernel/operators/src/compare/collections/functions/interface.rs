@@ -105,8 +105,9 @@ pub trait ScalarSelection<Owner> {
     fn select(&self, function: Function) -> ScalarFunction<Owner>;
 }
 
-/// Identifies the scalar selection shared by the binder, evaluator and stop policy.
-/// The stop policy and kernels must use clones of the same configured scalar selection.
+/// Matches the scalar selection type across the binder, evaluator and stop policy.
+/// This type check cannot establish that two instances share a configuration. The
+/// composition root is responsible for supplying clones of one configured selection.
 ///
 /// ```compile_fail,E0271
 /// use instrumentation::Off;

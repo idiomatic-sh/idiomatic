@@ -655,6 +655,8 @@ impl<
                         {
                             return Ok(ScalarCell::from(false));
                         }
+                        // The selected capability determines cache eligibility. Key and bind
+                        // by the requested name so the binder applies the mapping only once.
                         if matches!(item.name, Function::GlobAny | Function::Matches) {
                             return self
                                 .evaluate_dynamic_pattern(*function, left, right, answers, res);

@@ -5,8 +5,11 @@
 ///
 /// Shape derivation requires the selected operator bindings.
 ///
-/// ```compile_fail,E0432
-/// use ryo_operators::operator_catalog::service::shape_of;
+/// ```compile_fail,E0061
+/// use ryo_operators::{OperatorBindings, OperatorCall, OperatorItems};
+/// fn unbound(call: &OperatorCall) {
+///     let _ = <OperatorItems as OperatorBindings<OperatorCall>>::shape_of(call, &[]);
+/// }
 /// ```
 ///
 /// A graph cannot pair a foreign schema collection with its kernel binder.
