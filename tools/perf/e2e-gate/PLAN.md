@@ -40,6 +40,18 @@ Both direct linking and registration must use the same walk and project builders
 | Review | Claude Opus reviewed the implementation before the parent test correction. The generated contract inherits its instrument type through Fillers. A complete generated provider build remains unverified. |
 | Remote | Verify each head separately. Earlier runs on superseded parent commits do not establish success. |
 
+### Python syntax projection
+
+The Python walk root selects the projection once. Module syntax and embedded annotations use that projection. A replacement test checks both routes. The project builder continues to supply the separate project use case.
+
+| Evidence | Result |
+|---|---|
+| Published base | [#789](https://github.com/idiomatic-sh/idiomatic/pull/789) at `1b19e85be` |
+| Local full check at `96f3f1bc0` | 5,587 to 5,441, including Python 1,260 to 1,114. Removed 140 out-of-root component selections and six other dependency findings. No additions. |
+| Local verification | 105 unit tests, seven integration tests, one doctest, strict all-target Clippy, formatting and 192 replay checks with wrong-answer controls passed. |
+| Review | Claude Opus passed this implementation. The measurement label retains its historical name for replay compatibility. Clones of the configured instrument must share their recording sink. |
+| Remote | Verify this head separately from #789 and from the integration branch. |
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
