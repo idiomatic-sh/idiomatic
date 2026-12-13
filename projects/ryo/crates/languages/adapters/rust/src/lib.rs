@@ -15,7 +15,6 @@ use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
-use crate::domain::module_tree::interface::BuildTree as _;
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
@@ -181,7 +180,7 @@ where
 }
 
 /// External dependency bindings for the project worker.
-type CargoBatch<I> = <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Batch<I,domain::rust_targets::service::RustTargetsService>;
+type CargoBatch<I> = <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Batch<I, domain::rust_targets::service::RustTargetsService>;
 
 /// Resolve Cargo renames with the same crate naming rules as target discovery.
 fn dependency_batch<I>(kit: I) -> CargoBatch<I>
@@ -195,12 +194,11 @@ where
 /// Per-project module traversal and link resolution selected for Rust.
 type CargoLinker<I> = <LinksService as domain::links::interface::Links>::Merger<
     I,
-    <domain::module_tree::service::ModuleTreeService as domain::module_tree::interface::ModuleTree>::Builder<I, PathsService>,
     domain::fact_notes::service::FactNotesService<I>,
     PathsService,
     CargoBatch<I>,
     PackageIndexService,
-    domain::module_tree::service::ModuleTreeService,
+    domain::module_tree::service::ModuleTreeService<I, PathsService>,
 >;
 
 /// Share the project worker's measuring kit across module traversal and link resolution.
@@ -212,8 +210,7 @@ where
         PathsService,
         dependency_batch(kit.clone()),
         PackageIndexService,
-        domain::module_tree::service::ModuleTreeService,
-        domain::module_tree::types::TreeBuilder::new(PathsService, kit.clone()),
+        domain::module_tree::service::ModuleTreeService::new(PathsService, kit.clone()),
         domain::fact_notes::service::FactNotesService::new(kit.clone()),
         kit,
     )

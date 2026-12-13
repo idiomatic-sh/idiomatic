@@ -1,7 +1,7 @@
 //! The `module_tree` service's cases, on values alone.
 
-use crate::domain::module_tree::interface::BuildTree as _;
-use crate::domain::module_tree::types::TreeBuilder;
+use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::module_tree::service::ModuleTreeService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
@@ -227,7 +227,7 @@ fn subject(made: Input) -> Value {
         .into_iter()
         .map(|(path, each)| (RepoPath(path.into()), each))
         .collect();
-    let drawn = TreeBuilder::new(
+    let drawn = ModuleTreeService::new(
         crate::domain::paths::service::PathsService,
         crate::fixtures::contract::QuietKit,
     )

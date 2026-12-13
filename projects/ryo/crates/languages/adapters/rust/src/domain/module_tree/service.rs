@@ -3,11 +3,11 @@
 use super::constants::{
     CRATE, DIRECTORY_OWNER, GLOB, MACRO_CRATE, MODULE_SEPARATOR, SELF, SELF_TYPE, SOURCE, SUPER,
 };
+use super::types::ModuleLocation;
 use super::types::{
     Body, Exposure, ModDeclaration, ModuleFacts, ModulePath, ModuleSegment, ModuleText, ModuleTree,
     Placing, SourceCount, TestGate, Unfollowed,
 };
-use super::types::{ModuleLocation, TreeBuilder};
 use crate::domain::paths::interface::Paths;
 
 use crate::domain::paths::types::RepoPath;
@@ -99,12 +99,18 @@ fn module_text(module: &ModulePath) -> ModuleText {
     )
 }
 
-/// Stateless service implementing `ModuleTree`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModuleTreeService;
+/// Build and resolve all crate trees with one path policy.
+#[derive(Debug)]
+pub(crate) struct ModuleTreeService<I, P> {
+    /// Path semantics selected for Cargo and Rust module resolution.
+    paths: P,
+    /// Kit selected by the composition root.
+    instruments: I,
+}
 
-impl super::interface::ModuleTree for ModuleTreeService {
-    type Builder<I: ryo_language::Instruments, P: Paths> = TreeBuilder<I, P>;
+impl<I: ryo_language::Instruments, P: Paths> super::interface::ModuleTree
+    for ModuleTreeService<I, P>
+{
     fn resolve<'a>(
         &self,
         tree: &'a ModuleTree,
@@ -117,13 +123,49 @@ impl super::interface::ModuleTree for ModuleTreeService {
     fn exported<'w>(&self, tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleSegment] {
         exported(tree, written)
     }
+    fn tree<'f>(
+        &self,
+        files: &BTreeSet<RepoPath>,
+        package: &RepoPath,
+        root: &RepoPath,
+        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
+    ) -> ModuleTree {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(TreeBuilder.tree)
+            )));
+        let mut drawn = ModuleTree {
+            package: package.clone(),
+            modules: BTreeMap::new(),
+            files: BTreeMap::new(),
+            gaps: Vec::new(),
+            tests: BTreeSet::new(),
+            unexported: BTreeSet::new(),
+        };
+        declare(&mut drawn, ModulePath::default(), root);
+        let mut active = vec![root.clone()];
+        self.visit(
+            files,
+            &mut drawn,
+            &mut active,
+            root,
+            ModuleLocation {
+                module: &[],
+                base: &self.paths.directory_of(root),
+            },
+            facts_of,
+        );
+        self.instruments.leave(mark, &[]);
+        drawn
+    }
 }
 
-impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for TreeBuilder<I, P> {
-    type Paths = P;
-    type Instruments = I;
+impl<I: ryo_language::Instruments, P: Paths> ModuleTreeService<I, P> {
     /// Bind the project worker's path conventions and instrumentation.
-    fn new(paths: P, instruments: I) -> Self {
+    pub(crate) const fn new(paths: P, instruments: I) -> Self {
         Self { paths, instruments }
     }
 
@@ -263,43 +305,5 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for Tre
             );
             active.truncate(depth);
         }
-    }
-    fn tree<'f>(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        package: &RepoPath,
-        root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-    ) -> ModuleTree {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TreeBuilder.tree)
-            )));
-        let mut drawn = ModuleTree {
-            package: package.clone(),
-            modules: BTreeMap::new(),
-            files: BTreeMap::new(),
-            gaps: Vec::new(),
-            tests: BTreeSet::new(),
-            unexported: BTreeSet::new(),
-        };
-        declare(&mut drawn, ModulePath::default(), root);
-        let mut active = vec![root.clone()];
-        self.visit(
-            files,
-            &mut drawn,
-            &mut active,
-            root,
-            ModuleLocation {
-                module: &[],
-                base: &self.paths.directory_of(root),
-            },
-            facts_of,
-        );
-        self.instruments.leave(mark, &[]);
-        drawn
     }
 }

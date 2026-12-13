@@ -145,7 +145,7 @@ pub(crate) enum TargetRole {
 
 /// Project merge bound at provider construction.
 #[derive(Debug)]
-pub(crate) struct LinkMerger<I, T, N, P, D, X, M> {
+pub(crate) struct LinkMerger<I, N, P, D, X, M> {
     /// Repository paths used to resolve dependency packages.
     pub(crate) paths: P,
     /// Resolve the names each dependency exposes.
@@ -154,8 +154,6 @@ pub(crate) struct LinkMerger<I, T, N, P, D, X, M> {
     pub(crate) index: X,
     /// Resolve names in the crates of the project.
     pub(crate) modules: M,
-    /// Crate tree builder shared across packages.
-    pub(crate) trees: T,
     /// Converts each parsed note into linkable facts.
     pub(crate) notes: N,
     /// Measuring kit selected by the provider root.

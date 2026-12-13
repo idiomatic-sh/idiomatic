@@ -2,7 +2,7 @@
 
 use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
+use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::paths::interface::Paths;
 
@@ -21,7 +21,6 @@ pub(crate) trait Links {
     /// The merger bound to the collaborators chosen for this provider.
     type Merger<
         I: ryo_language::Instruments,
-        T: BuildTree,
         N: FactNotes,
         P: Paths,
         D: Batch,
@@ -63,8 +62,6 @@ pub(crate) trait MergeLinks {
     type Index;
     /// Resolves paths within a crate.
     type Modules;
-    /// Builds module trees for project files.
-    type Trees;
     /// Reads module declarations from file notes.
     type Notes;
     /// Measures work on the current project worker.
@@ -75,7 +72,6 @@ pub(crate) trait MergeLinks {
         dependencies: Self::Dependencies,
         index: Self::Index,
         modules: Self::Modules,
-        trees: Self::Trees,
         notes: Self::Notes,
         instruments: Self::Instruments,
     ) -> Self;

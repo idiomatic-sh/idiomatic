@@ -4,7 +4,7 @@
 
 use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
+use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::service::PackageIndexService;
 use crate::domain::packages::interface::Packages as _;
@@ -239,13 +239,12 @@ pub(crate) struct LinksService;
 impl super::interface::Links for LinksService {
     type Merger<
         I: ryo_language::Instruments,
-        T: BuildTree,
         N: FactNotes,
         P: Paths,
         D: Batch,
         X: PackageIndex,
         M: ResolveModules,
-    > = LinkMerger<I, T, N, P, D, X, M>;
+    > = LinkMerger<I, N, P, D, X, M>;
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
         file_id(place)
     }
@@ -278,37 +277,26 @@ impl super::interface::Links for LinksService {
 
 impl<
     I: ryo_language::Instruments,
-    T: BuildTree,
     N: FactNotes,
     P: Paths,
     D: Batch,
     X: PackageIndex,
     M: ResolveModules,
-> super::interface::MergeLinks for LinkMerger<I, T, N, P, D, X, M>
+> super::interface::MergeLinks for LinkMerger<I, N, P, D, X, M>
 {
     type Paths = P;
     type Dependencies = D;
     type Index = X;
     type Modules = M;
-    type Trees = T;
     type Notes = N;
     type Instruments = I;
     /// Assemble one link worker with the project’s readers and resolver.
-    fn new(
-        paths: P,
-        dependencies: D,
-        index: X,
-        modules: M,
-        trees: T,
-        notes: N,
-        instruments: I,
-    ) -> Self {
+    fn new(paths: P, dependencies: D, index: X, modules: M, notes: N, instruments: I) -> Self {
         Self {
             paths,
             dependencies,
             index,
             modules,
-            trees,
             notes,
             instruments,
         }
@@ -466,7 +454,7 @@ impl<
                 .roots
                 .iter()
                 .map(|root| {
-                    self.trees
+                    self.modules
                         .tree(run.kept, &package.directory, root, &facts_of)
                 })
                 .collect::<Vec<ModuleTree>>(),
