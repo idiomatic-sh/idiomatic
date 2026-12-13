@@ -1,5 +1,6 @@
 //! `DistinctKeys` iterator and its shared `WorkerRoom`-backed key storage.
 
+use crate::tables::concepts::worker_room::interface::KeyScratch as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use ryo_table::{CellWord, Count};
 use std::cell::RefCell;

@@ -1,20 +1,21 @@
 //! Unit tests for `AnswerRowsWriter` and `AnswerRows` allocation adoption and location columns.
 
 use super::service::AnswerService;
-use crate::tables::concepts::worker_room::{service::RoomService, types::WorkerRoom};
+use crate::tables::concepts::answer_rows::interface::Answers as _;
+
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, CellKind, CellWord, ColumnNumber, Count, Half, RowCount,
     RowNumber, StoredRead as _,
 };
-use std::rc::Rc;
 
 #[test]
 fn answer_rows_read_back_the_located_cells_and_places() {
     let shape = test_shape(&[("node", CellKind::Node), ("sym", CellKind::Symbol)]);
-    let room = RoomService::new(Rc::new(WorkerRoom::default()), instrumentation::Off);
-    let mut answer_writer = AnswerService::new(Rc::new(room)).open(&shape, RowCount::from(3));
+
+    let mut answer_writer =
+        AnswerService::new(instrumentation::Off).open(&shape, RowCount::from(3));
 
     let first_words: Box<[CellWord]> = vec![CellWord::from(11_u64), CellWord::from(22_u64)].into();
     let first_ptr = first_words.as_ptr();
@@ -54,8 +55,9 @@ fn answer_rows_read_back_the_located_cells_and_places() {
     assert_eq!(rows.kind(ColumnNumber::from(3)), CellKind::Number);
 
     // Verify zero-copy adoption of caller's Box<[CellWord]> buffers.
-    assert_eq!(rows.entries()[0].words.as_ptr(), first_ptr);
-    assert_eq!(rows.entries()[1].words.as_ptr(), second_ptr);
+    assert_eq!(rows.rows.len(), 3);
+    assert_eq!(rows.rows[0].words.as_ptr(), first_ptr);
+    assert_eq!(rows.rows[1].words.as_ptr(), second_ptr);
 
     // Row 0: words + nonzero location (14, 7).
     assert_eq!(

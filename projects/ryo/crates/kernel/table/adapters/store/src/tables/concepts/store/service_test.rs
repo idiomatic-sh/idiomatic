@@ -1,7 +1,7 @@
 //! Unit tests for `Store` (`PackTables` + `Tables`) lifecycle, packing, release, and cross-worker reads.
 
-use super::types::Store;
 use crate::column_pool::service::ColumnPoolService;
+use crate::tables::composition::Store;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;

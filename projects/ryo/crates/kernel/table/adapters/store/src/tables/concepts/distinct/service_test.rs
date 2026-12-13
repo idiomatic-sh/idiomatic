@@ -1,12 +1,12 @@
 //! Unit tests for `distinct` row deduplication and `DistinctKeys` iteration.
 
+use super::interface::Distinct as _;
 use super::service::DistinctService;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::interface::{TableHandles as _, TableView as _};
+use crate::tables::concepts::worker_reader::interface::TableView as _;
+use crate::tables::concepts::worker_table::interface::TableHandles as _;
 
-use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
 use ryo_table::{
@@ -19,11 +19,12 @@ use std::rc::Rc;
 fn distinct_table_and_keys_deduplicate_in_order() {
     let shape = test_shape(&[("k", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
-    let room = Rc::new(WorkerRoom::default());
-    let context = Rc::new(TableService::new(pool, Off, room));
+    let context =
+        ryo_table::StoreFactory::worker(&Stores::new(pool, Off), WorkerShare(Count::from(1)))
+            .parts
+            .context;
     let tables = Rc::clone(&context);
-    let distinct =
-        DistinctService::new(context, ryo_table::row_key::service::RowGrouping::new(Off));
+    let distinct = DistinctService::new(context, Off);
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
@@ -46,9 +47,7 @@ fn distinct_table_and_keys_deduplicate_in_order() {
             CellWord::from(9_u64),
         ]
     );
-    let deduped = distinct
-        .deduplicate_storage(&table.inner().expect("table inner").storage)
-        .unwrap_or(table);
+    let deduped = distinct.distinct(table);
     assert_eq!(deduped.row_count(), RowCount::from(3));
 }
 

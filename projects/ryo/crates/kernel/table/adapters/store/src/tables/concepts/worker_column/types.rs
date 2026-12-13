@@ -38,7 +38,7 @@ pub(crate) enum ColumnCursor<'c> {
 
 /// A `Copy` column cursor matched once per column for repeated row reads.
 #[derive(Clone, Copy, Debug)]
-pub struct WorkerColumn<'c>(pub(super) ColumnCursor<'c>);
+pub struct WorkerColumn<'c>(pub(in crate::tables) ColumnCursor<'c>);
 
 /// Per-column threshold-triggered translation cache shared across views of a lent filled table.
 #[derive(Debug)]

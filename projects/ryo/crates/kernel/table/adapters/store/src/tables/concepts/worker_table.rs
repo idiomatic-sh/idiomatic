@@ -1,8 +1,8 @@
 //! Shared worker-local table handle (`WorkerTable`) and its internal storage variants.
 
-pub(crate) mod interface;
-pub(crate) mod service;
-pub(crate) mod types;
+pub mod interface;
+pub mod service;
+pub mod types;
 
 #[cfg(test)]
 mod service_test;

@@ -1,6 +1,7 @@
 //! Per-thread size-class column pool and worker share guard.
 
 use super::interface::ColumnPool;
+use super::interface::{ColumnBatch, ColumnBuffers};
 use super::types::{
     ActiveShares, CellBudget, PoolColumns, PoolRegistry, ShareEntry, ShareId, SizeClass,
     ThreadPool, ThreadSlot,
@@ -18,12 +19,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWrit
 use std::thread::ThreadId;
 
 impl PoolColumns {
-    /// Number of column buffers currently held by the batch.
-    #[must_use = "read the width to determine how many column buffers this batch holds"]
-    pub fn width(&self) -> Count {
-        Count::from(self.columns.len())
-    }
-
     /// Reserves only outer capacity for `width` columns.
     #[must_use = "discarding the allocated batch loses its reserved outer capacity"]
     pub fn with_capacity(width: Count) -> Self {
@@ -32,8 +27,19 @@ impl PoolColumns {
         }
     }
 
+    /// Wraps an internal column vector list for transfer across the pool contract.
+    pub(crate) fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
+        Self { columns }
+    }
+}
+impl ColumnBatch for PoolColumns {
+    /// Number of column buffers currently held by the batch.
+    fn width(&self) -> Count {
+        Count::from(self.columns.len())
+    }
+
     /// Takes cleared donor buffers from the end, reserving `room` and allocating missing buffers.
-    pub fn take_from(&mut self, donor: &mut Self, room: RowCount, width: Count) {
+    fn take_from(&mut self, donor: &mut Self, room: RowCount, width: Count) {
         let wanted = usize::from(width);
         let rows = usize::from(room);
         let target = &mut self.columns;
@@ -48,19 +54,15 @@ impl PoolColumns {
             target.push(buffer);
         }
     }
-
-    /// Wraps an internal column vector list for transfer across the pool contract.
-    pub(crate) fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
-        Self { columns }
-    }
-
+}
+impl ColumnBuffers for PoolColumns {
     /// Extracts the underlying column vectors inside the store crate.
-    pub(crate) fn into_vec(self) -> Vec<Vec<CellWord>> {
+    fn into_vec(self) -> Vec<Vec<CellWord>> {
         self.columns
     }
 
     /// Borrows the underlying column vectors mutably inside the store crate.
-    pub(crate) fn as_mut_vec(&mut self) -> &mut Vec<Vec<CellWord>> {
+    fn as_mut_vec(&mut self) -> &mut Vec<Vec<CellWord>> {
         &mut self.columns
     }
 }

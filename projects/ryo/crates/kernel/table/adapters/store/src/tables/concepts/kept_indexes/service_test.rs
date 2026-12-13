@@ -1,10 +1,12 @@
 //! Unit tests for lazy per-column index caching, `IndexSpare` reuse, and population materialization.
 
-use super::service::{IndexService, rows_for};
+use super::service::IndexService;
 use crate::column_pool::service::ColumnPoolService;
+use crate::tables::concepts::kept_indexes::interface::IndexRows as _;
+use crate::tables::concepts::kept_indexes::interface::Indexes as _;
 use crate::tables::concepts::stores::types::Stores;
+use crate::tables::concepts::worker_reader::interface::TableView as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::interface::TableView as _;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types::StorePoint;
 use crate::tables::types_test::{test_node, test_shape};
@@ -101,7 +103,7 @@ fn an_index_is_built_once_per_column_and_kept() {
         })
         .expect("built index");
     assert_eq!(
-        rows_for(direct_index, CellWord::from(7_u64)).0,
+        direct_index.rows_for(CellWord::from(7_u64)).0,
         &[RowNumber::from(1)]
     );
 

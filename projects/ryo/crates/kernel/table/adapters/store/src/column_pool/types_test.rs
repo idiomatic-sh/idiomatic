@@ -1,6 +1,8 @@
 //! Behavioral proofs for `PoolColumns`.
 
 use super::types::PoolColumns;
+use crate::column_pool::interface::ColumnBatch as _;
+use crate::column_pool::interface::ColumnBuffers as _;
 use ryo_table::{CellWord, Count, RowCount};
 
 #[test]

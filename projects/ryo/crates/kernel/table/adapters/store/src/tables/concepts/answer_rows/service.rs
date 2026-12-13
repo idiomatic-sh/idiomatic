@@ -1,7 +1,9 @@
 //! `AnswerWrite` and `StoredRead` implementations for packed answer rows.
 
+use super::interface::Answers;
 use super::types::{AnswerRows, AnswerRowsWriter, LocatedAnswer};
-use crate::tables::concepts::worker_room::service::RoomService;
+use crate::tables::concepts::worker_room::interface::RowMeasurement as _;
+
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use ryo_table::table::service::columns;
@@ -9,7 +11,6 @@ use ryo_table::{
     AnswerLocation, AnswerWrite, CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber,
     Shape, StoredRead,
 };
-use std::rc::Rc;
 
 /// Number of trailing location columns (`line`, `column`) appended to answer shapes.
 const LOCATION_COLUMNS: usize = 2;
@@ -21,12 +22,12 @@ impl AnswerRows {
     }
 
     /// Borrows the declared shape of these answer rows.
-    pub(crate) fn shape(&self) -> &Shape {
+    fn shape(&self) -> &Shape {
         &self.shape
     }
 
     /// Borrows the kept located answer rows.
-    pub(crate) fn entries(&self) -> &[LocatedAnswer] {
+    fn entries(&self) -> &[LocatedAnswer] {
         &self.rows
     }
 }
@@ -41,12 +42,12 @@ impl AnswerRowsWriter {
     }
 
     /// Appends one located answer row.
-    pub(crate) fn push(&mut self, entry: LocatedAnswer) {
+    fn push(&mut self, entry: LocatedAnswer) {
         self.rows.push(entry);
     }
 
     /// Seals accumulated rows into sendable `AnswerRows`.
-    pub(crate) fn into_rows(self) -> AnswerRows {
+    fn into_rows(self) -> AnswerRows {
         AnswerRows::from_parts(self.shape, self.rows.into_boxed_slice())
     }
 }
@@ -102,25 +103,26 @@ impl StoredRead for AnswerRows {
 
 /// Open the worker’s answer writer with space for located rows.
 #[derive(Debug)]
-pub(crate) struct AnswerService<I> {
-    /// Worker-local resources and measurements.
-    rooms: Rc<RoomService<I>>,
+pub struct AnswerService<I> {
+    /// Measures answer allocation.
+    instruments: I,
 }
 
 impl<I> AnswerService<I>
 where
     I: instrumentation::Instruments,
 {
-    /// Bind the worker's shared room once when the store opens.
-    pub(crate) const fn new(rooms: Rc<RoomService<I>>) -> Self {
-        Self { rooms }
+    /// Bind the recorder when the worker opens.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-
+}
+impl<I: instrumentation::Instruments> Answers for AnswerService<I> {
     /// Open the worker’s answer writer with space for located rows.
-    pub(crate) fn open(&self, shape: &Shape, room: RowCount) -> AnswerRowsWriter {
-        let start = self.rooms.enter(StorePoint::TablesAnswers);
+    fn open(&self, shape: &Shape, room: RowCount) -> AnswerRowsWriter {
+        let start = self.instruments.enter(StorePoint::TablesAnswers.into());
         let output = AnswerRowsWriter::with_room(shape.clone(), room);
-        self.rooms.leave_rows(start, room, room);
+        self.instruments.leave_rows(start, room, room);
         output
     }
 }

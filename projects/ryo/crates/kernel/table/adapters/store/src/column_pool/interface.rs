@@ -1,7 +1,7 @@
 //! Column pool contract injected into the store factory.
 
 use super::types::PoolColumns;
-use ryo_table::{Count, RowCount, WorkerShare};
+use ryo_table::{CellWord, Count, RowCount, WorkerShare};
 
 /// The column pool contract injected through `Stores::new` so a pool policy can be swapped.
 pub trait ColumnPool: Clone + Send + Sync {
@@ -38,4 +38,21 @@ pub trait ColumnPool: Clone + Send + Sync {
     /// [`Self::recharge_retained`] and returns eligible columns back to the pool within its active
     /// budget.
     fn give_retained(&self, retained_cells: Count, columns: PoolColumns);
+}
+
+/// Batches exchanged by the pool and its consumers.
+pub trait ColumnBatch {
+    /// Number of reusable columns.
+    #[must_use]
+    fn width(&self) -> Count;
+    /// Take cleared donor buffers, reserving room and allocating missing buffers.
+    fn take_from(&mut self, donor: &mut Self, room: RowCount, width: Count);
+}
+
+/// Internal access to the vector of buffers during table construction.
+pub(crate) trait ColumnBuffers {
+    /// Extract the batch without copying column data.
+    fn into_vec(self) -> Vec<Vec<CellWord>>;
+    /// Install or reuse individual buffers.
+    fn as_mut_vec(&mut self) -> &mut Vec<Vec<CellWord>>;
 }

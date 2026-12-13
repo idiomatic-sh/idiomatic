@@ -2,12 +2,11 @@
 
 use super::types::Stores;
 use crate::column_pool::interface::ColumnPool;
-use crate::tables::concepts::store::types::Store;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::composition::Store;
+
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
 use ryo_table::{StoreFactory, WorkerShare};
-use std::rc::Rc;
 
 impl<P, I> Stores<P, I> {
     /// Builds the run's store factory from the injected column pool and measuring adapter.
@@ -38,12 +37,8 @@ impl<P: ColumnPool, I: Instruments> StoreFactory for Stores<P, I> {
         let start = self.instruments().enter(StorePoint::FactoryWorker.into());
         let guard = self.pool().share(share);
         let worker_pool = self.pool().for_share(&guard);
-        let store = Store::from_parts(
-            worker_pool,
-            self.instruments().clone(),
-            Rc::new(WorkerRoom::default()),
-            guard,
-        );
+        let store =
+            crate::tables::composition::worker(worker_pool, self.instruments().clone(), guard);
         self.instruments().leave(start, &[]);
         store
     }

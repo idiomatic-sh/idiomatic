@@ -6,6 +6,7 @@ use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_words::service::payload_bytes;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
+use crate::tables::concepts::population::interface::Populations as _;
 use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::service::RoomService;
@@ -88,6 +89,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     let population = PopulationService::new(
         Rc::new(RoomService::new(Rc::clone(&room), Off)),
         Rc::new(IndexService::new(room, Off)),
+        Off,
     );
     let const_col: Arc<[Arc<StoredWords>]> = Arc::from([Arc::new(StoredWords::standalone(
         Words::Constant(CellWord::from(1_u64)),
@@ -132,7 +134,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
 
 /// Builds a packed 7-column block covering File, Node, Symbol (narrow & widen), Span, Number, Flag.
 fn build_renumber_fixture(
-    store: &mut crate::tables::concepts::store::types::Store<ColumnPoolService<Off>, Off>,
+    store: &mut crate::tables::composition::Store<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(3));

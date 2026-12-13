@@ -1,11 +1,11 @@
 //! `WorkerWriter`, `WorkerFiller` and `ValidatedFill` types.
 
-use crate::column_pool::interface::ColumnPool;
+use crate::column_pool::interface::ColumnPool as _;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::worker_table::interface::FillColumns as _;
-use crate::tables::concepts::worker_table::service::TableService;
+use crate::tables::concepts::worker_table::interface::FillColumns;
+
 use crate::tables::concepts::worker_table::types::FilledInner;
-use instrumentation::Instruments;
+
 use ryo_table::{CellWord, Count, RowCount, Shape};
 use std::rc::Rc;
 
@@ -29,7 +29,7 @@ pub(crate) enum RetentionMode {
 
 /// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
 #[derive(Debug)]
-pub struct WorkerWriter<P: ColumnPool, I> {
+pub struct WorkerWriter<C: FillColumns> {
     /// Declared shape being written.
     pub(super) shape: Shape,
     /// Acquired or retained column buffers.
@@ -44,8 +44,8 @@ pub struct WorkerWriter<P: ColumnPool, I> {
     pub(super) filled_columns: Count,
     /// Number of rows written so far.
     pub(super) rows: RowCount,
-    /// Shared worker context holding pool, instruments, room, index, and table services.
-    pub(super) context: Rc<TableService<P, I>>,
+    /// Worker responsible for constructing and reclaiming this table.
+    pub(super) context: Rc<C>,
     /// Open vs finished lifecycle state for `Drop`.
     pub(super) state: WriteState,
     /// Pooled vs retained lifecycle policy for column installation, finishing, and drop.
@@ -54,7 +54,7 @@ pub struct WorkerWriter<P: ColumnPool, I> {
     pub(super) retained_cells: Count,
 }
 
-impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
+impl<C: FillColumns> Drop for WorkerWriter<C> {
     fn drop(&mut self) {
         if self.state == WriteState::Finished {
             return;
@@ -63,12 +63,12 @@ impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {
         match self.retention {
             RetentionMode::Retained => {
                 self.context
-                    .pool
+                    .pool()
                     .give_retained(self.retained_cells, PoolColumns::from_vec(columns));
             }
             RetentionMode::Pooled => {
                 if !columns.is_empty() || columns.capacity() > 0 {
-                    self.context.pool.give(PoolColumns::from_vec(columns));
+                    self.context.pool().give(PoolColumns::from_vec(columns));
                 }
             }
         }
@@ -86,7 +86,7 @@ pub(crate) struct FillerParts {
 
 /// A language's fill being written column by column using columns from the worker's bounded `ColumnPool`.
 #[derive(Debug)]
-pub struct WorkerFiller<P: ColumnPool, I> {
+pub struct WorkerFiller<C: FillColumns> {
     /// Declared shape being filled.
     pub(super) shape: Shape,
     /// Reusable columns popped and ready for `TableFill::take` (reversed for O(1) pop).
@@ -94,10 +94,10 @@ pub struct WorkerFiller<P: ColumnPool, I> {
     /// Columns submitted via `TableFill::column`.
     pub(super) submitted: Vec<Vec<CellWord>>,
     /// Shared worker context holding the bounded pool and measuring adapter.
-    pub(super) context: Rc<TableService<P, I>>,
+    pub(super) context: Rc<C>,
 }
 
-impl<P: ColumnPool, I> Drop for WorkerFiller<P, I> {
+impl<C: FillColumns> Drop for WorkerFiller<C> {
     fn drop(&mut self) {
         let mut unused = core::mem::take(&mut self.available);
         if !unused.is_empty() {
@@ -113,14 +113,14 @@ impl<P: ColumnPool, I> Drop for WorkerFiller<P, I> {
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
 #[derive(Debug)]
-pub struct ValidatedFill<P: ColumnPool, I> {
+pub struct ValidatedFill<C: FillColumns> {
     /// Shared validated filled table payload.
     pub(super) inner: Rc<FilledInner>,
     /// Shared worker context binding tables created from this fill.
-    pub(super) context: Rc<TableService<P, I>>,
+    pub(super) context: Rc<C>,
 }
 
-impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
+impl<C: FillColumns> Clone for ValidatedFill<C> {
     fn clone(&self) -> Self {
         Self {
             inner: Rc::clone(&self.inner),
@@ -129,7 +129,7 @@ impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {
     }
 }
 
-impl<P: ColumnPool, I> Drop for ValidatedFill<P, I> {
+impl<C: FillColumns> Drop for ValidatedFill<C> {
     fn drop(&mut self) {
         if let Some(filled) = Rc::get_mut(&mut self.inner) {
             let columns = core::mem::take(&mut filled.columns);

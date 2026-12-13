@@ -2,9 +2,9 @@
 
 use super::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::worker_column::service::new_cache;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::TableService;
+use crate::tables::concepts::kept_indexes::interface::Indexes as _;
+use crate::tables::concepts::worker_column::types::ColumnCache;
+use crate::tables::concepts::worker_table::interface::TableHandles as _;
 use crate::tables::concepts::worker_table::types::FilledInner;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -16,9 +16,13 @@ use std::rc::Rc;
 fn writer_filler_and_validated_fill_accessors_hold_state() {
     let shape = test_shape(&[("x", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
-    let room = Rc::new(WorkerRoom::default());
-    let context = Rc::new(TableService::new(pool, Off, room));
-    let mut writer = WorkerWriter::from_parts(
+    let context = ryo_table::StoreFactory::worker(
+        &crate::Stores::new(pool, Off),
+        ryo_table::WorkerShare(Count::from(1)),
+    )
+    .parts
+    .context;
+    let mut writer: crate::WorkerWriter<ColumnPoolService<Off>, Off> = WorkerWriter::from_parts(
         shape.clone(),
         Vec::new(),
         RowCount::from(0),
@@ -32,7 +36,7 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     assert_eq!(writer.filled_columns, Count::from(1));
     drop(writer.finish());
 
-    let mut filler: WorkerFiller<ColumnPoolService<Off>, Off> = WorkerFiller::from_parts(
+    let mut filler: crate::WorkerFiller<ColumnPoolService<Off>, Off> = WorkerFiller::from_parts(
         shape.clone(),
         Vec::new(),
         Count::from(1),
@@ -42,14 +46,14 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     ryo_table::TableFill::column(&mut filler, col);
     assert_eq!(filler.submitted.len(), 1);
 
-    let validated = ValidatedFill::from_parts(
+    let validated: crate::ValidatedFill<ColumnPoolService<Off>, Off> = ValidatedFill::from_parts(
         Rc::new(FilledInner {
             shape,
             rows: RowCount::from(0),
             columns: vec![Vec::new()],
             word_map: OnceCell::new(),
-            cache: new_cache(Count::from(1)),
-            indexes: context.indexes.new_kept(Count::from(1)),
+            cache: ColumnCache::with_width(Count::from(1)),
+            indexes: context.indexes().new_kept(Count::from(1)),
         }),
         context,
     );

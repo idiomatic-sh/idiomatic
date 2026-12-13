@@ -9,12 +9,12 @@ fn distinct_keys_clone_keeps_independent_cursor() {
         base: CellWord::from(10_u64),
         len: Count::from(3),
     });
-    assert_eq!(keys.cursor(), Count::from(0));
-    keys.advance();
+    assert_eq!(keys.position, Count::from(0));
+    assert_eq!(keys.next(), Some(CellWord::from(10_u64)));
     let cloned = keys.clone();
-    assert_eq!(cloned.cursor(), Count::from(1));
+    assert_eq!(cloned.position, Count::from(1));
     assert!(matches!(
-        cloned.storage(),
+        cloned.storage,
         DistinctKeysStorage::Sequence { .. }
     ));
 }

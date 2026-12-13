@@ -1,5 +1,6 @@
 //! Counting `ColumnPool` fake verifying batching, drop returns, and share restoration.
 
+use ryo_store::column_pool::interface::ColumnBatch as _;
 use ryo_store::column_pool::interface::ColumnPool;
 use ryo_store::column_pool::types::PoolColumns;
 use ryo_table::{Count, RowCount, WorkerShare};

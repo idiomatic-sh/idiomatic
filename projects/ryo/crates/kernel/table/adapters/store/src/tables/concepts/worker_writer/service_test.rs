@@ -1,18 +1,14 @@
 //! Unit tests for `WorkerFiller` spare reclamation across failed and successful fills.
 
 use super::interface::Writers as _;
-use super::service::WriterService;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, RowCount, RowNumber, StoreFactory as _,
     StoredRead as _, TableError, TableFill, TableWrite, Tables as _, WorkerShare,
 };
-use std::rc::Rc;
 
 #[test]
 fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
@@ -43,8 +39,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
 
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
     //    returns its unused available spares back to the bounded column pool.
-    let room = Rc::new(WorkerRoom::default());
-    let writers = WriterService::new(Rc::new(TableService::new(pool.clone(), Off, room)), Off);
+    let writers = &store.parts.writers;
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
     let refused = writers.validate_fill(bad_fill);
@@ -132,4 +127,31 @@ fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
     TableWrite::column(&mut third, vec![CellWord::from(1_u64)]);
     assert!(pool.current_pooled_cells().0 >= pooled_before + 64);
     drop(third);
+}
+
+#[test]
+fn binding_through_another_store_preserves_the_validation_workers_pool() {
+    let source = ColumnPoolService::new(Off);
+    let observer = ColumnPoolService::new(Off);
+    let share = WorkerShare(Count::from(1));
+    let mut owner = Stores::new(source.clone(), Off).worker(share);
+    let mut other = Stores::new(observer.clone(), Off).worker(share);
+    let prepared = owner.prepare(&test_shape(&[("n", CellKind::Number)]));
+    let mut fill = owner.write_filled(&prepared);
+    let mut values = Vec::with_capacity(64);
+    values.push(CellWord::from(77_u64));
+    TableFill::column(&mut fill, values);
+    let slot = owner.filled(fill).expect("valid shape and lengths");
+    let bound = other.bound(&slot);
+    drop(slot);
+    assert_eq!(
+        other
+            .read(&bound)
+            .cell(RowNumber::from(0), ColumnNumber::from(0)),
+        CellWord::from(77_u64)
+    );
+    assert_eq!(source.current_pooled_cells().0, 0);
+    other.release(bound);
+    assert!(source.current_pooled_cells().0 >= 64);
+    assert_eq!(observer.current_pooled_cells().0, 0);
 }

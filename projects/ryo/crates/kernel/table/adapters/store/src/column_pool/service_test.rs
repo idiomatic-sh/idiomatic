@@ -3,6 +3,7 @@
 use super::interface::ColumnPool as _;
 use super::service::ColumnPoolService;
 use super::types::{CellBudget, PoolColumns};
+use crate::column_pool::interface::ColumnBuffers as _;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::constants::{POOL_CELLS, POOL_COLUMN_CAP};
 use crate::tables::types_test::test_shape;

@@ -1,25 +1,26 @@
-//! Unit tests for `Store` type construction and sub-concept service accessors.
-
-use super::types::Store;
-use crate::column_pool::interface::ColumnPool as _;
-use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+//! Verify all emitted table forms retain the shared worker resources.
+use crate::tables::types_test::test_shape;
+use crate::{ColumnPoolService, Stores};
 use instrumentation::Off;
-use ryo_table::{Count, WorkerShare};
+use ryo_table::{
+    CellKind, Count, StoreFactory as _, TableFill as _, TableWrite as _, Tables as _, WorkerShare,
+};
 use std::rc::Rc;
 
 #[test]
-fn store_from_parts_exposes_internal_handles() {
-    let pool = ColumnPoolService::new(Off);
-    let share = pool.share(WorkerShare(Count::from(1)));
-    let room = Rc::new(WorkerRoom::default());
-    let store = Store::from_parts(pool, Off, room, share);
-    let _handles = (
-        store.instruments(),
-        store.room_service(),
-        store.distinct_service(),
-        store.writer_service(),
-        store.population_service(),
-        store.pack_service(),
-    );
+fn filled_and_written_tables_share_the_allocating_worker() {
+    let mut store =
+        Stores::new(ColumnPoolService::new(Off), Off).worker(WorkerShare(Count::from(1)));
+    let prepared = store.prepare(&test_shape(&[("id", CellKind::Number)]));
+    let mut writer = store.write(&prepared, 1_usize.into());
+    writer.row(&[3_u64.into()]);
+    let written = writer.finish();
+    let mut fill = store.write_filled(&prepared);
+    fill.column(vec![3_u64.into()]);
+    let validated = store.filled(fill).expect("one column");
+    let filled = store.bound(&validated);
+    assert!(Rc::ptr_eq(
+        &written.inner_rc().expect("written").context,
+        &filled.inner_rc().expect("filled").context
+    ));
 }

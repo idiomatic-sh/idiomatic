@@ -4,7 +4,7 @@ use super::types::{WorkerPieces, WorkerReader};
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
-use crate::tables::concepts::worker_table::interface::TableView as _;
+use crate::tables::concepts::worker_reader::interface::TableView as _;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;
@@ -24,7 +24,7 @@ fn a_reader_and_a_column_are_copy() {
     {
     }
 
-    require_copy::<WorkerReader<'_, ColumnPoolService<Off>, Off>>();
+    require_copy::<crate::WorkerReader<'_, ColumnPoolService<Off>, Off>>();
     require_copy::<WorkerColumn<'_>>();
 
     let stores = Stores::new(ColumnPoolService::new(Off), Off);
@@ -269,7 +269,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
         let reader = store.read(&table);
         let col = reader.column(ColumnNumber::from(0));
 
-        match col.cursor() {
+        match col.0 {
             ColumnCursor::Numbers(slice) => {
                 assert_eq!(slice.as_ptr(), submitted_ptr);
                 assert_eq!(slice.len(), count);
@@ -318,7 +318,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
             panic!("expected TableStorage::Owned, got {other:?}");
         }
     };
-    match col.cursor() {
+    match col.0 {
         ColumnCursor::Owned(slice) => {
             assert_eq!(slice.as_ptr(), owned_ptr);
             assert_eq!(slice.len(), 3);

@@ -2,6 +2,7 @@
 
 use super::service::IndexService;
 use super::types::KeptIndexes;
+use crate::tables::concepts::kept_indexes::interface::Indexes as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use instrumentation::Off;
 use ryo_table::{ColumnNumber, Count, IndexKey};

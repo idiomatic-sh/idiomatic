@@ -1,13 +1,17 @@
 //! Population assembly, equality, piece routing, full materialization and keyed matching via `PopulationService`.
 
+use super::interface::Populations;
 use super::types::{
     HomePieces, MaterializedTable, PieceIndex, PieceMatch, PieceSelection, Population, PopulationId,
 };
-use crate::tables::concepts::kept_indexes::service::IndexService;
+use crate::tables::concepts::kept_indexes::interface::Indexes;
+use crate::tables::concepts::worker_room::interface::RowMeasurement as _;
+
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
-use crate::tables::concepts::worker_room::service::RoomService;
+use crate::tables::concepts::worker_room::interface::WorkerRooms;
+
 use crate::tables::concepts::worker_room::types::PieceBlock;
 use crate::tables::constants::{NODE_FILE_SHIFT, NULL, NULL_WORD};
 use crate::tables::types::StorePoint;
@@ -23,22 +27,52 @@ use std::rc::Rc;
 
 /// Population operations bound to one worker's room and index services.
 #[derive(Debug)]
-pub(crate) struct PopulationService<I> {
+pub struct PopulationService<I, R, X> {
     /// Worker room service resolving canonical piece blocks, postings, and measurements.
-    rooms: Rc<RoomService<I>>,
+    rooms: Rc<R>,
     /// Index service allocating lazy column indexes for materialized tables.
-    indexes: Rc<IndexService<I>>,
+    indexes: Rc<X>,
+    /// Recorder for full materialization.
+    instruments: I,
 }
 
-impl<I> PopulationService<I> {
+impl<I: Instruments, R, X> PopulationService<I, R, X> {
     /// Constructs a population service from its composed worker room and index services.
     #[must_use = "discarding the population service drops its room and index handles"]
-    pub(crate) const fn new(rooms: Rc<RoomService<I>>, indexes: Rc<IndexService<I>>) -> Self {
-        Self { rooms, indexes }
+    pub(crate) const fn new(rooms: Rc<R>, indexes: Rc<X>, instruments: I) -> Self {
+        Self {
+            rooms,
+            indexes,
+            instruments,
+        }
+    }
+    /// Searches one piece at `piece_idx`, translating local rows by `offsets[piece_idx]`.
+    fn find_in_indexed_piece(
+        &self,
+        pop: &Population,
+        offsets: &[RowNumber],
+        piece_idx: PieceIndex,
+        column: ColumnNumber,
+        key: CellWord,
+        hit: &mut impl FnMut(RowNumber) -> RowHit,
+    ) -> RowHit
+    where
+        R: WorkerRooms<I>,
+    {
+        let (Some(piece), Some(base)) = (
+            pop.pieces.get(piece_idx.0),
+            offsets.get(piece_idx.0).copied().map(u32::from),
+        ) else {
+            return RowHit::Miss;
+        };
+        self.rooms.find_in_piece(piece, column, key, |local_row| {
+            base.checked_add(u32::from(local_row))
+                .map_or(RowHit::Miss, |global| hit(RowNumber::from(global)))
+        })
     }
 }
 
-impl<I: Instruments> PopulationService<I> {
+impl<I: Instruments, R: WorkerRooms<I>, X: Indexes> Populations for PopulationService<I, R, X> {
     /// Assembles a `Population` from ordered `PackedTable` pieces against `prepared_shape`.
     ///
     /// # Errors
@@ -46,7 +80,7 @@ impl<I: Instruments> PopulationService<I> {
     /// Returns `ProviderShapesDiffer` if any piece disagrees with the first piece (including empty pieces),
     /// `TooManyRows` if checked `usize` addition overflows, or `ShapesDiffer` if the established provider
     /// schema disagrees with `prepared_shape`.
-    pub(crate) fn assemble(
+    fn assemble(
         &self,
         prepared_shape: &Shape,
         pieces: &[&PackedTable],
@@ -96,7 +130,7 @@ impl<I: Instruments> PopulationService<I> {
     }
 
     /// Walks matching rows across the selected pieces in global row order, stopping at the first `Hit`.
-    pub(crate) fn find_in_population(
+    fn find_in_population(
         &self,
         pop: &Population,
         column: ColumnNumber,
@@ -136,30 +170,8 @@ impl<I: Instruments> PopulationService<I> {
         RowHit::Miss
     }
 
-    /// Searches one piece at `piece_idx`, translating local rows by `offsets[piece_idx]`.
-    fn find_in_indexed_piece(
-        &self,
-        pop: &Population,
-        offsets: &[RowNumber],
-        piece_idx: PieceIndex,
-        column: ColumnNumber,
-        key: CellWord,
-        hit: &mut impl FnMut(RowNumber) -> RowHit,
-    ) -> RowHit {
-        let (Some(piece), Some(base)) = (
-            pop.pieces.get(piece_idx.0),
-            offsets.get(piece_idx.0).copied().map(u32::from),
-        ) else {
-            return RowHit::Miss;
-        };
-        self.rooms.find_in_piece(piece, column, key, |local_row| {
-            base.checked_add(u32::from(local_row))
-                .map_or(RowHit::Miss, |global| hit(RowNumber::from(global)))
-        })
-    }
-
     /// Fills `into` with global matching row ordinals in file order through piece postings (clears `into` first).
-    pub(crate) fn matching_rows(
+    fn matching_rows(
         &self,
         pop: &Population,
         column: ColumnNumber,
@@ -174,9 +186,9 @@ impl<I: Instruments> PopulationService<I> {
     }
 
     /// Lazily materializes the whole population into contiguous retained columns once.
-    pub(crate) fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable {
+    fn materialize<'a>(&self, pop: &'a Population) -> &'a MaterializedTable {
         pop.materialized.get_or_init(|| {
-            let start = self.rooms.enter(StorePoint::PopulationFull);
+            let start = self.instruments.enter(StorePoint::PopulationFull.into());
             let width = columns(&pop.shape).len();
             let row_len = usize::from(pop.rows);
             let mut out_cols: Vec<Vec<CellWord>> =
@@ -188,7 +200,7 @@ impl<I: Instruments> PopulationService<I> {
                     words_service::append(&col_words.words, piece.rows, dst);
                 }
             }
-            self.rooms.leave_rows(start, pop.rows, pop.rows);
+            self.instruments.leave_rows(start, pop.rows, pop.rows);
             MaterializedTable {
                 columns: out_cols,
                 rows: pop.rows,

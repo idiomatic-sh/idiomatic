@@ -68,7 +68,7 @@ impl Instruments for LocalCounter {
 
 /// Packs one piece of `(file: File, node: Node, sym: Symbol, num: Number)` rows.
 fn pack_piece<I>(
-    store: &mut super::concepts::store::types::Store<ColumnPoolService<I>, I>,
+    store: &mut super::composition::Store<ColumnPoolService<I>, I>,
     prepared: &super::concepts::prepared_shape::types::PreparedShape,
     home: u64,
     rows: &[(u64, CellWord, u64, u64)],
@@ -147,13 +147,9 @@ fn compact_packed_blocks_decode_rows_and_random_access() {
 }
 
 /// Worker store alias for population unit tests.
-type TestStore =
-    super::concepts::store::types::Store<ColumnPoolService<LocalCounter>, LocalCounter>;
+type TestStore = super::composition::Store<ColumnPoolService<LocalCounter>, LocalCounter>;
 /// Worker table alias for population unit tests.
-type TestTable = super::concepts::worker_table::types::WorkerTable<
-    ColumnPoolService<LocalCounter>,
-    LocalCounter,
->;
+type TestTable = crate::WorkerTable<ColumnPoolService<LocalCounter>, LocalCounter>;
 
 /// Shorthand `CellWord` constructor for compact test assertions.
 fn word(value: u64) -> CellWord {

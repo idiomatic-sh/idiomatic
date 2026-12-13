@@ -1,5 +1,8 @@
 //! Operations on `WorkerRoom` and `PieceBlock` postings via `RoomService`.
 
+use super::interface::KeyScratch;
+use super::interface::RowMeasurement;
+use super::interface::WorkerRooms;
 use super::types::{
     BoundEdge, DistinctScratch, EmptyPackEntry, PieceBlock, PiecePostingBounds, Posting, RoomId,
     RoomStamp, WorkerRoom,
@@ -34,28 +37,52 @@ impl Default for RoomId {
 
 /// Worker-room operations bound to one worker's shared room and measuring adapter.
 #[derive(Debug)]
-pub(crate) struct RoomService<I> {
+pub struct RoomService<I> {
     /// Worker-local shared scratch, schema interner, and piece postings.
     room: Rc<WorkerRoom>,
     /// Measuring adapter recording piece-posting builds.
     instruments: I,
 }
 
-impl<I> RoomService<I> {
+impl<I: Instruments> RoomService<I> {
     /// Constructs a worker-room service over `room` and `instruments`.
     #[must_use = "discarding the room service drops its worker room handle"]
     pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
         Self { room, instruments }
     }
-
+    /// Lazily initializes and borrows the posting for `column` without holding any `RefCell`.
+    fn get_or_init_posting<'a>(
+        &self,
+        block: &'a PieceBlock,
+        column: ColumnNumber,
+        words: &Words,
+    ) -> Option<&'a Posting> {
+        let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+        let slots = block.postings.get_or_init(|| {
+            core::iter::repeat_with(OnceCell::new)
+                .take(block.columns.len())
+                .collect()
+        });
+        let slot = slots.get(col)?;
+        Some(slot.get_or_init(|| {
+            let start = self
+                .instruments
+                .enter(StorePoint::PopulationPostings.into());
+            let built = build_posting(words, block.rows);
+            self.instruments.leave_rows(start, block.rows, block.rows);
+            built
+        }))
+    }
+}
+impl<I: Instruments> WorkerRooms<I> for RoomService<I> {
+    type Shared = WorkerRoom;
     /// Clones the shared worker room handle for RAII owners such as `SharedKeyVec`.
-    #[must_use = "discarding the room handle drops scratch recycling"]
-    pub(crate) fn share_room(&self) -> Rc<WorkerRoom> {
+    fn share_room(&self) -> Rc<WorkerRoom> {
         Rc::clone(&self.room)
     }
 
     /// Mints the next monotonic `RoomStamp` scoped to this worker room.
-    pub(crate) fn next_stamp(&self) -> RoomStamp {
+    fn next_stamp(&self) -> RoomStamp {
         let seq = self.room.next_id.get();
         self.room.next_id.set(SequenceNumber(seq.0.wrapping_add(1)));
         RoomStamp {
@@ -65,7 +92,7 @@ impl<I> RoomService<I> {
     }
 
     /// Mints the next monotonic `PackedId` scoped to this worker room.
-    pub(crate) fn next_packed_id(&self) -> PackedId {
+    fn next_packed_id(&self) -> PackedId {
         let stamp = self.next_stamp();
         PackedId {
             origin: OriginId(stamp.room.0),
@@ -74,7 +101,7 @@ impl<I> RoomService<I> {
     }
 
     /// Mints the next monotonic `WordsId` scoped to this worker room.
-    pub(crate) fn next_words_id(&self) -> WordsId {
+    fn next_words_id(&self) -> WordsId {
         let stamp = self.next_stamp();
         WordsId {
             origin: OriginId(stamp.room.0),
@@ -83,17 +110,17 @@ impl<I> RoomService<I> {
     }
 
     /// Borrows the reusable distinct scratch buffers mutably.
-    pub(crate) fn borrow_distinct(&self) -> RefMut<'_, DistinctScratch> {
+    fn borrow_distinct(&self) -> RefMut<'_, DistinctScratch> {
         self.room.distinct.borrow_mut()
     }
 
     /// Interns `shape` by content in the worker's schema interner.
-    pub(crate) fn intern_shape(&self, shape: &Shape) -> Shape {
+    fn intern_shape(&self, shape: &Shape) -> Shape {
         intern_shape(&mut self.room.schemas.borrow_mut(), shape)
     }
 
     /// Returns or creates the store's shared `PieceBlock` for `packed` so postings are reused across live populations.
-    pub(crate) fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
+    fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock> {
         let packed_id = packed.id();
         let mut blocks = self.room.piece_blocks.borrow_mut();
         if let Some(existing) = blocks.get(&packed_id).and_then(std::rc::Weak::upgrade) {
@@ -132,7 +159,7 @@ impl<I> RoomService<I> {
     }
 
     /// Returns a canonical empty `PackedTable` for `shape`, sharing its backing across repeated empty packs.
-    pub(crate) fn empty_packed(&self, shape: &Shape) -> PackedTable {
+    fn empty_packed(&self, shape: &Shape) -> PackedTable {
         let hash = shape_hash(shape);
         let mut cache = self.room.empty_packs.borrow_mut();
         let bucket = cache.entry(hash).or_default();
@@ -157,24 +184,22 @@ impl<I> RoomService<I> {
     }
 
     /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
-    pub(crate) fn take_key_scratch(&self) -> Vec<CellWord> {
+    fn take_key_scratch(&self) -> Vec<CellWord> {
         let mut vector = self.room.key_scratch.borrow_mut().pop().unwrap_or_default();
         vector.clear();
         vector
     }
-}
 
-impl<I: Instruments> RoomService<I> {
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]
     #[track_caller]
-    pub(crate) fn enter(&self, point: StorePoint) -> I::Start {
+    fn enter(&self, point: StorePoint) -> I::Start {
         self.instruments.enter(point.into())
     }
 
     /// Report matched row count without charging a full input scan for an indexed lookup.
     #[inline]
-    pub(crate) fn leave_matches(&self, start: I::Start, matches: RowCount) {
+    fn leave_matches(&self, start: I::Start, matches: RowCount) {
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -186,28 +211,8 @@ impl<I: Instruments> RoomService<I> {
         );
     }
 
-    /// Emits standard `rows_in` / `rows_out` counts on leaving an instrumentation point.
-    #[inline]
-    pub(crate) fn leave_rows(&self, start: I::Start, rows_in: RowCount, rows_out: RowCount) {
-        let count_in = u64::try_from(usize::from(rows_in)).unwrap_or(u64::MAX);
-        let count_out = u64::try_from(usize::from(rows_out)).unwrap_or(u64::MAX);
-        self.instruments.leave(
-            start,
-            &[
-                MeasurementCount {
-                    name: StoreCount::RowsIn.into(),
-                    value: count_in.into(),
-                },
-                MeasurementCount {
-                    name: StoreCount::RowsOut.into(),
-                    value: count_out.into(),
-                },
-            ],
-        );
-    }
-
     /// Finds rows matching `key` in `block`'s `column`, building and caching its posting on first probe.
-    pub(crate) fn find_in_piece(
+    fn find_in_piece(
         &self,
         block: &PieceBlock,
         column: ColumnNumber,
@@ -259,8 +264,7 @@ impl<I: Instruments> RoomService<I> {
     }
 
     /// Returns a borrowed slice of row ordinals matching `key` in `block`'s `column`.
-    #[must_use = "discarding the matched rows drops the piece lookup result"]
-    pub(crate) fn rows_of_piece<'a>(
+    fn rows_of_piece<'a>(
         &self,
         block: &'a PieceBlock,
         column: ColumnNumber,
@@ -302,36 +306,12 @@ impl<I: Instruments> RoomService<I> {
             Posting::Sorted(order) => MatchedRows(order.get(lo..hi).unwrap_or(&[])),
         }
     }
-
-    /// Lazily initializes and borrows the posting for `column` without holding any `RefCell`.
-    fn get_or_init_posting<'a>(
-        &self,
-        block: &'a PieceBlock,
-        column: ColumnNumber,
-        words: &Words,
-    ) -> Option<&'a Posting> {
-        let col = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let slots = block.postings.get_or_init(|| {
-            core::iter::repeat_with(OnceCell::new)
-                .take(block.columns.len())
-                .collect()
-        });
-        let slot = slots.get(col)?;
-        Some(slot.get_or_init(|| {
-            let start = self
-                .instruments
-                .enter(StorePoint::PopulationPostings.into());
-            let built = build_posting(words, block.rows);
-            self.leave_rows(start, block.rows, block.rows);
-            built
-        }))
-    }
 }
 
-impl WorkerRoom {
+impl KeyScratch for WorkerRoom {
     /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
     /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
-    pub(crate) fn return_key_scratch(&self, mut vector: Vec<CellWord>) {
+    fn return_key_scratch(&self, mut vector: Vec<CellWord>) {
         if vector.capacity() == 0 || vector.capacity() > MAX_KEY_SCRATCH_CAP {
             return;
         }
@@ -431,4 +411,26 @@ fn build_posting(words: &Words, rows: RowCount) -> Posting {
         .collect();
     order.sort_unstable_by_key(|&row| (words_service::at(words, row), row));
     Posting::Sorted(order.into_boxed_slice())
+}
+
+impl<I: Instruments> RowMeasurement for I {
+    /// Emits standard `rows_in` / `rows_out` counts on leaving an instrumentation point.
+    #[inline]
+    fn leave_rows(&self, start: Self::Start, rows_in: RowCount, rows_out: RowCount) {
+        let count_in = u64::try_from(usize::from(rows_in)).unwrap_or(u64::MAX);
+        let count_out = u64::try_from(usize::from(rows_out)).unwrap_or(u64::MAX);
+        self.leave(
+            start,
+            &[
+                MeasurementCount {
+                    name: StoreCount::RowsIn.into(),
+                    value: count_in.into(),
+                },
+                MeasurementCount {
+                    name: StoreCount::RowsOut.into(),
+                    value: count_out.into(),
+                },
+            ],
+        );
+    }
 }

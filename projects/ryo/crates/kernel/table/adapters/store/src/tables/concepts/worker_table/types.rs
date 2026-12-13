@@ -1,14 +1,14 @@
 //! `WorkerTable` handle and its internal computed, filled, and population storage forms.
 
-use super::interface::FillColumns as _;
-use super::service::TableService;
-use crate::column_pool::interface::ColumnPool;
+use super::interface::FillColumns;
+
+use crate::column_pool::interface::ColumnPool as _;
 use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::types::RoomStamp;
-use instrumentation::Instruments;
+
 use ryo_table::{CellWord, Count, RowCount, Shape, WordMap};
 use std::cell::OnceCell;
 use std::rc::Rc;
@@ -62,13 +62,13 @@ pub(crate) enum TableStorage {
 
 /// Shared inner handle behind `WorkerTable`.
 #[derive(Debug)]
-pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
+pub(crate) struct WorkerTableInner<C: FillColumns> {
     /// Stable domain identifier for fast same-table equality checks.
     pub id: TableId,
     /// Storage representation backing this table.
     pub storage: TableStorage,
     /// Shared worker context holding pool, room, index, column, and population services.
-    pub context: Rc<TableService<P, I>>,
+    pub context: Rc<C>,
 }
 
 /// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping
@@ -85,20 +85,20 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
 /// }
 /// ```
 #[derive(Debug)]
-pub struct WorkerTable<P: ColumnPool, I> {
+pub struct WorkerTable<C: FillColumns> {
     /// Shared inner table state (`None` only during `Drop`).
-    pub(super) inner: Option<Rc<WorkerTableInner<P, I>>>,
+    pub(super) inner: Option<Rc<WorkerTableInner<C>>>,
 }
 
-impl<P: ColumnPool, I: Instruments> Clone for WorkerTable<P, I> {
-    fn clone(&self) -> WorkerTable<P, I> {
+impl<C: FillColumns> Clone for WorkerTable<C> {
+    fn clone(&self) -> WorkerTable<C> {
         Self {
             inner: self.inner.as_ref().map(Rc::clone),
         }
     }
 }
 
-impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
+impl<C: FillColumns> Drop for WorkerTable<C> {
     fn drop(&mut self) {
         let Some(rc) = self.inner.take() else {
             return;
@@ -113,10 +113,10 @@ impl<P: ColumnPool, I> Drop for WorkerTable<P, I> {
                     let retained = owned.retained_cells;
                     if usize::from(retained) > 0 {
                         context
-                            .pool
+                            .pool()
                             .give_retained(retained, PoolColumns::from_vec(columns));
                     } else if !columns.is_empty() || columns.capacity() > 0 {
-                        context.pool.give(PoolColumns::from_vec(columns));
+                        context.pool().give(PoolColumns::from_vec(columns));
                     } else {
                         // Empty unretained column vector needs no pool return.
                     }

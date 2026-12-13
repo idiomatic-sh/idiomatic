@@ -1,5 +1,6 @@
 //! `StoredRead`, schema interning, and coordinator renumbering for `PackedTable`.
 
+use super::interface::Receive;
 use super::types::{HomeFile, PackedId, PackedTable, SchemaHash, SchemaInterner};
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::{SequenceNumber, StoredWords, Words, WordsId};
@@ -271,7 +272,7 @@ impl StoredRead for PackedTable {
 
 /// Apply file and word maps while receiving a packed block.
 #[derive(Debug)]
-pub(crate) struct ReceiveService<I> {
+pub struct ReceiveService<I> {
     /// Worker-local resources and measurements.
     room: Rc<WorkerRoom>,
     /// Worker measurements.
@@ -286,9 +287,10 @@ where
     pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
         Self { room, instruments }
     }
-
+}
+impl<I: instrumentation::Instruments> Receive for ReceiveService<I> {
     /// Apply file and word maps while receiving a packed block.
-    pub(crate) fn receive(
+    fn receive(
         &self,
         packed: &PackedTable,
         files: FileRenumbering<'_>,

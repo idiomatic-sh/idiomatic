@@ -1,22 +1,29 @@
 //! `Tables` implementation for `Store`.
 
 use super::concepts::answer_rows::types::{AnswerRows, AnswerRowsWriter};
-use super::concepts::distinct::service::empty_distinct_keys;
+use super::concepts::distinct::interface::Distinct;
 use super::concepts::distinct::types::DistinctKeys;
 use super::concepts::packed_table::types::PackedTable;
 use super::concepts::population::service::{reach as population_reach, same_population};
-use crate::tables::concepts::worker_table::interface::{
-    TableHandles as _, TableSchema as _, TableView as _,
-};
+use crate::tables::concepts::answer_rows::interface::Answers;
+use crate::tables::concepts::population::interface::Populations as _;
+use crate::tables::concepts::prepared_shape::interface::PrepareShape;
+use crate::tables::concepts::worker_reader::interface::{TableLookup as _, TableView as _};
+use crate::tables::concepts::worker_room::interface::RowMeasurement as _;
+use crate::tables::concepts::worker_table::interface::TableHandles;
 
+use super::concepts::packed_table::interface::Receive;
 use super::concepts::prepared_shape::types::PreparedShape;
-use super::concepts::store::types::Store;
+use super::concepts::store::interface::PackColumns;
+use super::concepts::store::types::StoreParts;
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
+use super::concepts::worker_table::interface::FillColumns;
+use super::concepts::worker_table::types::FilledInner;
 use super::concepts::worker_table::types::{TableStorage, WorkerTable};
-use super::concepts::worker_writer::interface::{FilledSlot as _, Writers as _};
+use super::concepts::worker_writer::interface::{FilledSlot as _, Writers};
 use super::concepts::worker_writer::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use super::types::{StoreOutcome, StorePoint};
-use crate::column_pool::interface::ColumnPool;
+
 use instrumentation::Instruments;
 use ryo_table::table::service::columns;
 use ryo_table::{
@@ -24,24 +31,72 @@ use ryo_table::{
     RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
 };
 
-impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
+/// Worker-local table operations, retaining the worker's pool share.
+pub struct StoreService<C: FillColumns, I, D, W, B, S, A, R> {
+    /// Operations bound at worker creation.
+    pub(in crate::tables) parts: StoreParts<C, D, W, B, S, A, R>,
+    /// Recorder for store-level measurements.
+    pub(in crate::tables) instruments: I,
+}
+impl<C: FillColumns, I: Instruments, D, W, B, S, A, R> StoreService<C, I, D, W, B, S, A, R> {
+    /// Retain all worker-local operations and the share guard.
+    pub(crate) const fn new(parts: StoreParts<C, D, W, B, S, A, R>, instruments: I) -> Self {
+        Self { parts, instruments }
+    }
+}
+impl<
+    C: FillColumns + core::fmt::Debug,
+    I,
+    D: core::fmt::Debug,
+    W: core::fmt::Debug,
+    B: core::fmt::Debug,
+    S,
+    A,
+    R,
+> core::fmt::Debug for StoreService<C, I, D, W, B, S, A, R>
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use super::constants::{
+            DEBUG_FIELD_CONTEXT, DEBUG_FIELD_DISTINCT, DEBUG_FIELD_PACKS, DEBUG_FIELD_WRITERS,
+            DEBUG_STORE,
+        };
+        f.debug_struct(DEBUG_STORE)
+            .field(DEBUG_FIELD_CONTEXT, &self.parts.context)
+            .field(DEBUG_FIELD_DISTINCT, &self.parts.distinct)
+            .field(DEBUG_FIELD_WRITERS, &self.parts.writers)
+            .field(DEBUG_FIELD_PACKS, &self.parts.packs)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<C, I, D, W, B, S, A, R> Tables for StoreService<C, I, D, W, B, S, A, R>
+where
+    C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>,
+    I: Instruments,
+    D: Distinct<C>,
+    W: Writers<C, Slot = ValidatedFill<C>>,
+    B: PackColumns,
+    S: PrepareShape,
+    A: Answers,
+    R: Receive,
+{
     type Reader<'t>
-        = WorkerReader<'t, P, I>
+        = WorkerReader<'t, C>
     where
         Self: 't;
     type Prepared = PreparedShape;
-    type Writer = WorkerWriter<P, I>;
-    type Filler = WorkerFiller<P, I>;
+    type Writer = WorkerWriter<C>;
+    type Filler = WorkerFiller<C>;
     type Answers = AnswerRows;
     type AnswerWriter = AnswerRowsWriter;
     type Pieces<'t>
-        = WorkerPieces<'t, P, I>
+        = WorkerPieces<'t, C>
     where
         Self: 't;
-    type Validated = ValidatedFill<P, I>;
+    type Validated = ValidatedFill<C>;
     type DistinctKeys = DistinctKeys;
 
-    fn read<'t>(&self, table: &'t WorkerTable<P, I>) -> WorkerReader<'t, P, I>
+    fn read<'t>(&self, table: &'t WorkerTable<C>) -> WorkerReader<'t, C>
     where
         Self: 't,
     {
@@ -49,56 +104,50 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn prepare(&mut self, shape: &Shape) -> PreparedShape {
-        self.shapes().open(shape)
+        self.parts.shapes.open(shape)
     }
 
-    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I> {
-        let start = self.instruments().enter(StorePoint::TablesWrite.into());
-        let writer = self.writer_service().open_pooled(shape, room);
-        self.room_service().leave_rows(start, room, room);
+    fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
+        let start = self.instruments.enter(StorePoint::TablesWrite.into());
+        let writer = self.parts.writers.open_pooled(shape, room);
+        self.instruments.leave_rows(start, room, room);
         writer
     }
 
-    fn write_prefix(
-        &mut self,
-        shape: &PreparedShape,
-        source: &impl StoredRead,
-    ) -> WorkerWriter<P, I> {
+    fn write_prefix(&mut self, shape: &PreparedShape, source: &impl StoredRead) -> WorkerWriter<C> {
         let rows = source.rows();
         let prefix_width = source.width();
-        let start = self.instruments().enter(StorePoint::TablesWrite.into());
-        let writer = self.writer_service().open_prefix(shape, prefix_width, rows);
-        self.room_service().leave_rows(start, rows, rows);
+        let start = self.instruments.enter(StorePoint::TablesWrite.into());
+        let writer = self.parts.writers.open_prefix(shape, prefix_width, rows);
+        self.instruments.leave_rows(start, rows, rows);
         writer
     }
 
-    fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I> {
+    fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
         let start = self
-            .instruments()
+            .instruments
             .enter(StorePoint::TablesWriteRetained.into());
-        let writer = self.writer_service().open_retained(shape, room);
-        self.room_service().leave_rows(start, room, room);
+        let writer = self.parts.writers.open_retained(shape, room);
+        self.instruments.leave_rows(start, room, room);
         writer
     }
 
-    fn write_filled(&mut self, shape: &PreparedShape) -> WorkerFiller<P, I> {
-        let start = self
-            .instruments()
-            .enter(StorePoint::TablesWriteFilled.into());
-        let filler = self.writer_service().open_filler(shape);
-        self.room_service()
+    fn write_filled(&mut self, shape: &PreparedShape) -> WorkerFiller<C> {
+        let start = self.instruments.enter(StorePoint::TablesWriteFilled.into());
+        let filler = self.parts.writers.open_filler(shape);
+        self.instruments
             .leave_rows(start, RowCount::from(0), RowCount::from(0));
         filler
     }
 
-    fn filled(&mut self, fill: WorkerFiller<P, I>) -> Result<ValidatedFill<P, I>, TableError> {
-        self.writer_service().validate_fill(fill)
+    fn filled(&mut self, fill: WorkerFiller<C>) -> Result<ValidatedFill<C>, TableError> {
+        self.parts.writers.validate_fill(fill)
     }
 
     fn raw<'t>(
         &self,
-        slot: &'t ValidatedFill<P, I>,
-    ) -> impl TableColumns + Copy + 't + use<'t, P, I>
+        slot: &'t ValidatedFill<C>,
+    ) -> impl TableColumns + Copy + 't + use<'t, C, I, D, W, B, S, A, R>
     where
         Self: 't,
     {
@@ -107,7 +156,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         }
     }
 
-    fn bind_words(&mut self, slot: &ValidatedFill<P, I>, make: impl FnOnce() -> WordMap) {
+    fn bind_words(&mut self, slot: &ValidatedFill<C>, make: impl FnOnce() -> WordMap) {
         let inner = slot.inner();
         let stale_symbol_cache = columns(&inner.shape).iter().enumerate().any(|(idx, decl)| {
             decl.kind == CellKind::Symbol
@@ -131,24 +180,25 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         }
     }
 
-    fn bound(&self, slot: &ValidatedFill<P, I>) -> WorkerTable<P, I> {
+    fn bound(&self, slot: &ValidatedFill<C>) -> WorkerTable<C> {
         slot.bound()
     }
 
-    fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {
-        self.distinct_service().distinct(table)
+    fn distinct(&mut self, table: WorkerTable<C>) -> WorkerTable<C> {
+        self.parts.distinct.distinct(table)
     }
 
-    fn each_key(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> DistinctKeys {
+    fn each_key(&self, table: &WorkerTable<C>, column: ColumnNumber) -> DistinctKeys {
         match table.inner() {
             Some(inner) => self
-                .distinct_service()
+                .parts
+                .distinct
                 .distinct_keys_for(&inner.storage, column),
-            None => empty_distinct_keys(),
+            None => DistinctKeys::default(),
         }
     }
 
-    fn same_rows(&self, left: &WorkerTable<P, I>, right: &WorkerTable<P, I>) -> PopulationEquality {
+    fn same_rows(&self, left: &WorkerTable<C>, right: &WorkerTable<C>) -> PopulationEquality {
         let (Some(left_inner), Some(right_inner)) = (left.inner(), right.inner()) else {
             return if left.inner().is_none() && right.inner().is_none() {
                 PopulationEquality::Same
@@ -194,12 +244,11 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         PopulationEquality::Same
     }
 
-    fn release(&mut self, table: WorkerTable<P, I>) {
+    fn release(&mut self, table: WorkerTable<C>) {
         let rows = table.row_count();
-        let start = self.instruments().enter(StorePoint::TablesRelease.into());
+        let start = self.instruments.enter(StorePoint::TablesRelease.into());
         drop(table);
-        self.room_service()
-            .leave_rows(start, rows, RowCount::from(0));
+        self.instruments.leave_rows(start, rows, RowCount::from(0));
     }
 
     fn renumber(
@@ -208,32 +257,34 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
         files: FileRenumbering<'_>,
         words: WordRenumbering<'_>,
     ) -> PackedTable {
-        self.receiver().receive(&packed, files, words)
+        self.parts.receiver.receive(&packed, files, words)
     }
 
     fn population(
         &mut self,
         shape: &PreparedShape,
         pieces: &[&PackedTable],
-    ) -> Result<WorkerTable<P, I>, TableError> {
-        let start = self
-            .instruments()
-            .enter(StorePoint::TablesPopulation.into());
-        let result = self.population_service().assemble(shape.shape(), pieces);
+    ) -> Result<WorkerTable<C>, TableError> {
+        let start = self.instruments.enter(StorePoint::TablesPopulation.into());
+        let result = self
+            .parts
+            .context
+            .population()
+            .assemble(shape.as_ref(), pieces);
         match result {
             Ok(pop) => {
                 let rows = pop.rows;
-                self.instruments()
+                self.instruments
                     .outcome(StorePoint::TablesPopulation.into(), StoreOutcome::Ok.into());
-                self.room_service().leave_rows(start, rows, rows);
-                Ok(self.context.wrap_population(pop))
+                self.instruments.leave_rows(start, rows, rows);
+                Ok(self.parts.context.wrap_population(pop))
             }
             Err(error) => {
-                self.instruments().outcome(
+                self.instruments.outcome(
                     StorePoint::TablesPopulation.into(),
                     StoreOutcome::Refused.into(),
                 );
-                self.room_service()
+                self.instruments
                     .leave_rows(start, RowCount::from(0), RowCount::from(0));
                 Err(error)
             }
@@ -241,22 +292,22 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn write_answers(&mut self, shape: &PreparedShape, room: RowCount) -> AnswerRowsWriter {
-        self.answers().open(shape.shape(), room)
+        self.parts.answers.open(shape.as_ref(), room)
     }
 
     fn pieces<'t>(
         &self,
-        table: &'t WorkerTable<P, I>,
+        table: &'t WorkerTable<C>,
         column: ColumnNumber,
         key: CellWord,
-    ) -> WorkerPieces<'t, P, I>
+    ) -> WorkerPieces<'t, C>
     where
         Self: 't,
     {
         WorkerPieces::for_table(table, column, key)
     }
 
-    fn reach(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> KeyReach {
+    fn reach(&self, table: &WorkerTable<C>, column: ColumnNumber) -> KeyReach {
         let Some(inner) = table.inner() else {
             return KeyReach::EveryPiece;
         };

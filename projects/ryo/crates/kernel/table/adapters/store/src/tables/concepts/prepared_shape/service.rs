@@ -1,5 +1,6 @@
 //! Preparing worker-local shape handles sharing `Shape` by reference count.
 
+use super::interface::PrepareShape;
 use crate::tables::types::StorePoint;
 
 use super::types::PreparedShape;
@@ -14,16 +15,17 @@ impl PreparedShape {
             _not_send: PhantomData,
         }
     }
-
+}
+impl AsRef<Shape> for PreparedShape {
     /// Borrows the canonical shape handle.
-    pub(crate) fn shape(&self) -> &Shape {
+    fn as_ref(&self) -> &Shape {
         &self.shape
     }
 }
 
 /// Prepare worker-local handles retaining the supplied schema.
 #[derive(Debug)]
-pub(crate) struct ShapeService<I> {
+pub struct ShapeService<I> {
     /// Recorder retained for worker-local schema preparation.
     instruments: I,
 }
@@ -36,9 +38,10 @@ where
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
+}
+impl<I: instrumentation::Instruments> PrepareShape for ShapeService<I> {
     /// Prepare worker-local handles retaining the supplied schema.
-    pub(crate) fn open(&self, shape: &Shape) -> PreparedShape {
+    fn open(&self, shape: &Shape) -> PreparedShape {
         self.instruments
             .measure(StorePoint::TablesPrepare.into(), || {
                 PreparedShape::from_shape(shape.clone())

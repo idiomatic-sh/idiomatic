@@ -1,5 +1,6 @@
 //! External `ColumnPool` batching, `write_prefix`, drop returns, and `StorePoint` conversion tests (`tests.tsv:37`).
 
+use crate::subject::column_pool::interface::ColumnBatch as _;
 use crate::subject::column_pool::interface::ColumnPool as _;
 use crate::subject::column_pool::types::PoolColumns;
 use crate::subject::tables::types::StorePoint;

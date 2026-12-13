@@ -5,6 +5,7 @@ use divan::Bencher;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_store::ColumnPoolService;
+use ryo_store::column_pool::interface::ColumnBatch as _;
 use ryo_store::column_pool::interface::ColumnPool as _;
 use ryo_table::{Count, RowCount, WorkerShare};
 use std::hint::black_box;

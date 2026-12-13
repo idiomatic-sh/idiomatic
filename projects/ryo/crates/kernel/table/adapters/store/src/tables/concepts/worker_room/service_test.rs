@@ -7,6 +7,8 @@ use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service::pack_slice;
 use crate::tables::concepts::packed_words::types::StoredWords;
 use crate::tables::concepts::stores::types::Stores;
+use crate::tables::concepts::worker_room::interface::KeyScratch as _;
+use crate::tables::concepts::worker_room::interface::WorkerRooms as _;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -65,7 +67,7 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
 
 /// Builds a 5-column packed block covering Constant, Sequence, Ordered, Unsorted, and Full encodings.
 fn multi_encoding_packed(
-    store: &mut crate::tables::concepts::store::types::Store<ColumnPoolService<Off>, Off>,
+    store: &mut crate::tables::composition::Store<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> (PackedTable, CellWord) {
     let mut writer = store.write(prepared, RowCount::from(4));
