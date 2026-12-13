@@ -18,11 +18,12 @@ use crate::domain::relations::types::PythonWalkFile;
 use crate::domain::standard_library::types::TargetVersion;
 use crate::types::{PythonSemantics, SemanticProvider};
 
-use super::readers::{BraceRows, LiteralRows, PercentRows, RawRows, SpecificationRows};
+use super::readers::{
+    BraceRows, LiteralRows, PercentRows, RawRows, SpecificationRows, WalkMetadata, WriteNotes,
+};
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::tokens::types::Token;
 
-use super::service::{WalkMetadata, WriteNotes};
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::parser_settings::value::PythonParserSettings;

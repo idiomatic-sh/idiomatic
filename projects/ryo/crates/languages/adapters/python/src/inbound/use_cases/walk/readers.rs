@@ -8,8 +8,12 @@ pub(crate) mod raw_format;
 pub(crate) mod source_location;
 pub(crate) mod token_link;
 
+use crate::domain::node::types::SyntaxFile;
 use crate::domain::relations::types::PythonFile;
-use ryo_language::{Dictionary, Instruments, Rows};
+use ryo_language::{
+    ByteSlice, Bytes, Coverage, Dictionary, FileTree, Instruments, KindBits, Relation, Rows,
+    TextCarriage, WalkVocabulary,
+};
 
 /// Scope of a format request. Only raw segments support an indexed lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,4 +113,26 @@ pub(crate) struct FormatReaders<B, F, L, P, Q> {
     pub(crate) percent: F,
     /// Literal-expression rows.
     pub(crate) literal_expression: L,
+}
+
+/// Write project notes from one lent walk.
+pub(crate) trait WriteNotes<I: Instruments> {
+    /// Extract imports from the original bytes and serialize the resulting note.
+    fn write_source(
+        &self,
+        syntax: &SyntaxFile<'_, I>,
+        tree: &FileTree<I>,
+        bytes: ByteSlice<'_>,
+        out: &mut Bytes,
+    );
+}
+
+/// Catalog declarations used by both linked and registered Python walks.
+pub(crate) trait WalkMetadata {
+    /// Names in provider code order.
+    fn vocabulary(&self) -> WalkVocabulary;
+    /// Relations answered by this walk.
+    fn coverage(&self, relation: Relation) -> Coverage;
+    /// Whether an element carries its original spelling.
+    fn spells(&self, kind: KindBits) -> TextCarriage;
 }

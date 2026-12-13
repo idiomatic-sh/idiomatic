@@ -1,6 +1,7 @@
 //! The test support of the `walk` contract's cases.
 
 pub(super) mod absent;
+pub(super) mod bindings;
 pub(super) mod fixed;
 pub(super) mod flow_incomplete;
 pub(super) mod growth;

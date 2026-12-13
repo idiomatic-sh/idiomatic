@@ -19,9 +19,10 @@ use crate::outbound::manifest_reading::types::{
     AvailableManifests, Claim, ManifestPolicies, ManifestRead,
 };
 use composition::{
-    format_syntax, indent_region, layout_facts, literal_expression_parsing, model_names,
-    name_facts, resolution, selected_declarations, selected_definitions, selected_lexical,
-    selected_model, semantic_syntax, standard, unresolved,
+    Braces, FormatSpec, LiteralWriter, Literals, Percent, RawGrammar, format_readers,
+    indent_region, layout_facts, literal_facts, model_names, name_facts, resolution,
+    selected_declarations, selected_definitions, selected_lexical, selected_model, semantic_syntax,
+    standard, unresolved,
 };
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::binding_facts::interface::BindingFacts;
@@ -35,7 +36,6 @@ use domain::model::service::ModelService;
 use domain::model_names::interface::ModelNames;
 use domain::node::service::NodeService;
 use domain::numeric_literals::service::NumericLiteralsService;
-use domain::spec_facts::service::SpecFactsService;
 use domain::string_annotations::interface::StringAnnotations;
 use domain::terminal_flow::service::TerminalFlowService;
 use domain::type_facts::service::TypeFactsService;
@@ -58,8 +58,6 @@ use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::model_view::types::PythonWalk;
 use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts};
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
-use crate::outbound::format_syntax::factory::ruff_literal_cformat;
-use crate::outbound::literal_expression::factory::ruff_string_annotation;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::factory::ruff_python_parser;
 use crate::settings::parser_settings::value::PythonParserSettings;
@@ -230,44 +228,6 @@ where
     )
 }
 
-/// Bind payload decoding and projection to the selected worker.
-fn literal_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::LiteralFacts
-where
-    I: Instruments,
-{
-    domain::literal_facts::service::LiteralFactsService::new(
-        NodeService,
-        model_names(&instruments),
-        unresolved(&instruments),
-        instruments,
-    )
-}
-
-/// Formatting projection selected with the walk vocabulary.
-type FormatSpec<I, W> = domain::standard_format_spec::service::StandardFormatSpecService<
-    I,
-    NodeService,
-    SpecFactsService<I, NodeService>,
-    <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
-    W,
-    <PythonSemantics as SemanticProvider<I>>::Unresolved,
->;
-
-/// Select the grammar projection for brace and interpolated strings.
-fn format_spec<I, W>(names: W, instruments: I) -> FormatSpec<I, W>
-where
-    I: Instruments,
-{
-    domain::standard_format_spec::service::StandardFormatSpecService::new(
-        NodeService,
-        SpecFactsService::new(NodeService, instruments.clone()),
-        literal_facts(instruments.clone()),
-        names,
-        unresolved(&instruments),
-        instruments,
-    )
-}
-
 /// Choose the manifest role policy for the project and walk.
 fn language<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Language
 where
@@ -296,7 +256,7 @@ where
 }
 
 use inbound::use_cases::walk::readers::{
-    FormatReaders, brace_format::composition::BraceFormatReader, format::composition::FormatReader,
+    format::composition::FormatReader,
     format_specification::composition::FormatSpecificationReader,
     literal_expression::composition::LiteralExpressionReader,
     raw_format::composition::RawFormatReader,
@@ -304,87 +264,9 @@ use inbound::use_cases::walk::readers::{
 use inbound::use_cases::walk::service::WalkMetadataService;
 use std::sync::Arc;
 
-/// Literal decoding shared by every string reader.
-type Literals<I> = <PythonSemantics as SemanticProvider<I>>::LiteralFacts;
-/// The selected percent-format projection.
-type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
-/// Token grammar shared by literal and raw-format readers.
-type RawGrammar<I, W> =
-    domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>;
-/// Decoded brace strings shared with the format specification writer.
-type Braces<I, B, W> = BraceFormatReader<B, Literals<I>, NodeService, W>;
-
-/// Annotation grammar answers projected into literal rows.
-type LiteralWriter<I, W> =
-    domain::literal_expression_parsing::service::LiteralExpressionParsingService<I, NodeService, W>;
 /// Ordered field vocabulary exposed at registration.
 type FieldVocabulary<I> =
     <domain::labels::service::LabelsService as domain::labels::interface::Labels>::Vocabulary<I>;
-/// Complete set of bound string readers.
-type Formats<I, W, B, F, L> = FormatReaders<
-    Braces<I, B, W>,
-    FormatReader<F, Percent<I, W>, Literals<I>, NodeService>,
-    LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, NodeService, RawGrammar<I, W>>,
-    RawFormatReader<F, Literals<I>, NodeService, W, RawGrammar<I, W>>,
-    FormatSpecificationReader<Braces<I, B, W>, FormatSpec<I, W>>,
->;
-
-/// Bind each grammar once and share it with all consumers.
-fn format_readers<I, W, B>(
-    names: W,
-    instruments: I,
-    literals: Arc<Literals<I>>,
-    brace: B,
-) -> Formats<
-    I,
-    W,
-    B,
-    impl outbound::format_syntax::interface::FormatSyntaxPort,
-    impl outbound::literal_expression::interface::LiteralExpressionPort,
->
-where
-    I: Instruments,
-    W: ModelNames + Clone + Send + Sync + 'static,
-    B: outbound::brace_format::interface::BraceFormatPort,
-{
-    let percent = format_syntax(names.clone(), instruments.clone());
-    let braces = Arc::new(BraceFormatReader::new(
-        NodeService,
-        names.clone(),
-        Arc::clone(&literals),
-        brace,
-    ));
-    let grammar = Arc::new(domain::raw_format::service::RawFormatService::new(
-        NodeService,
-        names.clone(),
-        percent.clone(),
-        instruments.clone(),
-    ));
-    let syntax = Arc::new(ruff_literal_cformat(percent.clone(), instruments.clone()));
-    FormatReaders {
-        format_spec: FormatSpecificationReader::new(
-            format_spec(names.clone(), instruments.clone()),
-            Arc::clone(&braces),
-        ),
-        brace_format: braces,
-        raw_format: RawFormatReader::new(
-            Arc::clone(&grammar),
-            NodeService,
-            names.clone(),
-            Arc::clone(&literals),
-            Arc::clone(&syntax),
-        ),
-        percent: FormatReader::new(NodeService, Arc::clone(&literals), syntax, percent),
-        literal_expression: LiteralExpressionReader::new(
-            NodeService,
-            literals,
-            ruff_string_annotation(instruments.clone()),
-            literal_expression_parsing(names, instruments),
-            grammar,
-        ),
-    }
-}
-
 /// Concrete worker graph selected for Python at the provider root.
 type ProviderWalk<I, S, N, B, F, L, R, A, W, J> = PythonWalk<
     WalkPorts<

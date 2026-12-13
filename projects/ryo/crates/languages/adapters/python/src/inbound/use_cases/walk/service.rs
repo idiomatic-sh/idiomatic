@@ -25,7 +25,8 @@ use crate::domain::node::types::{SyntaxFile, Wholeness};
 use crate::domain::relations::types::{PythonFile, PythonWalkFile};
 
 use super::readers::{
-    BraceRows, FormatBatch, LiteralRows, PercentRows, RawRows, SpecificationRows,
+    BraceRows, FormatBatch, LiteralRows, PercentRows, RawRows, SpecificationRows, WalkMetadata,
+    WriteNotes,
 };
 use crate::domain::standard_library::interface::StandardLibrary as _;
 use crate::domain::standard_library::types::{ModulePath, StandardLibraryMembership};
@@ -309,18 +310,6 @@ impl Default for PythonWalkScratch {
     }
 }
 
-/// Write project notes from one lent walk.
-pub(crate) trait WriteNotes<I: Instruments> {
-    /// Extract imports from the original bytes and serialize the resulting note.
-    fn write_source(
-        &self,
-        syntax: &SyntaxFile<'_, I>,
-        tree: &FileTree<I>,
-        bytes: ByteSlice<'_>,
-        out: &mut Bytes,
-    );
-}
-
 impl<I: Instruments, N: NotesPort, K: FactNotes> WriteNotes<I> for WalkNotes<N, K> {
     fn write_source(
         &self,
@@ -356,16 +345,6 @@ fn format_batch(relation: Relation, demand: &Demand) -> FormatBatch {
     } else {
         FormatBatch::Whole
     }
-}
-
-/// Catalog declarations used by both linked and registered Python walks.
-pub(crate) trait WalkMetadata {
-    /// Names in provider code order.
-    fn vocabulary(&self) -> WalkVocabulary;
-    /// Relations answered by this walk.
-    fn coverage(&self, relation: Relation) -> Coverage;
-    /// Whether an element carries its original spelling.
-    fn spells(&self, kind: KindBits) -> TextCarriage;
 }
 
 /// Bind vocabulary generation to the field projection and kit selected at registration.

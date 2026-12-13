@@ -26,6 +26,10 @@ use ryo_language::{
 /// Input variants exercised by the `walk` use case case table.
 #[derive(Clone, Copy, Debug)]
 enum Given {
+    /// only supported raw segment keys restrict format fills.
+    FormatBatches,
+    /// walk resets both refused key tables and uses the selected fields.
+    Lifecycle,
     /// Source-coverage laws broken across every fixture source.
     Laws,
     /// Kind count parity against the language's kinds.
@@ -79,6 +83,18 @@ type Failure = WalkError;
 
 /// The rows of the contract's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("only_supported_raw_segment_keys_restrict_format_fills"),
+        word: Word::Succeeds,
+        input: || Given::FormatBatches,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("walk_uses_selected_grammar_fields_and_reset_policy"),
+        word: Word::Succeeds,
+        input: || Given::Lifecycle,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("a_walked_table_keeps_the_laws_of_the_node_table"),
         word: Word::Succeeds,
@@ -650,6 +666,14 @@ fn check_detected_path(path: &str) -> Result<Value, Failure> {
 fn subject(asked: Input) -> Result<Value, Failure> {
     let walk = python_walk();
     match asked {
+        Given::FormatBatches => {
+            super::fixtures::bindings::batches();
+            Ok(String::new())
+        }
+        Given::Lifecycle => {
+            super::fixtures::bindings::substitutions();
+            Ok(String::new())
+        }
         Given::Linked => linked(&walk),
         Given::Numbered(number) => numbered(&walk, number),
         Given::Laws => fixture_sources()
