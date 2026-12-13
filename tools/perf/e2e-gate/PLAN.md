@@ -8,6 +8,12 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 **Active work is the TM release and boundary design. Ryo migration, profiling and optimization are paused.**
 
+### Provider worker construction
+
+- **Asset checkpoint** — Both [provider entry points](../../../projects/ryo/tastemaker/specs/language/0.5.21/templates/language-lib/template.toml) receive the dependency factory selected by the caller. Each worker obtains a writer and visitor from its retained factory, allocates its own scratch and uses the selected instruments. Project recognition and manifest discovery use one policy. Benchmark wiring selects the worker dependencies before measurement.
+- **Local evidence** — All 360 Ryo and 300 repository definitions passed from empty caches, and Asymptote’s repository checks passed. Two generated providers using stand-in contracts passed four success and error tests. Eight broken variants failed compilation as intended. The new [worker rule](../../../projects/ryo/tastemaker/specs/language/0.5.21/rules/worker-construction/rule.toml) rejected per-call dependencies, replacement factories, missing delegation and duplicate or mutable bindings. Opus found no remaining blocking issue on follow-up.
+- **Remaining** — The paired scratch workspace dropped from 337 to 333 findings, clearing two dependency and two manifest policy findings. It still has an incomplete Cargo workspace, fixture, replay and collection coverage. The stand-ins cannot prove compatibility with the actual language interface. The full Ryo scan with unchanged production code found **6,534 findings in 1,208 files**, 97 suppressed separately. Added 19 worker wiring findings and nine each for the provider root and benchmark templates. All 6,497 prior fingerprints remain. No remote verdict yet.
+
 ### Provider collection contracts
 
 - **Updated assets** — [Language crate](../../../projects/ryo/tastemaker/specs/language-crate/0.4.2/spec.toml), [language](../../../projects/ryo/tastemaker/specs/language/0.5.20/spec.toml) and [workspace](../../../projects/ryo/tastemaker/specs/workspace/0.3.8/spec.toml) agree that links and manifests use `ManifestItem`, and relations use `FillItem`. A local marker can no longer substitute for the relation contract. The [membership rule](../../../tastemaker/rules/collection-members/0.3.0/rule.toml) checks the item owner, implemented trait or declared generator, and module chain. New items inherit the checks through their directory.
@@ -56,7 +62,7 @@ These scans use the published TM 0.1.4 executable. Both count columns keep the R
 
 The construction checks added 101 concrete component selections, 56 role implementation selections and two unplaced roots across 154 source locations. No prior finding disappeared. All nine manifest and four embedded adapter template findings remain. The separate Asymptote run compared against its own lock and reported 6,451 new and 319 resolved on an intermediate draft. Use a clean TM scan for the inventory.
 
-**Why this is still a draft.** Both freshly generated providers trigger `no-operation-dependency-params` at `WalkFactory::bind`. In each generated `src/lib.rs` the diagnostic points to line 31, column 20, the `parts` argument carrying the writer and visitor in the [provider template](../../../projects/ryo/tastemaker/specs/language/0.5.20/templates/language-lib/template.toml). Move those choices to worker construction and test two independent workers. Deleting a generated factory independently triggered the port layout check. Before migration, require the distributed CLI to reject competing templates without writing files, verify generated fixtures and worker wiring, and close the compiled API gaps below. Replay results and whole-program profiles require separate runtime evidence.
+**Scaffold regression.** The previous provider template generated `WalkFactory::bind` with a writer and visitor in the operation argument. Both freshly generated providers triggered `no-operation-dependency-params`. The worker construction checkpoint above fixes that template. Generated fixture coverage and the compiled API gates remain open.
 
 ### Public contract checkpoint
 

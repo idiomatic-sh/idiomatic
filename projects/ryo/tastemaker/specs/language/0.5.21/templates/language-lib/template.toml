@@ -1,5 +1,5 @@
 description = "The provider composition root exposes direct linking and registration."
-why = "Both entry points use `build_walk` and `build_project` to inject the selected collaborators and measuring kit. `linked` builds a dictionary factory and returns a `LanguageConnection`. `register` uses the caller’s dictionaries and registrar. Both paths use `ryo_language::link!`."
+why = "Both entry points use `build_walk` and `build_project` to inject the caller’s worker dependency factory and measuring kit. Each worker owns its writer, visitor and scratch. `linked` builds a dictionary factory and returns a `LanguageConnection`. `register` uses the caller’s dictionaries and registrar. Both paths use `ryo_language::link!`."
 content = '''
 {%- set stem = "TypeScript" if lang == "typescript" else (lang | pascal) -%}
 {%- set library = captures.library | default(["library"]) | first -%}
@@ -18,23 +18,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -50,13 +54,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::{{ library }},
         instruments,
     }
@@ -75,13 +83,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if {{ lang }}'s fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -97,16 +107,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if {{ lang }}'s fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -151,23 +163,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -183,13 +199,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::library,
         instruments,
     }
@@ -208,13 +228,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -230,16 +252,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -277,23 +301,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -309,13 +337,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::library,
         instruments,
     }
@@ -334,13 +366,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -356,16 +390,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,

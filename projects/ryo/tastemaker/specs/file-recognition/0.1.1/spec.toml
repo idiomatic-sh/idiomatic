@@ -7,7 +7,7 @@ templates = [
   { template = "language-recognition-interface", file = "interface.rs", params = { lang = { param = "lang" } }, description = "Classify one source path using the provider’s recognition contract." },
   { template = "language-recognition-service", file = "service.rs", params = { lang = { param = "lang" } }, description = "Bind the provider kit once when constructing the path classifier." },
   { template = "language-recognition-service-test", file = "service_test.rs", params = { lang = { param = "lang" } }, description = "Exercise the recognition service with the shared provider test kit." },
-  { template = "language-recognition-constants", file = "constants.rs", params = { lang = { param = "lang" } }, description = "Declare the language name, extension, skips and unresolved name reasons." },
+  { template = "language-recognition-constants", file = "constants.rs", params = { lang = { param = "lang" } }, description = "Declare the language name, extension, manifest names, skips and unresolved name reasons." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Plain data specific to the recognition policy, when needed." },
 ]
 

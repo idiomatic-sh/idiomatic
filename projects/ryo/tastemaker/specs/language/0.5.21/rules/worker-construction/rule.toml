@@ -1,0 +1,210 @@
+description = "The provider's walk factory constructs a worker from its bound dependencies."
+why = "Passing a writer, visitor or kit into a factory operation lets a caller replace the composition root's choice. Keep the dependency factory on the connection and obtain worker parts through its receiver. Check written methods of WalkFactoryServicePort implementations regardless of implementation name, generic arguments, or method name. Check every top-level entry in the provider root, independently of where its factory is implemented. The kit and immutable dependency factory come first. A settings-aware entry prepends its configuration. Forward the same factory binding to the matching settings delegate or shared walk builder. Walk operations on the resulting worker still take runtime requests. This syntax check does not expand macros or infer data flow."
+query = '''
+let nodes = select id, kind from "syntax-tree" where text = "";
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let separators = select l.parent as id, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
+let headers = select l.id as id, r.id as ty from separators as l join children as r on l.id = r.parent where r.pos < l.pos and r.kind = "path-type";
+let paths = select l.id as id, r.id as path from headers as l join children as r on l.ty = r.parent where r.kind = "path";
+let written = select l.id as id, r.file as file, r.target as target from paths as l join "reference" as r on l.path = r.occurrence;
+let imported = select l.id as id, l.file as file, r.target as target from written as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let names = union(left=written, right=imported);
+let factories = select id from names where target = "WalkFactoryServicePort" or ends_with(target, "::WalkFactoryServicePort");
+let lists = select c.id as id from factories as f join children as c on f.id = c.parent where c.kind = "assoc-item-list";
+let methods = select c.id as id from lists as l join children as c on l.id = c.parent where c.kind = "fn";
+let params = select m.id as id, c.id as list from methods as m join children as c on m.id = c.parent where c.kind = "param-list";
+let receivers = select p.id as id from params as p join children as c on p.list = c.parent where c.kind = "self-param";
+let extra = select p.id as id from params as p join children as c on p.list = c.parent where c.kind = "param";
+let valid = antijoin(left=receivers, right=extra, left-on=["id"], right-on=["id"]);
+let bad = antijoin(left=methods, right=valid, left-on=["id"], right-on=["id"]);
+let operations = select f.file as file, f.span as span, f.name as name from bad as b join "function" as f on b.id = f.id;
+let wrong-method = extend(from=operations, values={"problem":"must take only its receiver"});
+
+let roots = select id from nodes where kind = "source-file";
+let top = select c.id as id from roots as r join children as c on r.id = c.parent where c.kind = "fn";
+let entries = select f.id as id, f.name as name, f.file as file, f.span as span from top as t join "function" as f on t.id = f.id where glob_any(f.name, "{linked,register,linked_with_settings,register_with_settings}");
+let routes = select f.id as owner, f.name as entry, f.file as file, c.occurrence as site, c.target as target from entries as f join "static-call" as c on f.id = c.owner where c.target = "build_walk" or (f.name = "linked" and c.target = "linked_with_settings") or (f.name = "register" and c.target = "register_with_settings");
+let direct = select owner, site, target from routes where target = "build_walk";
+let delegates = select r.owner as owner, r.site as site, r.target as target from routes as r join entries as e on r.file = e.file and r.target = e.name;
+let sites = union(left=direct, right=delegates);
+let site-counts = group-count(from=routes, keys=["owner"], count="total", distinct="site");
+let unique = select s.owner as owner, s.site as site, s.target as target from sites as s join site-counts as n on s.owner = n.owner where n.total = 1;
+let calls = select s.owner as owner, s.target as target, c.parent as call from unique as s join children as c on s.site = c.id;
+let arguments = select l.owner as owner, l.target as target, r.id as list from calls as l join children as r on l.call = r.parent where r.kind = "arg-list";
+let values = select l.owner as owner, l.target as target, r.id as id, r.pos as pos from arguments as l join children as r on l.list = r.parent where ends_with(r.kind, "-expr");
+let preceding = select r.owner as owner, r.target as target, r.id as id, l.id as earlier from values as l join values as r on l.owner = r.owner where l.pos < r.pos;
+let positions = group-count(from=preceding, keys=["owner","target","id"], count="before", distinct="earlier");
+let arg-counts = group-count(from=values, keys=["owner"], count="total", distinct="id");
+let offsets-by-call = select l.owner as owner, l.id as id, l.target as target, l.before as offset, r.total as total from positions as l join arg-counts as r on l.owner = r.owner;
+let chosen = select l.owner as owner, l.id as id from offsets-by-call as l join entries as r on l.owner = r.id where (l.target = "build_walk" and l.total = 2 and l.offset = 1) or (l.offset = 2 and (l.target != "build_walk" or ends_with(r.name, "_with_settings")));
+let paths-used = select l.owner as owner, r.id as id from chosen as l join children as r on l.id = r.parent where r.kind = "path";
+let forwarded = select l.owner as owner, r.target as name from paths-used as l join "reference" as r on l.id = r.occurrence;
+
+let slots = select l.parent as owner, r.id as id, r.pos as pos from children as l join children as r on l.id = r.parent where l.kind = "param-list" and r.kind = "param";
+let prior = select r.owner as owner, r.id as id, l.id as earlier from slots as l join slots as r on l.owner = r.owner where l.pos < r.pos;
+let offsets = group-count(from=prior, keys=["owner","id"], count="before", distinct="earlier");
+let input = select l.owner as owner, l.id as id from offsets as l join entries as r on l.owner = r.id where (l.before = 1 and glob_any(r.name, "{linked,register}")) or (l.before = 2 and ends_with(r.name, "_with_settings"));
+let patterns = select id from nodes where kind = "ident-pat";
+let labels = select l.id as pat, r.id as id from patterns as l join children as r on l.id = r.parent where r.kind = "name";
+let words = select l.pat as pat, r.child as token from labels as l join "syntax-child" as r on l.id = r.parent;
+let named = select l.pat as pat, r.text as name from words as l join "syntax-tree" as r on l.token = r.id where r.kind = "ident";
+let incoming = select l.owner as owner, r.id as pat from input as l join children as r on l.id = r.parent where r.kind = "ident-pat";
+let mutable = select l.parent as pat from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "mut-kw";
+let immutable = antijoin(left=incoming, right=mutable, left-on=["pat"], right-on=["pat"]);
+let requested = select l.owner as owner, r.name as name from immutable as l join named as r on l.pat = r.pat;
+let bound = axis(from=entries, relation="syntax-child", direction=descendant, domain=patterns);
+let bindings = select l.id as owner, l.related as pat, r.name as name from bound as l join named as r on l.related = r.pat;
+let counts = group-count(from=bindings, keys=["owner","name"], count="total", distinct="pat");
+let selected = select l.owner as owner, l.name as name from requested as l join counts as r on l.owner = r.owner and l.name = r.name where r.total = 1;
+let passed = select l.owner as owner from selected as l join forwarded as r on l.owner = r.owner and l.name = r.name;
+let missing = antijoin(left=entries, right=passed, left-on=["id"], right-on=["owner"]);
+let rejected = select file, span, name from missing;
+let wrong-entry = extend(from=rejected, values={"problem":"must forward the caller's worker dependency factory unchanged to build_walk or its matching settings delegate"});
+let findings = union(left=wrong-method, right=wrong-entry);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem}."
+help = "Pass the caller's dependency factory to build_walk when linking or registering. Obtain a fresh writer and visitor from that factory when constructing the worker."
+
+[given]
+include = ["src/lib.rs"]
+
+[[scenarios]]
+id = "bound"
+scenario = "The connection owns the factory. Runtime input stays on the worker."
+given.files."src/lib.rs" = '''
+impl<D> ryo_language::WalkFactoryServicePort for Connection<D> {
+    type Worker = Session;
+    fn worker(&self) -> Self::Worker { Session::new(self.source.parts()) }
+}
+impl WalkUseCase for Session { fn walk(&mut self, input: Data) {} }
+'''
+
+[[scenarios]]
+id = "parts"
+scenario = "Packing dependencies into a single argument still permits per-call selection."
+given.files."src/lib.rs" = '''
+impl<I, W, V> ryo_language::WalkFactoryServicePort<W, V> for SessionBuilder<I> {
+    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker { todo!() }
+}
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "other-names"
+scenario = "Renaming the implementation or splitting the arguments does not bypass the factory contract."
+given.files."src/lib.rs" = '''
+impl WalkFactoryServicePort for Supplier {
+    fn open(&mut self, output: O, observer: V) -> Session { todo!() }
+    fn fresh() -> Session { todo!() }
+    fn next(&self, kit: K) -> Session { todo!() }
+}
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "forward"
+scenario = "A direct import alias and an unfamiliar parameter name preserve both obligations."
+given.files."src/lib.rs" = '''
+use ryo_language::WalkFactoryServicePort as Port;
+impl Port for Supply { fn worker(&self) -> Job { todo!() } }
+fn linked(kit: K, selected: D) { let walk = build_walk(kit.clone(), selected); }
+fn register(kit: K, input: D, dict: T, registrar: R) { let walk = build_walk(kit.clone(), input); }
+'''
+
+[[scenarios]]
+id = "replaced"
+scenario = "Replacing or shadowing the chosen factory is a wiring error even when both paths call the shared builder."
+given.files."src/lib.rs" = '''
+use ryo_language::WalkFactoryServicePort as Port;
+impl Port for Supply { fn worker(&self, x: X) -> Job { todo!() } }
+fn linked(kit: K, selected: D) { let walk = build_walk(kit.clone(), Other::new()); }
+fn register(kit: K, input: D, dict: T, registrar: R) { let input = replacement(); let walk = build_walk(kit.clone(), input); }
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "moved-implementation"
+scenario = "The provider root remains responsible for forwarding when the factory lives in another module."
+given.files."src/lib.rs" = '''
+mod connection;
+fn linked(kit: K, supplied: D) { let walk = build_walk(kit.clone(), replacement()); }
+fn register(kit: K, supplied: D, dict: T, registry: R) { let walk = build_walk(kit.clone(), supplied); }
+'''
+given.files."src/connection.rs" = '''
+impl WalkFactoryServicePort for Supply { fn worker(&self) -> Job { todo!() } }
+'''
+then.findings = [{ path = "src/lib.rs", line = 2 }]
+
+[[scenarios]]
+id = "missing-route"
+scenario = "Constructing directly, dropping the builder or delegating to an absent function cannot satisfy the entry."
+given.files."src/lib.rs" = '''
+fn linked(kit: K, selected: D) { let walk = Supply::new(kit, selected); }
+fn register(kit: K, input: D, dict: T, registrar: R) { register_with_settings(Settings::default(), kit, input, dict, registrar); }
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "mutable-input"
+scenario = "A mutable binding lets either entry replace the selected factory without shadowing."
+given.files."src/lib.rs" = '''
+fn linked(kit: K, mut selected: D) { selected = replacement(); let walk = build_walk(kit.clone(), selected); }
+fn register(kit: K, mut input: D, dict: T, registrar: R) { rewrite(&mut input); let walk = build_walk(kit.clone(), input); }
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "settings"
+scenario = "A settings-aware provider prepends its configuration to the kit and factory. Both paths forward the immutable binding."
+given.files."src/lib.rs" = '''
+fn linked(kit: K, selected: D) { linked_with_settings(Settings::default(), kit, selected) }
+fn register(kit: K, input: D, dict: T, registrar: &mut R) { register_with_settings(Settings::default(), kit, input, dict, registrar) }
+fn linked_with_settings(settings: S, kit: K, source: D) { let walk = build_walk(settings, kit.clone(), source); }
+fn register_with_settings(settings: S, kit: K, ports: D, dict: T, registrar: &mut R) { let walk = build_walk(settings, kit.clone(), ports); }
+'''
+
+[[scenarios]]
+id = "settings-substitution"
+scenario = "A settings delegate must receive the selected factory and pass it through. Neither side can replace it."
+given.files."src/lib.rs" = '''
+fn linked(kit: K, selected: D) { linked_with_settings(Settings::default(), kit, replacement()) }
+fn register(kit: K, input: D, dict: T, registrar: &mut R) { register_with_settings(Settings::default(), kit, replacement(), dict, input) }
+fn linked_with_settings(settings: S, kit: K, source: D) { let walk = build_walk(settings, kit.clone(), replacement()); }
+fn register_with_settings(settings: S, kit: K, ports: D, dict: T, registrar: &mut R) { let walk = Other::new(ports); }
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 2 },
+  { path = "src/lib.rs", line = 3 },
+  { path = "src/lib.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "extra-argument"
+scenario = "Appending the original factory after a replacement cannot cover a substituted input."
+given.files."src/lib.rs" = '''
+fn linked(kit: K, source: D) { let walk = build_walk(kit.clone(), replacement(), source); }
+fn register(kit: K, ports: D, dict: T, registrar: &mut R) { let walk = build_walk(kit.clone(), ports); let other = build_walk(kit, replacement()); }
+'''
+then.findings = [
+  { path = "src/lib.rs", line = 1 },
+  { path = "src/lib.rs", line = 2 },
+]

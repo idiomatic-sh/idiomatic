@@ -1,4 +1,4 @@
-description = "Declare the language name, extension, skips and unresolved name reasons."
+description = "Declare the language name, extension, manifest names, skips and unresolved name reasons."
 why = "The walk uses LanguageServicePort::recognizes with one path and the same measuring kit on every call."
 content = '''
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
@@ -14,6 +14,9 @@ pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = &[];
 pub(crate) const NAME: &str = "{{ lang }}";
 
 {% if scaffold | default(false) %}
+/// Basenames recognized as project configuration files by this language.
+pub(crate) const MANIFESTS: &[ryo_language::ManifestName] = &[];
+
 /// Additional reasons for unresolved names declared by this provider.
 pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[];
 {% endif %}
@@ -41,6 +44,9 @@ pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = &[];
 
 /// What the language is called, in listings: the name of its directory.
 pub(crate) const NAME: &str = "demo";
+
+/// Basenames recognized as project configuration files by this language.
+pub(crate) const MANIFESTS: &[ryo_language::ManifestName] = &[];
 
 /// Additional reasons for unresolved names declared by this provider.
 pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[];

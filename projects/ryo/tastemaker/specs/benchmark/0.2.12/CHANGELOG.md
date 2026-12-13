@@ -1,3 +1,7 @@
+# benchmark 0.2.12
+
+Bind the walk dependency factory at the benchmark root.
+
 # benchmark 0.2.11
 
 Bind the provider reader and sink before timing. Reuse the selected kit and scratch for generated and corpus reads.

@@ -7,7 +7,8 @@ use super::contract::QuietKit;
 
 /// Use the production link and selected kit for policy and reader checks.
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    crate::linked(QuietKit)
+    let kit = QuietKit;
+    crate::linked(kit, ryo_language::WalkDependencies::new(kit))
 }
 '''
 
@@ -24,7 +25,8 @@ use super::contract::QuietKit;
 
 /// Use the production link and selected kit for policy and reader checks.
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    crate::linked(QuietKit)
+    let kit = QuietKit;
+    crate::linked(kit, ryo_language::WalkDependencies::new(kit))
 }
 '''
 
@@ -38,7 +40,8 @@ use super::contract::QuietKit;
 
 /// Use the production link and selected kit for policy and reader checks.
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    crate::linked(QuietKit)
+    let kit = QuietKit;
+    crate::linked(kit, ryo_language::WalkDependencies::new(kit))
 }
 
 // More.

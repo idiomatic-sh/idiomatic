@@ -1,3 +1,7 @@
+# language-crate 0.4.3
+
+Compose the same worker and recognition contracts in every provider.
+
 # language-crate 0.4.2
 
 Check provider items against their actual external traits. Bind link readers to ManifestItem and distinguish reader and fill generators.

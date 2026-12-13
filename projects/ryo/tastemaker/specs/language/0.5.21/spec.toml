@@ -1,12 +1,12 @@
 description = "A Ryo language provider implements two inbound use cases. This spec covers their modules, syntax and manifest adapters, vocabulary, fixtures, conformance tests and benchmarks."
-why = "Ryo owns the `WalkUseCase` and `ProjectUseCase` interfaces. A provider supplies file walks and lazy syntax facts through the first and resolves manifests and project relations through the second. The provider composition root uses dependency injection (DI) to supply the selected adapters and the caller’s measuring kit through constructors or typed parts. The same builders serve both entry points. `linked` returns a `LanguageConnection`, while `register` passes the concrete use cases and caller-supplied dictionaries to a `LanguageRegistration`. Both use `ryo_language::link!`. Provider libraries stay behind the boundary so the engine can depend on Ryo types and contracts. The compiler checks the required trait methods, and conformance tests compare the provider’s answers with its fixtures. Shared engine changes must pass every established language’s declared correctness, allocation and performance gates. Discover benchmarks from their declarations and require complete, successful evidence for each supported CPU, wall time and memory bound. Preserve pinned workloads, settings, source and executable identities, including cold, retained-cache warm and edit conditions where established. A gain in one language or metric cannot offset a regression in another. Keep the existing thresholds."
+why = "Ryo owns the `WalkUseCase` and `ProjectUseCase` interfaces. A provider supplies file walks and lazy syntax facts through the first and resolves manifests and project relations through the second. The provider composition root uses dependency injection (DI) to supply the selected adapters and the caller’s measuring kit through constructors or typed parts. Both entry points pass the caller’s worker dependency factory and measuring kit to the same walk builder. The factory supplies a fresh writer and visitor when a worker is constructed. A walk takes only runtime data. `linked` returns a `LanguageConnection`, while `register` passes the concrete use cases and caller-supplied dictionaries to a `LanguageRegistration`. Both use `ryo_language::link!`. Provider libraries stay behind the boundary so the engine can depend on Ryo types and contracts. The compiler checks the required trait methods, and conformance tests compare the provider’s answers with its fixtures. Shared engine changes must pass every established language’s declared correctness, allocation and performance gates. Discover benchmarks from their declarations and require complete, successful evidence for each supported CPU, wall time and memory bound. Preserve pinned workloads, settings, source and executable identities, including cold, retained-cache warm and edit conditions where established. A gain in one language or metric cannot offset a regression in another. Keep the existing thresholds."
 closed = false
 specs = [
   { spec = "idiomatic.ryo/provider-adapter@0.1.0", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.5", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::ManifestItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
-  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.11", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
-  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
-  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
+  { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.12", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
+  { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.8", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
+  { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.8", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
   { alias = "provider-binding", template = "provider-factory", file = "src/outbound/{port}/factory.rs", exclude = ["src/outbound/syntax/factory.rs"], count = { min = 0 }, description = "Derive each port's binding functions from its own adapter instances. The syntax port also binds the worker writer." },
@@ -103,6 +103,7 @@ templates = [
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { rule = "worker-construction", include = ["src/lib.rs"], description = "Worker factories construct from their bound dependencies." },
   { rule = "named-fill", include = ["src/inbound/use_cases/walk/service.rs"], params = { lang = { param = "lang" } }, description = "The language owns its named fills." },
   { rule = "idiomatic.arch/adapter-writer-layering@0.1.0", include = ["src/outbound/syntax/adapters/*/*.rs"], description = "The parser adapter orchestrates its writer; schemas and data never call the traversal back." },
   { rule = "idiomatic.arch/schema-visibility@0.1.0", include = ["src/outbound/syntax/adapters/*/writer.rs"], description = "Serialization entry points remain inside the owning adapter." },
@@ -301,12 +302,15 @@ The demo language of ryo: it reads `.demo` files into syntax trees and the relat
 
 ## Usage
 
-Link the language with `ryo_demo::linked(instruments)?` and hand the result to the SDK's calls.
+Link the language with `ryo_demo::linked(instruments, dependencies)?` and hand the result to the SDK's calls.
 
 ```rust
 use ryo_language::Connected as _;
-fn check(instruments: impl ryo_language::Instruments) -> Result<(), ryo_language::FixedNamesError> {
-    let language = ryo_demo::linked(instruments)?;
+fn check<I: ryo_language::Instruments>(
+    instruments: I,
+    dependencies: impl ryo_language::WalkDependenciesServicePort<I>,
+) -> Result<(), ryo_language::FixedNamesError> {
+    let language = ryo_demo::linked(instruments, dependencies)?;
     assert_eq!(language.name().as_ref(), "demo");
     Ok(())
 }
@@ -1258,7 +1262,8 @@ use super::contract::QuietKit;
 
 /// Use the production link and selected kit for policy and reader checks.
 pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
-    crate::linked(QuietKit)
+    let kit = QuietKit;
+    crate::linked(kit, ryo_language::WalkDependencies::new(kit))
 }
 '''
 files.'demo/src/fixtures/reading.rs' = '''
@@ -1540,23 +1545,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -1572,13 +1581,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -1597,13 +1610,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -1619,16 +1634,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -2413,9 +2430,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -2431,7 +2453,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -2448,7 +2470,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -4441,9 +4463,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -4459,7 +4486,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -4476,7 +4503,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -4934,9 +4961,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -4952,7 +4984,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -4969,7 +5001,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -5275,9 +5307,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -5293,7 +5330,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -5310,7 +5347,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -5715,9 +5752,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -5733,7 +5775,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -5750,7 +5792,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -8663,6 +8705,7 @@ then.findings = [
   { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
   { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
   { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
+  { rule = 'idiomatic.ryo/language/language-lib#template', path = 'demo/src/lib.rs' },
 ]
 
 # The language placed beside its crate and its nu-hex: the crate and the hex render what the language is, which is the subject here.
@@ -8982,23 +9025,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -9014,13 +9061,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -9039,13 +9090,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -9061,16 +9114,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -9339,9 +9394,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -9357,7 +9417,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -9374,7 +9434,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -9835,9 +9895,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -9853,7 +9918,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -9870,7 +9935,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -10339,9 +10404,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -10357,7 +10427,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -10374,7 +10444,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -10837,9 +10907,14 @@ fn main() {
         .main();
 }
 
+fn link_provider(kit: QuietKit) -> ryo_language::LanguageConnection<QuietKit> {
+    let dependencies = ryo_language::WalkDependencies::new(kit);
+    ryo_demo::linked(kit, dependencies).expect("link provider")
+}
+
 fn complexity() {
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -10855,7 +10930,7 @@ fn complexity() {
 fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -10872,7 +10947,7 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/corpus/real.rs");
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
-    let linked = ryo_demo::linked(kit).expect("link provider");
+    let linked = link_provider(kit);
     let mut tree = FileTreeFactory::new(kit).empty();
     let mut symbols = Symbols::default();
     let mut worker = compose(&linked, &mut tree, &mut symbols);
@@ -15111,23 +15186,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -15143,13 +15222,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -15168,13 +15251,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -15190,16 +15275,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -16028,23 +16115,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -16060,13 +16151,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -16085,13 +16180,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -16107,16 +16204,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -16819,23 +16918,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -16851,13 +16954,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -16876,13 +16983,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -16898,16 +17007,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -17735,23 +17846,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -17767,13 +17882,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -17792,13 +17911,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -17814,16 +17935,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -18651,23 +18774,27 @@ use crate::domain::syntax::service::SyntaxService;
 /// Concrete types stay at the provider's composition root.
 type ProviderFills<I> = ryo_language::FillService<I, ryo_language::CatalogService, SyntaxService<I, ryo_language::CellsService>>;
 
-/// Each provider connection retains the selected kit and syntax constructor.
-struct WalkFactory<I, W, S> {
+/// Each connection retains the caller's kit and worker dependency factory.
+struct WalkFactory<I, D, W, S> {
     instruments: I,
+    dependencies: D,
     syntax: fn(I, W) -> S,
 }
 
-impl<I, W, S, V> ryo_language::WalkFactoryServicePort<W, V> for WalkFactory<I, W, S>
+type WalkWorker<S, I, V> = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+
+impl<I, D, W, S> ryo_language::WalkFactoryServicePort for WalkFactory<I, D, W, S>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I, Writer = W>,
     W: ryo_language::TreeWriteServicePort<I>,
     S: SyntaxOutboundPort<I>,
-    V: ryo_language::ParsedVisitServicePort<WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>>,
+    D::Visit: ryo_language::ParsedVisitServicePort<WalkWorker<S, I, D::Visit>>,
 {
-    type Worker = WalkUseCaseImpl<WalkPorts<S, I, LanguageService<I>, V, ProviderFills<I>>>;
+    type Worker = WalkWorker<S, I, D::Visit>;
 
-    fn bind(&self, parts: ryo_language::WalkWorkerParts<W, V>) -> Self::Worker {
-        let ryo_language::WalkWorkerParts { writer, visit } = parts;
+    fn worker(&self) -> Self::Worker {
+        let ryo_language::WalkWorkerParts { writer, visit } = self.dependencies.parts();
         let ports = WalkPorts {
             syntax: (self.syntax)(self.instruments.clone(), writer),
             fills: ryo_language::FillService::with_readers(
@@ -18683,13 +18810,17 @@ where
     }
 }
 
-/// Both entry points bind one walk worker per writer and visitor.
-fn build_walk<I, W>(instruments: I) -> WalkFactory<I, W, impl SyntaxOutboundPort<I>>
+/// Both entry points bind the same worker dependencies once.
+fn build_walk<I, D>(
+    instruments: I,
+    dependencies: D,
+) -> WalkFactory<I, D, D::Writer, impl SyntaxOutboundPort<I>>
 where
     I: ryo_language::Instruments,
-    W: ryo_language::TreeWriteServicePort<I>,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
     WalkFactory {
+        dependencies,
         syntax: crate::outbound::syntax::factory::demo_parser,
         instruments,
     }
@@ -18708,13 +18839,15 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(
+pub fn linked<I, D>(
     instruments: I,
+    dependencies: D,
 ) -> Result<ryo_language::LanguageConnection<I>, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -18730,16 +18863,18 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(
+pub fn register<I, D, R>(
     instruments: I,
+    dependencies: D,
     dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
     registrar: &mut R,
 ) -> Result<R::Registered, ryo_language::FixedNamesError>
 where
     I: ryo_language::Instruments,
+    D: ryo_language::WalkDependenciesServicePort<I>,
     R: ryo_language::LanguageRegistration<I>,
 {
-    let walk = build_walk(instruments.clone());
+    let walk = build_walk(instruments.clone(), dependencies);
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,

@@ -1,3 +1,7 @@
+# language 0.5.21
+
+Both connection paths accept the root-selected worker factory. Construct each worker with its writer, visitor and scratch before its first operation.
+
 # language 0.5.20
 
 Scaffold link items with the manifest reader contract used by the workspace.

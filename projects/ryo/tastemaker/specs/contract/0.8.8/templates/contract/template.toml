@@ -156,7 +156,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        &[]
+        crate::domain::language::constants::MANIFESTS
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
@@ -718,7 +718,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectUseCaseImpl<I> {
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        &[]
+        crate::domain::language::constants::MANIFESTS
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {

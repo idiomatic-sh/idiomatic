@@ -1,3 +1,7 @@
+# contract 0.8.8
+
+Read project manifests from the provider’s shared recognition policy.
+
 # contract 0.8.7
 
 Generate WalkUseCaseImpl and ProjectUseCaseImpl in their use case modules. Keep provider-specific file and scratch types and bind the walk ports at construction.
