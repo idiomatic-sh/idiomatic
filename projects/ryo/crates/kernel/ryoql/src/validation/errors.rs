@@ -14,7 +14,7 @@ pub enum ValidationError {
     #[error("no parameter type `{}`", crate::program::service::spelling(.kind))]
     UnknownParameterType {
         /// Unknown type spelling.
-        kind: crate::TypeName,
+        kind: crate::query_tokens::types::TypeName,
         /// Location of the declaration.
         span: QuerySpan,
     },

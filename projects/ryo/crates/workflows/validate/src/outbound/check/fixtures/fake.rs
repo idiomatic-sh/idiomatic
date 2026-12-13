@@ -44,7 +44,7 @@ impl CheckEnv for ContractCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<NoopInstruments>;
     type Instruments = NoopInstruments;
-    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
@@ -56,7 +56,7 @@ pub(crate) fn real_check_service() -> CheckService<ContractCheckEnv> {
         SyntaxService::new(NoopInstruments),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
-        ryo_ryoql::ConditionsService::new(NoopInstruments),
+        ryo_ryoql::ConditionSitesService::new(NoopInstruments),
         ryo_ryoql::ObservationInputsService::new(NoopInstruments),
         ryo_ryoql::ValidationService::new(
             CatalogService,

@@ -119,7 +119,7 @@ impl CheckEnv for PointCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Instruments = InnerOff;
-    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
@@ -281,7 +281,7 @@ fn point_checker() -> CheckService<PointCheckEnv> {
         SyntaxService::new(InnerOff),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-        ryo_ryoql::ConditionsService::new(InnerOff),
+        ryo_ryoql::ConditionSitesService::new(InnerOff),
         ryo_ryoql::ObservationInputsService::new(InnerOff),
         ryo_ryoql::ValidationService::new(
             CatalogService,

@@ -80,7 +80,7 @@ impl CheckEnv for AllocCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<AllocOff>;
     type Instruments = AllocOff;
-    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
@@ -259,7 +259,7 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         SyntaxService::new(AllocOff),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-        ryo_ryoql::ConditionsService::new(AllocOff),
+        ryo_ryoql::ConditionSitesService::new(AllocOff),
         ryo_ryoql::ObservationInputsService::new(AllocOff),
         ryo_ryoql::ValidationService::new(
             CatalogService,

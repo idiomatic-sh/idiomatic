@@ -19,7 +19,7 @@ impl CheckEnv for Environment {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
-    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
@@ -48,7 +48,7 @@ fn run(world: &mut Behavior) -> Result<(), ryo_ryoql::QueryBundleError> {
         SyntaxService::new(Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        ryo_ryoql::ConditionsService::new(Off),
+        ryo_ryoql::ConditionSitesService::new(Off),
         ryo_ryoql::ObservationInputsService::new(Off),
         ryo_ryoql::ValidationService::new(
             CatalogService,

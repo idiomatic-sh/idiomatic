@@ -29,7 +29,7 @@ pub use check::{
 mod binding;
 mod checking;
 mod conditions;
-pub use conditions::{interface::Conditions, service::ConditionsService};
+pub use conditions::{interface::Conditions, service::ConditionSitesService};
 mod expanding;
 mod linking;
 mod observation_inputs;

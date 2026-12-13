@@ -38,18 +38,18 @@ fn visit(
 
 /// Attribute a unique comparison in a linked query to the original document.
 #[derive(Debug)]
-pub struct ConditionsService<I> {
+pub struct ConditionSitesService<I> {
     /// Instruments selected for the checker.
     instruments: I,
 }
-impl<I: Instruments> ConditionsService<I> {
+impl<I: Instruments> ConditionSitesService<I> {
     /// Bind source attribution to the checker instrumentation.
-    #[must_use]
+    #[must_use = "use the locator to attribute kind comparisons"]
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> Conditions for ConditionsService<I> {
+impl<I: Instruments> Conditions for ConditionSitesService<I> {
     fn located(&self, program: &WrittenProgram, word: QueryView<'_>) -> Attribution {
         self.instruments
             .measure(PointName::from(RyoqlPoint::Locate), || {

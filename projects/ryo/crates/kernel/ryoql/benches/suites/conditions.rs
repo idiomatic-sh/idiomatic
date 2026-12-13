@@ -2,7 +2,7 @@
 use super::check::{Input, checked, restore};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, Check as _, Conditions as _, ConditionsService, QuerySourceId};
+use ryo_ryoql::{Attribution, Check as _, ConditionSitesService, Conditions as _, QuerySourceId};
 use std::marker::PhantomData;
 /// Prepared input together with the four corpus-specific filter words to locate.
 pub(crate) struct ConditionInput<I: Instruments> {
@@ -84,7 +84,7 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
 /// A single location request over the first linked document in the capture.
 pub(crate) struct LocationInput<I: Instruments> {
     /// Condition locator retaining the recorder selected by the replay runner.
-    locator: ConditionsService<I>,
+    locator: ConditionSitesService<I>,
     /// Linking and admission finish before the location clock starts.
     query: ryo_ryoql::CheckedQuery,
     /// The captured comparison spelling.
@@ -118,7 +118,7 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
             .to_owned();
         Ok(Preparation {
             prepared: LocationInput {
-                locator: ConditionsService::new(kit),
+                locator: ConditionSitesService::new(kit),
                 query,
                 word,
             },

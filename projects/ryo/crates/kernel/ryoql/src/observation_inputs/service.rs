@@ -28,7 +28,7 @@ pub struct ObservationInputsService<I> {
 }
 impl<I: Instruments> ObservationInputsService<I> {
     /// Bind the checker instrumentation before any query is admitted.
-    #[must_use]
+    #[must_use = "use the admission service to check observation bindings"]
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }

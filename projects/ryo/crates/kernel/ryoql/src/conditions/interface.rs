@@ -1,5 +1,6 @@
 //! Attribute a unique kind comparison to its source.
-use crate::{Attribution, QueryView, WrittenProgram};
+use crate::program::types::WrittenProgram;
+use crate::query_tokens::types::{Attribution, QueryView};
 /// Attribute a unique kind comparison to its source.
 pub trait Conditions: Send + Sync {
     /// Lend the sole kind comparison's location, retaining its original source and trace.

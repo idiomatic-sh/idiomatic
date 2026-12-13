@@ -3,19 +3,20 @@
 use super::errors::{ValidationError, attributed};
 use super::interface::Validation;
 use super::types::{DeclaredRelationStatus, Known};
+use crate::check::types::{BoundObservationInput, PlanParameter, QueryRequest};
 use crate::operation_shapes::constants::slot_name;
 use crate::operation_shapes::{
     service::{is_input, shape_for},
     types::{ArgumentRole, OperationShape},
 };
+use crate::parse::types::RyoqlPoint;
 use crate::program::service::{identity_of, spelling};
 use crate::program::types::{ParameterDeclaration, WrittenProgram};
-use crate::query_syntax::types::{ArgumentValue, Call, Condition, Filter, WrittenOperand};
-use crate::query_tokens::types::{Attribution, Linking, QuerySpan, QueryView, StepName};
-use crate::{
-    BoundObservationInput, Columns, Expression, Joining, PlanParameter, QueryRequest, QuerySource,
-    RyoqlPoint, Select, SourceReference,
+use crate::query_syntax::types::{
+    ArgumentValue, Call, Columns, Condition, Expression, Filter, Joining, QuerySource, Select,
+    SourceReference, WrittenOperand,
 };
+use crate::query_tokens::types::{Attribution, Linking, QuerySpan, QueryView, StepName};
 use instrumentation::Instruments;
 use ryo_operators::{OperatorCatalog, OperatorLookup};
 use ryo_relations::{Catalog, HostedRelation, RelationLookup};
@@ -61,7 +62,7 @@ pub struct ValidationService<C, O, I> {
 }
 impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> {
     /// Bind both catalogs and the recorder before admitting queries.
-    #[must_use]
+    #[must_use = "use the validator to check linked programs"]
     pub const fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,

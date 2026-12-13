@@ -85,7 +85,7 @@ impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
     type Instruments = K;
-    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
     type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
     type Validation =
         ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
@@ -1076,7 +1076,7 @@ impl<K: Instruments> RunComposer<K> {
             syntax.clone(),
             CatalogService,
             operators.clone(),
-            ryo_ryoql::ConditionsService::new(self.kit.clone()),
+            ryo_ryoql::ConditionSitesService::new(self.kit.clone()),
             ryo_ryoql::ObservationInputsService::new(self.kit.clone()),
             ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), self.kit.clone()),
             self.kit.clone(),

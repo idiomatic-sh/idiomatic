@@ -6,7 +6,11 @@ use crate::{
     Attribution, NamedRelationSchema, ParameterType, Parse as _, RefusedQuery, RuleText,
     SyntaxService,
 };
+use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
 use instrumentation::{Off, recording::Recorder};
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_relations::CatalogService;
+
 #[test]
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
@@ -450,35 +454,31 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
     assert_ne!(hash_of(&id_first), hash_of(&id_different));
 }
 
+struct AlternateCheckEnv;
+struct EmitOriginLocator;
+impl Conditions for EmitOriginLocator {
+    fn located(&self, program: &crate::WrittenProgram, _: crate::QueryView<'_>) -> Attribution {
+        program.emit_origin.clone()
+    }
+}
+impl CheckEnv for AlternateCheckEnv {
+    type Syntax = SyntaxService<Environment<Off>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Conditions = EmitOriginLocator;
+    type ObservationInputs = ObservationInputsService<Recorder>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Recorder>;
+    type Instruments = Off;
+}
+
 #[test]
 fn checker_uses_the_selected_locator_input_and_validation_services() {
-    use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
-    use ryo_operators::operator_catalog::service::OperatorCatalogService;
-    use ryo_relations::CatalogService;
-
-    struct Alternate;
-    struct EmitOrigin;
-    impl Conditions for EmitOrigin {
-        fn located(&self, program: &crate::WrittenProgram, _: crate::QueryView<'_>) -> Attribution {
-            program.emit_origin.clone()
-        }
-    }
-    impl CheckEnv for Alternate {
-        type Syntax = SyntaxService<Environment<Off>>;
-        type Catalog = CatalogService;
-        type Operators = OperatorCatalogService<Off>;
-        type Conditions = EmitOrigin;
-        type ObservationInputs = ObservationInputsService<Recorder>;
-        type Validation = ValidationService<Self::Catalog, Self::Operators, Recorder>;
-        type Instruments = Off;
-    }
-
     let recording = Recorder::default();
-    let check = CheckService::<Alternate>::new(
+    let check = CheckService::<AlternateCheckEnv>::new(
         SyntaxService::new(Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        EmitOrigin,
+        EmitOriginLocator,
         ObservationInputsService::new(recording.clone()),
         ValidationService::new(
             CatalogService,

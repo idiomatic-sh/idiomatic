@@ -8,7 +8,7 @@ use instrumentation::recording::Recorder;
 fn root_locations_require_exactly_one_matching_comparison() {
     let kit = Recorder::default();
     let check = checker(kit.clone());
-    let owner = crate::ConditionsService::new(instrumentation::Off);
+    let owner = crate::ConditionSitesService::new(instrumentation::Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
         ("kind=\"other\"", false),
@@ -56,7 +56,7 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
             SyntaxService::new(Off),
             ryo_relations::CatalogService,
             operators,
-            crate::ConditionsService::new(Off),
+            crate::ConditionSitesService::new(Off),
             crate::ObservationInputsService::new(Off),
             crate::ValidationService::new(ryo_relations::CatalogService, validation_operators, Off),
             Off,

@@ -968,7 +968,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         syntax,
         CatalogService,
         operators.clone(),
-        ryo_ryoql::ConditionsService::new(kit),
+        ryo_ryoql::ConditionSitesService::new(kit),
         ryo_ryoql::ObservationInputsService::new(kit),
         ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit),
         kit,

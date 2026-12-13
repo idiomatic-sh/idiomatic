@@ -1,7 +1,6 @@
 //! Admit observation bindings to the local source namespace.
-use crate::{
-    BoundObservationInput, NamedRelationSchema, ObservationBindingName, ObservationInputsError,
-};
+use super::errors::ObservationInputsError;
+use crate::check::types::{BoundObservationInput, NamedRelationSchema, ObservationBindingName};
 use ryo_relations::HostedRelation;
 use std::collections::BTreeSet;
 /// Admit observation bindings to the local source namespace.
