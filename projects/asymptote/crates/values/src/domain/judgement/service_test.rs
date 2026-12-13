@@ -4,7 +4,9 @@
 use std::collections::BTreeSet;
 
 use super::constants::{TAIL_BYTES, TAIL_LINES, TEST_DETAIL_BYTES, TEST_DETAIL_LINES};
-use super::service::{compare, lowered, tail, tail_or_stdout, test_detail, verdict};
+use super::service::{
+    compare, exit_status_tail, lowered, tail, tail_or_stdout, test_detail, verdict,
+};
 use super::types::{Failure as Ended, Inventory, Problem, Run, Status, Tail};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::operations::types::{Count, Day, Provenance, Reason, Record};
@@ -38,6 +40,8 @@ enum Scene {
     TailWhitespaceStderrUsesStdout,
     /// Both stderr and stdout empty or whitespace-only produce an empty tail.
     TailBothEmpty,
+    /// Both streams keep their last diagnostic within one UTF-8 byte limit.
+    MixedStreams,
     /// Huge single-line output is bounded from the end on a UTF-8 boundary.
     TailBoundsHugeLine,
     /// Per-test failure body is trimmed and bounded to compact line and byte limits.
@@ -117,6 +121,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("exit_status_shares_line_and_byte_limits_across_two_long_streams"),
+        word: Word::Succeeds,
+        input: || Scene::MixedStreams,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
         name: CaseName("tail_bounds_a_huge_single_line_from_its_end_on_a_utf8_boundary"),
         word: Word::Succeeds,
         input: || Scene::TailBoundsHugeLine,
@@ -175,6 +185,36 @@ fn tool(status: Status, inventory: Inventory, reported: &[&str]) -> Run {
     }
 }
 
+fn mixed_streams() -> Value {
+    let stderr = Tail(format!("{}ERR\n", "é".repeat(TAIL_BYTES)).into());
+    let stdout = Tail(format!("{}OUT\n", "看".repeat(TAIL_BYTES)).into());
+    let kept = exit_status_tail(&stderr, &stdout);
+    if kept.0.len() > TAIL_BYTES
+        || !kept.0.starts_with("[stderr]\né")
+        || !kept.0.contains("ERR\n[stdout]\n看")
+        || !kept.0.ends_with("OUT")
+    {
+        return format!("unexpected mixed byte tail ({} bytes)", kept.0.len());
+    }
+    if exit_status_tail(&stderr, &Tail(" \n".into())) != tail(&stderr) {
+        return "blank stdout changed stderr".to_owned();
+    }
+    let lines = exit_status_tail(
+        &Tail("error\n".repeat(TAIL_LINES).into()),
+        &Tail("detail\n".repeat(TAIL_LINES).into()),
+    );
+    let expected = format!(
+        "[stderr]\n{}[stdout]\n{}",
+        "error\n".repeat(9_usize),
+        "detail\n".repeat(9_usize)
+    );
+    if lines.0.as_ref() == expected.trim_end() {
+        String::new()
+    } else {
+        format!("unexpected line split: {}", lines.0)
+    }
+}
+
 fn tail_scene(scene: Scene) -> Option<Value> {
     match scene {
         Scene::TailKeepsStderr => {
@@ -218,6 +258,7 @@ fn tail_scene(scene: Scene) -> Option<Value> {
             let kept = tail_or_stdout(&Tail(" \n\t ".into()), &Tail("   \r\n".into()));
             Some(kept.0.to_string())
         }
+        Scene::MixedStreams => Some(mixed_streams()),
         Scene::TailBoundsHugeLine => {
             let mut huge = "x".repeat(20_000_usize);
             huge.push_str(&"é".repeat(5_000_usize));
@@ -319,6 +360,7 @@ fn subject(scene: Input) -> Value {
         | Scene::TailEmptyStderrUsesStdout
         | Scene::TailWhitespaceStderrUsesStdout
         | Scene::TailBothEmpty
+        | Scene::MixedStreams
         | Scene::TailBoundsHugeLine
         | Scene::TestDetailBounds => return String::new(),
     };

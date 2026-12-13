@@ -169,3 +169,45 @@ fn non_default_root_with_spaces_is_shell_quoted_in_hints() -> Result<(), Box<dyn
     );
     Ok(())
 }
+
+#[test]
+fn github_annotation_includes_stdout_regression_after_noisy_build()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scene = init_repo();
+    let repo = scene.path();
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        r#"[[tools]]
+id = "component-timings"
+groups = ["test"]
+run = ["sh", "timings.sh"]
+"#,
+    )?;
+    std::fs::write(
+        repo.join("timings.sh"),
+        r#"i=0
+while [ "$i" -lt 35 ]; do
+    echo "Compiling crate $i" >&2
+    i=$((i + 1))
+done
+echo 'REGRESSION pkg/example probe/case.toml operation wall_ns +30%'
+exit 1
+"#,
+    )?;
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+    let output = asymptote(repo, &["check", "--format", "github"]);
+    assert_eq!(output.status.code(), Some(2_i32), "{}", said(&output));
+    let stdout = String::from_utf8(output.stdout)?;
+    let annotation = stdout
+        .lines()
+        .find(|line| line.starts_with("::error "))
+        .ok_or("missing GitHub error")?;
+    assert!(
+        annotation.starts_with("::error title=component-timings failed (exit 1)::[stderr]%0A"),
+        "{annotation}"
+    );
+    assert!(annotation.ends_with("Compiling crate 34%0A[stdout]%0AREGRESSION pkg/example probe/case.toml operation wall_ns +30%25"), "{annotation}");
+    assert_eq!(annotation.split("%0A").count(), 20_usize);
+    Ok(())
+}
