@@ -309,3 +309,12 @@ For the short trial, start with two separate #194 hypotheses. Check whether avoi
 5. For each change, reproduce the hotspot, check answers, compare matched local samples and rerun the full workload. Keep a result only with measured benefit and intact correctness. Verify warm ten-worker runs below 0.25 seconds and 50 MB, cold peak below 200 MB, and the native comparisons.
 
 Tooling extras and the ORM SDK and Go comparison remain parked.
+
+### Walk metadata on top of #793
+
+| Evidence | Result |
+|---|---|
+| Published parent | #793 at `e5178dfe4` had 5,003 full workspace findings. |
+| Local verification | `415aeb72f` reads coverage, vocabulary and token spelling from the selected walk. The same scan found 4,977, removing 13 collaborator parameters and 13 operation dependencies with zero additions. |
+| Regression checks | All 628 library tests across ten crates, 17 contracts, 26 compiler cases and five Python measurement tests passed. Formatting and strict all-target Clippy passed for the 13 affected packages. Opus passed the revised implementation. |
+| Remaining evidence | The Python test verifies recorder nesting. The other eight roots were inspected for worker sharing. Remote checks are pending publication. Generated relation fills and file metadata remain separate work. Profiling stays paused. |
