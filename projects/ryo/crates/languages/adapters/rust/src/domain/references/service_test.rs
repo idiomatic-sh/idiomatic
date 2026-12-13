@@ -2,7 +2,6 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
-use crate::domain::references::service::ReferencesService;
 use ryo_language::{Position, Tree};
 
 use super::types::{Singleness, Usage};
@@ -48,8 +47,8 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .find(|at| kind(&tree, *at) == Kind::Node(Node::Path))
             .ok_or(())?;
     Ok(match question {
-        Question::Single => Answer::Singleness(ReferencesService.is_single(&tree, path)),
-        Question::Written => Answer::Usage(ReferencesService.is_written_use(&tree, path)),
+        Question::Single => Answer::Singleness(crate::rust_references().is_single(&tree, path)),
+        Question::Written => Answer::Usage(crate::rust_references().is_written_use(&tree, path)),
     })
 }
 
@@ -104,7 +103,7 @@ fn attribute_spellings() {
         .positions(&elements)
         .filter(|at| kind(&tree, *at) == Kind::Node(Node::Attr));
     let arguments = attributes
-        .map(|at| ReferencesService.attribute_arguments(&tree, &mut symbols, at))
+        .map(|at| crate::rust_references().attribute_arguments(&tree, &mut symbols, at))
         .collect::<Vec<_>>();
     // A path-only attribute uses the canonical empty symbol.
     let empty = SymbolTableService.intern_derived(

@@ -3,6 +3,7 @@
 use super::interface::SymbolTable as _;
 use super::service::{SymbolTableService, hash_of, intern, name_made_across};
 use super::types::{NoteWord, PlaceLookup, SymbolText, Symbols};
+use crate::NameCompletion as _;
 use crate::author::concepts::names::interface::Names as _;
 use crate::author::concepts::names::service::{NamesService, name_of};
 use crate::author::types::{ByteSlice, Bytes};

@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
-use ryo_language::{AttributePathRow, ByteSpan, Cells as _, CellsService};
+use ryo_language::{AttributePathRow, ByteSpan};
 use ryo_language::{Position, Tree};
 
 use super::types::{PathExtent, Segmenthood, Significance};
@@ -12,70 +12,6 @@ use crate::domain::syntax::service::{
 };
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
-
-/// The paths the element at `at` writes when it is part of an attribute: the path of a meta (the outermost path node, not one of
-/// its qualifiers), or every path written among the tokens directly in a token tree, a run of segments joined by `::` with an
-/// optional leading `::`. Any other element writes none.
-fn written_paths<'a>(tree: &'a Tree<'a>, at: Position) -> impl Iterator<Item = PathExtent> + 'a {
-    let inside = is_inside(tree, at, Kind::Node(Node::Attr)) == Containment::Inside;
-    let mut single = (inside
-        && kind(tree, at) == Kind::Node(Node::Path)
-        && kind(tree, parent(tree, at)) != Kind::Node(Node::Path))
-    .then_some(PathExtent {
-        first: at,
-        last: at,
-    });
-    let mut cursor = (inside && kind(tree, at) == Kind::Node(Node::TokenTree))
-        .then(|| {
-            ryo_language::ElementReads::children(
-                &ryo_language::ElementReadsService,
-                tree.elements,
-                at,
-            )
-            .next()
-        })
-        .flatten();
-    let end = last_descendant(tree, at);
-    std::iter::from_fn(move || {
-        if let Some(path) = single.take() {
-            return Some(path);
-        }
-        loop {
-            let first = significant(tree, cursor, end)?;
-            match path_from(tree, first, end) {
-                Some(path) => {
-                    cursor = next_sibling(tree, path.last, end);
-                    return Some(path);
-                }
-                None => cursor = next_sibling(tree, first, end),
-            }
-        }
-    })
-}
-
-/// The name a path is written as: the text of each of its tokens but whitespace and comments, in order. A segment keeps the `r#`
-/// it is written with; a token tree's `::`, two `:` tokens, reads `::`.
-#[must_use = "discarding the returned value drops computed data"]
-fn path_name(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    path: PathExtent,
-) -> ryo_language::Symbol {
-    let begun = ryo_language::Names::begin_name(&ryo_language::NamesService, symbols);
-    for each in u32::from(path.first)..=u32::from(last_descendant(tree, path.last)) {
-        let each = Position::from(each);
-        if is_token(tree, each) == Leaf::Token && significance(tree, each) == Significance::Read {
-            ryo_language::Names::push_span(
-                &ryo_language::NamesService,
-                symbols,
-                tree.source,
-                start(tree, each),
-                end(tree, each),
-            );
-        }
-    }
-    ryo_language::Names::end_name(&ryo_language::NamesService, symbols, tree.source, begun)
-}
 
 /// The path that starts at `first` among a token tree's children, when one does: an optional `::`, a segment, then `::` and a
 /// segment as long as they follow.
@@ -157,26 +93,45 @@ fn segmenthood(tree: &Tree<'_>, at: Position) -> Segmenthood {
 }
 
 /// Write the `attribute_path` relation using the reader and recorder chosen for this walk.
-pub(crate) struct AttributePathsService<I, V> {
-    /// Selected file access.
+pub(crate) struct AttributePathsService<V, I, E, N, C> {
+    /// File traversal and cell conversion.
     reader: V,
-    /// Recorder shared with the walk.
+    /// Worker measuring kit.
     instruments: I,
+    /// Element traversal.
+    elements: E,
+    /// Composite name builder.
+    names: N,
+    /// Node identities.
+    cells: C,
 }
-
-impl<I: ryo_language::Instruments, V: ReadFile> AttributePathsService<I, V> {
-    /// Bind the writer to its worker.
-    #[must_use = "keep the writer with the worker"]
-    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    C: ryo_language::Cells,
+> AttributePathsService<V, I, E, N, C>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(reader: V, instruments: I, elements: E, names: N, cells: C) -> Self {
         Self {
             reader,
             instruments,
+            elements,
+            names,
+            cells,
         }
     }
 }
-
-impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
-    for AttributePathsService<I, V>
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    C: ryo_language::Cells,
+> super::interface::AttributePaths for AttributePathsService<V, I, E, N, C>
 {
     fn attribute_path_rows(
         &self,
@@ -203,7 +158,7 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
             for path in self.written_paths(&tree, at) {
                 let name = self.path_name(&tree, symbols, path);
                 rows.write(AttributePathRow {
-                    id: CellsService.node_id(tree.file, path.first),
+                    id: self.cells.node_id(tree.file, path.first),
                     name: self.reader.cell(name, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
@@ -221,7 +176,33 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
         tree: &'a Tree<'a>,
         at: Position,
     ) -> impl Iterator<Item = PathExtent> + 'a {
-        written_paths(tree, at)
+        let inside = is_inside(tree, at, Kind::Node(Node::Attr)) == Containment::Inside;
+        let mut single = (inside
+            && kind(tree, at) == Kind::Node(Node::Path)
+            && kind(tree, parent(tree, at)) != Kind::Node(Node::Path))
+        .then_some(PathExtent {
+            first: at,
+            last: at,
+        });
+        let mut cursor = (inside && kind(tree, at) == Kind::Node(Node::TokenTree))
+            .then(|| self.elements.children(tree.elements, at).next())
+            .flatten();
+        let end = last_descendant(tree, at);
+        std::iter::from_fn(move || {
+            if let Some(path) = single.take() {
+                return Some(path);
+            }
+            loop {
+                let first = significant(tree, cursor, end)?;
+                match path_from(tree, first, end) {
+                    Some(path) => {
+                        cursor = next_sibling(tree, path.last, end);
+                        return Some(path);
+                    }
+                    None => cursor = next_sibling(tree, first, end),
+                }
+            }
+        })
     }
 
     fn path_name(
@@ -230,6 +211,15 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
         symbols: &mut ryo_language::Symbols,
         path: PathExtent,
     ) -> ryo_language::Symbol {
-        path_name(tree, symbols, path)
+        let begun = self.names.begin_name(symbols);
+        for each in u32::from(path.first)..=u32::from(last_descendant(tree, path.last)) {
+            let each = Position::from(each);
+            if is_token(tree, each) == Leaf::Token && significance(tree, each) == Significance::Read
+            {
+                self.names
+                    .push_span(symbols, tree.source, start(tree, each), end(tree, each));
+            }
+        }
+        self.names.end_name(symbols, tree.source, begun)
     }
 }

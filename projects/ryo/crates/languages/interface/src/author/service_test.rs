@@ -26,6 +26,7 @@ use super::types::{
     ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
+use crate::NameCompletion as _;
 use crate::{Dictionaries as _, DictionaryFactory};
 use ryo_relations::Symbol;
 use ryo_table::{CellWord, NameText, Offset, Position};

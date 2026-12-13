@@ -23,17 +23,6 @@ pub(crate) trait FieldTree {
 
 /// Operations computing field codes, names, and roles for Rust tree elements.
 pub(crate) trait Fields {
-    /// Whole-file classifier bound at provider construction.
-    type Classifier<I: ryo_language::Instruments>: ClassifyFields;
-
-    /// Bind the provider kit for the field pass.
-    fn classifier<I>(&self, instruments: I) -> Self::Classifier<I>
-    where
-        I: ryo_language::Instruments;
-
-    /// Whether a recorded element is a token or node.
-    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf;
-
     /// Numeric field code stored in the file tree for `field`.
     fn field_bits(&self, field: Field) -> FieldCode;
 
@@ -43,6 +32,9 @@ pub(crate) trait Fields {
 
 /// Whole-file classification after the syntax writer finishes all siblings.
 pub(crate) trait ClassifyFields {
+    /// Whether a recorded element is a token or node.
+    fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf;
+
     /// Populate the written tree's field column in place.
     fn classify(
         &self,

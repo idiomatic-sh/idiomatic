@@ -36,7 +36,7 @@ pub(crate) fn declining_walk() -> impl WalkUseCase {
             language: DeclineFiles,
             builders: selected.builders,
             expansion_marks: selected.expansion_marks,
-            roles: selected.roles,
+            vocabulary: selected.vocabulary,
             files: selected.files,
             model: selected.model,
             fields: selected.fields,
@@ -107,7 +107,7 @@ where
             language: selected.language,
             builders: selected.builders,
             expansion_marks: selected.expansion_marks,
-            roles: selected.roles,
+            vocabulary: selected.vocabulary,
             files: selected.files,
             model: selected.model,
             fields: selected.fields,
@@ -296,8 +296,13 @@ use crate::domain::file_view::interface::{FileCell, FileView as _, ReadFile};
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::relations::collections::relations::attribute_path::item::AttributePathItem;
+use crate::domain::relations::collections::relations::defines::item::DefinesItem;
 use crate::domain::relations::collections::relations::function::item::FunctionItem;
+use crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
+use crate::domain::relations::collections::relations::parameter::item::ParameterItem;
+use crate::domain::relations::collections::relations::reference::item::ReferenceItem;
 use crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
+use crate::domain::relations::collections::relations::scope::item::ScopeItem;
 use crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
 use crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
 use crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
@@ -375,9 +380,29 @@ impl ReadFile for TracedReader<'_> {
     }
 }
 
+/// Verify that the declaration writer resolves vocabulary through its selected reader.
+struct TracedRefinements<'a>(&'a AtomicUsize);
+
+impl crate::domain::refinements::interface::Refinements for TracedRefinements<'_> {
+    fn refinement_name(
+        &self,
+        declared: crate::domain::refinements::types::Declared,
+    ) -> ryo_language::NameText<'static> {
+        assert_eq!(
+            declared,
+            crate::domain::refinements::types::Declared::Function
+        );
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        ryo_language::NameText::from("selected function")
+    }
+}
+
 /// Require the same complete set of relation implementations as the production walk.
-fn traced_worker(reader: TracedReader<'_>) -> impl RustRelations + '_ {
-    crate::build_files(reader, QuietKit)
+fn traced_worker<'a>(
+    reader: TracedReader<'a>,
+    lookups: &'a AtomicUsize,
+) -> impl RustRelations + 'a {
+    crate::build_files(reader, QuietKit, TracedRefinements(lookups))
 }
 
 /// Exercise the selected relation reader on a scripted file.
@@ -386,12 +411,16 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     let conversions = AtomicUsize::new(0);
     let spans = AtomicUsize::new(0);
     let diagnostics = AtomicUsize::new(0);
-    let worker = traced_worker(TracedReader {
-        visits: &visits,
-        conversions: &conversions,
-        spans: &spans,
-        diagnostics: &diagnostics,
-    });
+    let lookups = AtomicUsize::new(0);
+    let worker = traced_worker(
+        TracedReader {
+            visits: &visits,
+            conversions: &conversions,
+            spans: &spans,
+            diagnostics: &diagnostics,
+        },
+        &lookups,
+    );
     let piece = tree_of(source)?;
     let (mut elements, mut symbols, text) = table_of(&piece);
     let positions = ElementReadsService
@@ -419,37 +448,36 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     assert_eq!(conversions.load(Ordering::Relaxed), 1);
 
     // Every specialized writer must use the selected reader, even for an empty result.
-    worker.fill_relation::<AttributePathItem>(&mut file, &mut words, &mut rows);
-    assert_eq!(
-        visits.load(Ordering::Relaxed),
-        2,
-        "attribute_path must traverse the selected reader"
-    );
-    worker.fill_relation::<StaticImportItem>(&mut file, &mut words, &mut rows);
-    assert_eq!(
-        visits.load(Ordering::Relaxed),
-        3,
-        "static_import must traverse the selected reader"
-    );
-    worker.fill_relation::<ResolvesItem>(&mut file, &mut words, &mut rows);
-    assert_eq!(
-        visits.load(Ordering::Relaxed),
-        4,
-        "resolves must traverse the selected reader"
-    );
-    worker.fill_relation::<StringLiteralItem>(&mut file, &mut words, &mut rows);
-    assert_eq!(
-        visits.load(Ordering::Relaxed),
-        5,
-        "string_literal must traverse the selected reader"
-    );
-    worker.fill_relation::<VisibilityItem>(&mut file, &mut words, &mut rows);
-    assert_eq!(
-        visits.load(Ordering::Relaxed),
-        6,
-        "visibility must traverse the selected reader"
-    );
+    macro_rules! verify_traversal {
+        ($item:ty,$count:literal) => {
+            worker.fill_relation::<$item>(&mut file, &mut words, &mut rows);
+            assert_eq!(
+                visits.load(Ordering::Relaxed),
+                $count,
+                concat!(stringify!($item), " must traverse the selected reader")
+            );
+        };
+    }
+    verify_traversal!(AttributePathItem, 2);
+    verify_traversal!(StaticImportItem, 3);
+    verify_traversal!(ResolvesItem, 4);
+    verify_traversal!(StringLiteralItem, 5);
+    verify_traversal!(VisibilityItem, 6);
 
+    verify_traversal!(DefinesItem, 7);
+    assert_eq!(
+        lookups.load(Ordering::Relaxed),
+        1,
+        "selected declaration vocabulary"
+    );
+    assert_eq!(
+        rows.by_relation.get(&Relation::Defines).map(Vec::len),
+        Some(1)
+    );
+    verify_traversal!(ScopeItem, 8);
+    verify_traversal!(ReferenceItem, 9);
+    verify_traversal!(ParameterItem, 10);
+    verify_traversal!(NumericLiteralItem, 11);
     worker.fill_relation::<SourceLocationItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
         rows.by_relation

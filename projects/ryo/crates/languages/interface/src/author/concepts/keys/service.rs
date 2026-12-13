@@ -162,23 +162,25 @@ where
 }
 
 /// Worker-bound reverse classification of one provider's structural keys.
-#[derive(Debug)]
-pub struct KeyBatchService<'i, I: Instruments> {
+#[derive(Clone, Debug)]
+pub struct KeyBatchService<K, I> {
+    /// Key interning policy shared by all passes of this worker.
+    keys: K,
     /// Instruments selected by the language worker.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> KeyBatchService<'i, I> {
-    /// Bind a single provider's worker instruments.
+impl<K: Keys, I: Instruments> KeyBatchService<K, I> {
+    /// Bind the provider's interning policy and recorder once for all its files.
     #[must_use = "returns the worker-bound key classifier"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub const fn new(keys: K, instruments: I) -> Self {
+        Self { keys, instruments }
     }
 }
 
-impl<I: Instruments> Keys for KeyBatchService<'_, I> {
+impl<K: Keys, I: Instruments> Keys for KeyBatchService<K, I> {
     fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
-        KeysService.clear_keys(index);
+        self.keys.clear_keys(index);
     }
     fn intern_key<Class, Word>(
         &self,
@@ -188,18 +190,18 @@ impl<I: Instruments> Keys for KeyBatchService<'_, I> {
     where
         Word: Hash + Eq + Clone,
     {
-        KeysService.intern_key(index, at)
+        self.keys.intern_key(index, at)
     }
     fn push_key_word<Class, Word>(
         &self,
         index: &mut RetainedKeyIndex<Class, Word>,
         word: Word,
     ) -> KeyWordPush {
-        KeysService.push_key_word(index, word)
+        self.keys.push_key_word(index, word)
     }
 }
 
-impl<I: Instruments> KeyBatches for KeyBatchService<'_, I> {
+impl<K: Keys, I: Instruments> KeyBatches for KeyBatchService<K, I> {
     fn classify<Word, Build>(
         &self,
         index: &mut RetainedKeyIndex<Position, Word>,
@@ -215,9 +217,9 @@ impl<I: Instruments> KeyBatches for KeyBatchService<'_, I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::KeyClasses));
-        KeysService.clear_keys(index);
+        self.keys.clear_keys(index);
         classes.clear();
-        let result = if assign_classes(index, classes, count, build).is_some() {
+        let result = if self.assign_classes(index, classes, count, build).is_some() {
             index.state = KeyState::Complete;
             KeyBatch::Complete
         } else {
@@ -236,45 +238,48 @@ impl<I: Instruments> KeyBatches for KeyBatchService<'_, I> {
     }
 }
 
-/// Children have higher positions than their parents. Refuse a partial suffix before publication.
-fn assign_classes<Word>(
-    index: &mut RetainedKeyIndex<Position, Word>,
-    classes: &mut Vec<StructuralKeySlot>,
-    count: Count,
-    mut build: impl FnMut(
-        Position,
-        &mut RetainedKeyIndex<Position, Word>,
-        &[StructuralKeySlot],
-    ) -> KeyStep,
-) -> Option<()>
-where
-    Word: Hash + Eq + Clone,
-{
-    let count = usize::from(count);
-    if u32::try_from(count.saturating_sub(1)).is_err() || classes.try_reserve(count).is_err() {
-        return None;
-    }
-    classes.resize(count, StructuralKeySlot::Skipped);
-    for raw in (0..count).rev() {
-        let Ok(position) = u32::try_from(raw) else {
-            return None;
-        };
-        let at = Position::from(position);
-        index.scratch.clear();
-        let action = build(at, index, classes);
-        if index.state == KeyState::Partial {
+impl<K: Keys, I> KeyBatchService<K, I> {
+    /// Children have higher positions than their parents. Refuse a partial suffix before publication.
+    fn assign_classes<Word>(
+        &self,
+        index: &mut RetainedKeyIndex<Position, Word>,
+        classes: &mut Vec<StructuralKeySlot>,
+        count: Count,
+        mut build: impl FnMut(
+            Position,
+            &mut RetainedKeyIndex<Position, Word>,
+            &[StructuralKeySlot],
+        ) -> KeyStep,
+    ) -> Option<()>
+    where
+        Word: Hash + Eq + Clone,
+    {
+        let count = usize::from(count);
+        if u32::try_from(count.saturating_sub(1)).is_err() || classes.try_reserve(count).is_err() {
             return None;
         }
-        match action {
-            KeyStep::Skipped => {}
-            KeyStep::Refused => return None,
-            KeyStep::Built => {
-                *classes.get_mut(raw)? = match KeysService.intern_key(index, at) {
-                    InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
-                    InternedKey::Refused => return None,
+        classes.resize(count, StructuralKeySlot::Skipped);
+        for raw in (0..count).rev() {
+            let Ok(position) = u32::try_from(raw) else {
+                return None;
+            };
+            let at = Position::from(position);
+            index.scratch.clear();
+            let action = build(at, index, classes);
+            if index.state == KeyState::Partial {
+                return None;
+            }
+            match action {
+                KeyStep::Skipped => {}
+                KeyStep::Refused => return None,
+                KeyStep::Built => {
+                    *classes.get_mut(raw)? = match self.keys.intern_key(index, at) {
+                        InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
+                        InternedKey::Refused => return None,
+                    }
                 }
             }
         }
+        Some(())
     }
-    Some(())
 }

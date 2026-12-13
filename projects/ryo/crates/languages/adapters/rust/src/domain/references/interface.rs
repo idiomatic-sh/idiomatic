@@ -65,7 +65,7 @@ pub(crate) trait References {
     /// The arguments the call at `call` hands its callee, in the order of the callee's parameters: the receiver of a method call, which
     /// its `self` parameter takes, then the arguments in the parentheses.
     fn arguments_of<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         call: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a;

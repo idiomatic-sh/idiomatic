@@ -6,7 +6,7 @@ use ryo_table::{Count, Offset, Position};
 use ryo_tree::{ChildOrdinal, Diagnostic, Flags, KindBits};
 
 /// Read-only access to the columns, children, and diagnostics of an `Elements` table.
-pub trait ElementReads {
+pub trait ElementReads: FirstTokens {
     /// Iterates direct children of `parent` in source order, skipping each child's subtree.
     fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e>;
 
@@ -21,9 +21,6 @@ pub trait ElementReads {
 
     /// Position one past the last stored element, including adopted expansion rows.
     fn end_of(&self, elements: &Elements) -> Position;
-
-    /// Interned text of the first direct token child of `of`, if any.
-    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken;
 
     /// Structural bit flags of the element at `at`.
     fn flags_at(&self, elements: &Elements, at: Position) -> Flags;
@@ -48,4 +45,10 @@ pub trait ElementReads {
 
     /// Interned spelling symbol of the element at `at`, or `NO_SYMBOL` when absent.
     fn text_at(&self, elements: &Elements, at: Position) -> Symbol;
+}
+
+/// Find the first token directly owned by a node.
+pub trait FirstTokens {
+    /// Interned text of the first direct token child of `of`, if any.
+    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken;
 }

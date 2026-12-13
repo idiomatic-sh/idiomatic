@@ -156,17 +156,29 @@ pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
 }
 
 /// Writes diagnostic batches with the observing kit bound by the relation filler.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct DiagnosticRowsService<'i, I: Instruments> {
     /// Observes this worker's nonempty batches.
-    instruments: &'i I,
+    instruments: std::borrow::Cow<'i, I>,
 }
 
 impl<'i, I: Instruments> DiagnosticRowsService<'i, I> {
     /// Bind the source worker's kit for this relation request.
     #[must_use = "use the bound service to write diagnostic rows"]
     pub fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+        Self {
+            instruments: std::borrow::Cow::Borrowed(instruments),
+        }
+    }
+}
+
+impl<I: Instruments> DiagnosticRowsService<'static, I> {
+    /// Reuse one recorder across file visits from the linked language worker.
+    #[must_use = "use the bound service to write diagnostic rows"]
+    pub fn owned(instruments: I) -> Self {
+        Self {
+            instruments: std::borrow::Cow::Owned(instruments),
+        }
     }
 }
 

@@ -23,6 +23,11 @@ impl<
     Resolutions,
     Strings,
     Visibilities,
+    Bindings,
+    References,
+    Scopes,
+    Declarations,
+    Numbers,
 > RustFillRows<StringLiteralItem>
     for FileViewService<
         I,
@@ -33,6 +38,11 @@ impl<
             Resolutions,
             Strings,
             Visibilities,
+            Bindings,
+            References,
+            Scopes,
+            Declarations,
+            Numbers,
         >,
     >
 where

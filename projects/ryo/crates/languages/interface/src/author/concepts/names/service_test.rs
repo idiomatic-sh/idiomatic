@@ -1,6 +1,6 @@
 //! Unit tests for `NamesService`, exported places, and local spelling collision detection.
 
-use super::interface::Names as _;
+use super::interface::{NameCompletion as _, Names as _};
 use super::service::{NamesService, name_of};
 use crate::author::concepts::symbol_table::interface::SymbolTable as _;
 use crate::author::concepts::symbol_table::service::{SymbolTableService, intern};
@@ -69,7 +69,7 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
         Offset::from(5_u32),
     );
     let kit = crate::author::service_test::completion::fixtures::LeafLog::default();
-    let names = super::service::NameCompletionService::new(&kit);
+    let names = super::service::NameCompletionService::new(NamesService, kit.clone());
     let made = names.end_name(&mut symbols, source, start);
 
     let second_start = NamesService.begin_name(&symbols);

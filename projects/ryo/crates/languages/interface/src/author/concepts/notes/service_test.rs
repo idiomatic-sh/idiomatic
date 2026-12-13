@@ -62,7 +62,7 @@ fn a_noted_word_is_seen_until_the_names_are_cleared() {
 #[test]
 fn replacing_a_note_preserves_earlier_notes_and_the_unassigned_gap() {
     let mut symbols = Symbols::default();
-    let notes = super::service::NoteAssignmentService::new(&instrumentation::Off);
+    let notes = super::service::NoteAssignmentService::new(NotesService, instrumentation::Off);
     for (at, value) in [(1_u32, 7_u32), (4, 31), (4, 700)] {
         notes.set_note(&mut symbols, Symbol::from(at), NameNote::from(value));
     }

@@ -7,15 +7,12 @@ use ryo_relations::{NamePlace, Symbol};
 use ryo_table::{Count, NameText, Offset};
 
 /// Builds composite names inside a file's `Symbols` buffer without temporary string allocations.
-pub trait Names {
+pub trait Names: NameCompletion {
     /// Marks the current end of derived bytes as the start of a composite name.
     fn begin_name(&self, symbols: &Symbols) -> NameStart;
 
     /// Borrows the derived byte buffer owned by `symbols`.
     fn derived_of<'s>(&self, symbols: &'s Symbols) -> &'s Bytes;
-
-    /// Finishes the composite name begun at `from`, reusing an existing symbol if already interned.
-    fn end_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, from: NameStart) -> Symbol;
 
     /// Total number of symbols (source and derived) interned in `symbols`.
     fn name_count(&self, symbols: &Symbols) -> Count;
@@ -31,4 +28,10 @@ pub trait Names {
 
     /// Appends literal UTF-8 `text` to the composite name being built.
     fn push_text(&self, symbols: &mut Symbols, text: NameText<'_>);
+}
+
+/// Complete the pending symbol spelling.
+pub trait NameCompletion {
+    /// Finishes the composite name begun at `from`, reusing an existing symbol if already interned.
+    fn end_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, from: NameStart) -> Symbol;
 }

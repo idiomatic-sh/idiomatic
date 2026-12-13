@@ -1,7 +1,6 @@
 //! The `bindings` service's cases, on trees written by hand: each answers what the service said, in full.
 
 use crate::domain::bindings::interface::Bindings as _;
-use crate::domain::bindings::service::BindingsService;
 use crate::domain::nodes::types::Node;
 use ryo_language::{Position, Tree};
 
@@ -69,17 +68,25 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .ok_or(())
     };
     Ok(match question {
-        Question::Bound(owner) => BindingsService
+        Question::Bound(owner) => crate::rust_bindings()
             .bound_name(&tree, first(owner)?)
             .map_or(Answer::Nothing, |name| Answer::Name(text(&tree, name))),
-        Question::LetPattern(owner) => Answer::LetPattern(BindingsService.in_let_pattern(
-            &tree,
-            BindingsService.bound_name(&tree, first(owner)?).ok_or(())?,
-        )),
-        Question::Constant(owner) => Answer::Constness(BindingsService.looks_like_constant(
-            &tree,
-            BindingsService.bound_name(&tree, first(owner)?).ok_or(())?,
-        )),
+        Question::LetPattern(owner) => Answer::LetPattern(
+            crate::rust_bindings().in_let_pattern(
+                &tree,
+                crate::rust_bindings()
+                    .bound_name(&tree, first(owner)?)
+                    .ok_or(())?,
+            ),
+        ),
+        Question::Constant(owner) => Answer::Constness(
+            crate::rust_bindings().looks_like_constant(
+                &tree,
+                crate::rust_bindings()
+                    .bound_name(&tree, first(owner)?)
+                    .ok_or(())?,
+            ),
+        ),
     })
 }
 
@@ -161,7 +168,7 @@ fn succeeds() {
         .find(|at| kind(&tree, *at) == Kind::Node(Node::Name))
         .expect("binding name");
     assert_eq!(
-        BindingsService.looks_like_constant(&tree, name),
+        crate::rust_bindings().looks_like_constant(&tree, name),
         Constness::Constant
     );
     // An in-bounds malformed spelling and a valid prefix shorter than the
@@ -173,7 +180,7 @@ fn succeeds() {
             ..tree
         };
         assert_eq!(
-            BindingsService.looks_like_constant(&incomplete, name),
+            crate::rust_bindings().looks_like_constant(&incomplete, name),
             Constness::NotConstant,
             "incomplete or invalid binding bytes {source:?}",
         );

@@ -1,6 +1,6 @@
 //! Unit tests for `ElementReadsService`, foreign-position safety, and embedded bisection.
 
-use super::interface::ElementReads as _;
+use super::interface::{ElementReads as _, FirstTokens as _};
 use super::service::{
     ElementReadsService, child_of_kind, clear_elements, embedded_source_at, holding, set_number,
     size_at, syntax_acceptance,
@@ -114,7 +114,7 @@ fn a_child_is_found_by_its_kind_and_a_node_holds_the_text_of_its_first_token() {
         None,
         "absent child kind returns none"
     );
-    let tokens = super::service::FirstTokenService::new(&instrumentation::Off);
+    let tokens = super::service::FirstTokenService::new(ElementReadsService, instrumentation::Off);
     assert_eq!(
         tokens.first_token_text(&elements, Position::from(0_u32)),
         FirstToken::Text(ElementReadsService.text_at(&elements, Position::from(1_u32))),

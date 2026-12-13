@@ -21,10 +21,3 @@ pub(crate) enum Opening {
     /// At its body: the header is read.
     Body,
 }
-
-/// A file operation borrowing the requesting worker's kit.
-#[derive(Debug)]
-pub(crate) struct ImplementationNames<'i, I> {
-    /// Instruments selected by the provider.
-    pub(crate) instruments: &'i I,
-}

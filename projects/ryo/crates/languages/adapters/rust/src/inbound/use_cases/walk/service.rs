@@ -6,8 +6,6 @@ use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{WalkFile, WalkPorts};
 
 use crate::domain::file_view::types::{FileParts, RustWalk};
-use crate::domain::labels::interface::{Labels as _, Vocabulary as _};
-use crate::domain::labels::service::LabelsService;
 use crate::domain::mention::constants::MENTION;
 use crate::domain::relations::collections::relations::{
     annotates::item::AnnotatesItem, assigns::item::AssignsItem,
@@ -122,7 +120,7 @@ impl<S, N, I, F, H, M, B, X, R, V, D, L, A> Fillers
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
+    R: crate::domain::labels::interface::Vocabulary + Send + Sync + 'static,
     V: RustRelations + Send + Sync + 'static,
     D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
@@ -369,7 +367,7 @@ where
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: kind_names(&self.ports.instruments),
-            fields: LabelsService.vocabulary(&self.ports.instruments).names(),
+            fields: self.ports.vocabulary.names(),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }
     }

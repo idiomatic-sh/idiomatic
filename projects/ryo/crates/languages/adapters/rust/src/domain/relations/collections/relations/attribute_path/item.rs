@@ -22,6 +22,11 @@ impl<
     Resolutions,
     Strings,
     Visibilities,
+    Bindings,
+    References,
+    Scopes,
+    Declarations,
+    Numbers,
 > RustFillRows<AttributePathItem>
     for FileViewService<
         I,
@@ -32,6 +37,11 @@ impl<
             Resolutions,
             Strings,
             Visibilities,
+            Bindings,
+            References,
+            Scopes,
+            Declarations,
+            Numbers,
         >,
     >
 where

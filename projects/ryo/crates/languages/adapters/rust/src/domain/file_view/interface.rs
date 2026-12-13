@@ -82,9 +82,7 @@ pub(crate) trait ReadFile {
         T: FileCell;
 }
 /// Split a walked file and dispatch its worker-bound relation readers.
-pub(crate) trait FileView:
-    ReadFile + WriteScopes + WriteBindings + WriteDeclarations + WriteReferences + WriteNumbers
-{
+pub(crate) trait FileView: ReadFile {
     /// Runs a relation filler `F` over `file`, writing its rows into `rows`.
     fn fill_relation<F>(
         &self,

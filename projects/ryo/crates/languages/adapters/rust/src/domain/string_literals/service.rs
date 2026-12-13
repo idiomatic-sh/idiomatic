@@ -5,37 +5,65 @@ use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
 use crate::domain::syntax::service::{child, end, is_inside, kind, kind_bits, parent, start};
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Decoded as _, DecodedService, DecodedText,
-    StringLiteralRow, SymbolTable as _, SymbolTableService,
-};
+use ryo_language::{ByteSpan, DecodedText, StringLiteralRow};
 use ryo_language::{Position, Tree};
 
 /// Write the `string_literal` relation using the reader and recorder chosen for this walk.
-pub(crate) struct StringLiteralsService<I, V> {
-    /// Selected file access.
+pub(crate) struct StringLiteralsService<V, I, L, S, T, C> {
+    /// File traversal and cell conversion.
     reader: V,
-    /// Recorder shared with the walk.
+    /// Worker measuring kit.
     instruments: I,
+    /// Decoded token text.
+    decoded: L,
+    /// Lexical ownership.
+    scopes: S,
+    /// Symbol table operations.
+    symbols: T,
+    /// Node identities.
+    cells: C,
 }
-
-impl<I: ryo_language::Instruments, V: ReadFile> StringLiteralsService<I, V> {
-    /// Bind the writer to its worker.
-    #[must_use = "keep the writer with the worker"]
-    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    L: ryo_language::Decoded,
+    S: crate::domain::scopes::interface::Scopes,
+    T: ryo_language::SymbolTable,
+    C: ryo_language::Cells,
+> StringLiteralsService<V, I, L, S, T, C>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(
+        reader: V,
+        instruments: I,
+        decoded: L,
+        scopes: S,
+        symbols: T,
+        cells: C,
+    ) -> Self {
         Self {
             reader,
             instruments,
+            decoded,
+            scopes,
+            symbols,
+            cells,
         }
     }
 }
-
-impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for StringLiteralsService<I, V> {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    L: ryo_language::Decoded,
+    S: crate::domain::scopes::interface::Scopes,
+    T: ryo_language::SymbolTable,
+    C: ryo_language::Cells,
+> StringLiterals for StringLiteralsService<V, I, L, S, T, C>
+{
     fn string_literal_rows(
         &self,
         file: FileParts<'_>,
@@ -64,14 +92,13 @@ impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for StringLiteral
             let Some(string) = self.string_token(&tree, at) else {
                 continue;
             };
-            let DecodedText::Text(decoded) = DecodedService.decoded_at(tree.elements, string)
-            else {
+            let DecodedText::Text(decoded) = self.decoded.decoded_at(tree.elements, string) else {
                 continue;
             };
-            let value = SymbolTableService.intern_derived(symbols, tree.source, decoded);
-            let owner = ScopesService.owner(&tree, at);
+            let value = self.symbols.intern_derived(symbols, tree.source, decoded);
+            let owner = self.scopes.owner(&tree, at);
             rows.write(StringLiteralRow {
-                occurrence: CellsService.node_id(tree.file, at),
+                occurrence: self.cells.node_id(tree.file, at),
                 owner: self.reader.cell(owner, symbols, tree.source, words),
                 value: self.reader.cell(value, symbols, tree.source, words),
                 file: tree.file,

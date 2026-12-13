@@ -239,56 +239,64 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     use super::interface::DiagnosticRows as _;
     use ryo_symbols::Lookup as _;
     let probe = BatchProbe::default();
-    let service = super::service::DiagnosticRowsService::new(&probe);
-    let file = ryo_relations::FileId::from(7);
-    let mut words = DictionaryFactory::new(instrumentation::Off)
-        .layer(&ryo_symbols::FrozenDictionary::default());
-    let mut rows = Kept::default();
-    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
-    service.write_diagnostics(&tree, file, &mut words, &mut rows);
-    let mut sink = writer(&mut tree, Count::from(1));
-    sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
-    for (ordinal, phase, impact, text) in [
-        (
-            0,
-            DiagnosticPhase::Validation,
-            TreeImpact::LexicallyComplete,
-            "first",
-        ),
-        (1, DiagnosticPhase::Parse, TreeImpact::Incomplete, "second"),
+    for service in [
+        super::service::DiagnosticRowsService::new(&probe),
+        super::service::DiagnosticRowsService::owned(probe.clone()),
     ] {
-        sink.diagnose_with_metadata(
-            Offset::from(ordinal),
-            Offset::from(ordinal + 1),
-            text.into(),
-            DiagnosticMetadata {
-                phase,
-                impact,
-                code: DiagnosticCode::from("bad.input"),
-            },
+        let before = probe.0.load(std::sync::atomic::Ordering::SeqCst);
+        let file = ryo_relations::FileId::from(7);
+        let mut words = DictionaryFactory::new(instrumentation::Off)
+            .layer(&ryo_symbols::FrozenDictionary::default());
+        let mut rows = Kept::default();
+        let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+        service.write_diagnostics(&tree, file, &mut words, &mut rows);
+        let mut sink = writer(&mut tree, Count::from(1));
+        sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
+        for (ordinal, phase, impact, text) in [
+            (
+                0,
+                DiagnosticPhase::Validation,
+                TreeImpact::LexicallyComplete,
+                "first",
+            ),
+            (1, DiagnosticPhase::Parse, TreeImpact::Incomplete, "second"),
+        ] {
+            sink.diagnose_with_metadata(
+                Offset::from(ordinal),
+                Offset::from(ordinal + 1),
+                text.into(),
+                DiagnosticMetadata {
+                    phase,
+                    impact,
+                    code: DiagnosticCode::from("bad.input"),
+                },
+            );
+        }
+        sink.leave_node(Offset::from(2));
+        service.write_diagnostics(finished(&mut sink), file, &mut words, &mut rows);
+        assert_eq!(
+            probe.0.load(std::sync::atomic::Ordering::SeqCst),
+            before + 1
         );
+        let [first, second] = rows.0.as_slice() else {
+            panic!("two diagnostics")
+        };
+        let text = |id: ryo_relations::Symbol| {
+            <&[u8]>::from(words.text(ryo_symbols::TextId::from(u32::from(id))))
+        };
+        assert_eq!(u64::from(first.id), 0x0000_0007_8000_0000);
+        assert_eq!(u64::from(second.id), 0x0000_0007_8000_0001);
+        assert_eq!(first.file, file);
+        assert_eq!(second.file, file);
+        assert_eq!(first.span.start, Offset::from(0));
+        assert_eq!(second.span.end, Offset::from(2));
+        assert_eq!(text(first.message), b"first");
+        assert_eq!(text(second.message), b"second");
+        assert_eq!(text(first.phase), b"validation");
+        assert_eq!(text(second.phase), b"parse");
+        assert_eq!(text(first.impact), b"lexically-complete");
+        assert_eq!(text(second.impact), b"incomplete");
+        assert_eq!(text(first.code), b"bad.input");
+        assert_eq!(first.code, second.code);
     }
-    sink.leave_node(Offset::from(2));
-    service.write_diagnostics(finished(&mut sink), file, &mut words, &mut rows);
-    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-    let [first, second] = rows.0.as_slice() else {
-        panic!("two diagnostics")
-    };
-    let text = |id: ryo_relations::Symbol| {
-        <&[u8]>::from(words.text(ryo_symbols::TextId::from(u32::from(id))))
-    };
-    assert_eq!(u64::from(first.id), 0x0000_0007_8000_0000);
-    assert_eq!(u64::from(second.id), 0x0000_0007_8000_0001);
-    assert_eq!(first.file, file);
-    assert_eq!(second.file, file);
-    assert_eq!(first.span.start, Offset::from(0));
-    assert_eq!(second.span.end, Offset::from(2));
-    assert_eq!(text(first.message), b"first");
-    assert_eq!(text(second.message), b"second");
-    assert_eq!(text(first.phase), b"validation");
-    assert_eq!(text(second.phase), b"parse");
-    assert_eq!(text(first.impact), b"lexically-complete");
-    assert_eq!(text(second.impact), b"incomplete");
-    assert_eq!(text(first.code), b"bad.input");
-    assert_eq!(first.code, second.code);
 }

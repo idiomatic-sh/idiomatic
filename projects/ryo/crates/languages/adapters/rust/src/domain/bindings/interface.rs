@@ -51,7 +51,7 @@ pub(crate) trait Bindings {
 
     /// The types the element at `at` annotates, each with what it annotates.
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = Annotated> + 'a;

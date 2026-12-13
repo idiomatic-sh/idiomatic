@@ -2,7 +2,6 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::declarations::interface::Declarations as _;
-use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::refinements::types::Declared;
 
 /// What Rust declares.
@@ -148,7 +147,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(declared: Input) -> Value {
-    DeclarationsService.declaration_kind(declared)
+    crate::rust_declarations().declaration_kind(declared)
 }
 
 #[test]
@@ -182,7 +181,7 @@ fn tuple_field_names() {
         .filter(|at| kind(&tree, *at) == Kind::Node(Node::TupleField));
     let names = fields
         .map(|at| {
-            let field = DeclarationsService
+            let field = crate::rust_declarations()
                 .declaration(&tree, &mut symbols, at)
                 .expect("tuple field");
             let SymbolText::Text(text) =

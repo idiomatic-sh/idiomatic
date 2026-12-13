@@ -96,14 +96,13 @@ const fn shown(what: Category) -> &'static str {
 }
 
 fn subject(given: Input) -> Value {
+    let labels = LabelsService::new(crate::fixtures::contract::QuietKit);
     match given {
         Scenario::Vocabulary => {
             use super::interface::Vocabulary as _;
             use super::types::Field;
             use strum::EnumCount as _;
-            let names = LabelsService
-                .vocabulary(&crate::fixtures::contract::QuietKit)
-                .names();
+            let names = labels.names();
             if names.0.len() == Field::COUNT
                 && names.0.iter().enumerate().all(|(index, name)| {
                     let Ok(code) = u16::try_from(index) else {
@@ -118,9 +117,9 @@ fn subject(given: Input) -> Value {
                 "wrong order"
             }
         }
-        Scenario::Category(element) => shown(LabelsService.category(element)),
-        Scenario::Kind(element) => LabelsService.kind_role(element).into(),
-        Scenario::Token(parent, element) => LabelsService.token_role(parent, element).into(),
+        Scenario::Category(element) => shown(labels.category(element)),
+        Scenario::Kind(element) => labels.kind_role(element).into(),
+        Scenario::Token(parent, element) => labels.token_role(parent, element).into(),
     }
 }
 

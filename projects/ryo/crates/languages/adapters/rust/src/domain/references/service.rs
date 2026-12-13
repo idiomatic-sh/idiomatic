@@ -5,11 +5,8 @@ use super::constants::{CFG, CFG_ATTR, CLOSERS, NO_ARGUMENTS, OPENERS, SEPARATOR}
 use super::interface::References;
 use super::types::{Called, Singleness, Usage};
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
 use crate::domain::scopes::types::Namelessness;
 use crate::domain::syntax::service::{
     child, end, first_body, first_node, is_inside, is_token, kind, kind_bits, name_text,
@@ -18,8 +15,8 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, CallArgumentRow, Cells as _, CellsService, DecoratesRow, Dictionary, Integer,
-    ReferenceRow, Rows, StaticCallRow, Tree,
+    ByteSpan, CallArgumentRow, DecoratesRow, Dictionary, Integer, ReferenceRow, Rows,
+    StaticCallRow, Tree,
 };
 
 /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
@@ -52,49 +49,6 @@ fn is_single(tree: &Tree<'_>, path: ryo_language::Position) -> Singleness {
     }
 }
 
-/// The name of the path at `path`, its segments joined with `::`; nothing for a path that writes none.
-fn name(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    path: ryo_language::Position,
-) -> Option<ryo_language::Symbol> {
-    let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
-    segments(tree, path, &mut |segment| {
-        counted += 1_i32;
-        only = segment;
-    });
-    match counted {
-        0 => None,
-        1 => Some(only),
-        _ => {
-            let from = ryo_language::Names::begin_name(&ryo_language::NamesService, symbols);
-            let mut first = true;
-            segments(tree, path, &mut |segment| {
-                if !first {
-                    ryo_language::Names::push_text(
-                        &ryo_language::NamesService,
-                        symbols,
-                        ryo_language::NameText::from(SEPARATOR),
-                    );
-                }
-                first = false;
-                ryo_language::Names::push_name(
-                    &ryo_language::NamesService,
-                    symbols,
-                    tree.source,
-                    segment,
-                );
-            });
-            Some(ryo_language::Names::end_name(
-                &ryo_language::NamesService,
-                symbols,
-                tree.source,
-                from,
-            ))
-        }
-    }
-}
-
 /// Whether the path at `at` is a use of a name: `a::b::c` parses as nested qualifier paths, and only the outermost is a reference, and
 /// the paths of a `use` are imports.
 #[must_use = "discarding the returned value drops computed data"]
@@ -106,134 +60,6 @@ fn is_written_use(tree: &Tree<'_>, at: ryo_language::Position) -> Usage {
     } else {
         Usage::Skipped
     }
-}
-
-/// What the call at `at` calls: the path written out as its callee, or the name a method is called by.
-fn called(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-) -> Option<Called> {
-    if kind(tree, at) == Kind::Node(Node::CallExpr) {
-        let callee =
-            first_body(tree, at).filter(|each| kind(tree, *each) == Kind::Node(Node::PathExpr))?;
-        let target = child(tree, callee, Kind::Node(Node::Path))
-            .and_then(|path| name(tree, symbols, path))?;
-        Some(Called { callee, target })
-    } else {
-        let callee = child(tree, at, Kind::Node(Node::NameRef))?;
-        Some(Called {
-            callee,
-            target: name_text(tree, callee)?,
-        })
-    }
-}
-
-/// The name an attribute is written with: the path it names, or `cfg` and `cfg_attr` for the two the parser reads apart.
-fn attribute_target(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    attribute: ryo_language::Position,
-) -> Option<ryo_language::Symbol> {
-    let meta = first_node(tree, attribute)?;
-    match kind(tree, meta) {
-        Kind::Node(Node::CfgMeta) => Some(ryo_language::SymbolTable::intern_derived(
-            &ryo_language::SymbolTableService,
-            symbols,
-            tree.source,
-            ryo_language::NameText::from(CFG),
-        )),
-        Kind::Node(Node::CfgAttrMeta) => Some(ryo_language::SymbolTable::intern_derived(
-            &ryo_language::SymbolTableService,
-            symbols,
-            tree.source,
-            ryo_language::NameText::from(CFG_ATTR),
-        )),
-        Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
-            let path = child(tree, meta, Kind::Node(Node::Path))?;
-            name(tree, symbols, path)
-        }
-    }
-}
-
-/// The arguments the attribute at `attribute` passes, as written: what its delimiters hold (`Clone, Debug` of `#[derive(Clone, Debug)]`,
-/// `test` of `#[cfg(test)]`), the value of `#[name = value]`, or nothing for an attribute that is only a path.
-fn attribute_arguments(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    attribute: ryo_language::Position,
-) -> ryo_language::Symbol {
-    let arguments = first_node(tree, attribute).and_then(|meta| {
-        if kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
-            let value = node_after(tree, meta, Kind::Token(Token::Eq))?;
-            return Some((start(tree, value), end(tree, value)));
-        }
-        let delimited = child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
-        let mut tokens = ryo_language::ElementReads::children(
-            &ryo_language::ElementReadsService,
-            tree.elements,
-            delimited,
-        )
-        .filter(|each| is_token(tree, *each) == Leaf::Token);
-        let open = tokens.find(|each| OPENERS.contains(&kind(tree, *each)))?;
-        let close = tokens
-            .filter(|each| CLOSERS.contains(&kind(tree, *each)))
-            .last()?;
-        Some((end(tree, open), start(tree, close)))
-    });
-    match arguments {
-        Some((from, to)) => written(tree, symbols, from, to),
-        // A path-only attribute has an empty argument spelling, with no source range.
-        None => ryo_language::SymbolTable::intern_derived(
-            &ryo_language::SymbolTableService,
-            symbols,
-            tree.source,
-            ryo_language::NameText::from(NO_ARGUMENTS),
-        ),
-    }
-}
-
-/// The place of the attribute at `attribute` among the attributes of `declaration`.
-#[must_use = "discarding the returned value drops computed data"]
-fn attribute_ordinal(
-    tree: &Tree<'_>,
-    declaration: ryo_language::Position,
-    attribute: ryo_language::Position,
-) -> ryo_language::ChildOrdinal {
-    let before = ryo_language::ElementReads::children(
-        &ryo_language::ElementReadsService,
-        tree.elements,
-        declaration,
-    )
-    .take_while(|each| *each != attribute)
-    .filter(|each| kind(tree, *each) == Kind::Node(Node::Attr))
-    .count();
-    ryo_language::ChildOrdinal::from(u32::try_from(before).unwrap_or(u32::MAX))
-}
-
-/// The arguments the call at `call` hands its callee, in the order of the callee's parameters: the receiver of a method call, which
-/// its `self` parameter takes, then the arguments in the parentheses.
-fn arguments_of<'a>(
-    tree: &'a Tree<'a>,
-    call: ryo_language::Position,
-) -> impl Iterator<Item = ryo_language::Position> + 'a {
-    let receiver =
-        first_body(tree, call).filter(|_| kind(tree, call) == Kind::Node(Node::MethodCallExpr));
-    receiver.into_iter().chain(
-        child(tree, call, Kind::Node(Node::ArgList))
-            .into_iter()
-            .flat_map(move |list| {
-                ryo_language::ElementReads::children(
-                    &ryo_language::ElementReadsService,
-                    tree.elements,
-                    list,
-                )
-                .filter(move |each| {
-                    is_token(tree, *each) == Leaf::Node
-                        && kind(tree, *each) != Kind::Node(Node::Attr)
-                })
-            }),
-    )
 }
 
 /// The name the argument at `argument` hands on: the one name it writes, behind a reference, a dereference or parentheses; the
@@ -269,11 +95,32 @@ fn passed(tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Sy
     }
 }
 
-/// Stateless service implementing `References`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ReferencesService;
-
-impl References for ReferencesService {
+/// Read references with the selected syntax services.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ReferencesService<E, N, T> {
+    /// Element traversal.
+    elements: E,
+    /// Composite name builder.
+    names: N,
+    /// Symbol table operations.
+    symbols: T,
+}
+impl<E: ryo_language::ElementReads, N: ryo_language::Names, T: ryo_language::SymbolTable>
+    ReferencesService<E, N, T>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(elements: E, names: N, symbols: T) -> Self {
+        Self {
+            elements,
+            names,
+            symbols,
+        }
+    }
+}
+impl<E: ryo_language::ElementReads, N: ryo_language::Names, T: ryo_language::SymbolTable> References
+    for ReferencesService<E, N, T>
+{
     fn segments(
         &self,
         tree: &Tree<'_>,
@@ -293,7 +140,28 @@ impl References for ReferencesService {
         symbols: &mut ryo_language::Symbols,
         path: ryo_language::Position,
     ) -> Option<ryo_language::Symbol> {
-        name(tree, symbols, path)
+        let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
+        segments(tree, path, &mut |segment| {
+            counted += 1_i32;
+            only = segment;
+        });
+        match counted {
+            0 => None,
+            1 => Some(only),
+            _ => {
+                let from = self.names.begin_name(symbols);
+                let mut first = true;
+                segments(tree, path, &mut |segment| {
+                    if !first {
+                        self.names
+                            .push_text(symbols, ryo_language::NameText::from(SEPARATOR));
+                    }
+                    first = false;
+                    self.names.push_name(symbols, tree.source, segment);
+                });
+                Some(self.names.end_name(symbols, tree.source, from))
+            }
+        }
     }
 
     fn is_written_use(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Usage {
@@ -306,7 +174,19 @@ impl References for ReferencesService {
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Called> {
-        called(tree, symbols, at)
+        if kind(tree, at) == Kind::Node(Node::CallExpr) {
+            let callee = first_body(tree, at)
+                .filter(|each| kind(tree, *each) == Kind::Node(Node::PathExpr))?;
+            let target = child(tree, callee, Kind::Node(Node::Path))
+                .and_then(|path| self.name(tree, symbols, path))?;
+            Some(Called { callee, target })
+        } else {
+            let callee = child(tree, at, Kind::Node(Node::NameRef))?;
+            Some(Called {
+                callee,
+                target: name_text(tree, callee)?,
+            })
+        }
     }
 
     fn attribute_target(
@@ -315,7 +195,23 @@ impl References for ReferencesService {
         symbols: &mut ryo_language::Symbols,
         attribute: ryo_language::Position,
     ) -> Option<ryo_language::Symbol> {
-        attribute_target(tree, symbols, attribute)
+        let meta = first_node(tree, attribute)?;
+        match kind(tree, meta) {
+            Kind::Node(Node::CfgMeta) => Some(self.symbols.intern_derived(
+                symbols,
+                tree.source,
+                ryo_language::NameText::from(CFG),
+            )),
+            Kind::Node(Node::CfgAttrMeta) => Some(self.symbols.intern_derived(
+                symbols,
+                tree.source,
+                ryo_language::NameText::from(CFG_ATTR),
+            )),
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
+                let path = child(tree, meta, Kind::Node(Node::Path))?;
+                self.name(tree, symbols, path)
+            }
+        }
     }
 
     fn attribute_arguments(
@@ -324,7 +220,31 @@ impl References for ReferencesService {
         symbols: &mut ryo_language::Symbols,
         attribute: ryo_language::Position,
     ) -> ryo_language::Symbol {
-        attribute_arguments(tree, symbols, attribute)
+        let arguments = first_node(tree, attribute).and_then(|meta| {
+            if kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
+                let value = node_after(tree, meta, Kind::Token(Token::Eq))?;
+                return Some((start(tree, value), end(tree, value)));
+            }
+            let delimited = child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
+            let mut tokens = self
+                .elements
+                .children(tree.elements, delimited)
+                .filter(|each| is_token(tree, *each) == Leaf::Token);
+            let open = tokens.find(|each| OPENERS.contains(&kind(tree, *each)))?;
+            let close = tokens
+                .filter(|each| CLOSERS.contains(&kind(tree, *each)))
+                .last()?;
+            Some((end(tree, open), start(tree, close)))
+        });
+        match arguments {
+            Some((from, to)) => written(tree, symbols, from, to),
+            // A path-only attribute has an empty argument spelling, with no source range.
+            None => self.symbols.intern_derived(
+                symbols,
+                tree.source,
+                ryo_language::NameText::from(NO_ARGUMENTS),
+            ),
+        }
     }
 
     fn attribute_ordinal(
@@ -333,15 +253,34 @@ impl References for ReferencesService {
         declaration: ryo_language::Position,
         attribute: ryo_language::Position,
     ) -> ryo_language::ChildOrdinal {
-        attribute_ordinal(tree, declaration, attribute)
+        let before = self
+            .elements
+            .children(tree.elements, declaration)
+            .take_while(|each| *each != attribute)
+            .filter(|each| kind(tree, *each) == Kind::Node(Node::Attr))
+            .count();
+        ryo_language::ChildOrdinal::from(u32::try_from(before).unwrap_or(u32::MAX))
     }
 
     fn arguments_of<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         call: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        arguments_of(tree, call)
+        let receiver =
+            first_body(tree, call).filter(|_| kind(tree, call) == Kind::Node(Node::MethodCallExpr));
+        receiver.into_iter().chain(
+            child(tree, call, Kind::Node(Node::ArgList))
+                .into_iter()
+                .flat_map(move |list| {
+                    self.elements
+                        .children(tree.elements, list)
+                        .filter(move |each| {
+                            is_token(tree, *each) == Leaf::Node
+                                && kind(tree, *each) != Kind::Node(Node::Attr)
+                        })
+                }),
+        )
     }
 
     fn passed(&self, tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol {
@@ -349,8 +288,46 @@ impl References for ReferencesService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile, W>
-    crate::domain::file_view::interface::WriteReferences for FileViewService<I, V, W>
+/// Stream references from the selected file reader.
+pub(crate) struct ReferenceWriter<V, I, R, S, C> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
+    /// Path and call reader.
+    references: R,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
+}
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    R: References,
+    S: crate::domain::scopes::interface::Scopes,
+    C: ryo_language::Cells,
+> ReferenceWriter<V, I, R, S, C>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(reader: V, instruments: I, references: R, scopes: S, cells: C) -> Self {
+        Self {
+            reader,
+            instruments,
+            references,
+            scopes,
+            cells,
+        }
+    }
+}
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    R: References,
+    S: crate::domain::scopes::interface::Scopes,
+    C: ryo_language::Cells,
+> crate::domain::file_view::interface::WriteReferences for ReferenceWriter<V, I, R, S, C>
 {
     fn reference_rows(
         &self,
@@ -367,21 +344,24 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             )));
         let FileParts { tree, symbols, .. } = file;
         let path_kind = kind_bits(Kind::Node(Node::Path));
-        for at in self.visited(tree.elements, VisitScope::WithExpansions) {
-            if self.element_kind(tree.elements, at) != path_kind {
+        for at in self
+            .reader
+            .visited(tree.elements, VisitScope::WithExpansions)
+        {
+            if self.reader.element_kind(tree.elements, at) != path_kind {
                 continue;
             }
-            if ReferencesService.is_written_use(&tree, at) != Usage::Written {
+            if self.references.is_written_use(&tree, at) != Usage::Written {
                 continue;
             }
-            let Some(target) = ReferencesService.name(&tree, symbols, at) else {
+            let Some(target) = self.references.name(&tree, symbols, at) else {
                 continue;
             };
-            let owner = ScopesService.owner(&tree, at);
+            let owner = self.scopes.owner(&tree, at);
             rows.write(ReferenceRow {
-                occurrence: CellsService.node_id(tree.file, at),
-                owner: self.cell(owner, symbols, tree.source, words),
-                target: self.cell(target, symbols, tree.source, words),
+                occurrence: self.cells.node_id(tree.file, at),
+                owner: self.reader.cell(owner, symbols, tree.source, words),
+                target: self.reader.cell(target, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),
@@ -409,18 +389,18 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             kind_bits(Kind::Node(Node::CallExpr)),
             kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
+            let Some(call) = self.references.called(&tree, symbols, at) else {
                 continue;
             };
-            let owner = ScopesService.owner(&tree, at);
+            let owner = self.scopes.owner(&tree, at);
             rows.write(StaticCallRow {
-                occurrence: CellsService.node_id(tree.file, call.callee),
-                owner: self.cell(owner, symbols, tree.source, words),
-                target: self.cell(call.target, symbols, tree.source, words),
+                occurrence: self.cells.node_id(tree.file, call.callee),
+                owner: self.reader.cell(owner, symbols, tree.source, words),
+                target: self.reader.cell(call.target, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, call.callee),
@@ -448,21 +428,21 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             kind_bits(Kind::Node(Node::CallExpr)),
             kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            let Some(call) = ReferencesService.called(&tree, symbols, at) else {
+            let Some(call) = self.references.called(&tree, symbols, at) else {
                 continue;
             };
-            for (ordinal, argument) in ReferencesService.arguments_of(&tree, at).enumerate() {
+            for (ordinal, argument) in self.references.arguments_of(&tree, at).enumerate() {
                 let position = Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
-                let passed = ReferencesService.passed(&tree, argument);
+                let passed = self.references.passed(&tree, argument);
                 rows.write(CallArgumentRow {
-                    call: CellsService.node_id(tree.file, call.callee),
+                    call: self.cells.node_id(tree.file, call.callee),
                     position,
-                    expression: CellsService.node_id(tree.file, argument),
-                    passes: self.cell(passed, symbols, tree.source, words),
+                    expression: self.cells.node_id(tree.file, argument),
+                    passes: self.reader.cell(passed, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, argument),
@@ -488,29 +468,29 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             )));
         let FileParts { tree, symbols, .. } = file;
         let attr_kind = kind_bits(Kind::Node(Node::Attr));
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.element_kind(tree.elements, at) != attr_kind {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.reader.element_kind(tree.elements, at) != attr_kind {
                 continue;
             }
             let declaration = parent(&tree, at);
-            if ScopesService.is_nameless_function(&tree, declaration) != Namelessness::Named {
+            if self.scopes.is_nameless_function(&tree, declaration) != Namelessness::Named {
                 continue;
             }
-            let Some(target) = ReferencesService.attribute_target(&tree, symbols, at) else {
+            let Some(target) = self.references.attribute_target(&tree, symbols, at) else {
                 continue;
             };
-            let ordinal = Integer::from(i64::from(u32::from(ReferencesService.attribute_ordinal(
+            let ordinal = Integer::from(i64::from(u32::from(self.references.attribute_ordinal(
                 &tree,
                 declaration,
                 at,
             ))));
-            let arguments = ReferencesService.attribute_arguments(&tree, symbols, at);
+            let arguments = self.references.attribute_arguments(&tree, symbols, at);
             rows.write(DecoratesRow {
-                occurrence: CellsService.node_id(tree.file, at),
-                declaration: CellsService.node_id(tree.file, declaration),
+                occurrence: self.cells.node_id(tree.file, at),
+                declaration: self.cells.node_id(tree.file, declaration),
                 ordinal,
-                target: self.cell(target, symbols, tree.source, words),
-                arguments: self.cell(arguments, symbols, tree.source, words),
+                target: self.reader.cell(target, symbols, tree.source, words),
+                arguments: self.reader.cell(arguments, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),

@@ -1,6 +1,5 @@
 //! The `imports` service's cases, on trees written by hand: the leaves of a `use`, each by its text.
 
-use super::service::ImportsService;
 use crate::domain::imports::interface::Imports as _;
 use crate::domain::nodes::types::Node;
 use ryo_language::{Position, Tree};
@@ -43,13 +42,14 @@ fn subject(source: Input) -> Result<Value, Failure> {
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
             .find(|at| kind(&tree, *at) == Kind::Node(Node::UseTree))
             .ok_or(())?;
-    let found: Vec<&'static str> = ImportsService::new(
-        ryo_language::ElementReadsService,
-        crate::fixtures::contract::QuietKit,
-    )
-    .leaves(&tree, root)
-    .map(|leaf| text(&tree, leaf))
-    .collect();
+    let found: Vec<&'static str> = crate::build_walk(crate::fixtures::contract::QuietKit)
+        .ports
+        .files
+        .writers
+        .imports
+        .leaves(&tree, root)
+        .map(|leaf| text(&tree, leaf))
+        .collect();
     Ok(Box::leak(found.into_boxed_slice()))
 }
 

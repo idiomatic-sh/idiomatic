@@ -11,8 +11,9 @@ pub use types::RustPoint;
 
 use crate::domain::conditions::service::ConditionsService;
 use crate::domain::dependencies::interface::ReadDeclarations as _;
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
+use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::types::RustWalk;
+use crate::domain::labels::service::LabelsService;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::package_index::service::PackageIndexService;
@@ -41,45 +42,252 @@ use crate::outbound::syntax::factory::ra_ap_syntax;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ryo_language::ProjectContextService;
+use ryo_language::author::concepts::element_reads::service::FirstTokenService;
+use ryo_language::author::concepts::names::service::NameCompletionService;
+use ryo_language::author::concepts::notes::service::NoteAssignmentService;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
 };
 
-/// Concrete writers selected for each Rust worker.
-type RustWriters<I, V> = domain::file_view::types::RelationWriters<
-    domain::attribute_paths::service::AttributePathsService<I, V>,
-    domain::imports::service::ImportsService<I, V>,
-    domain::resolutions::service::ResolutionsService<I, V>,
-    domain::string_literals::service::StringLiteralsService<I, V>,
-    domain::visibilities::service::VisibilitiesService<I, V>,
+/// Selected Rust scopes reader.
+type RustScopes = domain::scopes::service::ScopesService<ryo_language::CellsService>;
+/// Selected Rust bindings reader.
+type RustBindings = domain::bindings::service::BindingsService<ryo_language::ElementReadsService>;
+/// Selected Rust references reader.
+type RustReferences = domain::references::service::ReferencesService<
+    ryo_language::ElementReadsService,
+    ryo_language::NamesService,
+    ryo_language::SymbolTableService,
 >;
-
+/// Selected Rust implementations reader.
+type RustImplementations = domain::implementations::service::ImplementationsService<
+    ryo_language::ElementReadsService,
+    ryo_language::NamesService,
+>;
+/// Selected Rust declarations reader.
+type RustDeclarations = domain::declarations::service::DeclarationsService<
+    ryo_language::ElementReadsService,
+    ryo_language::SymbolTableService,
+    RustBindings,
+    RustReferences,
+    RustImplementations,
+>;
+/// Select the dependencies for reading scopes.
+fn rust_scopes() -> RustScopes {
+    domain::scopes::service::ScopesService::new(ryo_language::CellsService)
+}
+/// Select the dependencies for reading bindings.
+fn rust_bindings() -> RustBindings {
+    domain::bindings::service::BindingsService::new(ryo_language::ElementReadsService)
+}
+/// Select the dependencies for reading references.
+fn rust_references() -> RustReferences {
+    domain::references::service::ReferencesService::new(
+        ryo_language::ElementReadsService,
+        ryo_language::NamesService,
+        ryo_language::SymbolTableService,
+    )
+}
+/// Select the dependencies for reading implementations.
+fn rust_implementations() -> RustImplementations {
+    domain::implementations::service::ImplementationsService::new(
+        ryo_language::ElementReadsService,
+        ryo_language::NamesService,
+    )
+}
+/// Select the dependencies for reading declarations.
+fn rust_declarations() -> RustDeclarations {
+    domain::declarations::service::DeclarationsService::new(
+        ryo_language::ElementReadsService,
+        ryo_language::SymbolTableService,
+        rust_bindings(),
+        rust_references(),
+        rust_implementations(),
+    )
+}
+/// Concrete writers selected for each Rust worker.
+type RustWriters<I, V, F> = domain::file_view::types::RelationWriters<
+    domain::attribute_paths::service::AttributePathsService<
+        V,
+        I,
+        ryo_language::ElementReadsService,
+        ryo_language::NamesService,
+        ryo_language::CellsService,
+    >,
+    domain::imports::service::ImportsService<
+        V,
+        I,
+        RustReferences,
+        ryo_language::NamesService,
+        ryo_language::SymbolTableService,
+        RustScopes,
+        ryo_language::CellsService,
+    >,
+    domain::resolutions::service::ResolutionsService<
+        V,
+        I,
+        ryo_language::ElementReadsService,
+        RustReferences,
+        RustDeclarations,
+        ryo_language::CellsService,
+    >,
+    domain::string_literals::service::StringLiteralsService<
+        V,
+        I,
+        ryo_language::DecodedService,
+        RustScopes,
+        ryo_language::SymbolTableService,
+        ryo_language::CellsService,
+    >,
+    domain::visibilities::service::VisibilitiesService<
+        V,
+        I,
+        ryo_language::ElementReadsService,
+        RustDeclarations,
+        ryo_language::CellsService,
+        NameCompletionService<ryo_language::NamesService, I>,
+    >,
+    domain::bindings::service::BindingWriter<
+        V,
+        I,
+        RustBindings,
+        RustScopes,
+        ryo_language::CellsService,
+    >,
+    domain::references::service::ReferenceWriter<
+        V,
+        I,
+        RustReferences,
+        RustScopes,
+        ryo_language::CellsService,
+    >,
+    domain::scopes::service::ScopeWriter<
+        V,
+        I,
+        RustScopes,
+        ryo_language::CellsService,
+        FirstTokenService<ryo_language::ElementReadsService, I>,
+    >,
+    domain::declarations::service::DeclarationWriter<
+        V,
+        I,
+        RustDeclarations,
+        RustBindings,
+        RustReferences,
+        RustScopes,
+        ryo_language::CellsService,
+        F,
+        domain::implementations::service::ImplementationNames<
+            ryo_language::ElementReadsService,
+            NoteAssignmentService<ryo_language::NotesService, I>,
+            I,
+        >,
+    >,
+    domain::numeric_literals::service::NumberWriter<
+        V,
+        I,
+        domain::numeric_literals::service::StoredNumbersService<ryo_language::DecodedService>,
+        ryo_language::SymbolTableService,
+        ryo_language::CellsService,
+    >,
+>;
 /// Rust worker with the same file access policy for every relation.
-type RustFiles<I, V> = domain::file_view::service::FileViewService<I, V, RustWriters<I, V>>;
+type RustFiles<I, V, F> = domain::file_view::service::FileViewService<I, V, RustWriters<I, V, F>>;
 
 /// Select the file reader and every specialized writer together.
-fn build_files<I, V>(reader: V, instruments: I) -> RustFiles<I, V>
+fn build_files<I, V, F>(reader: V, instruments: I, refinements: F) -> RustFiles<I, V, F>
 where
     I: Instruments,
     V: domain::file_view::interface::ReadFile + Clone,
+    F: domain::refinements::interface::Refinements,
 {
     let writers = domain::file_view::types::RelationWriters {
         attribute_paths: domain::attribute_paths::service::AttributePathsService::new(
             reader.clone(),
             instruments.clone(),
+            ryo_language::ElementReadsService,
+            ryo_language::NamesService,
+            ryo_language::CellsService,
         ),
-        imports: domain::imports::service::ImportsService::new(reader.clone(), instruments.clone()),
+        imports: domain::imports::service::ImportsService::new(
+            reader.clone(),
+            instruments.clone(),
+            rust_references(),
+            ryo_language::NamesService,
+            ryo_language::SymbolTableService,
+            rust_scopes(),
+            ryo_language::CellsService,
+        ),
         resolutions: domain::resolutions::service::ResolutionsService::new(
             reader.clone(),
             instruments.clone(),
+            ryo_language::ElementReadsService,
+            rust_references(),
+            rust_declarations(),
+            ryo_language::CellsService,
         ),
         string_literals: domain::string_literals::service::StringLiteralsService::new(
             reader.clone(),
             instruments.clone(),
+            ryo_language::DecodedService,
+            rust_scopes(),
+            ryo_language::SymbolTableService,
+            ryo_language::CellsService,
         ),
         visibilities: domain::visibilities::service::VisibilitiesService::new(
             reader.clone(),
             instruments.clone(),
+            ryo_language::ElementReadsService,
+            rust_declarations(),
+            ryo_language::CellsService,
+            NameCompletionService::new(ryo_language::NamesService, instruments.clone()),
+        ),
+        bindings: domain::bindings::service::BindingWriter::new(
+            reader.clone(),
+            instruments.clone(),
+            rust_bindings(),
+            rust_scopes(),
+            ryo_language::CellsService,
+        ),
+        references: domain::references::service::ReferenceWriter::new(
+            reader.clone(),
+            instruments.clone(),
+            rust_references(),
+            rust_scopes(),
+            ryo_language::CellsService,
+        ),
+        scopes: domain::scopes::service::ScopeWriter::new(
+            reader.clone(),
+            instruments.clone(),
+            rust_scopes(),
+            ryo_language::CellsService,
+            FirstTokenService::new(ryo_language::ElementReadsService, instruments.clone()),
+        ),
+        declarations: domain::declarations::service::DeclarationWriter::new(
+            reader.clone(),
+            instruments.clone(),
+            domain::declarations::types::DeclarationParts {
+                declarations: rust_declarations(),
+                bindings: rust_bindings(),
+                references: rust_references(),
+                scopes: rust_scopes(),
+                cells: ryo_language::CellsService,
+                refinements,
+                index: domain::implementations::service::ImplementationNames::new(
+                    ryo_language::ElementReadsService,
+                    NoteAssignmentService::new(ryo_language::NotesService, instruments.clone()),
+                    instruments.clone(),
+                ),
+            },
+        ),
+        numeric_literals: domain::numeric_literals::service::NumberWriter::new(
+            reader.clone(),
+            instruments.clone(),
+            domain::numeric_literals::service::StoredNumbersService::new(
+                ryo_language::DecodedService,
+            ),
+            ryo_language::SymbolTableService,
+            ryo_language::CellsService,
         ),
     };
     domain::file_view::service::FileViewService::new(reader, instruments, writers)
@@ -95,11 +303,15 @@ type RustWalkPorts<S, N, I> = WalkPorts<
     RustMentions<I>,
     ryo_language::BuildersService,
     ryo_language::ExpansionMarksService,
-    FieldsService,
-    RustFiles<I, ryo_language::ElementReadsService>,
+    LabelsService<I>,
+    RustFiles<
+        I,
+        ryo_language::ElementReadsService,
+        domain::refinements::service::RefinementsService<I>,
+    >,
     domain::model::service::ModelService,
     domain::language::service::LanguageService<I>,
-    domain::fields::types::FieldClassifier<I>,
+    FieldsService<I, LabelsService<I>>,
 >;
 /// Macro mention readers for one worker.
 type RustMentions<I> = domain::mention::service::MentionService<
@@ -107,7 +319,7 @@ type RustMentions<I> = domain::mention::service::MentionService<
     ryo_language::ElementReadsService,
     ryo_language::ElementReadsService,
     ryo_language::CellsService,
-    domain::scopes::service::ScopesService,
+    RustScopes,
 >;
 /// Structural shape readers for one worker.
 type RustShapeReader<I> = domain::rust_shapes::service::RustShapesService<
@@ -133,7 +345,7 @@ where
         ryo_language::ElementReadsService,
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        domain::scopes::service::ScopesService,
+        rust_scopes(),
         kit,
     )
 }
@@ -404,14 +616,19 @@ fn build_walk<I>(instruments: I) -> RustWalk<RustWalkPorts<impl SyntaxPort, impl
 where
     I: Instruments,
 {
+    let labels = LabelsService::new(instruments.clone());
     RustWalk {
         ports: WalkPorts {
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
-            files: build_files(ryo_language::ElementReadsService, instruments.clone()),
+            vocabulary: labels.clone(),
+            files: build_files(
+                ryo_language::ElementReadsService,
+                instruments.clone(),
+                domain::refinements::service::RefinementsService::new(instruments.clone()),
+            ),
             model: domain::model::service::ModelService,
-            fields: FieldsService.classifier(instruments.clone()),
+            fields: FieldsService::new(labels, instruments.clone()),
             mentions: mentions(instruments.clone()),
             shapes: rust_shapes(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),

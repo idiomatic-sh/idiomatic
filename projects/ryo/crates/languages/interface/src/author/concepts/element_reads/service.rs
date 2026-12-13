@@ -1,6 +1,6 @@
 //! Services implementing read-only queries over an `Elements` table.
 
-use super::interface::ElementReads;
+use super::interface::{ElementReads, FirstTokens};
 use super::types::{
     BuilderEngine, ChildCursorState, Children, Elements, ElementsInner, FirstToken, Numbers,
     TableBuilder,
@@ -90,22 +90,27 @@ impl<'a> ElementCompletion<'a> {
 pub struct ElementReadsService;
 
 /// Read the first direct token of a syntax node with a worker's kit.
-#[derive(Debug)]
-pub struct FirstTokenService<'i, I: instrumentation::Instruments> {
-    /// The owning walk observes token searches through its selected instruments.
-    instruments: &'i I,
+#[derive(Clone, Debug)]
+pub struct FirstTokenService<P, I> {
+    /// Operation selected at provider composition.
+    elements: P,
+    /// Recorder shared by the worker.
+    instruments: I,
 }
 
-impl<'i, I: instrumentation::Instruments> FirstTokenService<'i, I> {
-    /// Borrow the caller's kit for token searches.
-    #[must_use = "use the bound reader to search direct tokens"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<P: FirstTokens, I: instrumentation::Instruments> FirstTokenService<P, I> {
+    /// Bind the worker's implementation and recorder once across file visits.
+    #[must_use = "use the measured operation for this worker"]
+    pub const fn new(elements: P, instruments: I) -> Self {
+        Self {
+            elements,
+            instruments,
+        }
     }
+}
 
-    /// Return the first token child, skipping entire nested nodes.
-    #[must_use = "the token supplies the node's spelling"]
-    pub fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
+impl<P: FirstTokens, I: instrumentation::Instruments> FirstTokens for FirstTokenService<P, I> {
+    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
         let mark = self
             .instruments
             .enter(instrumentation::PointName::from(concat!(
@@ -113,7 +118,7 @@ impl<'i, I: instrumentation::Instruments> FirstTokenService<'i, I> {
                 stringify!(::),
                 stringify!(FirstTokenService.first_token_text)
             )));
-        let answer = ElementReadsService.first_token_text(elements, of);
+        let answer = self.elements.first_token_text(elements, of);
         self.instruments.leave(mark, &[]);
         answer
     }
@@ -147,15 +152,6 @@ impl ElementReads for ElementReadsService {
 
     fn end_of(&self, elements: &Elements) -> Position {
         Position::from(u32::try_from(elements.inner().kind.values.len()).unwrap_or(u32::MAX))
-    }
-
-    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
-        let token_bit = u16::from(TOKEN);
-        self.children(elements, of)
-            .find(|each| u16::from(self.flags_at(elements, *each)) & token_bit != 0_u16)
-            .map_or(FirstToken::NoToken, |each| {
-                FirstToken::Text(self.text_at(elements, each))
-            })
     }
 
     fn flags_at(&self, elements: &Elements, at: Position) -> Flags {
@@ -406,4 +402,15 @@ pub(crate) fn holding(
         .and_then(|index| sources.get(index))
         .filter(|source| at < bounds(source).end)
         .copied()
+}
+
+impl FirstTokens for ElementReadsService {
+    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
+        let token_bit = u16::from(TOKEN);
+        self.children(elements, of)
+            .find(|each| u16::from(self.flags_at(elements, *each)) & token_bit != 0_u16)
+            .map_or(FirstToken::NoToken, |each| {
+                FirstToken::Text(self.text_at(elements, each))
+            })
+    }
 }

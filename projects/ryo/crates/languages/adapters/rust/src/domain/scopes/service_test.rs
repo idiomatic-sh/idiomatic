@@ -2,7 +2,6 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
 use ryo_language::{Position, Tree};
 
 use super::types::Namelessness;
@@ -51,13 +50,13 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .ok_or(())
     };
     Ok(match question {
-        Question::Enclosing(of) => ScopesService
+        Question::Enclosing(of) => crate::rust_scopes()
             .enclosing_function(&tree, first(of)?)
             .map_or(Answer::Free, |function| {
                 Answer::Enclosed(u32::from(function))
             }),
         Question::Nameless(of) => {
-            Answer::Namelessness(ScopesService.is_nameless_function(&tree, first(of)?))
+            Answer::Namelessness(crate::rust_scopes().is_nameless_function(&tree, first(of)?))
         }
     })
 }

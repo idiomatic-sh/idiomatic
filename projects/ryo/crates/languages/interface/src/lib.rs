@@ -15,7 +15,7 @@ pub use author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
 pub use author::concepts::diagnostics::interface::DiagnosticRows;
 pub use author::concepts::diagnostics::service::DiagnosticRowsService;
 pub use author::concepts::diagnostics::types::SyntaxCompleteness;
-pub use author::concepts::element_reads::interface::ElementReads;
+pub use author::concepts::element_reads::interface::{ElementReads, FirstTokens};
 pub use author::concepts::element_reads::service::ElementReadsService;
 pub use author::concepts::element_reads::types::{
     Children, Elements, FirstToken, TableBuilder, Tree,
@@ -35,7 +35,7 @@ pub use author::concepts::keys::service::{KeyBatchService, KeysService};
 pub use author::concepts::keys::types::{
     InternedKey, KeyBatch, KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
-pub use author::concepts::names::interface::Names;
+pub use author::concepts::names::interface::{NameCompletion, Names};
 pub use author::concepts::names::service::NamesService;
 pub use author::concepts::names::types::NameStart;
 pub use author::concepts::notes::interface::Notes;

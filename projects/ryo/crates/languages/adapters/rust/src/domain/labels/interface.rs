@@ -5,13 +5,6 @@ use crate::domain::syntax::types::Kind;
 
 /// Operations mapping Rust syntax kinds to categories and default field roles.
 pub(crate) trait Labels {
-    /// The ordered field vocabulary bound to one worker.
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i>: Vocabulary;
-    /// Bind the vocabulary to the requesting walk.
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Kebab-case vocabulary name for a field.
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static>;
 

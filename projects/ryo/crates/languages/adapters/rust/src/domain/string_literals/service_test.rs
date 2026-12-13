@@ -1,7 +1,6 @@
 //! Unit tests for the `string_literals` domain service.
 
 use super::interface::StringLiterals as _;
-use super::service::StringLiteralsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
@@ -49,11 +48,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Literal))
                 .and_then(|at| {
-                    StringLiteralsService::new(
-                        ElementReadsService,
-                        crate::fixtures::contract::QuietKit,
-                    )
-                    .string_token(&tree, at)
+                    crate::build_walk(crate::fixtures::contract::QuietKit)
+                        .ports
+                        .files
+                        .writers
+                        .string_literals
+                        .string_token(&tree, at)
                 })
                 .is_some_and(|tok| kind(&tree, tok) == Kind::Token(Token::String));
             if found { "string" } else { "none" }

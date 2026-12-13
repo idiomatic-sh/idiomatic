@@ -8,12 +8,9 @@ use super::types::{
     Preludeness,
 };
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::constants::{POSITIONAL, RECEIVER, VARIADIC};
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
 use crate::domain::scopes::types::Namelessness;
 use crate::domain::syntax::service::{
     child, end, first_body, first_node, interned, is_root, kind, kind_bits, name_text, node_after,
@@ -22,7 +19,7 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::{Kind, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
-    AnnotatesRow, AssignsRow, Cells as _, Dictionary, Integer, NameText, ParameterRow, Rows, Tree,
+    AnnotatesRow, AssignsRow, Dictionary, Integer, NameText, ParameterRow, Rows, Tree,
 };
 
 /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
@@ -148,15 +145,6 @@ fn names_a_possible_constant(tree: &Tree<'_>, at: ryo_language::Position) -> Pos
     }
 }
 
-/// The receiver and the parameters of the parameter list at `list`, in order.
-fn parameters_of<'a>(
-    tree: &'a Tree<'a>,
-    list: ryo_language::Position,
-) -> impl Iterator<Item = ryo_language::Position> + 'a {
-    ryo_language::ElementReads::children(&ryo_language::ElementReadsService, tree.elements, list)
-        .filter(|each| matches!(kind(tree, *each), Kind::Node(Node::SelfParam | Node::Param)))
-}
-
 /// How many arguments the parameter at `parameter` takes: the arguments left over when it is written `...` (the Rust Reference,
 /// "External blocks": variadic functions), else one.
 #[must_use = "discarding the returned value drops computed data"]
@@ -183,68 +171,20 @@ fn binding_of(tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
     }
 }
 
-/// The types the element at `at` annotates, each with what it annotates: the parameters a name or a pattern binds and the result of a
-/// function, a closure's parameters, the pattern of a `let`, and a `const` or a `static` item, which its own node is known by.
-fn annotations<'a>(
-    tree: &'a Tree<'a>,
-    at: ryo_language::Position,
-) -> impl Iterator<Item = Annotated> + 'a {
-    let element = kind(tree, at);
-    let function =
-        element == Kind::Node(Node::Fn) && child(tree, at, Kind::Node(Node::Name)).is_some();
-    let list = if function || element == Kind::Node(Node::ClosureExpr) {
-        child(tree, at, Kind::Node(Node::ParamList))
-    } else {
-        None
-    };
-    let parameters = list.into_iter().flat_map(move |list| {
-        ryo_language::ElementReads::children(
-            &ryo_language::ElementReadsService,
-            tree.elements,
-            list,
-        )
-        .filter(move |each| kind(tree, *each) == Kind::Node(Node::Param))
-        .filter_map(move |parameter| {
-            Some(Annotated {
-                owner: bound_name(tree, parameter).unwrap_or(parameter),
-                annotation: node_after(tree, parameter, Kind::Token(Token::Colon))?,
-            })
-        })
-    });
-    let returned = if function {
-        child(tree, at, Kind::Node(Node::RetType)).and_then(|returned| first_node(tree, returned))
-    } else {
-        None
-    }
-    .map(move |annotation| Annotated {
-        owner: at,
-        annotation,
-    });
-    let declared = if element == Kind::Node(Node::LetStmt) {
-        bound_name(tree, at)
-            .or_else(|| first_body(tree, at))
-            .zip(node_after(tree, at, Kind::Token(Token::Colon)))
-    } else {
-        None
-    }
-    .map(|(owner, annotation)| Annotated { owner, annotation });
-    let item = if matches!(element, Kind::Node(Node::Const | Node::Static)) {
-        node_after(tree, at, Kind::Token(Token::Colon))
-    } else {
-        None
-    }
-    .map(|annotation| Annotated {
-        owner: at,
-        annotation,
-    });
-    parameters.chain(returned).chain(declared).chain(item)
+/// Read bindings with the selected syntax services.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BindingsService<E> {
+    /// Element traversal.
+    elements: E,
 }
-
-/// Stateless service implementing `Bindings`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BindingsService;
-
-impl Bindings for BindingsService {
+impl<E: ryo_language::ElementReads> BindingsService<E> {
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(elements: E) -> Self {
+        Self { elements }
+    }
+}
+impl<E: ryo_language::ElementReads> Bindings for BindingsService<E> {
     fn bound_name(
         &self,
         tree: &Tree<'_>,
@@ -282,7 +222,9 @@ impl Bindings for BindingsService {
         tree: &'a Tree<'a>,
         list: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        parameters_of(tree, list)
+        self.elements
+            .children(tree.elements, list)
+            .filter(|each| matches!(kind(tree, *each), Kind::Node(Node::SelfParam | Node::Param)))
     }
 
     fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
@@ -294,16 +236,100 @@ impl Bindings for BindingsService {
     }
 
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = Annotated> + 'a {
-        annotations(tree, at)
+        let element = kind(tree, at);
+        let function =
+            element == Kind::Node(Node::Fn) && child(tree, at, Kind::Node(Node::Name)).is_some();
+        let list = if function || element == Kind::Node(Node::ClosureExpr) {
+            child(tree, at, Kind::Node(Node::ParamList))
+        } else {
+            None
+        };
+        let parameters = list.into_iter().flat_map(move |list| {
+            self.elements
+                .children(tree.elements, list)
+                .filter(move |each| kind(tree, *each) == Kind::Node(Node::Param))
+                .filter_map(move |parameter| {
+                    Some(Annotated {
+                        owner: bound_name(tree, parameter).unwrap_or(parameter),
+                        annotation: node_after(tree, parameter, Kind::Token(Token::Colon))?,
+                    })
+                })
+        });
+        let returned = if function {
+            child(tree, at, Kind::Node(Node::RetType))
+                .and_then(|returned| first_node(tree, returned))
+        } else {
+            None
+        }
+        .map(move |annotation| Annotated {
+            owner: at,
+            annotation,
+        });
+        let declared = if element == Kind::Node(Node::LetStmt) {
+            bound_name(tree, at)
+                .or_else(|| first_body(tree, at))
+                .zip(node_after(tree, at, Kind::Token(Token::Colon)))
+        } else {
+            None
+        }
+        .map(|(owner, annotation)| Annotated { owner, annotation });
+        let item = if matches!(element, Kind::Node(Node::Const | Node::Static)) {
+            node_after(tree, at, Kind::Token(Token::Colon))
+        } else {
+            None
+        }
+        .map(|annotation| Annotated {
+            owner: at,
+            annotation,
+        });
+        parameters.chain(returned).chain(declared).chain(item)
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile, W>
-    crate::domain::file_view::interface::WriteBindings for FileViewService<I, V, W>
+/// Stream bindings from the selected file reader.
+pub(crate) struct BindingWriter<V, I, B, S, C> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
+    /// Pattern and parameter reader.
+    bindings: B,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
+}
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    B: Bindings,
+    S: crate::domain::scopes::interface::Scopes,
+    C: ryo_language::Cells,
+> BindingWriter<V, I, B, S, C>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(reader: V, instruments: I, bindings: B, scopes: S, cells: C) -> Self {
+        Self {
+            reader,
+            instruments,
+            bindings,
+            scopes,
+            cells,
+        }
+    }
+}
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    B: Bindings,
+    S: crate::domain::scopes::interface::Scopes,
+    C: ryo_language::Cells,
+> crate::domain::file_view::interface::WriteBindings for BindingWriter<V, I, B, S, C>
 {
     fn parameter_rows(
         &self,
@@ -323,29 +349,29 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             kind_bits(Kind::Node(Node::Fn)),
             kind_bits(Kind::Node(Node::ClosureExpr)),
         ];
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
+            if self.scopes.is_nameless_function(&tree, at) != Namelessness::Named {
                 continue;
             }
             let Some(list) = child(&tree, at, Kind::Node(Node::ParamList)) else {
                 continue;
             };
-            for (index, parameter) in BindingsService.parameters_of(&tree, list).enumerate() {
+            for (index, parameter) in self.bindings.parameters_of(&tree, list).enumerate() {
                 let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
                 if kind(&tree, parameter) == Kind::Node(Node::SelfParam) {
                     let (param_kind, refinement_name) = RECEIVER;
                     let refinement = interned(&tree, symbols, NameText::from(refinement_name));
                     let name = interned(&tree, symbols, NameText::from(SELF_VALUE));
                     rows.write(ParameterRow {
-                        id: ryo_language::CellsService.node_id(tree.file, parameter),
+                        id: self.cells.node_id(tree.file, parameter),
                         kind: param_kind,
-                        refinement: self.cell(refinement, symbols, tree.source, words),
-                        name: self.cell(name, symbols, tree.source, words),
+                        refinement: self.reader.cell(refinement, symbols, tree.source, words),
+                        name: self.reader.cell(name, symbols, tree.source, words),
                         ordinal,
-                        owner: ryo_language::CellsService.node_id(tree.file, at),
+                        owner: self.cells.node_id(tree.file, at),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
                             start: start(&tree, parameter),
@@ -353,20 +379,20 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
                         },
                     });
                 } else {
-                    let bound = BindingsService.binding_of(&tree, parameter);
-                    let (param_kind, refinement_name) =
-                        match BindingsService.spread(&tree, parameter) {
-                            BindingSpread::Rest => VARIADIC,
-                            BindingSpread::One => POSITIONAL,
-                        };
+                    let bound = self.bindings.binding_of(&tree, parameter);
+                    let (param_kind, refinement_name) = match self.bindings.spread(&tree, parameter)
+                    {
+                        BindingSpread::Rest => VARIADIC,
+                        BindingSpread::One => POSITIONAL,
+                    };
                     let refinement = interned(&tree, symbols, NameText::from(refinement_name));
                     rows.write(ParameterRow {
-                        id: ryo_language::CellsService.node_id(tree.file, bound.id),
+                        id: self.cells.node_id(tree.file, bound.id),
                         kind: param_kind,
-                        refinement: self.cell(refinement, symbols, tree.source, words),
-                        name: self.cell(bound.name, symbols, tree.source, words),
+                        refinement: self.reader.cell(refinement, symbols, tree.source, words),
+                        name: self.reader.cell(bound.name, symbols, tree.source, words),
                         ordinal,
-                        owner: ryo_language::CellsService.node_id(tree.file, at),
+                        owner: self.cells.node_id(tree.file, at),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
                             start: start(&tree, parameter),
@@ -399,11 +425,11 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             kind_bits(Kind::Node(Node::Const)),
             kind_bits(Kind::Node(Node::Static)),
         ];
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            for annotated in BindingsService.annotations(&tree, at) {
+            for annotated in self.bindings.annotations(&tree, at) {
                 let text = written(
                     &tree,
                     symbols,
@@ -411,9 +437,9 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
                     end(&tree, annotated.annotation),
                 );
                 rows.write(AnnotatesRow {
-                    occurrence: ryo_language::CellsService.node_id(tree.file, annotated.annotation),
-                    owner: ryo_language::CellsService.node_id(tree.file, annotated.owner),
-                    annotation: self.cell(text, symbols, tree.source, words),
+                    occurrence: self.cells.node_id(tree.file, annotated.annotation),
+                    owner: self.cells.node_id(tree.file, annotated.owner),
+                    annotation: self.reader.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
                         start: start(&tree, annotated.annotation),
@@ -439,21 +465,23 @@ impl<I: ryo_language::Instruments, V: ReadFile, W>
             )));
         let FileParts { tree, symbols, .. } = file;
         let let_kind = kind_bits(Kind::Node(Node::LetStmt));
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.element_kind(tree.elements, at) != let_kind {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.reader.element_kind(tree.elements, at) != let_kind {
                 continue;
             }
-            let Some(name) = BindingsService.bound_name(&tree, at) else {
+            let Some(name) = self.bindings.bound_name(&tree, at) else {
                 continue;
             };
-            let Some(literal) = BindingsService.assigned_string(&tree, at) else {
+            let Some(literal) = self.bindings.assigned_string(&tree, at) else {
                 continue;
             };
             rows.write(AssignsRow {
-                occurrence: ryo_language::CellsService.node_id(tree.file, literal),
-                binding: ryo_language::CellsService.node_id(tree.file, name),
-                value: ryo_language::CellsService.node_id(tree.file, literal),
-                owner: self.cell(ScopesService.owner(&tree, at), symbols, tree.source, words),
+                occurrence: self.cells.node_id(tree.file, literal),
+                binding: self.cells.node_id(tree.file, name),
+                value: self.cells.node_id(tree.file, literal),
+                owner: self
+                    .reader
+                    .cell(self.scopes.owner(&tree, at), symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: start(&tree, literal),

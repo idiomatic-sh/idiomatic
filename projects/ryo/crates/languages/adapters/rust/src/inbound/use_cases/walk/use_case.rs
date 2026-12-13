@@ -243,7 +243,7 @@ where
     I: Instruments,
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
-    R: crate::domain::fields::interface::Fields,
+    A: crate::domain::fields::interface::ClassifyFields,
 {
     /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
     fn hydrate_segment(
@@ -269,7 +269,7 @@ where
             }
             let kind = tree.kind_of(pos);
             let span = tree.span_of(pos);
-            if self.roles.leaf_at(token_bits, pos) == Leaf::Token {
+            if self.fields.leaf_at(token_bits, pos) == Leaf::Token {
                 match tree.property_of(pos, PropertyId::from(0_u16)) {
                     PropertyText::Recorded(decoded) => {
                         self.builders.decoded_token(
@@ -310,7 +310,7 @@ impl<S, N, I, F, H, M, B, X, R, V, D, L, A>
 where
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
-    R: crate::domain::fields::interface::Fields,
+    A: crate::domain::fields::interface::ClassifyFields,
     I: Instruments,
 {
     /// Lazily hydrates `self.view.elements` and `self.view.symbols` from `self.tree` on the first
@@ -400,8 +400,8 @@ where
     pub(crate) builders: B,
     /// Attaches macro origins to replayed elements.
     pub(crate) expansion_marks: X,
-    /// Distinguishes tokens from syntax nodes.
-    pub(crate) roles: R,
+    /// Publishes grammar field names in field-code order.
+    pub(crate) vocabulary: R,
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
     /// Clears the per-file read indexes.
@@ -427,7 +427,7 @@ impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkUseCase
 where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    R: crate::domain::fields::interface::Fields + Send + Sync + 'static,
+    R: crate::domain::labels::interface::Vocabulary + Send + Sync + 'static,
     V: Send + Sync + 'static,
     Self: for<'file> ryo_language::Fillers<
             Instruments = I,

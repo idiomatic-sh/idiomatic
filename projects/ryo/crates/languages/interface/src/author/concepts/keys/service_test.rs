@@ -242,7 +242,7 @@ impl instrumentation::Instruments for BatchProbe {
 #[test]
 fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
     let probe = BatchProbe::default();
-    let service = KeyBatchService::new(&probe);
+    let service = KeyBatchService::new(KeysService, probe.clone());
     let mut index = RetainedKeyIndex::default();
     let mut classes = vec![StructuralKeySlot::Class(Position::from(88))];
     let mut visits = Vec::new();
@@ -261,7 +261,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
             }
             let word = if raw == 0 { 2 } else { 1 };
             assert_eq!(
-                KeysService.push_key_word(index, Colliding(word)),
+                service.push_key_word(index, Colliding(word)),
                 KeyWordPush::Pushed
             );
             if raw == 2 {
@@ -288,7 +288,7 @@ fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
 #[test]
 fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     let probe = BatchProbe::default();
-    let service = KeyBatchService::new(&probe);
+    let service = KeyBatchService::new(KeysService, probe.clone());
     let mut index = RetainedKeyIndex::<Position, u32>::default();
     let mut classes = Vec::new();
     let result = service.classify(
@@ -328,4 +328,66 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     assert_eq!(classes.len(), 0);
     assert_eq!(index.records.len(), 0);
     assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 3);
+}
+
+/// A policy that refuses the second position after accepting the suffix.
+struct RefuseFirst;
+
+impl super::interface::Keys for RefuseFirst {
+    fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
+        KeysService.clear_keys(index);
+    }
+
+    fn intern_key<Class, Word>(
+        &self,
+        index: &mut RetainedKeyIndex<Class, Word>,
+        at: Position,
+    ) -> InternedKey
+    where
+        Word: std::hash::Hash + Eq + Clone,
+    {
+        if u32::from(at) == 0 {
+            InternedKey::Refused
+        } else {
+            KeysService.intern_key(index, at)
+        }
+    }
+
+    fn push_key_word<Class, Word>(
+        &self,
+        index: &mut RetainedKeyIndex<Class, Word>,
+        word: Word,
+    ) -> KeyWordPush {
+        KeysService.push_key_word(index, word)
+    }
+}
+
+#[test]
+fn selected_key_policy_can_refuse_after_a_published_suffix() {
+    let probe = BatchProbe::default();
+    let service = KeyBatchService::new(RefuseFirst, probe.clone());
+    let mut index = RetainedKeyIndex::<Position, u32>::default();
+    let mut classes = Vec::new();
+    let answer = service.classify(
+        &mut index,
+        &mut classes,
+        Count::from(2_usize),
+        |at, index, assigned| {
+            if u32::from(at) == 0 {
+                assert_eq!(
+                    assigned.get(1),
+                    Some(&StructuralKeySlot::Class(Position::from(1)))
+                );
+            }
+            assert_eq!(
+                service.push_key_word(index, u32::from(at)),
+                KeyWordPush::Pushed
+            );
+            KeyStep::Built
+        },
+    );
+    assert_eq!(answer, KeyBatch::Partial);
+    assert_eq!(classes.len(), 0);
+    assert_eq!(index.state, KeyState::Partial);
+    assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 1);
 }

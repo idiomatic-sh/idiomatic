@@ -52,7 +52,18 @@ pub(crate) enum VisitScope {
 }
 
 /// Independent relation writers selected once at the provider root.
-pub(crate) struct RelationWriters<Attributes, Imports, Resolutions, Strings, Visibilities> {
+pub(crate) struct RelationWriters<
+    Attributes,
+    Imports,
+    Resolutions,
+    Strings,
+    Visibilities,
+    Bindings,
+    References,
+    Scopes,
+    Declarations,
+    Numbers,
+> {
     /// Writer for the `attribute_path` relation.
     pub(crate) attribute_paths: Attributes,
     /// Writer for the `static_import` relation.
@@ -63,4 +74,14 @@ pub(crate) struct RelationWriters<Attributes, Imports, Resolutions, Strings, Vis
     pub(crate) string_literals: Strings,
     /// Writer for the visibility relation.
     pub(crate) visibilities: Visibilities,
+    /// Writer for bindings.
+    pub(crate) bindings: Bindings,
+    /// Writer for references.
+    pub(crate) references: References,
+    /// Writer for scopes.
+    pub(crate) scopes: Scopes,
+    /// Writer for declarations.
+    pub(crate) declarations: Declarations,
+    /// Writer for numeric literals.
+    pub(crate) numeric_literals: Numbers,
 }

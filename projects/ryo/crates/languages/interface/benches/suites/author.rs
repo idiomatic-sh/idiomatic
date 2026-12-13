@@ -16,6 +16,7 @@ use ryo_language::{
     WrittenTarget,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
+use ryo_language::{FirstTokens as _, NameCompletion as _};
 use ryo_relations::{Name, PlaceNumber, TextHash};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 
@@ -578,7 +579,7 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         FileId,
         Dictionary<ComponentKit>,
         DiagnosticBatch,
-        ComponentKit,
+        DiagnosticRowsService<'static, ComponentKit>,
     );
     type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary<ComponentKit>);
     type Expected = Vec<String>;
@@ -591,12 +592,18 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         let (tree, id, expected) = crate::connection_fake::diagnostic_input(&kit, capture)?;
         let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
         Ok(Preparation {
-            prepared: (tree, id, words, DiagnosticBatch::default(), kit),
+            prepared: (
+                tree,
+                id,
+                words,
+                DiagnosticBatch::default(),
+                DiagnosticRowsService::owned(kit),
+            ),
             expected,
         })
     }
-    fn run((tree, file, words, rows, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        DiagnosticRowsService::new(kit).write_diagnostics(tree, *file, words, rows);
+    fn run((tree, file, words, rows, service): &mut Self::Prepared) -> Self::Output<'_> {
+        service.write_diagnostics(tree, *file, words, rows);
         (rows, words)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -738,7 +745,7 @@ impl ReplayCase<RecordingKit> for KeyReplay {
         RetainedKeyIndex<Position, ShapeWord>,
         Vec<StructuralKeySlot>,
         Count,
-        ComponentKit,
+        KeyBatchService<ryo_language::KeysService, ComponentKit>,
     );
     type Output<'a> = (KeyBatch, &'a [StructuralKeySlot]);
     type Expected = Vec<Option<u32>>;
@@ -757,15 +764,17 @@ impl ReplayCase<RecordingKit> for KeyReplay {
                 RetainedKeyIndex::default(),
                 Vec::new(),
                 count,
-                kit.at_point("language.keys.classify"),
+                KeyBatchService::new(
+                    ryo_language::KeysService,
+                    kit.at_point("language.keys.classify"),
+                ),
             ),
             expected,
         })
     }
-    fn run((elements, index, classes, count, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let keys = KeyBatchService::new(kit);
+    fn run((elements, index, classes, count, keys): &mut Self::Prepared) -> Self::Output<'_> {
         let state = keys.classify(index, classes, *count, |at, index, assigned| {
-            crate::language_capture::describe_key(&keys, elements, at, index, assigned)
+            crate::language_capture::describe_key(&*keys, elements, at, index, assigned)
         });
         (state, classes)
     }

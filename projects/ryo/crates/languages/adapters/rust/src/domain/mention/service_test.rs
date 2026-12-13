@@ -306,6 +306,11 @@ use ryo_language::{
     ChildOrdinal, Children, Count, Diagnostic, Elements, FirstToken, Flags, KindBits, Offset,
     Position, Symbol,
 };
+impl ryo_language::FirstTokens for Detached {
+    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
+        self.0.first_token_text(elements, of)
+    }
+}
 impl ryo_language::ElementReads for Detached {
     fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e> {
         self.0.children(elements, parent)
@@ -322,9 +327,7 @@ impl ryo_language::ElementReads for Detached {
     fn end_of(&self, elements: &Elements) -> Position {
         self.0.end_of(elements)
     }
-    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
-        self.0.first_token_text(elements, of)
-    }
+
     fn flags_at(&self, elements: &Elements, at: Position) -> Flags {
         self.0.flags_at(elements, at)
     }
@@ -376,7 +379,7 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         ryo_language::ElementReadsService,
         Detached(ryo_language::ElementReadsService),
         ryo_language::CellsService,
-        crate::domain::scopes::service::ScopesService,
+        crate::rust_scopes(),
         QuietKit,
     );
     assert!(matches!(

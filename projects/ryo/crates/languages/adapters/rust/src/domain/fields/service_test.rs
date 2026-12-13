@@ -1,13 +1,17 @@
 //! Unit tests for the `fields` domain service.
 
-use super::interface::Fields as _;
+use super::interface::{FieldTree, Fields as _};
 use super::service::FieldsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
+use crate::domain::syntax::service::{is_token, kind, parent};
+use crate::domain::syntax::types::{Kind, Leaf};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
+use ryo_language::Position;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
 
 /// Scenarios exercising `FieldsService`.
@@ -44,10 +48,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
+            let labels = LabelsService::new(QuietKit);
+            let fields = FieldsService::new(labels.clone(), QuietKit);
             let has_name = ElementReadsService
                 .positions(&elements)
-                .any(|pos| FieldsService.field_of(&tree, pos) == Field::Name);
-            let label = <&str>::from(LabelsService.field_name(Field::Name));
+                .any(|pos| fields.field_of(&tree, pos) == Field::Name);
+            let label = <&str>::from(labels.field_name(Field::Name));
             let status = if has_name { "found" } else { "missing" };
             Box::leak(format!("{label},{status}").into_boxed_str())
         }
@@ -57,4 +63,22 @@ fn subject(scenario: Scenario) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+impl FieldTree for Tree<'_> {
+    fn parent(&self, at: Position) -> Position {
+        parent(self, at)
+    }
+
+    fn kind(&self, at: Position) -> Kind {
+        kind(self, at)
+    }
+
+    fn leaf(&self, at: Position) -> Leaf {
+        is_token(self, at)
+    }
+
+    fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {
+        ElementReadsService.children(self.elements, at)
+    }
 }

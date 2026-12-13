@@ -5,13 +5,6 @@ use ryo_language::Tree;
 
 /// Operations provided by the `implementations` domain concept.
 pub(crate) trait Implementations {
-    /// The batch operation bound to one worker.
-    type Index<'i, I: ryo_language::Instruments + 'i>: Index;
-    /// Bind the name index to the requesting worker.
-    fn index<'i, I>(&self, instruments: &'i I) -> Self::Index<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The header of the `impl` at `at`: its name (`Display for Point` of `impl<T: X> Display for Point<T> where T: Y`),
     /// from its `impl` keyword to its body.
     fn implemented(

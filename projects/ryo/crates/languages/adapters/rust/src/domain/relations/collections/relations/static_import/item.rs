@@ -21,6 +21,11 @@ impl<
     Resolutions,
     Strings,
     Visibilities,
+    Bindings,
+    References,
+    Scopes,
+    Declarations,
+    Numbers,
 > RustFillRows<StaticImportItem>
     for FileViewService<
         I,
@@ -31,6 +36,11 @@ impl<
             Resolutions,
             Strings,
             Visibilities,
+            Bindings,
+            References,
+            Scopes,
+            Declarations,
+            Numbers,
         >,
     >
 where

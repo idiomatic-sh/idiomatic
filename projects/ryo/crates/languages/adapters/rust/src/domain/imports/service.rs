@@ -6,11 +6,7 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
-use crate::domain::references::interface::References as _;
-use crate::domain::references::service::ReferencesService;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use ryo_language::{ByteSpan, Cells as _, CellsService, StaticImportRow};
+use ryo_language::{ByteSpan, StaticImportRow};
 
 use crate::domain::syntax::service::{
     child, end, kind, kind_bits, last_descendant, name_text, parent, start,
@@ -18,89 +14,6 @@ use crate::domain::syntax::service::{
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
-
-/// The path `prefix` followed by the path at `path` (or nothing), and a glob when `ending` is one.
-fn joined(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    prefix: Option<Imported>,
-    path: Option<ryo_language::Position>,
-    rooting: Rooting,
-    ending: Ending,
-) -> Option<Imported> {
-    let mut last = prefix.map_or(ryo_language::NO_SYMBOL, |each| each.last);
-    let from = ryo_language::Names::begin_name(&ryo_language::NamesService, symbols);
-    let mut first = true;
-    match (prefix, rooting) {
-        (Some(each), _) => {
-            ryo_language::Names::push_name(
-                &ryo_language::NamesService,
-                symbols,
-                tree.source,
-                each.target,
-            );
-            first = false;
-        }
-        (None, Rooting::Absolute) => ryo_language::Names::push_text(
-            &ryo_language::NamesService,
-            symbols,
-            ryo_language::NameText::from(ROOT),
-        ),
-        (None, Rooting::Relative) => {}
-    }
-    if let Some(path) = path {
-        ReferencesService.segments(tree, path, &mut |segment| {
-            if !first {
-                ryo_language::Names::push_text(
-                    &ryo_language::NamesService,
-                    symbols,
-                    ryo_language::NameText::from(SEPARATOR),
-                );
-            }
-            first = false;
-            ryo_language::Names::push_name(
-                &ryo_language::NamesService,
-                symbols,
-                tree.source,
-                segment,
-            );
-            last = segment;
-        });
-    }
-    if ending == Ending::Glob {
-        if !first {
-            ryo_language::Names::push_text(
-                &ryo_language::NamesService,
-                symbols,
-                ryo_language::NameText::from(SEPARATOR),
-            );
-        }
-        first = false;
-        ryo_language::Names::push_text(
-            &ryo_language::NamesService,
-            symbols,
-            ryo_language::NameText::from(GLOB),
-        );
-        last = ryo_language::SymbolTable::intern_derived(
-            &ryo_language::SymbolTableService,
-            symbols,
-            tree.source,
-            ryo_language::NameText::from(GLOB),
-        );
-    }
-    if first {
-        return None;
-    }
-    Some(Imported {
-        target: ryo_language::Names::end_name(
-            &ryo_language::NamesService,
-            symbols,
-            tree.source,
-            from,
-        ),
-        last,
-    })
-}
 
 /// Whether the `use` tree at `use_tree` starts its path with `::`: on its first segment, or on the tree itself when it writes no path.
 fn rooting_of(tree: &Tree<'_>, use_tree: ryo_language::Position) -> Rooting {
@@ -136,120 +49,174 @@ fn leaves<'a>(
         })
 }
 
-/// What the groups above the `use` tree at `use_tree` write: the path down to the group it is in.
-fn above(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    use_tree: ryo_language::Position,
-) -> Option<Imported> {
-    let list = parent(tree, use_tree);
-    if kind(tree, list) != Kind::Node(Node::UseTreeList) {
-        return None;
-    }
-    let group = parent(tree, list);
-    (kind(tree, group) == Kind::Node(Node::UseTree)).then(|| through(tree, symbols, group))?
-}
-
-/// The path the `use` tree at `use_tree` names, with the groups above it: a `self` and a tree that writes no path name the group.
-fn through(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    use_tree: ryo_language::Position,
-) -> Option<Imported> {
-    let prefix = above(tree, symbols, use_tree);
-    let path = child(tree, use_tree, Kind::Node(Node::Path));
-    let (mut count, mut only) = (0_i32, ryo_language::NO_SYMBOL);
-    if let Some(path) = path {
-        ReferencesService.segments(tree, path, &mut |segment| {
-            count += 1_i32;
-            only = segment;
-        });
-    }
-    let only_self = count == 1_i32
-        && prefix.is_some()
-        && matches!(
-            ryo_language::SymbolTable::text_of(
-                &ryo_language::SymbolTableService,
-                symbols,
-                tree.source,
-                only,
-            ),
-            ryo_language::SymbolText::Text(text) if <&str>::from(text) == SELF_SEGMENT
-        );
-    if only_self || count == 0 {
-        prefix
-    } else {
-        joined(
-            tree,
-            symbols,
-            prefix,
-            path,
-            rooting_of(tree, use_tree),
-            Ending::Name,
-        )
-    }
-}
-
-/// What the leaf at `leaf` brings in: the name it binds and the path it imports; nothing for a leaf that names nothing.
-fn import_of(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    leaf: ryo_language::Position,
-) -> Option<Import> {
-    let target = through(tree, symbols, leaf);
-    let target = if child(tree, leaf, Kind::Token(Token::Star)).is_some() {
-        joined(
-            tree,
-            symbols,
-            target,
-            None,
-            rooting_of(tree, leaf),
-            Ending::Glob,
-        )
-    } else {
-        target
-    }?;
-    let binding = match child(tree, leaf, Kind::Node(Node::Rename)) {
-        Some(rename) => {
-            match child(tree, rename, Kind::Node(Node::Name)).and_then(|name| name_text(tree, name))
-            {
-                Some(name) => name,
-                None => ryo_language::SymbolTable::intern_derived(
-                    &ryo_language::SymbolTableService,
-                    symbols,
-                    tree.source,
-                    ryo_language::NameText::from(UNDERSCORE),
-                ),
-            }
-        }
-        None => target.last,
-    };
-    Some(Import {
-        binding,
-        target: target.target,
-    })
-}
-
 /// Write the `static_import` relation using the reader and recorder chosen for this walk.
-pub(crate) struct ImportsService<I, V> {
-    /// Selected file access.
+pub(crate) struct ImportsService<V, I, R, N, T, S, C> {
+    /// File traversal and cell conversion.
     reader: V,
-    /// Recorder shared with the walk.
+    /// Worker measuring kit.
     instruments: I,
+    /// Path and call reader.
+    references: R,
+    /// Composite name builder.
+    names: N,
+    /// Symbol table operations.
+    symbols: T,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
 }
-
-impl<I: ryo_language::Instruments, V: ReadFile> ImportsService<I, V> {
-    /// Bind the writer to its worker.
-    #[must_use = "keep the writer with the worker"]
-    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    R: crate::domain::references::interface::References,
+    N: ryo_language::Names,
+    T: ryo_language::SymbolTable,
+    S: crate::domain::scopes::interface::Scopes,
+    C: ryo_language::Cells,
+> ImportsService<V, I, R, N, T, S, C>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(
+        reader: V,
+        instruments: I,
+        references: R,
+        names: N,
+        symbols: T,
+        scopes: S,
+        cells: C,
+    ) -> Self {
         Self {
             reader,
             instruments,
+            references,
+            names,
+            symbols,
+            scopes,
+            cells,
+        }
+    }
+    /// The path `prefix` followed by the path at `path` (or nothing), and a glob when `ending` is one.
+    fn joined(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        prefix: Option<Imported>,
+        path: Option<ryo_language::Position>,
+        rooting: Rooting,
+        ending: Ending,
+    ) -> Option<Imported> {
+        let mut last = prefix.map_or(ryo_language::NO_SYMBOL, |each| each.last);
+        let from = self.names.begin_name(symbols);
+        let mut first = true;
+        match (prefix, rooting) {
+            (Some(each), _) => {
+                self.names.push_name(symbols, tree.source, each.target);
+                first = false;
+            }
+            (None, Rooting::Absolute) => self
+                .names
+                .push_text(symbols, ryo_language::NameText::from(ROOT)),
+            (None, Rooting::Relative) => {}
+        }
+        if let Some(path) = path {
+            self.references.segments(tree, path, &mut |segment| {
+                if !first {
+                    self.names
+                        .push_text(symbols, ryo_language::NameText::from(SEPARATOR));
+                }
+                first = false;
+                self.names.push_name(symbols, tree.source, segment);
+                last = segment;
+            });
+        }
+        if ending == Ending::Glob {
+            if !first {
+                self.names
+                    .push_text(symbols, ryo_language::NameText::from(SEPARATOR));
+            }
+            first = false;
+            self.names
+                .push_text(symbols, ryo_language::NameText::from(GLOB));
+            last = self.symbols.intern_derived(
+                symbols,
+                tree.source,
+                ryo_language::NameText::from(GLOB),
+            );
+        }
+        if first {
+            return None;
+        }
+        Some(Imported {
+            target: self.names.end_name(symbols, tree.source, from),
+            last,
+        })
+    }
+    /// What the groups above the `use` tree at `use_tree` write: the path down to the group it is in.
+    fn above(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        use_tree: ryo_language::Position,
+    ) -> Option<Imported> {
+        let list = parent(tree, use_tree);
+        if kind(tree, list) != Kind::Node(Node::UseTreeList) {
+            return None;
+        }
+        let group = parent(tree, list);
+        (kind(tree, group) == Kind::Node(Node::UseTree))
+            .then(|| self.through(tree, symbols, group))?
+    }
+    /// The path the `use` tree at `use_tree` names, with the groups above it: a `self` and a tree that writes no path name the group.
+    fn through(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        use_tree: ryo_language::Position,
+    ) -> Option<Imported> {
+        let prefix = self.above(tree, symbols, use_tree);
+        let path = child(tree, use_tree, Kind::Node(Node::Path));
+        let (mut count, mut only) = (0_i32, ryo_language::NO_SYMBOL);
+        if let Some(path) = path {
+            self.references.segments(tree, path, &mut |segment| {
+                count += 1_i32;
+                only = segment;
+            });
+        }
+        let only_self = count == 1_i32
+            && prefix.is_some()
+            && matches!(
+                self.symbols.text_of(symbols,
+                    tree.source,
+                    only,
+                ),
+                ryo_language::SymbolText::Text(text) if <&str>::from(text) == SELF_SEGMENT
+            );
+        if only_self || count == 0 {
+            prefix
+        } else {
+            self.joined(
+                tree,
+                symbols,
+                prefix,
+                path,
+                rooting_of(tree, use_tree),
+                Ending::Name,
+            )
         }
     }
 }
-
-impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports for ImportsService<I, V> {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    R: crate::domain::references::interface::References,
+    N: ryo_language::Names,
+    T: ryo_language::SymbolTable,
+    S: crate::domain::scopes::interface::Scopes,
+    C: ryo_language::Cells,
+> super::interface::Imports for ImportsService<V, I, R, N, T, S, C>
+{
     fn static_import_rows(
         &self,
         file: FileParts<'_>,
@@ -276,9 +243,9 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports for Im
                 let Some(import) = self.import_of(&tree, symbols, leaf) else {
                     continue;
                 };
-                let owner = ScopesService.owner(&tree, at);
+                let owner = self.scopes.owner(&tree, at);
                 rows.write(StaticImportRow {
-                    occurrence: CellsService.node_id(tree.file, leaf),
+                    occurrence: self.cells.node_id(tree.file, leaf),
                     owner: self.reader.cell(owner, symbols, tree.source, words),
                     binding: self
                         .reader
@@ -309,6 +276,37 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports for Im
         symbols: &mut ryo_language::Symbols,
         leaf: ryo_language::Position,
     ) -> Option<Import> {
-        import_of(tree, symbols, leaf)
+        let target = self.through(tree, symbols, leaf);
+        let target = if child(tree, leaf, Kind::Token(Token::Star)).is_some() {
+            self.joined(
+                tree,
+                symbols,
+                target,
+                None,
+                rooting_of(tree, leaf),
+                Ending::Glob,
+            )
+        } else {
+            target
+        }?;
+        let binding = match child(tree, leaf, Kind::Node(Node::Rename)) {
+            Some(rename) => {
+                match child(tree, rename, Kind::Node(Node::Name))
+                    .and_then(|name| name_text(tree, name))
+                {
+                    Some(name) => name,
+                    None => self.symbols.intern_derived(
+                        symbols,
+                        tree.source,
+                        ryo_language::NameText::from(UNDERSCORE),
+                    ),
+                }
+            }
+            None => target.last,
+        };
+        Some(Import {
+            binding,
+            target: target.target,
+        })
     }
 }

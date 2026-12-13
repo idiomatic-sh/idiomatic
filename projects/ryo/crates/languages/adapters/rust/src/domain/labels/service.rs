@@ -166,19 +166,20 @@ const fn as_item(node: Node) -> Option<Category> {
     }
 }
 
-/// Stateless service implementing `Labels`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LabelsService;
-
-impl Labels for LabelsService {
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedLabels<'i, I>;
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OrderedLabels { instruments }
+/// Rust grammar labels and the vocabulary published by this walk.
+#[derive(Clone, Debug)]
+pub(crate) struct LabelsService<I> {
+    /// Kit selected at the provider root.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments> LabelsService<I> {
+    /// Bind the worker that records vocabulary construction.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
+impl<I: ryo_language::Instruments> Labels for LabelsService<I> {
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
         ryo_language::NameText::from(<&'static str>::from(field))
     }
@@ -263,9 +264,7 @@ impl Labels for LabelsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Vocabulary
-    for super::types::OrderedLabels<'_, I>
-{
+impl<I: ryo_language::Instruments> super::interface::Vocabulary for LabelsService<I> {
     fn names(&self) -> ryo_language::FieldNames {
         use strum::IntoEnumIterator as _;
         let mark = self
@@ -275,11 +274,8 @@ impl<I: ryo_language::Instruments> super::interface::Vocabulary
                 stringify!(::),
                 stringify!(OrderedLabels.names)
             )));
-        let names = ryo_language::FieldNames(
-            Field::iter()
-                .map(|field| LabelsService.field_name(field))
-                .collect(),
-        );
+        let names =
+            ryo_language::FieldNames(Field::iter().map(|field| self.field_name(field)).collect());
         self.instruments.leave(mark, &[]);
         names
     }

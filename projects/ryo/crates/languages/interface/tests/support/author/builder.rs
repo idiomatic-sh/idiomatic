@@ -1,5 +1,6 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
 use crate::language_capture::check_operation_count;
+use ryo_language::{FirstTokens as _, NameCompletion as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -65,7 +66,12 @@ pub(crate) struct NoteReplay;
 
 impl ReplayCase<RecordingKit> for NoteReplay {
     const OPERATION: OperationId = OperationId::new("language.notes.assign");
-    type Prepared = (Symbols, Symbol, NameNote, ComponentKit);
+    type Prepared = (
+        Symbols,
+        Symbol,
+        NameNote,
+        NoteAssignmentService<NotesService, ComponentKit>,
+    );
     type Expected = [u8; 6];
     type Output<'a> = &'a Symbols;
 
@@ -92,19 +98,20 @@ impl ReplayCase<RecordingKit> for NoteReplay {
         let kit = kit.at_point(
             "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note",
         );
+        let worker = NoteAssignmentService::new(NotesService, kit);
         Ok(Preparation {
             prepared: (
                 symbols,
                 Symbol::from(u32::from(index)),
                 NameNote::from(u32::from(value)),
-                kit,
+                worker,
             ),
             expected,
         })
     }
 
-    fn run((symbols, name, value, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        NoteAssignmentService::new(kit).set_note(symbols, *name, *value);
+    fn run((symbols, name, value, worker): &mut Self::Prepared) -> Self::Output<'_> {
+        worker.set_note(symbols, *name, *value);
         symbols
     }
 
@@ -288,7 +295,12 @@ pub(crate) struct CompleteNameReplay;
 
 impl ReplayCase<RecordingKit> for CompleteNameReplay {
     const OPERATION: OperationId = OperationId::new("language.names.complete");
-    type Prepared = (Symbols, [u8; 5], NameStart, ComponentKit);
+    type Prepared = (
+        Symbols,
+        [u8; 5],
+        NameStart,
+        NameCompletionService<NamesService, ComponentKit>,
+    );
     type Expected = ([u8; 2], Vec<u8>, Vec<u8>);
     type Output<'a> = (Symbol, &'a Symbols, &'a [u8]);
 
@@ -334,8 +346,9 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         let kit = kit.at_point(
             "ryo_language::author::concepts::names::service::NameCompletionService.end_name",
         );
+        let worker = NameCompletionService::new(NamesService, kit);
         Ok(Preparation {
-            prepared: (symbols, source, from, kit),
+            prepared: (symbols, source, from, worker),
             expected: (
                 state,
                 capture.file("spelling.txt.capture")?.to_vec(),
@@ -344,12 +357,8 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         })
     }
 
-    fn run((symbols, source, from, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let symbol = NameCompletionService::new(kit).end_name(
-            symbols,
-            ByteSlice::from(source.as_slice()),
-            *from,
-        );
+    fn run((symbols, source, from, worker): &mut Self::Prepared) -> Self::Output<'_> {
+        let symbol = worker.end_name(symbols, ByteSlice::from(source.as_slice()), *from);
         (symbol, symbols, source.as_slice())
     }
     fn verify<'a>(
@@ -455,7 +464,12 @@ pub(crate) struct TokenReplay;
 
 impl ReplayCase<RecordingKit> for TokenReplay {
     const OPERATION: OperationId = OperationId::new("language.elements.first_token");
-    type Prepared = (Elements, Symbols, [u8; 3], ComponentKit);
+    type Prepared = (
+        Elements,
+        Symbols,
+        [u8; 3],
+        FirstTokenService<ElementReadsService, ComponentKit>,
+    );
     type Expected = Vec<u8>;
     type Output<'a> = (FirstToken, &'a Symbols, &'a [u8]);
 
@@ -471,14 +485,15 @@ impl ReplayCase<RecordingKit> for TokenReplay {
         let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
         let _builder = authored_host(&mut elements, &mut symbols, &source);
         let kit = kit.at_point("ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text");
+        let worker = FirstTokenService::new(ElementReadsService, kit);
         Ok(Preparation {
-            prepared: (elements, symbols, source, kit),
+            prepared: (elements, symbols, source, worker),
             expected: capture.file("token.txt.capture")?.to_vec(),
         })
     }
 
-    fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let token = FirstTokenService::new(kit).first_token_text(elements, Position::from(1_u32));
+    fn run((elements, symbols, source, worker): &mut Self::Prepared) -> Self::Output<'_> {
+        let token = worker.first_token_text(elements, Position::from(1_u32));
         (token, symbols, source.as_slice())
     }
 
@@ -517,7 +532,10 @@ macro_rules! flow_case {
         pub(crate) struct $case;
         impl ReplayCase<RecordingKit> for $case {
             const OPERATION: OperationId = OperationId::new($op);
-            type Prepared = ($kind, ComponentKit);
+            type Prepared = (
+                $kind,
+                FlowWordsService<ryo_language::FlowService, ComponentKit>,
+            );
             type Expected = Vec<u8>;
             type Output<'a> = NameText<'static>;
 
@@ -534,12 +552,15 @@ macro_rules! flow_case {
                     )));
                 }
                 Ok(Preparation {
-                    prepared: ($kind::$variant, kit.at_point($point)),
+                    prepared: (
+                        $kind::$variant,
+                        FlowWordsService::new(ryo_language::FlowService, kit.at_point($point)),
+                    ),
                     expected: capture.file("word.txt.capture")?.to_vec(),
                 })
             }
-            fn run((kind, kit): &mut Self::Prepared) -> Self::Output<'_> {
-                FlowWordsService::new(kit).$method(*kind)
+            fn run((kind, worker): &mut Self::Prepared) -> Self::Output<'_> {
+                worker.$method(*kind)
             }
             fn verify<'a>(
                 expected: &Self::Expected,

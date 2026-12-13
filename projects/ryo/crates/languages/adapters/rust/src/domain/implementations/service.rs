@@ -8,93 +8,107 @@ use crate::domain::syntax::types::{Gap, Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
 
-/// Pushes the header of the `impl` under `at` onto the name being made, token by token: what is written after the `impl` keyword up to
-/// its body, its attributes, generic parameter lists, generic argument lists and where clause left out, the white space and comments
-/// between two tokens one space.
-fn header(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-    opened: &mut Opening,
-    gap: &mut Gap,
-) {
-    for each in
-        ryo_language::ElementReads::children(&ryo_language::ElementReadsService, tree.elements, at)
-    {
-        let element = kind(tree, each);
-        if element == Kind::Node(Node::AssocItemList) {
-            *opened = Opening::Body;
-            return;
-        }
-        if *opened == Opening::Body {
-            return;
-        }
-        if OMITTED.contains(&element) {
-            continue;
-        }
-        if is_token(tree, each) == Leaf::Node {
-            header(tree, symbols, each, opened, gap);
-            continue;
-        }
-        if *opened == Opening::Before {
-            if element == Kind::Token(Token::ImplKw) {
-                *opened = Opening::Header;
+/// Read implementations with the selected syntax services.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImplementationsService<E, N> {
+    /// Element traversal.
+    elements: E,
+    /// Composite name builder.
+    names: N,
+}
+impl<E: ryo_language::ElementReads, N: ryo_language::Names> ImplementationsService<E, N> {
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(elements: E, names: N) -> Self {
+        Self { elements, names }
+    }
+    /// Pushes the header of the `impl` under `at` onto the name being made, token by token: what is written after the `impl` keyword up to
+    /// its body, its attributes, generic parameter lists, generic argument lists and where clause left out, the white space and comments
+    /// between two tokens one space.
+    fn header(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        at: ryo_language::Position,
+        opened: &mut Opening,
+        gap: &mut Gap,
+    ) {
+        for each in self.elements.children(tree.elements, at) {
+            let element = kind(tree, each);
+            if element == Kind::Node(Node::AssocItemList) {
+                *opened = Opening::Body;
+                return;
             }
-            continue;
+            if *opened == Opening::Body {
+                return;
+            }
+            if OMITTED.contains(&element) {
+                continue;
+            }
+            if is_token(tree, each) == Leaf::Node {
+                self.header(tree, symbols, each, opened, gap);
+                continue;
+            }
+            if *opened == Opening::Before {
+                if element == Kind::Token(Token::ImplKw) {
+                    *opened = Opening::Header;
+                }
+                continue;
+            }
+            push_token(tree, symbols, each, gap);
         }
-        push_token(tree, symbols, each, gap);
     }
 }
-
-/// The header of the `impl` at `at`: its name (`Display for Point` of `impl<T: X> Display for Point<T> where T: Y`),
-/// from its `impl` keyword to its body.
-fn implemented(
-    tree: &Tree<'_>,
-    symbols: &mut ryo_language::Symbols,
-    at: ryo_language::Position,
-) -> Option<Header> {
-    let begun = ryo_language::Names::begin_name(&ryo_language::NamesService, symbols);
-    let mut gap = Gap::Start;
-    header(tree, symbols, at, &mut Opening::Before, &mut gap);
-    let name =
-        ryo_language::Names::end_name(&ryo_language::NamesService, symbols, tree.source, begun);
-    if gap == Gap::Start {
-        return None;
-    }
-    let keyword = child(tree, at, Kind::Token(Token::ImplKw))?;
-    Some(Header {
-        name,
-        from: start(tree, keyword),
-        to: child(tree, at, Kind::Node(Node::AssocItemList))
-            .map_or_else(|| end(tree, at), |body| start(tree, body)),
-    })
-}
-
-/// Stateless service implementing `Implementations`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ImplementationsService;
-
-impl super::interface::Implementations for ImplementationsService {
-    type Index<'i, I: ryo_language::Instruments + 'i> = super::types::ImplementationNames<'i, I>;
-    fn index<'i, I>(&self, instruments: &'i I) -> Self::Index<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::ImplementationNames { instruments }
-    }
-
+impl<E: ryo_language::ElementReads, N: ryo_language::Names> super::interface::Implementations
+    for ImplementationsService<E, N>
+{
     fn implemented(
         &self,
         tree: &Tree<'_>,
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Header> {
-        implemented(tree, symbols, at)
+        let begun = self.names.begin_name(symbols);
+        let mut gap = Gap::Start;
+        self.header(tree, symbols, at, &mut Opening::Before, &mut gap);
+        let name = self.names.end_name(symbols, tree.source, begun);
+        if gap == Gap::Start {
+            return None;
+        }
+        let keyword = child(tree, at, Kind::Token(Token::ImplKw))?;
+        Some(Header {
+            name,
+            from: start(tree, keyword),
+            to: child(tree, at, Kind::Node(Node::AssocItemList))
+                .map_or_else(|| end(tree, at), |body| start(tree, body)),
+        })
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Index
-    for super::types::ImplementationNames<'_, I>
+/// File-local index of unambiguous implementation targets.
+pub(crate) struct ImplementationNames<E, N, I> {
+    /// Element traversal.
+    elements: E,
+    /// Per-file declaration counts.
+    notes: N,
+    /// Worker measuring kit.
+    instruments: I,
+}
+impl<E: ryo_language::ElementReads, N: ryo_language::Notes, I: ryo_language::Instruments>
+    ImplementationNames<E, N, I>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(elements: E, notes: N, instruments: I) -> Self {
+        Self {
+            elements,
+            notes,
+            instruments,
+        }
+    }
+}
+impl<E: ryo_language::ElementReads, N: ryo_language::Notes, I: ryo_language::Instruments>
+    super::interface::Index for ImplementationNames<E, N, I>
 {
     /// What the file declares once by the name `name`, a `struct` or an `enum`: the first time it is asked, the file is read for them
     /// once and the count of each name is noted. A name declared twice is declared by neither.
@@ -104,10 +118,7 @@ impl<I: ryo_language::Instruments> super::interface::Index
         symbols: &mut ryo_language::Symbols,
         name: ryo_language::Symbol,
     ) -> Option<ryo_language::Position> {
-        let notes = ryo_language::author::concepts::notes::service::NoteAssignmentService::new(
-            self.instruments,
-        );
-        if ryo_language::Notes::has_noted_words(&notes, symbols) == ryo_language::Noted::Nothing {
+        if self.notes.has_noted_words(symbols) == ryo_language::Noted::Nothing {
             let mark = self
                 .instruments
                 .enter(ryo_language::PointName::from(concat!(
@@ -115,11 +126,9 @@ impl<I: ryo_language::Instruments> super::interface::Index
                     stringify!(::),
                     stringify!(ImplementationNames.index)
                 )));
-            ryo_language::Notes::note_word(&notes, symbols, ryo_language::CellWord::from(0));
-            for at in ryo_language::ElementReads::positions(
-                &ryo_language::ElementReadsService,
-                tree.elements,
-            ) {
+            self.notes
+                .note_word(symbols, ryo_language::CellWord::from(0));
+            for at in self.elements.positions(tree.elements) {
                 if !matches!(kind(tree, at), Kind::Node(Node::Struct | Node::Enum)) {
                     continue;
                 }
@@ -128,9 +137,8 @@ impl<I: ryo_language::Instruments> super::interface::Index
                 else {
                     continue;
                 };
-                let before = ryo_language::Notes::note_of(&notes, symbols, declared);
-                ryo_language::Notes::set_note(
-                    &notes,
+                let before = self.notes.note_of(symbols, declared);
+                self.notes.set_note(
                     symbols,
                     declared,
                     if before == ryo_language::NameNote::from(0) {
@@ -142,7 +150,7 @@ impl<I: ryo_language::Instruments> super::interface::Index
             }
             self.instruments.leave(mark, &[]);
         }
-        let recorded = ryo_language::Notes::note_of(&notes, symbols, name);
+        let recorded = self.notes.note_of(symbols, name);
         if recorded == ryo_language::NameNote::from(0) || recorded == MANY {
             None
         } else {

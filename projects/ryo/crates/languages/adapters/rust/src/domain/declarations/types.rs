@@ -37,3 +37,21 @@ pub(crate) struct Implementation {
     /// What inherits it: the declaration of the type, when the file declares it once by a single name, otherwise the `impl` itself.
     pub declaration: ryo_language::Position,
 }
+
+/// Readers needed to write declarations and inheritance edges.
+pub(crate) struct DeclarationParts<D, B, R, S, C, F, X> {
+    /// Declaration reader.
+    pub(crate) declarations: D,
+    /// Pattern and parameter reader.
+    pub(crate) bindings: B,
+    /// Path and call reader.
+    pub(crate) references: R,
+    /// Lexical ownership.
+    pub(crate) scopes: S,
+    /// Node identities.
+    pub(crate) cells: C,
+    /// Rust declaration vocabulary.
+    pub(crate) refinements: F,
+    /// Unique type declarations.
+    pub(crate) index: X,
+}

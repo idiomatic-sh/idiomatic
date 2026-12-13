@@ -3,12 +3,11 @@
 use super::interface::Scopes;
 use super::types::Namelessness;
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, start};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Cells as _, Dictionary, FunctionRow, Rows, ScopeRow, Tree};
+use ryo_language::{Dictionary, FunctionRow, Rows, ScopeRow, Tree};
 
 use super::constants::FILE_OWNER;
 
@@ -35,16 +34,6 @@ fn enclosing_scope(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language:
         .unwrap_or(FILE_OWNER)
 }
 
-/// The owner of the element at `at`: the function that encloses it, or the file.
-#[must_use = "discarding the returned value drops computed data"]
-fn owner(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-    ryo_language::Cells::node_id(
-        &ryo_language::CellsService,
-        tree.file,
-        enclosing_function(tree, at).unwrap_or(FILE_OWNER),
-    )
-}
-
 /// Whether the element at `at` is a `fn` that writes no name: what the parser makes of a broken one, which declares nothing.
 #[must_use = "discarding the returned value drops computed data"]
 fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
@@ -55,11 +44,20 @@ fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Nameless
     }
 }
 
-/// Stateless service implementing `Scopes`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ScopesService;
-
-impl Scopes for ScopesService {
+/// Read scopes with the selected syntax services.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScopesService<C> {
+    /// Node identities.
+    cells: C,
+}
+impl<C: ryo_language::Cells> ScopesService<C> {
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(cells: C) -> Self {
+        Self { cells }
+    }
+}
+impl<C: ryo_language::Cells> Scopes for ScopesService<C> {
     #[cfg(test)]
     fn enclosing_function(
         &self,
@@ -78,7 +76,10 @@ impl Scopes for ScopesService {
     }
 
     fn owner(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-        owner(tree, at)
+        self.cells.node_id(
+            tree.file,
+            enclosing_function(tree, at).unwrap_or(FILE_OWNER),
+        )
     }
 
     fn is_nameless_function(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
@@ -86,8 +87,46 @@ impl Scopes for ScopesService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile, W> crate::domain::file_view::interface::WriteScopes
-    for FileViewService<I, V, W>
+/// Stream scopes from the selected file reader.
+pub(crate) struct ScopeWriter<V, I, S, C, T> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
+    /// Measured first-token lookup.
+    tokens: T,
+}
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    S: Scopes,
+    C: ryo_language::Cells,
+    T: ryo_language::FirstTokens,
+> ScopeWriter<V, I, S, C, T>
+{
+    /// Bind the readers selected for this worker.
+    #[must_use = "keep the selected worker"]
+    pub(crate) const fn new(reader: V, instruments: I, scopes: S, cells: C, tokens: T) -> Self {
+        Self {
+            reader,
+            instruments,
+            scopes,
+            cells,
+            tokens,
+        }
+    }
+}
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    S: Scopes,
+    C: ryo_language::Cells,
+    T: ryo_language::FirstTokens,
+> crate::domain::file_view::interface::WriteScopes for ScopeWriter<V, I, S, C, T>
 {
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
         let start_point = self
@@ -105,17 +144,17 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> crate::domain::file_view::int
             kind_bits(Kind::Node(Node::Trait)),
             kind_bits(Kind::Node(Node::Fn)),
         ];
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            if ScopesService.is_nameless_function(&tree, at) != Namelessness::Named {
+            if self.scopes.is_nameless_function(&tree, at) != Namelessness::Named {
                 continue;
             }
-            let enclosing = ScopesService.enclosing_scope(&tree, at);
+            let enclosing = self.scopes.enclosing_scope(&tree, at);
             rows.write(ScopeRow {
-                parent: ryo_language::CellsService.node_id(tree.file, enclosing),
-                child: ryo_language::CellsService.node_id(tree.file, at),
+                parent: self.cells.node_id(tree.file, enclosing),
+                child: self.cells.node_id(tree.file, at),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: start(&tree, at),
@@ -139,24 +178,22 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> crate::domain::file_view::int
                 stringify!(ScopeWriter.function_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let tokens = ryo_language::author::concepts::element_reads::service::FirstTokenService::new(
-            &self.instruments,
-        );
         let fn_kind = kind_bits(Kind::Node(Node::Fn));
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.element_kind(tree.elements, at) != fn_kind {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.reader.element_kind(tree.elements, at) != fn_kind {
                 continue;
             }
             let Some(node) = child(&tree, at, Kind::Node(Node::Name)) else {
                 continue;
             };
-            let ryo_language::FirstToken::Text(name) = tokens.first_token_text(tree.elements, node)
+            let ryo_language::FirstToken::Text(name) =
+                self.tokens.first_token_text(tree.elements, node)
             else {
                 continue;
             };
             rows.write(FunctionRow {
-                id: ryo_language::CellsService.node_id(tree.file, at),
-                name: self.cell(name, symbols, tree.source, words),
+                id: self.cells.node_id(tree.file, at),
+                name: self.reader.cell(name, symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: start(&tree, at),

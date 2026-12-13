@@ -76,21 +76,23 @@ impl Flow for FlowService {
 }
 
 /// Project flow vocabulary on the kit supplied by the relation writer.
-#[derive(Debug)]
-pub struct FlowWordsService<'i, I: instrumentation::Instruments> {
-    /// Only interested observers pay for an individual word measurement.
-    instruments: &'i I,
+#[derive(Clone, Debug)]
+pub struct FlowWordsService<P, I> {
+    /// Operation selected at provider composition.
+    words: P,
+    /// Recorder shared by the worker.
+    instruments: I,
 }
 
-impl<'i, I: instrumentation::Instruments> FlowWordsService<'i, I> {
-    /// Borrow the worker kit for a batch of rows.
-    #[must_use = "use the bound reader to project flow words"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<P: Flow, I: instrumentation::Instruments> FlowWordsService<P, I> {
+    /// Bind the worker's implementation and recorder once across file visits.
+    #[must_use = "use the measured operation for this worker"]
+    pub const fn new(words: P, instruments: I) -> Self {
+        Self { words, instruments }
     }
 }
 
-impl<I: instrumentation::Instruments> Flow for FlowWordsService<'_, I> {
+impl<P: Flow, I: instrumentation::Instruments> Flow for FlowWordsService<P, I> {
     #[inline]
     fn flow_edge_word(&self, kind: FlowEdgeKind) -> NameText<'static> {
         self.instruments.measure_leaf(
@@ -100,7 +102,7 @@ impl<I: instrumentation::Instruments> Flow for FlowWordsService<'_, I> {
                 stringify!(FlowWordsService.flow_edge_word)
             )
             .into(),
-            || FlowService.flow_edge_word(kind),
+            || self.words.flow_edge_word(kind),
         )
     }
 
@@ -113,7 +115,7 @@ impl<I: instrumentation::Instruments> Flow for FlowWordsService<'_, I> {
                 stringify!(FlowWordsService.flow_step_word)
             )
             .into(),
-            || FlowService.flow_step_word(kind),
+            || self.words.flow_step_word(kind),
         )
     }
 }

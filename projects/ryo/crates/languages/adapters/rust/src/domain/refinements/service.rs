@@ -61,19 +61,19 @@ fn refinement_name(declared: Declared) -> ryo_language::NameText<'static> {
 
 /// Resolve each declaration through its writer's worker.
 #[derive(Debug)]
-pub(crate) struct RefinementsService<'i, I> {
+pub(crate) struct RefinementsService<I> {
     /// The worker selected at the composition root.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I> RefinementsService<'i, I> {
-    /// Borrow the declaration writer's worker for this file.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<I: ryo_language::Instruments> RefinementsService<I> {
+    /// Use the declaration writer's selected worker.
+    pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Refinements for RefinementsService<'_, I> {
+impl<I: ryo_language::Instruments> super::interface::Refinements for RefinementsService<I> {
     #[inline]
     fn refinement_name(&self, declared: Declared) -> ryo_language::NameText<'static> {
         self.instruments.measure_leaf(

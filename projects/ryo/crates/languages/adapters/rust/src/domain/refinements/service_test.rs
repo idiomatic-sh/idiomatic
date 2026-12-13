@@ -71,7 +71,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(scenario: Input) -> Value {
     let log = LeafLog::default();
-    let reader = RefinementsService::new(&log);
+    let reader = RefinementsService::new(log.clone());
     let words: Vec<&'static str> = match scenario {
         Scenario::Declarations => [
             Declared::Function,

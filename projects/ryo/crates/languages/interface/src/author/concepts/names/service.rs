@@ -1,6 +1,6 @@
 //! Stateless service implementing `Names` composite name building.
 
-use super::interface::Names;
+use super::interface::{NameCompletion, Names};
 use super::types::NameStart;
 use crate::author::concepts::symbol_table::service::{bytes_of, hash_of, insert_name};
 use crate::author::concepts::symbol_table::types::{SymbolStorage, Symbols, SymbolsEngine};
@@ -27,34 +27,33 @@ impl NameStart {
 pub struct NamesService;
 
 /// Complete a composite name on the worker that requested its spelling.
-#[derive(Debug)]
-pub struct NameCompletionService<'i, I: instrumentation::Instruments> {
-    /// Borrowed from the current writer.
-    instruments: &'i I,
+#[derive(Clone, Debug)]
+pub struct NameCompletionService<P, I> {
+    /// Operation selected at provider composition.
+    names: P,
+    /// Recorder shared by the worker.
+    instruments: I,
 }
 
-impl<'i, I: instrumentation::Instruments> NameCompletionService<'i, I> {
-    /// Bind composite name completion to this worker.
-    #[must_use = "use the bound service to complete the pending name"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<P: NameCompletion, I: instrumentation::Instruments> NameCompletionService<P, I> {
+    /// Bind the worker's implementation and recorder once across file visits.
+    #[must_use = "use the measured operation for this worker"]
+    pub const fn new(names: P, instruments: I) -> Self {
+        Self { names, instruments }
     }
+}
 
-    /// Intern the pending text or reuse its existing symbol and release the duplicate bytes.
-    #[must_use = "the symbol identifies the completed spelling"]
-    pub fn end_name(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        from: NameStart,
-    ) -> Symbol {
+impl<P: NameCompletion, I: instrumentation::Instruments> NameCompletion
+    for NameCompletionService<P, I>
+{
+    fn end_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, from: NameStart) -> Symbol {
         self.instruments.measure_leaf(
             instrumentation::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(NameCompletionService.end_name)
             )),
-            || NamesService.end_name(symbols, source, from),
+            || self.names.end_name(symbols, source, from),
         )
     }
 }
@@ -67,36 +66,6 @@ impl Names for NamesService {
 
     fn derived_of<'s>(&self, symbols: &'s Symbols) -> &'s Bytes {
         &symbols.engine().derived
-    }
-
-    fn end_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, from: NameStart) -> Symbol {
-        let start_index = usize::from(from.as_count());
-        let engine = symbols.engine_mut();
-        let text = ByteSlice::from(
-            <&[u8]>::from(engine.derived.as_slice())
-                .get(start_index..)
-                .unwrap_or_default(),
-        );
-        let hash = hash_of(text);
-        let found = {
-            let known: &SymbolsEngine = engine;
-            known
-                .index
-                .find(u64::from(hash), |symbol| {
-                    bytes_of(known, source, *symbol) == Some(text)
-                })
-                .copied()
-        };
-        if let Some(existing) = found {
-            engine.derived.as_mut_vec().truncate(start_index);
-            return existing;
-        }
-        let end_len = <&[u8]>::from(engine.derived.as_slice()).len();
-        let place = ByteSpan {
-            start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
-            end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
-        };
-        insert_name(engine, place, hash, SymbolStorage::Derived)
     }
 
     fn name_count(&self, symbols: &Symbols) -> Count {
@@ -196,4 +165,36 @@ pub(crate) fn name_of(
         end,
     });
     Some(Name { hash, place })
+}
+
+impl NameCompletion for NamesService {
+    fn end_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, from: NameStart) -> Symbol {
+        let start_index = usize::from(from.as_count());
+        let engine = symbols.engine_mut();
+        let text = ByteSlice::from(
+            <&[u8]>::from(engine.derived.as_slice())
+                .get(start_index..)
+                .unwrap_or_default(),
+        );
+        let hash = hash_of(text);
+        let found = {
+            let known: &SymbolsEngine = engine;
+            known
+                .index
+                .find(u64::from(hash), |symbol| {
+                    bytes_of(known, source, *symbol) == Some(text)
+                })
+                .copied()
+        };
+        if let Some(existing) = found {
+            engine.derived.as_mut_vec().truncate(start_index);
+            return existing;
+        }
+        let end_len = <&[u8]>::from(engine.derived.as_slice()).len();
+        let place = ByteSpan {
+            start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
+            end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
+        };
+        insert_name(engine, place, hash, SymbolStorage::Derived)
+    }
 }

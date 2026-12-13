@@ -38,7 +38,7 @@ pub(crate) trait Declarations {
 
     /// The bound positions of the trait at `at` that may name a supertrait.
     fn supertrait_bounds<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a;
