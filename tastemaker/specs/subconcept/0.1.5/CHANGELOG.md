@@ -1,0 +1,23 @@
+## 0.1.5
+
+Generate nested role modules and require a contract and local factory for every service.
+
+## 0.1.4
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.1.3
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.1.2
+
+Scaffold nested service contracts and implementations.
+
+# 0.1.1
+
+- Allow grouped unit test modules under `service_test/{*group}` matching `concept@0.3.3`.
+
+# 0.1.0
+
+- Introduce `idiomatic.arch/subconcept@0.1.0` for private sub-concepts nested one level down under `src/<concept>/concepts/<subconcept>/` with the same closed role filenames as `concept@0.3.1`.

@@ -1,0 +1,70 @@
+description = "Every domain service has a local contract and a crate-visible factory beside its private implementation."
+why = "A sibling service cannot lend its contract or constructor to another component. Data-only concepts need no constructor."
+query = '''
+let syntax = select id, file, kind, span from "syntax-tree" where text = "";
+let nodes = replace(from=syntax, text="file", pattern="^", replacement="", output="path");
+let roots = select id, file, path, span from nodes where kind = "source-file";
+
+let services = select file, span from roots where ends_with(file, "/service.rs");
+let shells = replace(from=services, text="file", pattern="/service[.]rs$", replacement=".rs", output="shell");
+let required = replace(from=shells, text="file", pattern="/service[.]rs$", replacement="/interface.rs", output="contract");
+let missing = antijoin(left=required, right=roots, left-on=["contract"], right-on=["path"]);
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let direct = select l.path as file, r.id as id from roots as l join children as r on l.id = r.parent where r.kind = "module";
+let bodies = select parent as id from children where kind = "item-list";
+let external = antijoin(left=direct, right=bodies, left-on=["id"], right-on=["id"]);
+let gates = select declaration as id from "decorates" where glob_any(target, "{cfg,cfg_attr,path}");
+let production = antijoin(left=external, right=gates, left-on=["id"], right-on=["id"]);
+let modules = select l.file as file, l.id as id, r.name as name from production as l join "defines" as r on l.id = r.id;
+let factories = select l.file as file from modules as l join "visibility" as r on l.id = r.declaration where l.name = "factory" and r.text = "pub(crate)";
+let implementations = select file, id from modules where name = "service";
+let visible = select parent as id from children where kind = "visibility";
+let private = antijoin(left=implementations, right=visible, left-on=["id"], right-on=["id"]);
+let unfactored = antijoin(left=required, right=factories, left-on=["shell"], right-on=["file"]);
+let exposed = antijoin(left=required, right=private, left-on=["shell"], right-on=["file"]);
+
+let interfaces = select file from modules where name = "interface";
+let undeclared = antijoin(left=required, right=interfaces, left-on=["shell"], right-on=["file"]);
+let incomplete = union(left=missing, right=undeclared);
+let invalid = union(left=incomplete, right=unfactored);
+let failures = union(left=invalid, right=exposed);
+emit failures subject file key(file, span);
+'''
+[diagnostic]
+primary = "span"
+message = "A domain service needs its own interface and factory declarations and a private implementation."
+help = "Place interface.rs beside service.rs. In the enclosing module declare mod interface, pub(crate) mod factory and private mod service, each without a gate or path attribute."
+
+[given]
+include = ["**/*.rs"]
+files.'src/grid.rs' = 'pub mod interface; pub(crate) mod factory; mod service;'
+files.'src/grid/interface.rs' = 'pub trait GridServicePort { fn count(&self) -> usize; }'
+files.'src/grid/service.rs' = 'struct GridService;'
+
+[[scenarios]]
+id = "data"
+scenario = "A service and a data-only sibling can coexist."
+given.files.'src/grid/concepts/tint.rs' = 'mod types;'
+
+[[scenarios]]
+id = "missing-contract"
+scenario = "Each nested sibling owns its interface file."
+given.files.'src/grid/concepts/scale.rs' = 'pub(crate) mod interface; pub(crate) mod factory; mod service;'
+given.files.'src/grid/concepts/scale/service.rs' = 'struct ScaleService;'
+then.findings = [{ path = "src/grid/concepts/scale/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "invalid-declarations"
+scenario = "Keep each implementation private and make the factory and interface available in production."
+given.files.'src/grid.rs' = '#[cfg(test)] pub(crate) mod factory; mod service; pub mod interface;'
+given.files.'src/grid/concepts/heat.rs' = 'pub(crate) mod factory; pub(crate) mod service; mod interface;'
+given.files.'src/grid/concepts/heat/interface.rs' = 'pub trait HeatServicePort {}'
+given.files.'src/grid/concepts/heat/service.rs' = 'struct HeatService;'
+given.files.'src/grid/concepts/glow.rs' = 'pub(crate) mod factory; mod service;'
+given.files.'src/grid/concepts/glow/interface.rs' = 'pub trait GlowServicePort {}'
+given.files.'src/grid/concepts/glow/service.rs' = 'struct GlowService;'
+then.findings = [
+  { path = "src/grid/service.rs", line = 1 },
+  { path = "src/grid/concepts/heat/service.rs", line = 1 },
+  { path = "src/grid/concepts/glow/service.rs", line = 1 },
+]
