@@ -25,33 +25,65 @@ const FILES: [&str; 7] = [
     "src/b.rs",
 ];
 
-/// Discover providers from the actual registry so a newly linked walk must also
-/// record its nested vocabulary work on the kit supplied by the CLI.
+/// Capture nested calls made while the registry links each walk.
+#[derive(Clone, Default)]
+struct VocabularyTrace(std::sync::Arc<std::sync::Mutex<Vec<VocabularyEvent>>>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VocabularyEvent {
+    Begin,
+    Kinds,
+    End,
+}
+
+impl instrumentation::Instruments for VocabularyTrace {
+    type Start = &'static str;
+
+    fn enter(&self, point: instrumentation::PointName) -> Self::Start {
+        let name = <&str>::from(point);
+        let event = match name {
+            "language.vocabulary" => VocabularyEvent::Begin,
+            _ if name.ends_with("::kind_names") => VocabularyEvent::Kinds,
+            _ => return name,
+        };
+        self.0.lock().expect("trace lock").push(event);
+        name
+    }
+
+    fn leave(&self, start: Self::Start, _: &[instrumentation::MeasurementCount]) {
+        if start == "language.vocabulary" {
+            self.0
+                .lock()
+                .expect("trace lock")
+                .push(VocabularyEvent::End);
+        }
+    }
+
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
+}
+
+/// Each linked walk reads its ordered kinds once inside the registry's vocabulary span.
+/// A detached recorder loses the nested event even when all its answers are correct.
 #[test]
 fn every_registered_walk_records_its_vocabulary_on_the_root_kit() {
-    let kit = instrumentation::recording::Recorder::default();
+    use VocabularyEvent::{Begin, End, Kinds};
+    let kit = VocabularyTrace::default();
     let registered = LanguageRegistry::new(kit.clone())
         .connect()
         .expect("link every registered walk");
-    let snapshot = kit.snapshot().expect("balanced vocabulary measurements");
-    let calls = |point: &str| {
-        snapshot
-            .threads
-            .values()
-            .filter_map(|thread| thread.points.get(point))
-            .map(|entry| entry.calls)
-            .sum::<u64>()
-    };
-    assert!(!registered.languages.0.is_empty());
-    assert_eq!(
-        calls("language.vocabulary"),
-        u64::try_from(registered.languages.0.len()).expect("provider count fits u64"),
-    );
-    for language in &registered.languages.0 {
-        let name: &str = language.name().as_ref();
-        let point = format!("ryo_{name}::domain::syntax::service::kind_names");
-        assert_eq!(calls(&point), 1, "root recorder did not see one {point}");
+    let languages = &registered.languages.0;
+    assert!(!languages.is_empty());
+    let events = kit.0.lock().expect("trace lock");
+    let mut groups = events.chunks(3);
+    for language in languages {
+        assert_eq!(
+            groups.next(),
+            Some([Begin, Kinds, End].as_slice()),
+            "vocabulary events for {:?}",
+            language.name(),
+        );
     }
+    assert_eq!(groups.next(), None, "unexpected vocabulary events");
 }
 
 /// `query run` does not enter the directories the linked languages declare.
