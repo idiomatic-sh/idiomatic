@@ -1,5 +1,7 @@
 # executable-implements-role 0.1.1
 
+Respect local macro arm order for direct and forwarded calls. Check nested test gates on generated declarations, including singleton alternatives.
+
 Require a distinct OutboundPort contract for each outbound adapter. Keep domain services separate from outbound registration.
 
 # executable-implements-role 0.1.0

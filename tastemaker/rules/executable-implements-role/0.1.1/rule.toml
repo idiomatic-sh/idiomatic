@@ -1,5 +1,5 @@
 description = "An executable item, use case or adapter implements its role's trait for the owner selected by its directory."
-why = "An unrelated helper can implement Display while the port remains unimplemented. Match both sides of one top-level impl. By default, <Collection>Item belongs to <Part>Item, <Part>UseCase to <Part>UseCaseImpl and <Port>OutboundPort to <Port><Part>Adapter. A collection may instead bind its generated owner to an explicit generator. Apply this rule to executable files. For written declarations a required test atom under conjunctions and single-branch alternatives cannot witness production. This syntax check does not evaluate target configurations, arbitrary Boolean equivalence, cfg_attr expansion or general macro expansion. Declaration-only schemas have their own contract."
+why = "An unrelated helper can implement Display while the port remains unimplemented. Match both sides of one top-level impl. By default, <Collection>Item belongs to <Part>Item, <Part>UseCase to <Part>UseCaseImpl and <Port>OutboundPort to <Port><Part>Adapter. A collection may instead bind its generated owner to an explicit generator. Apply this rule to executable files. A required test atom under conjunctions and single-branch alternatives cannot witness production in written declarations or local macro bodies. Do not use later arms as proof when an earlier matcher may consume the call. This conservatively rejects some disjoint matchers with the same arity, repeated tokens or shared dispatch tags. This syntax check does not evaluate target configurations, arbitrary Boolean equivalence, cfg_attr expansion or general macro expansion. Declaration-only schemas have their own contract."
 
 query = '''
 param contracts: list<table>;
@@ -109,7 +109,7 @@ let arrows = select l.id as id, l.ord as ord from arms as l join tree as r on l.
 let before-body = select l.id as id, l.arm as matcher, l.ord as start, r.arm as body, r.ord as end from arm-trees as l join arm-trees as r on l.id = r.id where l.ord < r.ord;
 let separated = select l.matcher as matcher, r.body as body from before-body as l join before-body as r on l.body = r.matcher;
 let neighbors = antijoin(left=before-body, right=separated, left-on=["matcher","body"], right-on=["matcher","body"]);
-let branches = select l.id as id, l.matcher as matcher, l.body as body from neighbors as l join arrows as r on l.id = r.id where l.start < r.ord and r.ord < l.end;
+let branches = select l.id as id, l.matcher as matcher, l.body as body, l.start as pos from neighbors as l join arrows as r on l.id = r.id where l.start < r.ord and r.ord < l.end;
 let arm-children = select l.arm as arm, r.child as child, r.ordinal as ord from arm-trees as l join "syntax-child" as r on l.arm = r.parent;
 let groups = select l.arm as arm, l.child as child, l.ord as ord from arm-children as l join tree as r on l.child = r.id where r.kind = "token-tree";
 let nested = select l.child as arm, r.child as child, r.ordinal as ord from groups as l join "syntax-child" as r on l.child = r.parent;
@@ -125,13 +125,26 @@ let pairs = select l.arm as arm, l.start as start, l.end as end, l.head as head,
 let variables = select l.arm as arm, l.start as start, r.tail as parameter, l.head as context from pairs as l join pairs as r on l.arm = r.arm and l.end = r.start where l.tail = "$";
 let cfg = select l.arm as arm, r.end as end from pairs as l join pairs as r on l.arm = r.arm and l.end = r.start where l.head = "[" and l.tail = "cfg";
 let predicates = select l.arm as attribute, r.child as predicate from cfg as l join group-children as r on l.arm = r.arm and l.end = r.ord;
-let predicate-children = select l.attribute as attribute, r.child as child from predicates as l join "syntax-child" as r on l.predicate = r.parent;
-let simple-tests = select l.attribute as attribute from predicate-children as l join tree as r on l.child = r.id where r.text = "test";
-let all-lists = select l.attribute as attribute from predicate-children as l join tree as r on l.child = r.id where r.text = "all";
-let conjunctions = select l.attribute as attribute, l.child as child from predicate-children as l join all-lists as r on l.attribute = r.attribute;
-let members = select l.attribute as attribute, r.child as id from conjunctions as l join "syntax-child" as r on l.child = r.parent;
-let requires-test = select l.attribute as attribute from members as l join tree as r on l.id = r.id where r.text = "test";
-let test-gates = union(left=simple-tests, right=requires-test);
+let predicate-roots = select predicate as id from predicates;
+let token-trees = select id from tree where kind = "token-tree";
+let nested-predicates = axis(from=predicate-roots, relation="syntax-child", direction=descendant, domain=token-trees);
+let sublists = select related as id from nested-predicates;
+let lists = union(left=predicate-roots, right=sublists);
+let list-edges = select l.id as parent, r.child as id, r.ordinal as ord from lists as l join "syntax-child" as r on l.id = r.parent;
+let terms = select l.parent as parent, l.id as id, l.ord as ord, r.text as word from list-edges as l join tree as r on l.id = r.id where r.kind != "whitespace" and r.kind != "comment";
+let before-group = select l.parent as parent, l.word as operator, l.ord as pos, r.id as id from terms as l join terms as r on l.parent = r.parent where l.ord < r.ord and r.word = "";
+let superseded = select l.id as id, l.pos as pos from before-group as l join before-group as r on l.id = r.id where l.pos < r.pos;
+let operators = antijoin(left=before-group, right=superseded, left-on=["id","pos"], right-on=["id","pos"]);
+let negations = select id from operators where operator = "not";
+let disjunctions = select id from operators where operator = "any";
+let multiple = select l.parent as id from terms as l join terms as r on l.parent = r.parent where l.word = "," and l.ord < r.ord and r.word != ")";
+let choices = select l.id as id from disjunctions as l join multiple as r on l.id = r.id;
+let optional = union(left=negations, right=choices);
+let atoms = select id from terms where word = "test";
+let optional-atoms = axis(from=optional, relation="syntax-child", direction=descendant, domain=atoms);
+let required-atoms = antijoin(left=atoms, right=optional-atoms, left-on=["id"], right-on=["related"]);
+let test-predicates = axis(from=predicate-roots, relation="syntax-child", direction=descendant, domain=required-atoms);
+let test-gates = select l.attribute as attribute from predicates as l join test-predicates as r on l.predicate = r.id;
 let gates = select l.arm as arm, l.ord as gate from groups as l join test-gates as r on l.child = r.attribute;
 let subjects = select arm, ord from words where word != "" and word != "#" and word != "pub" and word != "unsafe";
 let after-gate = select l.arm as arm, l.gate as gate, r.ord as start from gates as l join subjects as r on l.arm = r.arm where l.gate < r.ord;
@@ -144,7 +157,7 @@ let entry-arms = select l.id as id, l.body as arm, l.matcher as matcher, r.param
 let call-semis = select id from args where word = ";";
 let matcher-semis = select arm from words where word = ";";
 let call-delimiters = select id, ord from args where word = "," or word = ")" or word = "}" or word = "]";
-let matcher-delimiters = select arm, ord from words where word = "," or word = ")";
+let matcher-delimiters = select arm, ord from words where word = "," or word = ")" or word = "}" or word = "]";
 let call-count = group-count(from=call-delimiters, keys=["id"], distinct="ord", count="n");
 let matcher-count = group-count(from=matcher-delimiters, keys=["arm"], distinct="ord", count="n");
 let possible = select l.id as id, l.site as site, r.arm as arm, r.matcher as matcher, r.parameter as parameter from sources as l join entry-arms as r on l.id = r.id;
@@ -158,16 +171,32 @@ let matched-size = select id, site, arm, parameter from sized where expected = a
 let expr-tail = select arm from words where word = "expr";
 let with-expression = select l.id as id, l.site as site, l.arm as arm, l.parameter as parameter from sized as l join expr-tail as r on l.matcher = r.arm where l.expected < l.actual;
 let ordinary-size = union(left=matched-size, right=with-expression);
-let bindings = union(left=ordinary-size, right=repeated);
+let plausible = union(left=ordinary-size, right=repeated);
 let tag-heads = select l.arm as arm, r.end as end, r.tail as tag from pairs as l join pairs as r on l.arm = r.arm and l.end = r.start where l.head = "(" and l.tail = "@";
 let tagged = select l.arm as arm, l.tag as tag, r.parameter as parameter from tag-heads as l join variables as r on l.arm = r.arm and l.end = r.start;
+let preceding = select l.body as arm, r.matcher as earlier from branches as l join branches as r on l.id = r.id where r.pos < l.pos;
+let earlier-plain = antijoin(left=preceding, right=tag-heads, left-on=["earlier"], right-on=["arm"]);
+let untagged = select l.arm as arm, l.site as site, r.earlier as earlier from plausible as l join earlier-plain as r on l.arm = r.arm;
+let broad = select arm from words where word = "tt" or word = "+" or word = "?" or word = "*";
+let uncertain = select l.arm as arm, l.site as site from untagged as l join broad as r on l.earlier = r.arm;
+let prior-sizes = select l.arm as arm, l.site as site, l.earlier as earlier, r.n as n from untagged as l join matcher-count as r on l.earlier = r.arm;
+let conflicts = select l.arm as arm, l.site as site, l.earlier as earlier, l.n as expected, r.n as actual from prior-sizes as l join call-count as r on l.site = r.id;
+let same-size = select arm, site from conflicts where expected = actual;
+let prior-expression = select l.arm as arm, l.site as site from conflicts as l join expr-tail as r on l.earlier = r.arm where l.expected < l.actual;
+let ambiguous = union(left=same-size, right=prior-expression);
+let blocked = union(left=ambiguous, right=uncertain);
+let bindings = antijoin(left=plausible, right=blocked, left-on=["arm","site"], right-on=["arm","site"]);
 let dispatches = select l.id as id, l.site as site, l.arm as arm, l.parameter as parameter, r.end as bang, r.head as name from bindings as l join live-pairs as r on l.arm = r.arm where r.tail = "!";
 let recursive = select l.id as id, l.site as site, l.arm as arm, l.parameter as parameter, l.bang as bang from dispatches as l join macro-names as r on l.id = r.id and l.name = r.generator;
 let after-bang = select l.id as id, l.site as site, l.arm as arm, l.parameter as parameter, r.end as position from recursive as l join adjacent as r on l.arm = r.arm and l.bang = r.start;
 let forwarded = select l.id as id, l.site as site, l.parameter as parameter, r.child as child from after-bang as l join groups as r on l.arm = r.arm and l.position = r.ord;
 let reachable = select l.id as id, l.site as site, r.tag as tag from forwarded as l join tagged as r on l.child = r.arm and l.parameter = r.parameter;
 let internal = select l.id as id, l.body as arm, r.tag as tag, r.parameter as parameter from branches as l join tagged as r on l.matcher = r.arm;
-let delegated = select l.id as id, r.site as site, l.arm as arm, l.parameter as parameter from internal as l join reachable as r on l.id = r.id and l.tag = r.tag;
+let earlier-tags = select l.arm as arm, r.tag as tag from preceding as l join tag-heads as r on l.earlier = r.arm;
+let catch-alls = select l.arm as arm from earlier-plain as l join broad as r on l.earlier = r.arm;
+let unblocked = antijoin(left=internal, right=catch-alls, left-on=["arm"], right-on=["arm"]);
+let first-internal = antijoin(left=unblocked, right=earlier-tags, left-on=["arm","tag"], right-on=["arm","tag"]);
+let delegated = select l.id as id, r.site as site, l.arm as arm, l.parameter as parameter from first-internal as l join reachable as r on l.id = r.id and l.tag = r.tag;
 let bound-arms = union(left=bindings, right=delegated);
 
 let targets = select l.arm as arm, l.start as separator, l.parameter as parameter, r.head as required from variables as l join pairs as r on l.arm = r.arm and l.start = r.end where l.context = "for";
@@ -1080,3 +1109,118 @@ then.findings = [
   { path = "src/inbound/use_cases/list/use_case.rs" },
   { path = "src/inbound/use_cases/run/use_case.rs" },
 ]
+
+[[scenarios]]
+id = "earlier-compatible-arm"
+scenario = "The first matching arm consumes the call without emitting an implementation."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($name:ident, $input:ident) => { struct $name; };
+    ($owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "earlier-repetition"
+scenario = "A catch-all repetition can consume the call before a fixed matcher."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($($input:tt)*) => {};
+    ($owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "earlier-literal"
+scenario = "A literal first argument can match before an identifier parameter."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    (Circle, $input:ident) => {};
+    ($owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "earlier-tagged-arm"
+scenario = "A forwarded call cannot skip the first compatible tagged arm."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($name:ident, $args:ident) => { item!(@emit $name, $args); };
+    (@emit $x:ident, $a:ident) => {};
+    (@emit $owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "later-fallback"
+scenario = "A fallback after a proven arm does not shadow it."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+    ($($input:tt)*) => {};
+}
+'''
+
+[[scenarios]]
+id = "nested-generated-test"
+scenario = "A singleton alternative still requires test under a conjunction."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($owner:ident, $args:ident) => { struct $owner; #[cfg(all(any(test), unix))] impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "optional-generated-test"
+scenario = "A production alternative or negated test can enable a generated role."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($owner:ident, $args:ident) => { struct $owner; #[cfg(all(any(test, unix), not(test)))] impl UnitShapesItem for $owner {} };
+}
+'''
+
+[[scenarios]]
+id = "catch-all-before-tag"
+scenario = "The initial call reaches its entry arm but a catch-all consumes its recursive invocation."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    ($name:ident, $args:ident) => { item!(@emit $name, $args); };
+    ($($other:tt)*) => {};
+    (@emit $owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "alternate-delimiters"
+scenario = "A bracketed matcher can consume the same arguments as a parenthesized matcher."
+given.params.contracts = [{ kind = "item", role = "unit_shapes", owner = "<Part>", trait = "UnitShapesItem", generator = "item" }]
+given.files.'src/domain/collections/unit_shapes/circle/item.rs' = 'item!(Circle, Arguments);'
+given.files.'src/domain/collections/unit_shapes/interface.rs' = '''
+macro_rules! item {
+    [$name:ident, $args:ident] => {};
+    ($owner:ident, $args:ident) => { struct $owner; impl UnitShapesItem for $owner {} };
+}
+'''
+then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
