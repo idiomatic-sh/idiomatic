@@ -852,12 +852,13 @@ fn check_semantic_passes(
         words: WordRequest::Unwanted,
     };
     let mut visits = 0_usize;
-    let walked = reader.visit(request, &mut tree, &mut symbols, &mut |file, _| {
+    let walked = reader.visit(request, &mut tree, &mut symbols, &mut |mut file, _| {
         visits += 1;
         let mut expected = Vec::new();
         for (relation, stages) in [
             (Relation::SourceLocation, [].as_slice()),
             (Relation::Defines, lexical.as_slice()),
+            (Relation::Reference, [].as_slice()),
             (Relation::Resolves, resolution.as_slice()),
             (Relation::BindingRead, flow.as_slice()),
         ] {
@@ -886,6 +887,13 @@ fn check_semantic_passes(
                 "{relation:?}"
             );
             assert_eq!(first.columns, second.columns, "repeated {relation:?}");
+            if relation == Relation::Reference {
+                assert_eq!(
+                    check_keyed_resolutions(&mut file, &first, log, &expected),
+                    Ok(()),
+                    "resolved reference keys and columns"
+                );
+            }
         }
     });
     assert_eq!(walked, Ok(()), "semantic walk");
@@ -902,6 +910,70 @@ fn check_semantic_passes(
         );
     }
     log.assert_balanced_and_reset("lazy semantic passes");
+}
+
+/// Check populated keys before resolution of the complete file.
+fn check_keyed_resolutions(
+    file: &mut ryo_language::NumberedFile<'_, PointLog>,
+    first: &ColumnSink,
+    log: &PointLog,
+    expected: &[&str],
+) -> Result<(), &'static str> {
+    use ryo_language::{Catalog as _, CatalogService, Column, ColumnNumber, FillExtent};
+    // Use a real occurrence before the whole-file resolution pass. A keyed
+    // read shares the lexical model and must not populate global resolution.
+    let index = |relation, key| {
+        CatalogService
+            .columns(relation)
+            .iter()
+            .position(|column| *column == key)
+    };
+    let reference = index(
+        Relation::Reference,
+        Column::Reference(ryo_language::ReferenceColumn::Occurrence),
+    )
+    .ok_or("missing occurrence column")?;
+    let occurrence = index(
+        Relation::Resolves,
+        Column::Resolves(ryo_language::ResolvesColumn::Occurrence),
+    )
+    .ok_or("missing occurrence column")?;
+    let ordinal = u32::try_from(occurrence).map_err(|_overflow| "invalid column ordinal")?;
+    let column = ColumnNumber::from(ordinal);
+    let keys = first
+        .columns
+        .get(reference)
+        .ok_or("missing reference column")?;
+    let mut resolved = 0_usize;
+    for &key in keys {
+        let mut selected = ColumnSink::default();
+        let answer = file.facts.fill(
+            Relation::Resolves,
+            &Demand::Key { column, key },
+            file.fact_words,
+            &mut selected,
+        );
+        assert_eq!(
+            answer,
+            FactAnswer::Answered(FillExtent::Asked),
+            "expected keyed resolution"
+        );
+        assert_eq!(
+            log.semantic_passes(),
+            expected,
+            "keyed resolution shares the lexical model"
+        );
+        let matches = selected
+            .columns
+            .get(occurrence)
+            .ok_or("missing resolved occurrence")?;
+        for &returned in matches {
+            assert_eq!(returned, key, "resolution of another occurrence");
+            resolved += 1;
+        }
+    }
+    assert!(resolved > 0, "expected at least one resolved reference");
+    Ok(())
 }
 
 /// Both kinds of functions share a single batch. Unannotated files skip evaluation entirely.
