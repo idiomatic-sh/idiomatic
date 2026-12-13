@@ -515,11 +515,12 @@ fn every_registered_project_classifies_paths_on_the_root_recorder() {
     }
 }
 
-/// With recording disabled, compare walk and project metadata in adapter directory order.
+/// Compare selected walk and project metadata with recording disabled. Both paths share the
+/// generated provider list. This checks whether their order agrees.
 /// Tastemaker's `idiomatic.ryo/provider-composition` separately checks both builders and
 /// the bindings passed to `link!`. Matching metadata alone cannot establish that wiring.
 #[test]
-fn standalone_and_cli_metadata_agree_in_discovery_order_with_recording_off() {
+fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recording_off() {
     let registry = LanguageRegistry::new(Off)
         .connect()
         .expect("CLI language registry");
@@ -534,7 +535,7 @@ fn standalone_and_cli_metadata_agree_in_discovery_order_with_recording_off() {
         assert_eq!(
             name,
             registered.name(),
-            "provider order differs from directory order"
+            "standalone and CLI provider order differs"
         );
         assert_eq!(standalone.build(), registered.build(), "{name:?}");
         let walk = standalone.walk();

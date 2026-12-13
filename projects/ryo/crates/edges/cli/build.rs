@@ -155,7 +155,7 @@ fn main() -> Result<(), String> {
     }
     text.push_str(TAIL);
     text.push_str(
-        "\n/// Standalone links in the same discovery order as the production registry.\n#[cfg(test)]\npub(crate) fn standalone_links()\n-> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {\n    Ok(vec![\n",
+        "\n/// Standalone links from the same provider list as the production registry.\n#[cfg(test)]\npub(crate) fn standalone_links()\n-> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {\n    Ok(vec![\n",
     );
     for name in &names {
         writeln!(text, "        ryo_{name}::linked(instrumentation::Off)?,")
