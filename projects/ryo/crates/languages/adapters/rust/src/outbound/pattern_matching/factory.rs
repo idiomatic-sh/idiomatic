@@ -7,7 +7,7 @@
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn globset<I>(
     instruments: I,
-) -> impl crate::outbound::pattern_matching::interface::PatternMatchingPort
+) -> impl crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort
 where
     I: ryo_language::Instruments,
 {

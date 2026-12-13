@@ -11,8 +11,8 @@ use crate::domain::file_view::types::{
 use crate::domain::patterns::interface::DetectCarriers;
 use crate::domain::patterns::types::CarrierPresence;
 use crate::domain::syntax::interface::Syntax;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, FileTree, Fill,
@@ -76,7 +76,7 @@ impl<I: Instruments, L: LanguageServicePort + Send + Sync + 'static, E: Embedded
 
 impl<S, N, I: Instruments, C: DetectCarriers> TypeScriptWalkFile<'_, S, S::Scratch, N, I, C>
 where
-    S: SyntaxPort<I>,
+    S: SyntaxOutboundPort<I>,
 {
     /// Lazily populates `self.semantics_buf` via `with_cfg(false)` without building CFG or a second arena.
     fn ensure_semantics(&mut self) {
@@ -571,9 +571,9 @@ where
     G: Syntax + Send + Sync + 'static,
     W: Fields + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     E: ScriptSelection,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     V: Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotes + Send + Sync + 'static,
     M: Send + Sync + 'static,

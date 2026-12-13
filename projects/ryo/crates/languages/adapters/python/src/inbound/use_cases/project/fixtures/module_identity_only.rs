@@ -7,9 +7,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::service::ReaderFactory;
 
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
-use crate::outbound::module_context::interface::ModuleContextPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use crate::outbound::notes::factory::postcard;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
@@ -166,9 +166,9 @@ impl<M> ContextProbe<M> {
     }
 }
 
-impl<M> ModuleContextPort for ContextProbe<M>
+impl<M> ModuleContextOutboundPort for ContextProbe<M>
 where
-    M: ModuleContextPort,
+    M: ModuleContextOutboundPort,
 {
     fn resolve(
         &self,

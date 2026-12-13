@@ -18,8 +18,8 @@ use crate::domain::manifests::collections::manifests::workspace_member::item::Wo
 use crate::domain::project_namespace::types::{
     EntryKind, EntryPresence, EntryShape, MembershipState,
 };
-use crate::outbound::module_context::interface::ModuleContextPort;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::{ManifestSymbols as _, PythonPoint, PythonSemantics};
 use ryo_language::PerFileProject;
 use ryo_language::project::interface::ProjectUseCase;
@@ -40,8 +40,8 @@ pub(crate) struct ProjectContract<R, C, N, I: Instruments, M, L, S, D, P, X> {
 impl<R, C, N, I, M, L, S, D, P, X> ProjectContract<R, C, N, I, M, L, S, D, P, X>
 where
     R: ManifestReading,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
@@ -174,8 +174,8 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
 impl<R, C, N, I, M, L, S, D, P, X> PerFileProject for ProjectContract<R, C, N, I, M, L, S, D, P, X>
 where
     R: ManifestReading,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
@@ -305,8 +305,8 @@ where
 impl<R, C, N, I, M, L, S, D, P, X> ProjectUseCase for ProjectContract<R, C, N, I, M, L, S, D, P, X>
 where
     R: ManifestReading,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
@@ -535,8 +535,8 @@ impl<R, C, N, I, M, L, S, D, P, X>
     ryo_language::ManifestPlan<ProjectContract<R, C, N, I, M, L, S, D, P, X>> for PythonManifests
 where
     R: ManifestReading,
-    C: ModuleContextPort,
-    N: NotesPort,
+    C: ModuleContextOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,

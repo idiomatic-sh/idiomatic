@@ -8,7 +8,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use crate::selects;
 use ryo_language::{ByteSlice, Bytes, Offset};
 

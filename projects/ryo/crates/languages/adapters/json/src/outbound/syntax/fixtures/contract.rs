@@ -1,6 +1,6 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::SyntaxSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{Decodings, OpenConstruct};
@@ -68,7 +68,7 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>) {
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         run(CASES, Word::Succeeds, |text| {
             Ok(with_table(adapter, text, dialect, well_formed))
@@ -79,7 +79,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKi
 
 /// What `look` says of the file tree the adapter walks `text` into.
 pub(crate) fn with_table<T>(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
     text: &str,
     dialect: Dialect,
     look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
@@ -104,7 +104,7 @@ pub(crate) fn with_table<T>(
 /// before its children): its kind and the text it spans.
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+    adapter: &impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit>,
     source: &str,
     dialect: Dialect,
 ) -> Vec<(Kind, String)> {

@@ -1,6 +1,6 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::nodes::types::Node;
@@ -31,11 +31,11 @@ impl IdentifierTest for FakeIdentifierTest {
     }
 }
 
-/// Test double for `SyntaxPort` writing a `Program` root and optional single identifier token.
+/// Test double for `SyntaxOutboundPort` writing a `Program` root and optional single identifier token.
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
+impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for SyntaxFake {
     type Scratch = ();
 
     fn read(

@@ -1,6 +1,6 @@
 //! A manifest reading port fake with the empty and refused contract cases.
 
-use super::super::{errors::ManifestReadingError, interface::ManifestReadingPort};
+use super::super::{errors::ManifestReadingError, interface::ManifestReadingOutboundPort};
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{ManifestFile, ManifestName};
@@ -12,7 +12,7 @@ const CLAIMS: &[ManifestName] = &[ManifestName::literal(b"package.json")];
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ManifestReadingFake;
 
-impl ManifestReadingPort for ManifestReadingFake {
+impl ManifestReadingOutboundPort for ManifestReadingFake {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS
     }

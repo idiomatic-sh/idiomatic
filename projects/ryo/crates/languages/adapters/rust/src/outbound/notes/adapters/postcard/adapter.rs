@@ -4,7 +4,7 @@
 use super::schemas::{note_from, write_as};
 use crate::domain::fact_notes::types::Note;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::{ByteSlice, Bytes};
 
 /// The `postcard` notes adapter.
@@ -14,7 +14,7 @@ pub(crate) struct NotesPostcardAdapter<I> {
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> NotesPort for NotesPostcardAdapter<I> {
+impl<I: ryo_language::Instruments> NotesOutboundPort for NotesPostcardAdapter<I> {
     fn write(&self, note: &Note<'_>, out: &mut Bytes) {
         let start = self
             .instruments

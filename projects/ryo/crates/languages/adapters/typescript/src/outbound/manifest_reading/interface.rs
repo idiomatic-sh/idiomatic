@@ -7,7 +7,7 @@ use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{ManifestFile, ManifestName};
 
 /// Reads one kind of manifest into what it declares about the repository's packages.
-pub(crate) trait ManifestReadingPort: Send + Sync {
+pub(crate) trait ManifestReadingOutboundPort: Send + Sync {
     /// The names of the manifest files the adapter reads.
     fn claims(&self) -> &'static [ManifestName];
 

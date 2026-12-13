@@ -1,6 +1,6 @@
 //! What every `repository` adapter must pass.
 
-use super::super::interface::RepositoryPort;
+use super::super::interface::RepositoryOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
@@ -90,7 +90,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// What the adapter answers for the scenario, shown.
-fn shown(adapter: &impl RepositoryPort, scenario: Scenario) -> &'static str {
+fn shown(adapter: &impl RepositoryOutboundPort, scenario: Scenario) -> &'static str {
     let text = match scenario {
         Scenario::Placed(directory, height, written) => match adapter.placed(
             &RepoPath(directory.into()),
@@ -140,7 +140,7 @@ fn shown(adapter: &impl RepositoryPort, scenario: Scenario) -> &'static str {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl RepositoryPort) {
+pub(crate) fn check(adapter: &impl RepositoryOutboundPort) {
     run(CASES, Word::Succeeds, |scenario| {
         Ok(shown(adapter, scenario))
     });

@@ -2,7 +2,7 @@
 use super::adapter::ManifestReadingPnpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::fixtures::contract::check;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use ryo_language::{FilePath, ManifestFile, ManifestText};
 type Input = ();
 type Value = ();

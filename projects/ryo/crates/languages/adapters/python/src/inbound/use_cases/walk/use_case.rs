@@ -24,7 +24,7 @@ use super::readers::{
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::tokens::types::Token;
 
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::types::PythonPoint;
@@ -266,7 +266,7 @@ where
     M: ResetKeyTable + Send + Sync + 'static,
     P: RawRows + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: WriteNotes<I> + Send + Sync + 'static,
     I: Instruments,
     B: BraceRows + Send + Sync + 'static,
@@ -513,7 +513,7 @@ where
     M: ResetKeyTable + Send + Sync + 'static,
     P: RawRows + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations,
-    S: SyntaxPort<I>,
+    S: SyntaxOutboundPort<I>,
     N: WriteNotes<I>,
     I: Instruments,
     B: BraceRows + Send + Sync + 'static,

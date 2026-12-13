@@ -9,7 +9,7 @@ use crate::domain::fact_notes::types::{
     DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note,
 };
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::Offset;
 
 /// A scenario: either a valid wire-shape check or a corrupted-bytes refusal check.

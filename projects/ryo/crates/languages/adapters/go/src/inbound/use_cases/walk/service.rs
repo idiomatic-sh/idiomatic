@@ -19,7 +19,7 @@ use crate::domain::relations::collections::relations::{
 use crate::domain::relations::interface::Relations;
 use crate::domain::roles::interface::Roles;
 use crate::domain::syntax::interface::{Syntax, WalkNames};
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
@@ -318,7 +318,7 @@ where
     M: Send + Sync + 'static,
     V: Send + Sync + 'static,
     A: FactNotes + Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: ryo_language::Instruments,
 {
     type Instruments = I;

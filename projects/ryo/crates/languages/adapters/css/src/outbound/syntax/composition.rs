@@ -1,5 +1,5 @@
 //! Compose the stylesheet writer with the same grammar and kit as the walk.
-use super::interface::SyntaxPort;
+use super::interface::SyntaxOutboundPort;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::syntax::interface::Declarations;
 use crate::domain::walked_targets::interface::WalkedTargets;
@@ -12,7 +12,7 @@ pub(crate) fn build_parser<I>(
     resolver: impl WalkedTargets + Send + Sync,
     trees: impl ryo_language::Trees + Send + Sync,
     grammar: impl Declarations + Send + Sync,
-) -> impl SyntaxPort<I>
+) -> impl SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
 {

@@ -8,13 +8,13 @@ use crate::domain::workspaces::interface::Workspaces as _;
 
 use crate::domain::workspaces::types::{Looking, Reason};
 use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::conditions::interface::ConditionsPort as _;
+use crate::outbound::conditions::interface::ConditionsOutboundPort as _;
 use crate::outbound::manifest::factory::toml;
-use crate::outbound::manifest::interface::ManifestPort as _;
+use crate::outbound::manifest::interface::ManifestOutboundPort as _;
 use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort as _;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort as _;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
-use crate::outbound::repository::interface::RepositoryPort as _;
+use crate::outbound::repository::interface::RepositoryOutboundPort as _;
 
 /// The files of a repository: path and text.
 pub(crate) type Files = &'static [(&'static str, &'static str)];

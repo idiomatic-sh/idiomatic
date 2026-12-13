@@ -11,16 +11,16 @@ use crate::domain::paths::{interface::SelectProject as _, service::PathsService}
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::conditions::interface::ConditionsPort;
+use crate::outbound::conditions::interface::ConditionsOutboundPort;
 use crate::outbound::job_scheduling::fixtures::fake::JobSchedulingFake;
 use crate::outbound::manifest::factory::toml;
-use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::manifest::interface::ManifestOutboundPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
-use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::repository::interface::RepositoryOutboundPort;
 use ryo_language::ProjectContextService;
 use ryo_language::RootPath;
 
@@ -71,10 +71,10 @@ pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
 
 impl<M, P, C, N, R: RowReaders> ProjectPorts for FakeProjectPorts<M, P, C, N, R>
 where
-    M: ManifestPort,
-    P: PatternMatchingPort,
-    C: ConditionsPort,
-    N: NotesPort,
+    M: ManifestOutboundPort,
+    P: PatternMatchingOutboundPort,
+    C: ConditionsOutboundPort,
+    N: NotesOutboundPort,
 {
     type Manifest = M;
     type Matching = P;
@@ -91,7 +91,7 @@ where
         &self.manifest
     }
 
-    fn open_repository(&self, _root: &RootPath) -> impl RepositoryPort {
+    fn open_repository(&self, _root: &RootPath) -> impl RepositoryOutboundPort {
         RepositoryFake {
             files: self.files.clone(),
         }

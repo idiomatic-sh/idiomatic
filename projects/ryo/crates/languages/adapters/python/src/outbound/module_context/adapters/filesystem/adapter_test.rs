@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::filesystem;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::module_context::fixtures::contract::{check, request};
-use crate::outbound::module_context::interface::ModuleContextPort as _;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort as _;
 use ryo_language::{
     DependencyFingerprint, GivenProjectInventory, ProjectDependencyState, ProjectError,
     ProjectInventoryCompleteness, Repository, RootPath,

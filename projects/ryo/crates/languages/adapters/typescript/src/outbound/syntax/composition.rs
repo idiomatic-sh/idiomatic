@@ -12,7 +12,7 @@ pub(crate) fn build_oxc_parser<I, F, N, D, T, E>(
     decoded: D,
     lazy: T,
     source: E,
-) -> impl super::interface::SyntaxPort<I>
+) -> impl super::interface::SyntaxOutboundPort<I>
 where
     I: Instruments,
     F: Fields + Send + Sync,

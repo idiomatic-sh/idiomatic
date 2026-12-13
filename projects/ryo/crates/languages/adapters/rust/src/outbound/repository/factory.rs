@@ -10,7 +10,7 @@ use ryo_language::RootPath;
 pub(crate) fn native<I>(
     instruments: I,
     root: RootPath,
-) -> impl crate::outbound::repository::interface::RepositoryPort
+) -> impl crate::outbound::repository::interface::RepositoryOutboundPort
 where
     I: ryo_language::Instruments,
 {

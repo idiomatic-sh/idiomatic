@@ -182,7 +182,7 @@ fn partial_fields(source: SyntaxCompleteness, segment: Segment) -> Value {
     use super::types::{RawFieldWriter, RawSegments};
     use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
     use crate::domain::{nodes::types::Node, syntax::types::Kind, tokens::types::Token};
-    use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
+    use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort as _;
     use ryo_language::{Position, TreeRead as _};
     let grammar = super::service::RawFormatService::new(
         crate::python_nodes(&QuietKit),

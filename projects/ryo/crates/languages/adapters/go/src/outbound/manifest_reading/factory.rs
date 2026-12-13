@@ -7,7 +7,7 @@
 pub(crate) fn gomod<I>(
     instruments: I,
     literals: impl crate::domain::literals::interface::Literals + Send + Sync,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
 {

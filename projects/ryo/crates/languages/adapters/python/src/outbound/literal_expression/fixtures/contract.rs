@@ -1,12 +1,12 @@
 //! Check both entry points against the same independent answers.
-use super::super::interface::LiteralExpressionPort;
+use super::super::interface::LiteralExpressionOutboundPort;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralDialect, LiteralParseOutcome,
 };
 use ryo_language::NameText;
 
 /// A valid string can still contain a malformed annotation.
-pub(crate) fn check(adapter: &impl LiteralExpressionPort) {
+pub(crate) fn check(adapter: &impl LiteralExpressionOutboundPort) {
     for (source, expected) in [
         ("'list[int]'", LiteralParseOutcome::Parsed),
         ("'list['", LiteralParseOutcome::Malformed),

@@ -7,7 +7,7 @@ use super::constants::MANIFESTS;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::Claim;
 use crate::outbound::manifest_reading::types::ManifestRead;
 
@@ -22,7 +22,7 @@ impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
     D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
-> ManifestReadingPort for ManifestReadingPipenvAdapter<I, P, D>
+> ManifestReadingOutboundPort for ManifestReadingPipenvAdapter<I, P, D>
 {
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS

@@ -15,7 +15,7 @@ use crate::domain::paths::types::Placement;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
-use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::repository::interface::RepositoryOutboundPort;
 use ryo_language::RootPath;
 
 /// The `native` repository adapter.
@@ -107,7 +107,7 @@ fn read(path: &Path) -> Section<FileText> {
     }
 }
 
-impl<I: ryo_language::Instruments> RepositoryPort for RepositoryNativeAdapter<I> {
+impl<I: ryo_language::Instruments> RepositoryOutboundPort for RepositoryNativeAdapter<I> {
     fn text(&self, path: &RepoPath) -> Section<FileText> {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(

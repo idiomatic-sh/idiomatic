@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::job_scheduling::factory::rayon as scheduler;
 use crate::outbound::job_scheduling::fixtures::contract::check;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort as _;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What a row of the cases asks of the adapter: how many threads the pool it is called inside has.

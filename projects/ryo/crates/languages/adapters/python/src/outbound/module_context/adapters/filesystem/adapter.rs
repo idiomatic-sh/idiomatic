@@ -13,7 +13,7 @@ use crate::domain::module_context::{
     },
 };
 use crate::domain::project_namespace::types::EntryPresence;
-use crate::outbound::module_context::interface::ModuleContextPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use ryo_language::{
     ByteSlice, DependencyFingerprint, FileId, FilePath, ProjectDependency, ProjectDependencyState,
     ProjectError, ProjectInventoryCompleteness, ProjectRequest, Repository, ToolMessage,
@@ -181,7 +181,7 @@ fn record_given_consulted(
     }
 }
 
-impl<I: ryo_language::Instruments, M: ModuleContext + Send + Sync> ModuleContextPort
+impl<I: ryo_language::Instruments, M: ModuleContext + Send + Sync> ModuleContextOutboundPort
     for ModuleContextFilesystemAdapter<I, M>
 {
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError> {

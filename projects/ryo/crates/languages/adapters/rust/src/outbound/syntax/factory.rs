@@ -13,7 +13,7 @@ pub(crate) fn ra_ap_syntax<I, N, D, G>(
     numbers: N,
     decoded: D,
     grammar: G,
-) -> impl crate::outbound::syntax::interface::SyntaxPort
+) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort
 where
     I: ryo_language::Instruments,
     N: crate::domain::numeric_literals::interface::NumericLiterals + Send + Sync,

@@ -26,7 +26,7 @@ use crate::domain::model::types::TextBuffer;
 
 use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
-use crate::outbound::brace_format::interface::BraceFormatPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 
 /// Parse each decoded string using the same grammar as the brace relations.
 pub(crate) trait BraceStrings {
@@ -40,7 +40,7 @@ pub(crate) trait BraceStrings {
         F: FnMut(ryo_language::Position, Option<&BraceFormatResult>, DynamicInput);
 }
 
-/// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatPort`.
+/// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatOutboundPort`.
 pub(crate) struct BraceFormatReader<B, T, R, W> {
     /// Syntax projections for the provider.
     nodes: R,
@@ -179,7 +179,7 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
 impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames>
     BraceFormatReader<B, T, R, W>
 where
-    B: BraceFormatPort,
+    B: BraceFormatOutboundPort,
 {
     /// Bind the brace parser to its projections.
     pub(crate) const fn new(nodes: R, names: W, literals: std::sync::Arc<T>, port: B) -> Self {
@@ -194,7 +194,7 @@ where
 impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames> BraceStrings
     for BraceFormatReader<B, T, R, W>
 where
-    B: BraceFormatPort,
+    B: BraceFormatOutboundPort,
 {
     /// Hands `each` every string occurrence of a walked file with its brace-format parse.
     fn parsed_strings<F>(
@@ -227,7 +227,7 @@ where
 impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames> BraceRows
     for BraceFormatReader<B, T, R, W>
 where
-    B: BraceFormatPort,
+    B: BraceFormatOutboundPort,
 {
     /// Writes `brace-format-parse` rows for `file` into `rows`.
     fn fill_parse(

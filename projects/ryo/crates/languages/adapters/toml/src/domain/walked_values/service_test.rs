@@ -116,7 +116,7 @@ fn excluded_integer() -> Value {
     use crate::domain::file_view::types::ParserScratch;
     use crate::fixtures::contract::QuietKit;
     use crate::fixtures::contracts::{ObservedGrammar, grammar, parser};
-    use crate::outbound::syntax::interface::SyntaxPort as _;
+    use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
     use crate::outbound::syntax::types::SyntaxSource;
     use ryo_language::TreeRead as _;
     let raw = b"limit=0xff";

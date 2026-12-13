@@ -10,7 +10,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
 use crate::fixtures::contract::{QuietKit, Walked};
 use crate::outbound::syntax::fixtures::contract::check;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ElementForm, FileTree, Position, TreeRead as _, TreeText as _, count_from_le_bytes, finished,

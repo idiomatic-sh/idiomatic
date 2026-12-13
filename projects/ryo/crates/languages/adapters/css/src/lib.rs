@@ -20,7 +20,7 @@ use crate::inbound::use_cases::walk::service::CssVocabularyService;
 use crate::inbound::use_cases::walk::use_case::CssWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::composition::build_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Readers shared by all relation fills for a linked provider.
@@ -79,7 +79,7 @@ type ProviderWalk<S, I, V, T = ryo_language::TargetsService, G = SyntaxService<I
 >;
 
 /// Wire the walk once for each provider, including parser and relation readers.
-fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>>
+fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxOutboundPort<I>, I, ProviderView<I>>
 where
     I: Instruments,
 {
@@ -101,7 +101,7 @@ fn walk_with<I, T, S, G, P>(
     parser: impl FnOnce(I, ProviderView<I>, ProviderTargets<ProviderView<I>, I, T>, S, G) -> P,
 ) -> ProviderWalk<P, I, ProviderView<I>, T, G>
 where
-    P: SyntaxPort<I>,
+    P: SyntaxOutboundPort<I>,
     I: Instruments,
     G: Syntax + Declarations + Clone + Send + Sync + 'static,
     S: ryo_language::Trees + Send + Sync + 'static,

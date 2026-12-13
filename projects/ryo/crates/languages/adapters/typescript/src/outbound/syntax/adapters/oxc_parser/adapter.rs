@@ -14,7 +14,7 @@ use super::writer::service::TreeProjection;
 use super::writer::service::{NumberedWriter, ProjectionOutput as _};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::syntax::types::Dialect;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, SyntaxSource, WalkBuffers};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::Span;
@@ -34,7 +34,7 @@ pub(crate) struct SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W> {
     instruments: I,
 }
 
-/// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
+/// Unit ECMAScript identifier classifier exposed through `SyntaxOutboundPort::source_words`.
 struct TypeScriptIdentifierTest;
 
 impl IdentifierTest for TypeScriptIdentifierTest {
@@ -58,7 +58,7 @@ impl<
     L: LeafProjection + Send + Sync,
     S: SemanticAnalysis + Send + Sync,
     W: TreeProjection + Send + Sync,
-> SyntaxPort<I> for SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W>
+> SyntaxOutboundPort<I> for SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W>
 {
     type Scratch = OxcWalkScratch;
 

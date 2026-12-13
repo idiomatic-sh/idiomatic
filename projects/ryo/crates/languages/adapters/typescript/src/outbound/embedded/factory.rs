@@ -6,7 +6,7 @@ use super::adapters::vue::adapter::EmbeddedVueAdapter;
 
 /// The adapter that reads the blocks of one single-file component format.
 #[must_use = "constructs the Vue embedded script adapter"]
-pub(crate) fn vue<I>(instruments: I) -> impl super::interface::EmbeddedPort
+pub(crate) fn vue<I>(instruments: I) -> impl super::interface::EmbeddedOutboundPort
 where
     I: ryo_language::Instruments,
 {
@@ -15,7 +15,7 @@ where
 
 /// The adapter that reads the blocks of another single-file component format.
 #[must_use = "constructs the Svelte embedded script adapter"]
-pub(crate) fn svelte<I>(instruments: I) -> impl super::interface::EmbeddedPort
+pub(crate) fn svelte<I>(instruments: I) -> impl super::interface::EmbeddedOutboundPort
 where
     I: ryo_language::Instruments,
 {

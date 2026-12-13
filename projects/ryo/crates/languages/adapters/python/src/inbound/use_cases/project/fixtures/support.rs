@@ -7,7 +7,7 @@ use crate::inbound::use_cases::project::service::ReaderFactory;
 use crate::filesystem;
 use crate::outbound::manifest_reading::factory::pep621;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
 use crate::outbound::notes::factory::postcard;
 use ryo_language::{FileId, ManifestFile, ManifestName, Missing, ReportText, Rows};
@@ -89,8 +89,8 @@ impl ReaderFactory for EmptyReaders {
 /// Builds a `ProjectContract` using the PEP 621 adapter alone.
 pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::ProviderProject<
     impl crate::inbound::use_cases::project::service::ManifestReading,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
+    impl crate::outbound::module_context::interface::ModuleContextOutboundPort,
+    impl crate::outbound::notes::interface::NotesOutboundPort,
     QuietKit,
     crate::Patterns<QuietKit>,
 > {
@@ -105,8 +105,8 @@ pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::ProviderP
 /// Builds a `ProjectContract` using `ManifestReadingFake` alone.
 pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::ProviderProject<
     impl crate::inbound::use_cases::project::service::ManifestReading,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
+    impl crate::outbound::module_context::interface::ModuleContextOutboundPort,
+    impl crate::outbound::notes::interface::NotesOutboundPort,
     QuietKit,
     crate::Patterns<QuietKit>,
 > {
@@ -121,8 +121,8 @@ pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::Provider
 /// Builds a `ProjectContract` with no manifest readers.
 pub(in crate::inbound::use_cases::project) fn empty_contract() -> crate::ProviderProject<
     impl crate::inbound::use_cases::project::service::ManifestReading,
-    impl crate::outbound::module_context::interface::ModuleContextPort,
-    impl crate::outbound::notes::interface::NotesPort,
+    impl crate::outbound::module_context::interface::ModuleContextOutboundPort,
+    impl crate::outbound::notes::interface::NotesOutboundPort,
     QuietKit,
     crate::Patterns<QuietKit>,
 > {

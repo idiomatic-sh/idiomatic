@@ -170,7 +170,7 @@ impl Literals for Redirect {
 #[test]
 fn selected_literal_reader_reaches_notes_and_both_import_projections() {
     use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
-    use crate::outbound::notes::interface::NotesPort as _;
+    use crate::outbound::notes::interface::NotesOutboundPort as _;
     use crate::outbound::syntax::types::SyntaxSource;
     use ryo_language::{Count, Relation, RelationsItem as _, SourcePath};
     let decoder = Redirect::default();

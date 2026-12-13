@@ -21,7 +21,7 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::service::MarkdownVocabularyService;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::pulldown_cmark;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::{
     DiagnosticRows, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
 };
@@ -100,7 +100,7 @@ type ProviderWalk<S, I, L, G> = MarkdownWalk<
 /// Select the same Markdown readers for linking and registration.
 fn build_walk<I>(
     instruments: I,
-) -> ProviderWalk<impl SyntaxPort<I>, I, LabelsService<I>, SyntaxService<I>>
+) -> ProviderWalk<impl SyntaxOutboundPort<I>, I, LabelsService<I>, SyntaxService<I>>
 where
     I: Instruments,
 {
@@ -116,7 +116,7 @@ fn bind_walk<I, L, G>(
     instruments: I,
     labels: L,
     grammar: G,
-) -> ProviderWalk<impl SyntaxPort<I>, I, L, G>
+) -> ProviderWalk<impl SyntaxOutboundPort<I>, I, L, G>
 where
     I: Instruments,
     L: Labels + Send + Sync + 'static,

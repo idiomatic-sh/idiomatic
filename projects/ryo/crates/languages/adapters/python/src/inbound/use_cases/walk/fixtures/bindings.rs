@@ -12,7 +12,7 @@ use crate::domain::raw_format::types::BraceFormatResult;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::contracts::walk as python_walk;
 use crate::fixtures::walking::{declared_keys, walk_words, whole_demand, with_parsed};
-use crate::outbound::brace_format::interface::BraceFormatPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 use ryo_language::{
     CellWord, ColumnNumber, Demand, FactAnswer, FactSource as _, FieldNames, FileSources as _,
     FillExtent, Fillers as _, NameText, Relation, WalkFiles, walk::interface::WalkUseCase as _,
@@ -49,7 +49,7 @@ struct SelectedBrace<B> {
     calls: Arc<AtomicUsize>,
 }
 
-impl<B: BraceFormatPort> BraceFormatPort for SelectedBrace<B> {
+impl<B: BraceFormatOutboundPort> BraceFormatOutboundPort for SelectedBrace<B> {
     fn parse(&self, input: FormatInput<'_>) -> BraceFormatResult {
         assert_eq!(input.0, "plain");
         let _previous = self.calls.fetch_add(1, Ordering::Relaxed);

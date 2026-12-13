@@ -1,6 +1,6 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
@@ -11,7 +11,7 @@ use ryo_language::{FileTreeWriter, Offset, SourcePath, TreeWrite as _, WalkError
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
 pub(crate) struct SyntaxFake<G>(pub(crate) G);
 
-impl<G: Properties + Send + Sync> SyntaxPort for SyntaxFake<G> {
+impl<G: Properties + Send + Sync> SyntaxOutboundPort for SyntaxFake<G> {
     fn read(
         &self,
         text: SyntaxSource<'_>,

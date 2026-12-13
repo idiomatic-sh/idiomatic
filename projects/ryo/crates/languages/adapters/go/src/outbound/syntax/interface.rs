@@ -4,7 +4,7 @@ use super::types::SyntaxSource;
 use ryo_language::{FileTreeWriter, WalkScratch};
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort: Send + Sync {
+pub(crate) trait SyntaxOutboundPort: Send + Sync {
     /// Per-worker reusable parser and scratch buffers kept across files.
     type Scratch: WalkScratch;
 

@@ -6,7 +6,7 @@ use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, N
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::{Bytes, Offset};
 
 /// A scenario: what is done with the notes, shown.

@@ -11,7 +11,7 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::composition::build_oxc_parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::{
     Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeRead as _,
@@ -141,7 +141,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 }
 
 /// Compose the parser with the same grammar passes as a linked walk.
-fn parser<I>(instruments: I) -> impl SyntaxPort<I>
+fn parser<I>(instruments: I) -> impl SyntaxOutboundPort<I>
 where
     I: Instruments,
 {
@@ -381,7 +381,7 @@ fn check_flow_passes<S>(
     standalone: &SemanticFacts,
 ) -> Result<(), String>
 where
-    S: SyntaxPort<OxcPassLog>,
+    S: SyntaxOutboundPort<OxcPassLog>,
 {
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
@@ -830,7 +830,7 @@ fn check_placement() -> String {
 
 /// Verify the selected bindings reader handles piggybacked and fallback reads.
 fn check_semantic_recovery(
-    adapter: &impl SyntaxPort<QuietKit>,
+    adapter: &impl SyntaxOutboundPort<QuietKit>,
     calls: &Mutex<Vec<BindingPass>>,
     mapped: &std::sync::atomic::AtomicUsize,
 ) -> Result<(), String> {

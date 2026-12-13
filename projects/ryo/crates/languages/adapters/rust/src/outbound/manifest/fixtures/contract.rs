@@ -6,7 +6,7 @@ use ryo_language::DependencyKind;
 use ryo_language::Optionality;
 
 use super::super::errors::ManifestError;
-use super::super::interface::ManifestPort;
+use super::super::interface::ManifestOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::Config;
@@ -131,7 +131,7 @@ fn configured(config: &Config) -> &'static str {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl ManifestPort) {
+pub(crate) fn check(adapter: &impl ManifestOutboundPort) {
     run(CASES, Word::Succeeds, |text| {
         adapter
             .read(&FileText(text.into()))

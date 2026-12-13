@@ -7,7 +7,7 @@
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn cargo_platform<I>(
     instruments: I,
-) -> impl crate::outbound::conditions::interface::ConditionsPort
+) -> impl crate::outbound::conditions::interface::ConditionsOutboundPort
 where
     I: ryo_language::Instruments,
 {

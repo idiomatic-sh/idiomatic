@@ -9,7 +9,7 @@ use crate::domain::raw_format::types::{
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::brace_format::factory::ruff_literal_braceformat;
 use crate::outbound::brace_format::fixtures::contract::check;
-use crate::outbound::brace_format::interface::BraceFormatPort as _;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort as _;
 
 fn preserves_selector_kinds_duplicates_and_nested_order() {
     let parsed = BraceGrammarService::new(QuietKit)

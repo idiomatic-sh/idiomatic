@@ -1,7 +1,7 @@
 //! What every `pattern_matching` adapter must pass.
 
 use super::super::errors::PatternMatchingError;
-use super::super::interface::PatternMatchingPort;
+use super::super::interface::PatternMatchingOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
@@ -52,7 +52,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl PatternMatchingPort) {
+pub(crate) fn check(adapter: &impl PatternMatchingOutboundPort) {
     run(CASES, Word::Succeeds, |(pattern, text)| {
         adapter.matches(&Pattern(pattern.into()), &EntryName(text.into()))
     });

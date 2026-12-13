@@ -32,19 +32,19 @@ use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::conditions::factory::cargo_platform;
-use crate::outbound::conditions::interface::ConditionsPort;
+use crate::outbound::conditions::interface::ConditionsOutboundPort;
 use crate::outbound::job_scheduling::factory::rayon as job_scheduler;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
 use crate::outbound::manifest::factory::toml;
-use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::manifest::interface::ManifestOutboundPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::pattern_matching::factory::globset;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
 use crate::outbound::repository::factory::native;
-use crate::outbound::repository::interface::RepositoryPort;
+use crate::outbound::repository::interface::RepositoryOutboundPort;
 use crate::outbound::syntax::factory::ra_ap_syntax;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ryo_language::ProjectContextService;
 use ryo_language::author::concepts::element_reads::service::FirstTokenService;
@@ -553,11 +553,11 @@ where
 
 impl<M, P, S, C, N, I> ProjectPorts for RustProjectPorts<M, P, S, C, N, I>
 where
-    M: ManifestPort,
-    P: PatternMatchingPort,
-    S: JobSchedulingPort,
-    C: ConditionsPort,
-    N: NotesPort,
+    M: ManifestOutboundPort,
+    P: PatternMatchingOutboundPort,
+    S: JobSchedulingOutboundPort,
+    C: ConditionsOutboundPort,
+    N: NotesOutboundPort,
     I: Instruments,
 {
     type Manifest = M;
@@ -575,7 +575,7 @@ where
         &self.manifest
     }
 
-    fn open_repository(&self, root: &RootPath) -> impl RepositoryPort {
+    fn open_repository(&self, root: &RootPath) -> impl RepositoryOutboundPort {
         native(self.instruments.clone(), root.clone())
     }
 
@@ -638,7 +638,7 @@ where
 }
 
 /// Bind both parser passes to the grammar, literal policy and recorder.
-fn parser<I>(opaque: OpaqueMacros<'static>, kit: I) -> impl SyntaxPort
+fn parser<I>(opaque: OpaqueMacros<'static>, kit: I) -> impl SyntaxOutboundPort
 where
     I: Instruments,
 {
@@ -652,7 +652,9 @@ where
 }
 
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> RustWalk<RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
+fn build_walk<I>(
+    instruments: I,
+) -> RustWalk<RustWalkPorts<impl SyntaxOutboundPort, impl NotesOutboundPort, I>>
 where
     I: Instruments,
 {
@@ -662,7 +664,7 @@ where
 fn walk_with_elements<E, I>(
     elements: E,
     instruments: I,
-) -> RustWalk<WalkAssembly<impl SyntaxPort, impl NotesPort, I, E>>
+) -> RustWalk<WalkAssembly<impl SyntaxOutboundPort, impl NotesOutboundPort, I, E>>
 where
     I: Instruments,
     E: ryo_language::ElementReads + Clone,

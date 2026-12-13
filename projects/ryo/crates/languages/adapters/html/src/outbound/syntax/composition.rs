@@ -1,5 +1,5 @@
 //! Compose the HTML parser and its lexical projection.
-use super::interface::SyntaxPort;
+use super::interface::SyntaxOutboundPort;
 use crate::domain::bases::interface::Bases;
 use crate::domain::syntax::interface::{Attributes, Properties};
 use ryo_language::Instruments;
@@ -11,7 +11,7 @@ pub(crate) fn build_parser<I>(
     grammar: impl Attributes + Properties + Send + Sync,
     bases: impl Bases + Send + Sync,
     source: impl ryo_language::Trees + Send + Sync,
-) -> impl SyntaxPort
+) -> impl SyntaxOutboundPort
 where
     I: Instruments,
 {

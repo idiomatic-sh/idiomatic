@@ -2,7 +2,7 @@
 
 use super::walk::service::SyntaxWalk;
 use crate::domain::node_projection::types::WalkBuffers;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
 use ryo_language::{FileTreeWriter, Position};
 
@@ -22,7 +22,7 @@ impl<I: ryo_language::Instruments, W: SyntaxWalk<I>> SyntaxRuffPythonParserAdapt
     }
 }
 
-impl<I: ryo_language::Instruments, W: SyntaxWalk<I> + Send + Sync> SyntaxPort<I>
+impl<I: ryo_language::Instruments, W: SyntaxWalk<I> + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxRuffPythonParserAdapter<I, W>
 {
     fn read(

@@ -11,7 +11,7 @@ use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::types::{Entries, Looks};
 
 /// What every `repository` adapter implements.
-pub(crate) trait RepositoryPort: Send + Sync {
+pub(crate) trait RepositoryOutboundPort: Send + Sync {
     /// The text of the file at `path`; none when it cannot be read.
     fn text(&self, path: &RepoPath) -> Section<FileText>;
 

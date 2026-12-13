@@ -1,4 +1,4 @@
-//! The `swc_html_parser` adapter implementing `SyntaxPort`.
+//! The `swc_html_parser` adapter implementing `SyntaxOutboundPort`.
 
 pub(crate) mod adapter;
 #[cfg(test)]

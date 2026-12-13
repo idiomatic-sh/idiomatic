@@ -4,7 +4,7 @@ use super::constants::MANIFEST;
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingPort,
+    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
 };
 use ryo_language::{ManifestFile, ManifestName};
 
@@ -31,7 +31,7 @@ impl<I, P> ManifestReadingTsconfigAdapter<I, P> {
 }
 
 impl<I: ryo_language::Instruments, P: crate::domain::packages::interface::Packages + Send + Sync>
-    ManifestReadingPort for ManifestReadingTsconfigAdapter<I, P>
+    ManifestReadingOutboundPort for ManifestReadingTsconfigAdapter<I, P>
 {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS

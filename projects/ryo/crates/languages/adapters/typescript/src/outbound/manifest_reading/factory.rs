@@ -14,7 +14,7 @@ pub(crate) fn npm<I, P, C, R>(
     packages: P,
     catalogs: C,
     requirements: R,
-) -> impl super::interface::ManifestReadingPort
+) -> impl super::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     R: crate::domain::catalogs::interface::ReadRequirements + Send + Sync,
@@ -30,7 +30,7 @@ pub(crate) fn pnpm<I, P, C>(
     instruments: I,
     packages: P,
     catalogs: C,
-) -> impl super::interface::ManifestReadingPort
+) -> impl super::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
@@ -41,7 +41,10 @@ where
 
 /// Bind the bun reader to the linked provider.
 #[must_use = "constructs the bun manifest reader"]
-pub(crate) fn bun<I, C>(instruments: I, catalogs: C) -> impl super::interface::ManifestReadingPort
+pub(crate) fn bun<I, C>(
+    instruments: I,
+    catalogs: C,
+) -> impl super::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     C: crate::domain::catalogs::interface::Catalogs + Send + Sync,
@@ -54,7 +57,7 @@ where
 pub(crate) fn tsconfig<I, P>(
     instruments: I,
     packages: P,
-) -> impl super::interface::ManifestReadingPort
+) -> impl super::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,

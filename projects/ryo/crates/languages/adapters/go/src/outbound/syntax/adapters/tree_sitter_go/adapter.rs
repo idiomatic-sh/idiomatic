@@ -23,7 +23,7 @@ use crate::domain::pieces::types::AstPieces;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapes;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 
 use super::constants::{
@@ -435,7 +435,7 @@ impl<
     A: Grammar + Send + Sync,
     S: TreeShapes + Send + Sync,
     O: Pieces + Send + Sync,
-> SyntaxPort for SyntaxTreeSitterGoAdapter<I, T, A, S, O>
+> SyntaxOutboundPort for SyntaxTreeSitterGoAdapter<I, T, A, S, O>
 {
     type Scratch = TreeSitterScratch;
 

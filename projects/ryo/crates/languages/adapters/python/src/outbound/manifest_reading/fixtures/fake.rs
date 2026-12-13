@@ -5,7 +5,7 @@ use crate::domain::packages::types::MetadataDemand;
 use crate::outbound::manifest_reading::types::ManifestRead;
 
 use super::super::errors::ManifestReadingError;
-use super::super::interface::ManifestReadingPort;
+use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::Claim;
 use crate::domain::packages::types::{Declared, Naming, PackageName};
 use ryo_language::{FilePath, ManifestFile, ManifestName};
@@ -14,7 +14,7 @@ use ryo_language::{FilePath, ManifestFile, ManifestName};
 /// and text that opens a table it does not close, an unreadable manifest, is refused.
 pub(crate) struct ManifestReadingFake;
 
-impl ManifestReadingPort for ManifestReadingFake {
+impl ManifestReadingOutboundPort for ManifestReadingFake {
     fn manifests(&self) -> &'static [ManifestName] {
         FAKE_MANIFESTS
     }

@@ -19,7 +19,7 @@ use crate::inbound::use_cases::walk::service::HtmlVocabularyService;
 use crate::inbound::use_cases::walk::use_case::HtmlWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::composition::build_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Readers shared by all relation fills for a linked provider.
@@ -87,7 +87,7 @@ where
 fn build_syntax<I>(
     instruments: I,
     grammar: impl Attributes + Properties + Send + Sync,
-) -> impl SyntaxPort
+) -> impl SyntaxOutboundPort
 where
     I: Instruments,
 {
@@ -102,7 +102,7 @@ where
 /// Build the concrete HTML walk with the selected parser and kit.
 fn build_walk<I>(
     instruments: I,
-) -> ProviderWalk<impl SyntaxPort, I, ProviderView<I, SyntaxService<I>>>
+) -> ProviderWalk<impl SyntaxOutboundPort, I, ProviderView<I, SyntaxService<I>>>
 where
     I: Instruments,
 {
@@ -122,7 +122,7 @@ fn walk_with<S, I, V, A>(
     decorate: impl FnOnce(ProviderView<I, A>) -> V,
 ) -> ProviderWalk<S, I, V, A>
 where
-    S: SyntaxPort,
+    S: SyntaxOutboundPort,
     I: Instruments,
     V: FileView<Instruments = I> + Clone,
     A: Attributes + Properties + Syntax + Clone,

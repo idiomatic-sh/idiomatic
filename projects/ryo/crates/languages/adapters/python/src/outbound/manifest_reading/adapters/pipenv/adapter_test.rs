@@ -4,7 +4,7 @@ use super::adapter::ManifestReadingPipenvAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::contract::{Sample, check};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::Claim;
 use ryo_language::FilePath;
 

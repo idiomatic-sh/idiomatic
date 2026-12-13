@@ -5,7 +5,7 @@ use crate::domain::paths::types::FileText;
 use crate::domain::rust_targets::types::Config;
 use crate::domain::rust_targets::types::Manifest;
 use crate::outbound::manifest::errors::ManifestError;
-use crate::outbound::manifest::interface::ManifestPort;
+use crate::outbound::manifest::interface::ManifestOutboundPort;
 
 /// The `toml` manifest adapter.
 #[derive(Debug)]
@@ -14,7 +14,7 @@ pub(crate) struct ManifestTomlAdapter<I> {
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ManifestPort for ManifestTomlAdapter<I> {
+impl<I: ryo_language::Instruments> ManifestOutboundPort for ManifestTomlAdapter<I> {
     fn read(&self, text: &FileText) -> Result<Manifest, ManifestError> {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(

@@ -6,7 +6,7 @@ use ryo_language::{
 };
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort: Send + Sync {
+pub(crate) trait SyntaxOutboundPort: Send + Sync {
     /// Returns the source-word screening metadata owned by this parser adapter.
     fn source_words(&self) -> SourceWords;
 

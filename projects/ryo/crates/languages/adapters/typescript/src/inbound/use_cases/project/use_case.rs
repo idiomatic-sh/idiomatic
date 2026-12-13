@@ -13,7 +13,7 @@ use crate::domain::manifests::collections::manifests::{
 use crate::domain::manifests::interface::{LinksDemand, Manifests};
 use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::{Fact, PackageSet};
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FilePath, Files, ManifestFile, ManifestName, ManifestReader, NoPerFileProject,
@@ -79,7 +79,7 @@ impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
 where
     I: ryo_language::Instruments,
     R: ManifestReaders,
-    N: NotesPort,
+    N: NotesOutboundPort,
     M: Manifests + Send + Sync,
     P: AssemblePackages + Send + Sync,
     C: ResolveCatalogs + Send + Sync,

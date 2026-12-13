@@ -4,14 +4,14 @@
 
 use super::adapters::toml_parser::adapter::SyntaxTomlParserAdapter;
 use super::adapters::toml_parser::writer::service::ParseEvents;
-use super::interface::SyntaxPort;
+use super::interface::SyntaxOutboundPort;
 
 /// The TOML parser with its event pass selected by the provider.
 #[must_use = "constructs the toml_parser syntax adapter"]
 pub(crate) fn toml_parser<I>(
     instruments: I,
     writer: impl ParseEvents<I> + Send + Sync + 'static,
-) -> impl SyntaxPort<I>
+) -> impl SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
 {

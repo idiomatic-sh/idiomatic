@@ -7,7 +7,7 @@
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn rayon<I>(
     instruments: I,
-) -> impl crate::outbound::job_scheduling::interface::JobSchedulingPort
+) -> impl crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort
 where
     I: ryo_language::Instruments,
 {

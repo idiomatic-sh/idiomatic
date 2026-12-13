@@ -12,7 +12,7 @@ pub(crate) fn ruff_python_parser<I>(
     + crate::domain::node_projection::interface::NodeIdentity
     + Send
     + Sync,
-) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
+) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
 {

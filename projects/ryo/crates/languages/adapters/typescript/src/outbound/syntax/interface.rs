@@ -7,7 +7,7 @@ use crate::domain::syntax::types::Dialect;
 use ryo_language::{FileTree, FileTreeWriter, SourceWords, WalkError, WalkScratch};
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
+pub(crate) trait SyntaxOutboundPort<I: ryo_language::Instruments>: Send + Sync {
     /// Per-worker reusable projection and lazy-pass scratch owned by the adapter across file walks.
     type Scratch: WalkScratch;
 

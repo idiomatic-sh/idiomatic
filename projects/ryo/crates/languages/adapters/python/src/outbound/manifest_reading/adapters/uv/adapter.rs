@@ -7,7 +7,7 @@ use super::constants::MANIFESTS;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::Claim;
 use crate::outbound::manifest_reading::types::ManifestRead;
 
@@ -21,7 +21,7 @@ pub(crate) struct ManifestReadingUvAdapter<I, P> {
 }
 
 impl<I: ryo_language::Instruments, P: crate::domain::packages::interface::Packages + Send + Sync>
-    ManifestReadingPort for ManifestReadingUvAdapter<I, P>
+    ManifestReadingOutboundPort for ManifestReadingUvAdapter<I, P>
 {
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS

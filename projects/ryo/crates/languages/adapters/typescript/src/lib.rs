@@ -48,10 +48,10 @@ use crate::inbound::use_cases::walk::service::ScriptSelectionService;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::{EmbeddedReaders, ScriptSelection, WalkPorts};
 use crate::outbound::embedded::factory::{svelte, vue};
-use crate::outbound::embedded::interface::EmbeddedPort;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::composition::build_oxc_parser;
 use domain::links::service::LinksService;
@@ -91,7 +91,7 @@ struct TypeScriptEmbeddedReaders<V, S> {
     svelte: S,
 }
 
-impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
+impl<V: EmbeddedOutboundPort + 'static, S: EmbeddedOutboundPort + 'static> EmbeddedReaders
     for TypeScriptEmbeddedReaders<V, S>
 {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
@@ -134,7 +134,7 @@ fn read_with_adapter<A>(
     facts: &mut Vec<Fact>,
     refused: &mut Vec<Refused>,
 ) where
-    A: ManifestReadingPort,
+    A: ManifestReadingOutboundPort,
 {
     if !adapter
         .claims()
@@ -177,10 +177,10 @@ struct TypeScriptManifestReaders<N, P, B, T> {
 
 impl<N, P, B, T> ManifestReaders for TypeScriptManifestReaders<N, P, B, T>
 where
-    N: ManifestReadingPort + 'static,
-    P: ManifestReadingPort + 'static,
-    B: ManifestReadingPort + 'static,
-    T: ManifestReadingPort + 'static,
+    N: ManifestReadingOutboundPort + 'static,
+    P: ManifestReadingOutboundPort + 'static,
+    B: ManifestReadingOutboundPort + 'static,
+    T: ManifestReadingOutboundPort + 'static,
 {
     fn manifests(&self) -> &'static [ManifestName] {
         TYPESCRIPT_MANIFESTS
@@ -324,9 +324,9 @@ fn build_walk<I, K>(
     keys: K,
 ) -> TypeScriptWalk<
     WalkPorts<
-        impl outbound::syntax::interface::SyntaxPort<I>,
+        impl outbound::syntax::interface::SyntaxOutboundPort<I>,
         impl ScriptSelection,
-        impl outbound::notes::interface::NotesPort,
+        impl outbound::notes::interface::NotesOutboundPort,
         I,
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::FactNotes,
@@ -436,7 +436,7 @@ fn build_project<I, P, R>(
     I,
     ProjectPorts<
         impl ManifestReaders,
-        impl outbound::notes::interface::NotesPort,
+        impl outbound::notes::interface::NotesOutboundPort,
         impl domain::manifests::interface::Manifests<Readers = R>,
         impl domain::packages::interface::AssemblePackages,
         impl domain::catalogs::interface::ResolveCatalogs,

@@ -19,11 +19,11 @@ use crate::domain::nodes::types::Node;
 
 use crate::domain::raw_format::types::RawFormatToken;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
-/// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
+/// Fills `literal-expression-parse` rows through an injected `LiteralExpressionOutboundPort`.
 pub(crate) struct LiteralExpressionReader<L, W, T, R, P> {
     /// Syntax projections for the provider.
     nodes: R,
@@ -45,7 +45,7 @@ impl<
     P: RawFormat,
 > LiteralExpressionReader<L, W, T, R, P>
 where
-    L: LiteralExpressionPort,
+    L: LiteralExpressionOutboundPort,
 {
     /// Bind the injected grammar and worker at provider construction.
     pub(crate) fn new(
@@ -121,7 +121,7 @@ impl<
     P: RawFormat,
 > LiteralRows for LiteralExpressionReader<L, W, T, R, P>
 where
-    L: LiteralExpressionPort,
+    L: LiteralExpressionOutboundPort,
 {
     /// Writes `literal-expression-parse` rows for `file` into `rows`.
     fn fill_parse(

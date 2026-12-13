@@ -1,6 +1,6 @@
 //! Every project parser accepts an empty package and rejects truncated JSON.
 
-use super::super::interface::ManifestReadingPort;
+use super::super::interface::ManifestReadingOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::interface::PackageLocations as _;
 use crate::domain::packages::types::{Catalog, CatalogTable, Declared, RepositoryPath};
@@ -44,7 +44,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Checks `adapter` against the port's contract: the shared rows, a claim, and facts about the package beside the manifest read.
-pub(crate) fn check(adapter: &impl ManifestReadingPort) {
+pub(crate) fn check(adapter: &impl ManifestReadingOutboundPort) {
     let subject = |text: Input| {
         adapter
             .declared(crate::outbound::manifest_reading::types::ManifestRequest {

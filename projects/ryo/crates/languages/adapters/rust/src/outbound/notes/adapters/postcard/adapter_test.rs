@@ -15,7 +15,7 @@ use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::fixtures::contract::check;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use ryo_language::{Bytes, Offset};
 
 /// A scenario: what is done with the notes, shown.

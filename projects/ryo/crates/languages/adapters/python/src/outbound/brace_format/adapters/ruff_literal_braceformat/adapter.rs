@@ -6,7 +6,7 @@
 use super::service::ParseBraces;
 use crate::domain::format_syntax::types::FormatInput;
 use crate::domain::raw_format::types::BraceFormatResult;
-use crate::outbound::brace_format::interface::BraceFormatPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 
 /// The parser selected for decoded Python brace-format strings.
 #[derive(Debug)]
@@ -27,7 +27,7 @@ impl<I: ryo_language::Instruments, G: ParseBraces> BraceFormatRuffLiteralBracefo
     }
 }
 
-impl<I: ryo_language::Instruments, G: ParseBraces + Send + Sync + 'static> BraceFormatPort
+impl<I: ryo_language::Instruments, G: ParseBraces + Send + Sync + 'static> BraceFormatOutboundPort
     for BraceFormatRuffLiteralBraceformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>) -> BraceFormatResult {

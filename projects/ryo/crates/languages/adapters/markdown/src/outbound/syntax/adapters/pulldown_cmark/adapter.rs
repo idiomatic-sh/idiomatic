@@ -19,7 +19,7 @@ use crate::domain::file_view::types::{
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind, Level};
 use crate::domain::syntax::{interface::Syntax, service::kind_bits};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ryo_language::{
@@ -264,7 +264,7 @@ impl<
     R: RecordDecoded + Send + Sync,
     T: Trees + Send + Sync,
     G: Syntax + Send + Sync,
-> SyntaxPort<I> for SyntaxPulldownCmarkAdapter<I, R, T, G>
+> SyntaxOutboundPort<I> for SyntaxPulldownCmarkAdapter<I, R, T, G>
 {
     fn read(
         &self,

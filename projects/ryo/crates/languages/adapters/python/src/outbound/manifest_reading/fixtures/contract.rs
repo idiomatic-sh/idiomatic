@@ -1,7 +1,7 @@
 //! What every `project` adapter must pass.
 
 use super::super::errors::ManifestReadingError;
-use super::super::interface::ManifestReadingPort;
+use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::Claim;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::selects;
@@ -91,7 +91,7 @@ pub(crate) const CASES: &[Case<Ask, Answer, Failure>] = &[
 /// When the implementation breaks the contract.
 pub(crate) fn check<P>(build: impl Fn(Vec<ManifestFile>) -> P, sample: Sample)
 where
-    P: ManifestReadingPort,
+    P: ManifestReadingOutboundPort,
 {
     let declared = |text: &'static str| -> Result<Answer, Failure> {
         let own = ManifestFile {

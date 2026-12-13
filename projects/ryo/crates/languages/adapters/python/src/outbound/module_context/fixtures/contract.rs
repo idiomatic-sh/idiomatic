@@ -1,7 +1,7 @@
 //! What every `module_context` adapter must pass.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::outbound::module_context::interface::ModuleContextPort;
+use crate::outbound::module_context::interface::ModuleContextOutboundPort;
 use crate::selects;
 use ryo_language::{
     DependencyFingerprint, FilePath, GivenProjectInventory, ObservedEntries,
@@ -133,7 +133,7 @@ pub(crate) fn request(repository: Repository, files: &[&str]) -> OwnedRequest {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl ModuleContextPort) {
+pub(crate) fn check(adapter: &impl ModuleContextOutboundPort) {
     let subject = |ask: Ask| -> Result<Settled, ProjectError> {
         let (repository, files): (Repository, &[&str]) = match ask {
             Ask::Standalone => (Repository::Given, &["mod.py"]),

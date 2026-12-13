@@ -4,9 +4,9 @@
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
@@ -112,7 +112,7 @@ impl Instruments for CountingKit {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, I>>
+) -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesOutboundPort, I>>
 where
     I: Instruments,
 {
@@ -137,7 +137,7 @@ where
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
 
-impl SyntaxPort for FailingSyntax {
+impl SyntaxOutboundPort for FailingSyntax {
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
     }
@@ -150,7 +150,7 @@ impl SyntaxPort for FailingSyntax {
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
 pub(crate) fn failing_walk()
--> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
+-> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesOutboundPort, QuietKit>> {
     failing_walk_with(QuietKit)
 }
 

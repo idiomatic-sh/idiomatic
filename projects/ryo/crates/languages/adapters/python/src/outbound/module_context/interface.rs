@@ -4,7 +4,7 @@ use crate::domain::project_namespace::types::EntryPresence;
 use ryo_language::{FilePath, ProjectError, ProjectRequest};
 
 /// Establish package context from the request's permitted repository input.
-pub(crate) trait ModuleContextPort: Send + Sync {
+pub(crate) trait ModuleContextOutboundPort: Send + Sync {
     /// Return known module identities and all examined marker dependencies, or an honest lookup failure.
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<ModuleContexts, ProjectError>;
 

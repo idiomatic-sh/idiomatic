@@ -19,7 +19,7 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::service::JsonVocabularyService;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::jsonc_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Readers shared by all relation fills for a linked provider.
@@ -77,7 +77,7 @@ type ProviderWalk<S, I, D, G> = JsonWalk<
 /// Wire the walk once for each provider, including parser and relation readers.
 fn build_walk<I>(
     instruments: I,
-) -> ProviderWalk<impl SyntaxPort<I>, I, ryo_language::DecodedService, SyntaxService<I>>
+) -> ProviderWalk<impl SyntaxOutboundPort<I>, I, ryo_language::DecodedService, SyntaxService<I>>
 where
     I: Instruments,
 {
@@ -93,7 +93,7 @@ fn walk_with<I, D, G>(
     instruments: I,
     decode: D,
     grammar: G,
-) -> ProviderWalk<impl SyntaxPort<I>, I, D, G>
+) -> ProviderWalk<impl SyntaxOutboundPort<I>, I, D, G>
 where
     I: Instruments,
     D: ryo_language::Decoded,

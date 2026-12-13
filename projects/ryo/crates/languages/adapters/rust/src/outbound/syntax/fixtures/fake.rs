@@ -2,7 +2,7 @@
 
 use super::script::{Piece, replay_output};
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{SourceWords, WalkError};
 
@@ -10,7 +10,7 @@ use ryo_language::{SourceWords, WalkError};
 #[derive(Clone, Debug)]
 pub(crate) struct SyntaxFake(pub(crate) Piece);
 
-impl SyntaxPort for SyntaxFake {
+impl SyntaxOutboundPort for SyntaxFake {
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
     }

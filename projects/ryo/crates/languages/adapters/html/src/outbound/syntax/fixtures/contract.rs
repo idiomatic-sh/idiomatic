@@ -1,6 +1,6 @@
 //! What every `syntax` adapter must pass.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
@@ -11,7 +11,7 @@ use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, WalkErr
 type Input = &'static str;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
 type Value = bool;
-/// Error type returned by `SyntaxPort::walk`.
+/// Error type returned by `SyntaxOutboundPort::walk`.
 type Failure = WalkError;
 
 /// The contract's rows: a name, one case word, an input and the expected value or error variant. Every implementation runs them.
@@ -48,7 +48,7 @@ fn well_formed(tree: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxPort) {
+pub(crate) fn check(adapter: &impl SyntaxOutboundPort) {
     run(CASES, Word::Succeeds, |text| {
         with_tree(adapter, text, well_formed)
     });
@@ -57,7 +57,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort) {
 
 /// Walks `text` with `adapter` into a fresh `FileTree` and passes the finished tree to `look`.
 pub(crate) fn with_tree<T>(
-    adapter: &impl SyntaxPort,
+    adapter: &impl SyntaxOutboundPort,
     text: &str,
     look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
 ) -> Result<T, WalkError> {
@@ -79,7 +79,7 @@ pub(crate) fn with_tree<T>(
 ///
 /// Propagates any `WalkError` returned by `adapter`.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxPort,
+    adapter: &impl SyntaxOutboundPort,
     source: &str,
 ) -> Result<Vec<(Kind, String)>, WalkError> {
     with_tree(adapter, source, |tree| {

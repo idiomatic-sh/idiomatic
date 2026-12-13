@@ -5,7 +5,7 @@ use crate::domain::packages::constants::PACKAGE;
 use crate::domain::packages::types::{Declared, ManifestPath, RepositoryPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingPort,
+    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
 };
 use ryo_language::{ManifestFile, ManifestName};
 
@@ -38,7 +38,7 @@ impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
     C: crate::domain::catalogs::interface::Catalogs + Send + Sync,
-> ManifestReadingPort for ManifestReadingPnpmAdapter<I, P, C>
+> ManifestReadingOutboundPort for ManifestReadingPnpmAdapter<I, P, C>
 {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS

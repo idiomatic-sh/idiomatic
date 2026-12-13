@@ -5,7 +5,7 @@ use crate::domain::literal_expression_parsing::types::{
 };
 use crate::outbound::literal_expression::factory::ruff_string_annotation;
 use crate::outbound::literal_expression::fixtures::contract::check;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort as _;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort as _;
 
 type Input = &'static str;
 type Value = LiteralParseOutcome;

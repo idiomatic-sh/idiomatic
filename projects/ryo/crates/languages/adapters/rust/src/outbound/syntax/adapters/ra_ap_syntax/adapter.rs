@@ -6,7 +6,7 @@ use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::schemas::repaired;
 use super::types::{ArgumentList, Cursor, RustText, Walker};
 use super::writer::service::SourceStream;
-use crate::outbound::syntax::interface::{Output, SyntaxPort};
+use crate::outbound::syntax::interface::{Output, SyntaxOutboundPort};
 use crate::outbound::syntax::types::SyntaxSource;
 use ra_ap_syntax::Edition;
 use ryo_language::{
@@ -66,7 +66,7 @@ impl<I: ryo_language::Instruments, W: SourceStream> SyntaxRaApSyntaxAdapter<I, W
             .stream_file(whole, builder, &mut walker, &mut cursor);
     }
 }
-impl<I: ryo_language::Instruments, W: SourceStream + Send + Sync> SyntaxPort
+impl<I: ryo_language::Instruments, W: SourceStream + Send + Sync> SyntaxOutboundPort
     for SyntaxRaApSyntaxAdapter<I, W>
 {
     fn source_words(&self) -> SourceWords {

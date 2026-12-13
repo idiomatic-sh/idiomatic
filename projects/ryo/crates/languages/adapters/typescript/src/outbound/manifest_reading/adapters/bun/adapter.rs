@@ -4,7 +4,7 @@ use super::constants::CLAIMS;
 use crate::domain::packages::types::{Declared, ManifestPath};
 use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
-    errors::ManifestReadingError, interface::ManifestReadingPort,
+    errors::ManifestReadingError, interface::ManifestReadingOutboundPort,
 };
 use ryo_language::{ManifestFile, ManifestName};
 
@@ -28,7 +28,7 @@ impl<I, C> ManifestReadingBunAdapter<I, C> {
 }
 
 impl<I: ryo_language::Instruments, C: crate::domain::catalogs::interface::Catalogs + Send + Sync>
-    ManifestReadingPort for ManifestReadingBunAdapter<I, C>
+    ManifestReadingOutboundPort for ManifestReadingBunAdapter<I, C>
 {
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS

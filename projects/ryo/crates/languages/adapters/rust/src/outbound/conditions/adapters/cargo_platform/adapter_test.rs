@@ -5,7 +5,7 @@ use crate::domain::rust_targets::types::Platform;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::conditions::factory::cargo_platform;
 use crate::outbound::conditions::fixtures::contract::check;
-use crate::outbound::conditions::interface::ConditionsPort as _;
+use crate::outbound::conditions::interface::ConditionsOutboundPort as _;
 
 /// The platform as a manifest writes it.
 type Input = &'static str;

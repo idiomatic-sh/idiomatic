@@ -5,7 +5,7 @@ use crate::domain::module_context::interface::ModuleContext;
 pub(crate) fn filesystem<I, M>(
     context: M,
     instruments: I,
-) -> impl super::interface::ModuleContextPort
+) -> impl super::interface::ModuleContextOutboundPort
 where
     I: ryo_language::Instruments,
     M: ModuleContext + Send + Sync,

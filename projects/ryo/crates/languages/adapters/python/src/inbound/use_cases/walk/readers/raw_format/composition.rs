@@ -24,14 +24,14 @@ use crate::domain::raw_format::constants::INCOMPLETE;
 use crate::domain::format_syntax::constants::{NO_CHARACTER, PERCENT_STRING};
 use crate::domain::raw_format::types::RawFormatToken;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{
     Dictionary, Missing, RawFormatFieldRow, RawFormatSegmentRow, ReportText, Rows,
     SyntaxCompleteness,
 };
 
-/// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxPort`.
+/// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxOutboundPort`.
 pub(crate) struct RawFormatReader<F, T, R, W, P> {
     /// Grammar selected by the walk.
     policy: std::sync::Arc<P>,
@@ -64,7 +64,7 @@ impl<
     W: ModelNames,
 > RawFormatReader<F, T, R, W, P>
 where
-    F: FormatSyntaxPort,
+    F: FormatSyntaxOutboundPort,
 {
     /// Share token grammar and the decoder across whole and keyed fills.
     pub(crate) const fn new(
@@ -179,7 +179,7 @@ impl<
     W: ModelNames,
 > RawRows for RawFormatReader<F, T, R, W, P>
 where
-    F: FormatSyntaxPort,
+    F: FormatSyntaxOutboundPort,
 {
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
     fn fill_segment(
@@ -291,7 +291,7 @@ impl<
     I: ryo_language::Instruments,
 > SegmentStream for RawStrings<'_, 'f, F, N, I, T, R, W, P>
 where
-    F: FormatSyntaxPort,
+    F: FormatSyntaxOutboundPort,
     N: Iterator<Item = Numbered<'f>>,
 {
     fn next_segments(&mut self) -> Option<RawSegments<'_>> {

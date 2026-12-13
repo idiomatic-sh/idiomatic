@@ -8,7 +8,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
 use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::pattern_matching::fixtures::contract::check;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort as _;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort as _;
 
 /// The pattern, and the path it is tried on.
 type Input = (&'static str, &'static str);

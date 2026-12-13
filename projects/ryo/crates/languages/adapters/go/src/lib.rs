@@ -50,9 +50,9 @@ use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::inbound::use_cases::walk::{service::GoVocabularyService, use_case::GoWalk};
 use crate::outbound::manifest_reading::factory::gomod;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::factory::tree_sitter_go;
 use domain::links::service::LinksService;
 use domain::modules::service::ModulesService;
@@ -108,8 +108,8 @@ struct GoProjectPorts<M, N, F> {
 impl<M, N, F> ProjectPorts for GoProjectPorts<M, N, F>
 where
     F: ryo_language::Files + Send + Sync,
-    M: ManifestReadingPort,
-    N: NotesPort,
+    M: ManifestReadingOutboundPort,
+    N: NotesOutboundPort,
 {
     type Files = F;
     fn files(&self) -> &F {
@@ -195,8 +195,8 @@ fn build_walk<I>(
 ) -> ProviderWalk<
     I,
     LiteralsService<I>,
-    impl outbound::syntax::interface::SyntaxPort,
-    impl NotesPort,
+    impl outbound::syntax::interface::SyntaxOutboundPort,
+    impl NotesOutboundPort,
     impl FieldClassification + Send + Sync,
 >
 where
@@ -212,8 +212,8 @@ fn walk_over<I, L>(
 ) -> ProviderWalk<
     I,
     L,
-    impl outbound::syntax::interface::SyntaxPort,
-    impl NotesPort,
+    impl outbound::syntax::interface::SyntaxOutboundPort,
+    impl NotesOutboundPort,
     impl FieldClassification + Send + Sync,
 >
 where

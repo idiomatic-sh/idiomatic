@@ -5,7 +5,7 @@ use crate::domain::file_view::types::{Decodings, ParserScratch};
 use ryo_language::{FileTreeWriter, WalkError};
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
+pub(crate) trait SyntaxOutboundPort<I: ryo_language::Instruments>: Send + Sync {
     /// Reads TOML text into `builder`, numbered as the walk numbers it, recording decoded keys and
     /// scalars into `decodings`.
     ///

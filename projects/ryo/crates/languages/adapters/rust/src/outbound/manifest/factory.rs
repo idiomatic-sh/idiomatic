@@ -5,7 +5,9 @@
 
 /// The `toml` manifest adapter.
 #[must_use = "discarding the returned value drops computed data"]
-pub(crate) fn toml<I>(instruments: I) -> impl crate::outbound::manifest::interface::ManifestPort
+pub(crate) fn toml<I>(
+    instruments: I,
+) -> impl crate::outbound::manifest::interface::ManifestOutboundPort
 where
     I: ryo_language::Instruments,
 {

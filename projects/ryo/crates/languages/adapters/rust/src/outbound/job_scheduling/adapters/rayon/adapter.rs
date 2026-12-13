@@ -2,7 +2,7 @@
 //! installs around the language's work, or rayon's global pool outside one. No pool is built here.
 
 use crate::domain::language::constants::COUNT_JOBS;
-use crate::outbound::job_scheduling::interface::JobSchedulingPort;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
 use rayon::prelude::*;
 use ryo_language::{Count, CountName, Instruments, MeasurementCount, PointName};
 
@@ -13,7 +13,7 @@ pub(crate) struct JobSchedulingRayonAdapter<I> {
     pub(crate) instruments: I,
 }
 
-impl<I: Instruments> JobSchedulingPort for JobSchedulingRayonAdapter<I> {
+impl<I: Instruments> JobSchedulingOutboundPort for JobSchedulingRayonAdapter<I> {
     fn run<T, R>(&self, items: &[T], each: &(impl Fn(Count, &T) -> R + Sync)) -> Vec<R>
     where
         T: Sync,

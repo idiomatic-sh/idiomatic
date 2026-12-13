@@ -12,8 +12,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types::{PatternNode, Scripting, Stretch};
 use crate::domain::tokens::types::Token;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
@@ -145,7 +145,7 @@ pub(crate) struct TypeScriptScratch<P> {
     pub(crate) model: ReadIndexes,
     /// Per-file syntax-adapter buffers (lazy semantics/flow/patterns, decoded tokens, sibling stacks).
     pub(crate) walk: WalkBuffers,
-    /// Per-file projection scratch owned by the `SyntaxPort` adapter.
+    /// Per-file projection scratch owned by the `SyntaxOutboundPort` adapter.
     pub(crate) syntax: P,
 }
 
@@ -166,9 +166,9 @@ where
             Instruments = I,
             File<'f> = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I, C>,
         >,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     E: ScriptSelection,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     V: OpenFile<I> + Send + Sync + 'static,
     F: FactNotes + Send + Sync + 'static,
     M: Model + Send + Sync + 'static,

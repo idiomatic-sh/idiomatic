@@ -2,7 +2,7 @@
 
 use super::writer::service::WriteSheet;
 use crate::domain::file_view::types::CssScratch;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{FileTreeWriter, SourcePath, SyntaxAcceptance, TreeWrite as _};
 
@@ -25,7 +25,7 @@ impl<I: ryo_language::Instruments, W: WriteSheet<I>> SyntaxCssparserAdapter<I, W
     }
 }
 
-impl<I: ryo_language::Instruments, W: WriteSheet<I> + Send + Sync> SyntaxPort<I>
+impl<I: ryo_language::Instruments, W: WriteSheet<I> + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxCssparserAdapter<I, W>
 {
     fn read(

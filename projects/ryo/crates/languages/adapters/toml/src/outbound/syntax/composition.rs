@@ -1,6 +1,6 @@
 //! TOML provider composition for the parser and its per-file tree writer.
 
-use super::interface::SyntaxPort;
+use super::interface::SyntaxOutboundPort;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::syntax::interface::Syntax;
 use ryo_language::Instruments;
@@ -12,7 +12,7 @@ pub(crate) fn build_parser<I>(
     recorder: impl FileView + Send + Sync + 'static,
     grammar: impl Syntax + Send + Sync + 'static,
     source: impl ryo_language::Trees + Send + Sync + 'static,
-) -> impl SyntaxPort<I>
+) -> impl SyntaxOutboundPort<I>
 where
     I: Instruments,
 {

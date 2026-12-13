@@ -7,7 +7,7 @@
 #[must_use = "returns the PEP 621 manifest reading adapter"]
 pub(crate) fn pep621<I, P, D>(
     policies: super::types::ManifestPolicies<I, P, D>,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
@@ -21,7 +21,7 @@ where
 pub(crate) fn uv<I, P>(
     packages: P,
     instruments: I,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
@@ -36,7 +36,7 @@ where
 #[must_use = "returns the Poetry manifest reading adapter"]
 pub(crate) fn poetry<I, P, D>(
     policies: super::types::ManifestPolicies<I, P, D>,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
@@ -52,7 +52,7 @@ pub(crate) fn pip<I, P, D>(
     dependencies: D,
     instruments: I,
     available: super::types::AvailableManifests,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
@@ -70,7 +70,7 @@ where
 #[must_use = "returns the Pipenv manifest reading adapter"]
 pub(crate) fn pipenv<I, P, D>(
     policies: super::types::ManifestPolicies<I, P, D>,
-) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
+) -> impl crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,

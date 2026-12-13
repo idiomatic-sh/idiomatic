@@ -12,7 +12,7 @@
 
 use super::writer::service::ParseEvents;
 use crate::domain::file_view::types::{Decodings, ParserScratch};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{FileTreeWriter, WalkError};
 
@@ -33,7 +33,7 @@ impl<I: ryo_language::Instruments, W: ParseEvents<I>> SyntaxTomlParserAdapter<I,
         }
     }
 }
-impl<I: ryo_language::Instruments, W: ParseEvents<I> + Send + Sync> SyntaxPort<I>
+impl<I: ryo_language::Instruments, W: ParseEvents<I> + Send + Sync> SyntaxOutboundPort<I>
     for SyntaxTomlParserAdapter<I, W>
 {
     fn read(

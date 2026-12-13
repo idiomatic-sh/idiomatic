@@ -4,7 +4,7 @@ use super::constants::{
     EXTENSION, SVELTE_CLOSE, SVELTE_COMMENT_CLOSE, SVELTE_COMMENT_OPEN, SVELTE_LANG, SVELTE_OPEN,
     SVELTE_SELF_CLOSE, SVELTE_TAG_END, SVELTE_TSX, SVELTE_TYPESCRIPT,
 };
-use crate::outbound::embedded::interface::EmbeddedPort;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
 use crate::outbound::embedded::types::{Block, BlockLanguage, Blocks, Markup, Start};
 use ryo_language::{Recognition, SourcePath};
 
@@ -48,7 +48,7 @@ fn dialect(attributes: Markup<'_>) -> BlockLanguage {
     }
 }
 
-impl<I: ryo_language::Instruments> EmbeddedPort for EmbeddedSvelteAdapter<I> {
+impl<I: ryo_language::Instruments> EmbeddedOutboundPort for EmbeddedSvelteAdapter<I> {
     fn claims(&self, path: SourcePath<'_>) -> Recognition {
         if path.as_ref().ends_with(EXTENSION) {
             Recognition::Reads

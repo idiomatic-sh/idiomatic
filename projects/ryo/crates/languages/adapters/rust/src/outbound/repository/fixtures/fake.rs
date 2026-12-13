@@ -1,6 +1,6 @@
 //! The fake of the `repository` port: what the language's tests stand in for it with.
 
-use super::super::interface::RepositoryPort;
+use super::super::interface::RepositoryOutboundPort;
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 
@@ -34,7 +34,7 @@ fn joined(directory: &str, name: &str) -> String {
     }
 }
 
-impl RepositoryPort for RepositoryFake {
+impl RepositoryOutboundPort for RepositoryFake {
     fn text(&self, path: &RepoPath) -> Section<FileText> {
         let path: &str = &path.0;
         self.files

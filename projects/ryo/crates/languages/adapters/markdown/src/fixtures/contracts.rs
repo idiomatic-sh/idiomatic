@@ -35,7 +35,7 @@ pub(crate) fn view() -> crate::domain::file_view::service::FileViewService<
 }
 
 /// Parser with the same token recorder and source policy as the provider.
-pub(crate) fn parser() -> impl crate::outbound::syntax::interface::SyntaxPort<QuietKit> {
+pub(crate) fn parser() -> impl crate::outbound::syntax::interface::SyntaxOutboundPort<QuietKit> {
     crate::outbound::syntax::factory::pulldown_cmark(
         QuietKit,
         view(),

@@ -259,7 +259,7 @@ impl<R: super::RecordDecoded> super::RecordDecoded for MarkedTokens<R> {
 /// Parse inline code and read the marked token alongside the original source.
 fn recorded_token() -> Value {
     use crate::fixtures::contract::QuietKit;
-    use crate::outbound::syntax::interface::SyntaxPort as _;
+    use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
     use crate::outbound::syntax::types::SyntaxSource;
     use ryo_language::TreeRead as _;
 

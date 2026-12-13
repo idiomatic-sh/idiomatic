@@ -2,7 +2,7 @@
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralDialect, LiteralParseOutcome,
 };
-use crate::outbound::literal_expression::interface::LiteralExpressionPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 
 /// The parser used by the Python relation's static composition.
 #[derive(Debug)]
@@ -11,7 +11,7 @@ pub(crate) struct LiteralExpressionRuffStringAnnotationAdapter<I> {
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LiteralExpressionPort
+impl<I: ryo_language::Instruments> LiteralExpressionOutboundPort
     for LiteralExpressionRuffStringAnnotationAdapter<I>
 {
     fn parse(&self, carrier: CarrierInput<'_>, dialect: LiteralDialect) -> LiteralParseOutcome {

@@ -12,8 +12,8 @@ use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::Modfile;
 
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
@@ -104,13 +104,13 @@ where
             Instruments = I,
             File<'f> = GoWalkFile<'f, WalkNotes<N, A>, I>,
         >,
-    S: SyntaxPort + 'static,
+    S: SyntaxOutboundPort + 'static,
     F: FieldClassification + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     M: Modfile + Send + Sync + 'static,
     V: FileView<Kit = I> + Send + Sync + 'static,
     A: FactNotes + Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
 {
     type Scratch = GoScratch<S::Scratch>;

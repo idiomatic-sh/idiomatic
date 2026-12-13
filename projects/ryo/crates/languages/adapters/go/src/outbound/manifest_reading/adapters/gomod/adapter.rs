@@ -15,7 +15,7 @@ use crate::domain::modules::types::{
     ModuleVersion, Replacement, Requirement,
 };
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::manifest_reading::types::{DirectiveVerb, ManifestLine};
 
 /// The `gomod` manifest reading adapter.
@@ -182,7 +182,7 @@ fn declare(
     Ok(())
 }
 
-impl<I: ryo_language::Instruments, L: Literals + Send + Sync> ManifestReadingPort
+impl<I: ryo_language::Instruments, L: Literals + Send + Sync> ManifestReadingOutboundPort
     for ManifestReadingGomodAdapter<I, L>
 {
     fn declared(

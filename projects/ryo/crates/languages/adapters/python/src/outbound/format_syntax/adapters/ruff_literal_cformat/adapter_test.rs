@@ -9,7 +9,7 @@ use crate::domain::format_syntax::types::{
     FormatArgument, FormatDialect, FormatErrorKind, FormatParseError, FormatParseResult,
     FormatQuantityMode, FormatSummary, ParsedFormat,
 };
-use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort as _;
 
 fn parsed(source: &str) -> ParsedFormat {
     match ruff_literal_cformat(

@@ -10,7 +10,7 @@ use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
@@ -75,7 +75,7 @@ where
             Instruments = I,
             File<'f> = crate::domain::file_view::types::HtmlFile<'f, I>,
         >,
-    S: SyntaxPort + 'static,
+    S: SyntaxOutboundPort + 'static,
     I: Instruments,
 {
     type Scratch = HtmlScratch;

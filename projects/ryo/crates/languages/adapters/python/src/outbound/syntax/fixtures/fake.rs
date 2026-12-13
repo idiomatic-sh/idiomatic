@@ -1,6 +1,6 @@
 //! The fake of the `syntax` port: what tests stand in for it with.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::{SyntaxSource, WalkOptions};
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
 use crate::domain::node_projection::types::{WalkBuffers, Walked, WalkedAst, Wholeness};
@@ -12,11 +12,11 @@ use ryo_language::{
     FieldCode, FileTreeWriter, NameText, Offset, Position, SyntaxCompleteness, TreeWrite as _,
 };
 
-/// Test double for `SyntaxPort` writing a module root and optional single token.
+/// Test double for `SyntaxOutboundPort` writing a module root and optional single token.
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl SyntaxPort<crate::fixtures::contract::QuietKit> for SyntaxFake {
+impl SyntaxOutboundPort<crate::fixtures::contract::QuietKit> for SyntaxFake {
     fn read(
         &self,
         text: SyntaxSource<'_>,

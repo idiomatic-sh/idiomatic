@@ -1,6 +1,6 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::SyntaxSource;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::Output as _;
@@ -13,7 +13,7 @@ use ryo_language::{FileTreeWriter, Offset};
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SyntaxFake;
 
-impl SyntaxPort for SyntaxFake {
+impl SyntaxOutboundPort for SyntaxFake {
     type Scratch = ();
 
     fn read(

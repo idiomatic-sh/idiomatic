@@ -16,7 +16,7 @@ pub(crate) fn oxc_parser<I, E, A, F, P, L, S, W>(
     instruments: I,
     source: E,
     passes: ParserPasses<A, F, P, L, S, W>,
-) -> impl super::interface::SyntaxPort<I>
+) -> impl super::interface::SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
     E: ryo_language::Trees + Send + Sync,

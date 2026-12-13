@@ -5,7 +5,7 @@ use crate::domain::node_projection::types::{WalkBuffers, Walked};
 use ryo_language::{FileTreeWriter, Position};
 
 /// What every `syntax` adapter implements.
-pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
+pub(crate) trait SyntaxOutboundPort<I: ryo_language::Instruments>: Send + Sync {
     /// Reads Python text into `builder`, invokes `on_walked` for string-annotation expansion rounds,
     /// and finally lends the completed `WalkedTree` while parses remain live, returning `buffers`
     /// with retained capacities for reuse on the next file.

@@ -11,7 +11,7 @@ use crate::domain::node_projection::types::{ChildField, Placed, WalkBuffers, Wal
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{Count, FieldRequest, FileTreeFactory, FileTrees as _, writer};

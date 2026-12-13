@@ -18,9 +18,9 @@ use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VAL
 
 use crate::domain::syntax::types::{Kind, Leaf};
 
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{SyntaxSource, TapeTexts};
 use crate::types::RustPoint;
 
@@ -460,8 +460,8 @@ where
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
     M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
-    S: SyntaxPort + 'static,
-    N: NotesPort + 'static,
+    S: SyntaxOutboundPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: Instruments,
 {
     type Scratch = RustScratch;

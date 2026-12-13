@@ -134,7 +134,7 @@ fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
 fn notes_and_name_rows_record_on_the_linked_worker() {
     use crate::fixtures::contract::ColumnSink;
     use crate::outbound::notes::factory::postcard;
-    use crate::outbound::notes::interface::NotesPort as _;
+    use crate::outbound::notes::interface::NotesOutboundPort as _;
     use ryo_language::{
         ByteSlice, Demand, FactAnswer, FieldRequest, FileId, LanguageNaming, NoteRequest, Relation,
         SourcePath, VisitRequest, WalkRequest, WordRequest,

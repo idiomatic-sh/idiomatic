@@ -5,7 +5,7 @@ use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::FileText;
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::fixtures::contract::{check, shown};
-use crate::outbound::manifest::interface::ManifestPort as _;
+use crate::outbound::manifest::interface::ManifestOutboundPort as _;
 
 /// The text of a manifest.
 type Input = &'static str;

@@ -2,7 +2,7 @@
 //! span-balance spy kit, and helper visitors for exercising `WalkUseCase::walk`.
 
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
@@ -48,7 +48,7 @@ impl Instruments for CountingKit {
 /// Syntax port double that always fails with `WalkError::Library`.
 pub(crate) struct FailingSyntax;
 
-impl SyntaxPort for FailingSyntax {
+impl SyntaxOutboundPort for FailingSyntax {
     fn read(
         &self,
         _text: SyntaxSource<'_>,

@@ -3,13 +3,14 @@
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::{ProjectPorts as _, RustManifests};
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::Instruments;
 
 /// The `walk` use case over the language's real syntax and notes adapters.
 #[must_use = "builds the concrete Rust walk for crate unit tests"]
-pub(crate) fn walk() -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl NotesPort, QuietKit>> {
+pub(crate) fn walk()
+-> RustWalk<crate::RustWalkPorts<impl SyntaxOutboundPort, impl NotesOutboundPort, QuietKit>> {
     walk_with(QuietKit)
 }
 
@@ -17,7 +18,7 @@ pub(crate) fn walk() -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl Note
 #[must_use = "builds the Rust walk with the caller's instruments"]
 pub(crate) fn walk_with<I>(
     instruments: I,
-) -> RustWalk<crate::RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
+) -> RustWalk<crate::RustWalkPorts<impl SyntaxOutboundPort, impl NotesOutboundPort, I>>
 where
     I: Instruments,
 {

@@ -13,9 +13,9 @@ use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort as _;
+use crate::outbound::notes::interface::NotesOutboundPort as _;
 use crate::outbound::syntax::composition::build_oxc_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::Connected as _;
 use ryo_language::FileSources as _;
@@ -507,9 +507,9 @@ struct CountingSyntax<S> {
     patterns: AtomicUsize,
 }
 
-impl<S, I: ryo_language::Instruments> SyntaxPort<I> for CountingSyntax<S>
+impl<S, I: ryo_language::Instruments> SyntaxOutboundPort<I> for CountingSyntax<S>
 where
-    S: SyntaxPort<I>,
+    S: SyntaxOutboundPort<I>,
 {
     type Scratch = S::Scratch;
 

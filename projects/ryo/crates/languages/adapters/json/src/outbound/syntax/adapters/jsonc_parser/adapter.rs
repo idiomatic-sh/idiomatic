@@ -15,7 +15,7 @@ use super::types::{JsoncText, Reporting};
 use super::writer::{JsonTokenWriter, Sink as _};
 use crate::domain::file_view::types::{Decodings, OpenConstruct};
 use crate::domain::syntax::types::Dialect;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use jsonc_parser::errors::ParseError;
 use jsonc_parser::{
@@ -57,7 +57,7 @@ impl<
     V: crate::domain::file_view::interface::FileView + Send + Sync,
     T: Trees + Send + Sync,
     G: crate::domain::syntax::interface::Syntax + Send + Sync,
-> SyntaxPort<I> for SyntaxJsoncParserAdapter<I, V, T, G>
+> SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, V, T, G>
 {
     fn read(
         &self,

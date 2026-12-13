@@ -31,7 +31,7 @@ impl ryo_language::WalkScratch for OxcWalkScratch {
 ///
 /// These operations belong to the storage owned by `OxcWalkScratch`. Only that
 /// scratch type knows the allocator and the retained buffers that must be reset
-/// together. The enclosing syntax adapter selects this storage via `SyntaxPort::Scratch`.
+/// together. The enclosing syntax adapter selects this storage via `SyntaxOutboundPort::Scratch`.
 pub(in super::super) trait ArenaScratch {
     /// Takes the reusable `Allocator` out of `scratch` for a fresh parse.
     fn take_allocator(&mut self) -> Allocator;

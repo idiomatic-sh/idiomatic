@@ -6,7 +6,7 @@ use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::outbound::syntax::fixtures::contract::check;
 use crate::outbound::syntax::interface::Output;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,

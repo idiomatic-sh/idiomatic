@@ -16,7 +16,7 @@ use crate::inbound::use_cases::project::service::{
 };
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::{
     AvailableManifests, Claim, ManifestPolicies, ManifestRead,
 };
@@ -310,13 +310,13 @@ fn format_readers<I, W, B>(
     I,
     W,
     B,
-    impl outbound::format_syntax::interface::FormatSyntaxPort,
-    impl outbound::literal_expression::interface::LiteralExpressionPort,
+    impl outbound::format_syntax::interface::FormatSyntaxOutboundPort,
+    impl outbound::literal_expression::interface::LiteralExpressionOutboundPort,
 >
 where
     I: Instruments,
     W: ModelNames + Clone + Send + Sync + 'static,
-    B: outbound::brace_format::interface::BraceFormatPort,
+    B: outbound::brace_format::interface::BraceFormatOutboundPort,
 {
     let percent = format_syntax(names.clone(), instruments.clone());
     let braces = Arc::new(BraceFormatReader::new(
@@ -389,11 +389,11 @@ fn build_walk<I, W>(
     diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
 ) -> ProviderWalk<
     I,
-    impl outbound::syntax::interface::SyntaxPort<I>,
-    impl outbound::notes::interface::NotesPort,
-    impl outbound::brace_format::interface::BraceFormatPort,
-    impl outbound::format_syntax::interface::FormatSyntaxPort,
-    impl outbound::literal_expression::interface::LiteralExpressionPort,
+    impl outbound::syntax::interface::SyntaxOutboundPort<I>,
+    impl outbound::notes::interface::NotesOutboundPort,
+    impl outbound::brace_format::interface::BraceFormatOutboundPort,
+    impl outbound::format_syntax::interface::FormatSyntaxOutboundPort,
+    impl outbound::literal_expression::interface::LiteralExpressionOutboundPort,
     impl KeyedRows + Send + Sync,
     impl StringAnnotations + Send + Sync,
     W,
@@ -712,8 +712,8 @@ fn project_with<R, C, N, I, W>(
 where
     W: domain::patterns::interface::MatchWorkspaces + Clone + Send + Sync + 'static,
     R: ReaderFactory,
-    C: outbound::module_context::interface::ModuleContextPort,
-    N: outbound::notes::interface::NotesPort,
+    C: outbound::module_context::interface::ModuleContextOutboundPort,
+    N: outbound::notes::interface::NotesOutboundPort,
     I: Instruments,
 {
     let reading = ManifestReadingService::new(
@@ -736,8 +736,8 @@ fn project_using<R, C, N, I, W>(
 where
     W: domain::patterns::interface::MatchWorkspaces + Clone + Send + Sync + 'static,
     R: ManifestReading,
-    C: outbound::module_context::interface::ModuleContextPort,
-    N: outbound::notes::interface::NotesPort,
+    C: outbound::module_context::interface::ModuleContextOutboundPort,
+    N: outbound::notes::interface::NotesOutboundPort,
     I: Instruments,
 {
     let ManifestPolicies {
@@ -766,8 +766,8 @@ fn build_project<I>(
     instruments: I,
 ) -> ProviderProject<
     impl ManifestReading,
-    impl outbound::module_context::interface::ModuleContextPort,
-    impl outbound::notes::interface::NotesPort,
+    impl outbound::module_context::interface::ModuleContextOutboundPort,
+    impl outbound::notes::interface::NotesOutboundPort,
     I,
     Patterns<I>,
 >
@@ -784,7 +784,9 @@ where
 }
 
 /// Share one ancestry policy across disk and host-supplied module context.
-fn filesystem<I>(instruments: I) -> impl outbound::module_context::interface::ModuleContextPort
+fn filesystem<I>(
+    instruments: I,
+) -> impl outbound::module_context::interface::ModuleContextOutboundPort
 where
     I: Instruments,
 {

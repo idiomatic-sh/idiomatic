@@ -5,7 +5,7 @@ use crate::domain::paths::types::EntryName;
 use crate::domain::paths::types::Matching;
 use crate::domain::rust_targets::types::Pattern;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
-use crate::outbound::pattern_matching::interface::PatternMatchingPort;
+use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
 
 /// The `globset` matching adapter.
 #[derive(Debug)]
@@ -14,7 +14,9 @@ pub(crate) struct PatternMatchingGlobsetAdapter<I> {
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> PatternMatchingPort for PatternMatchingGlobsetAdapter<I> {
+impl<I: ryo_language::Instruments> PatternMatchingOutboundPort
+    for PatternMatchingGlobsetAdapter<I>
+{
     fn matches(
         &self,
         pattern: &Pattern,

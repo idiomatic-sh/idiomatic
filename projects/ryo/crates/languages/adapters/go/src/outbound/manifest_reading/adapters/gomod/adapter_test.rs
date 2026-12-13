@@ -6,7 +6,7 @@ use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::domain::modules::types::{Declared, Indirectness, Manifestness};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::contract::check;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestLine;
 use ryo_language::ManifestText;
 

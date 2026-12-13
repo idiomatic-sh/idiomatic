@@ -22,7 +22,7 @@ use crate::domain::relations::collections::relations::{
 
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
     FillExtent, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem,
@@ -129,7 +129,7 @@ where
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,
     M: crate::domain::mention::interface::Mention + Send + Sync + 'static,
     S: Send + Sync + 'static,
-    N: NotesPort + 'static,
+    N: NotesOutboundPort + 'static,
     I: ryo_language::Instruments,
 {
     type Instruments = I;

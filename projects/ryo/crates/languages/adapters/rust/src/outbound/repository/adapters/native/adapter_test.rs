@@ -11,7 +11,7 @@ use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::factory::native;
 use crate::outbound::repository::fixtures::contract::{FILES, check};
-use crate::outbound::repository::interface::RepositoryPort as _;
+use crate::outbound::repository::interface::RepositoryOutboundPort as _;
 use ryo_language::RootPath;
 
 /// What a row of the cases asks of the files.

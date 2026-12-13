@@ -5,7 +5,9 @@
 
 /// The `postcard` notes adapter.
 #[must_use = "constructs the postcard notes adapter"]
-pub(crate) fn postcard<I>(instruments: I) -> impl crate::outbound::notes::interface::NotesPort
+pub(crate) fn postcard<I>(
+    instruments: I,
+) -> impl crate::outbound::notes::interface::NotesOutboundPort
 where
     I: ryo_language::Instruments,
 {

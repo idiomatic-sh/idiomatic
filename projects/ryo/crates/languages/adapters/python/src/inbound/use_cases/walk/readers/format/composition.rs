@@ -10,7 +10,7 @@ use crate::domain::node_projection::interface::SemanticNodes;
 use crate::domain::node_projection::types::{Numbered, SyntaxFile};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 
 /// Fills decoded percent-format rows through an injected grammar and writer.
 pub(crate) struct FormatReader<F, W, T, R> {
@@ -26,7 +26,7 @@ pub(crate) struct FormatReader<F, W, T, R> {
 
 impl<R: SemanticNodes, P, W: WriteFormats, T: LiteralValues> FormatReader<P, W, T, R>
 where
-    P: FormatSyntaxPort,
+    P: FormatSyntaxOutboundPort,
 {
     /// Bind the injected grammar and worker at provider construction.
     pub(crate) fn new(
@@ -74,7 +74,7 @@ where
 impl<R: SemanticNodes, P, W: WriteFormats, T: LiteralValues> PercentRows
     for FormatReader<P, W, T, R>
 where
-    P: FormatSyntaxPort,
+    P: FormatSyntaxOutboundPort,
 {
     /// Writes `format-parse` rows for `file` into `rows`.
     fn fill_parse(

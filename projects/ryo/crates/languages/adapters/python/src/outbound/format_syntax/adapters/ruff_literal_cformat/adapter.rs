@@ -8,7 +8,7 @@
 use super::service::ParsePercent;
 use super::types::Failure;
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 
 /// The parser used by the Python language composition.
 #[derive(Debug)]
@@ -29,7 +29,7 @@ impl<I: ryo_language::Instruments, G: ParsePercent> FormatSyntaxRuffLiteralCform
     }
 }
 
-impl<I: ryo_language::Instruments, G: ParsePercent + Send + Sync + 'static> FormatSyntaxPort
+impl<I: ryo_language::Instruments, G: ParsePercent + Send + Sync + 'static> FormatSyntaxOutboundPort
     for FormatSyntaxRuffLiteralCformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {

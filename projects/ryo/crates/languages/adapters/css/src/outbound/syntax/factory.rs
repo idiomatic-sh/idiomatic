@@ -5,14 +5,14 @@
 use super::adapters::cssparser::adapter::SyntaxCssparserAdapter;
 use super::adapters::cssparser::writer::service::WriteSheet;
 
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 /// The `cssparser` syntax adapter: Servo's CSS parser.
 #[must_use = "discarding the constructed adapter drops the parser"]
 pub(crate) fn cssparser<I>(
     instruments: I,
     writer: impl WriteSheet<I> + Send + Sync,
-) -> impl SyntaxPort<I>
+) -> impl SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
 {

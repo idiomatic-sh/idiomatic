@@ -3,7 +3,7 @@
 use crate::inbound::use_cases::project::use_case::ProjectPorts;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 
 /// Test project ports backed by `ManifestReadingFake` and the real postcard notes codec.
 pub(crate) struct FakeProjectPorts<N> {
@@ -17,7 +17,7 @@ pub(crate) struct FakeProjectPorts<N> {
 
 impl<N> ProjectPorts for FakeProjectPorts<N>
 where
-    N: NotesPort,
+    N: NotesOutboundPort,
 {
     type Files = ryo_language::FilesService<crate::fixtures::contract::QuietKit>;
     fn files(&self) -> &Self::Files {

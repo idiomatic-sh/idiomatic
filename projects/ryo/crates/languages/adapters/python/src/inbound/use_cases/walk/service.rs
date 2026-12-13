@@ -35,8 +35,8 @@ use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use crate::inbound::use_cases::walk::use_case::{WalkNotes, WalkPorts};
 
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
@@ -311,7 +311,7 @@ impl Default for PythonWalkScratch {
     }
 }
 
-impl<I: Instruments, N: NotesPort, K: FactNotes> WriteNotes<I> for WalkNotes<N, K> {
+impl<I: Instruments, N: NotesOutboundPort, K: FactNotes> WriteNotes<I> for WalkNotes<N, K> {
     fn write_source(
         &self,
         syntax: &SyntaxFile<'_, I>,
@@ -519,7 +519,7 @@ where
     P: RawRows + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: WriteNotes<I> + Send + Sync + 'static,
     I: Instruments,
     B: BraceRows + Send + Sync + 'static,
@@ -550,7 +550,7 @@ where
     P: RawRows + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     N: WriteNotes<I> + Send + Sync + 'static,
     I: Instruments,
     B: BraceRows + Send + Sync + 'static,

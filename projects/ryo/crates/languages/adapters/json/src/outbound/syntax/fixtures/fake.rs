@@ -1,6 +1,6 @@
 //! The fake of the `syntax` port: what the language's tests stand in for it with.
 
-use super::super::interface::SyntaxPort;
+use super::super::interface::SyntaxOutboundPort;
 use super::super::types::SyntaxSource;
 use crate::domain::file_view::types::{Decodings, OpenConstruct};
 use crate::domain::nodes::types::Node;
@@ -17,7 +17,9 @@ pub(crate) struct SyntaxFake<G> {
     grammar: G,
 }
 
-impl<I: ryo_language::Instruments, G: Syntax + Send + Sync> SyntaxPort<I> for SyntaxFake<G> {
+impl<I: ryo_language::Instruments, G: Syntax + Send + Sync> SyntaxOutboundPort<I>
+    for SyntaxFake<G>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,

@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::embedded::factory::vue;
 use crate::outbound::embedded::fixtures::contract::check;
-use crate::outbound::embedded::interface::EmbeddedPort as _;
+use crate::outbound::embedded::interface::EmbeddedOutboundPort as _;
 use crate::outbound::embedded::types::{BlockLanguage, Markup};
 
 /// What a row asks of the adapter.

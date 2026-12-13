@@ -9,7 +9,7 @@ use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::CssPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
@@ -120,7 +120,7 @@ where
             Instruments = I,
             File<'f> = crate::domain::file_view::types::CssFile<'f, I>,
         >,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     I: Instruments,
 {
     type Scratch = CssScratch;

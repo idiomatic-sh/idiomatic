@@ -22,7 +22,7 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::inbound::use_cases::walk::{service::TomlVocabularyService, use_case::TomlWalk};
 use crate::outbound::syntax::composition::build_parser;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use ryo_language::DiagnosticRows;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
@@ -94,7 +94,7 @@ type BoundWalk<I, S> = ProviderWalk<
 >;
 
 /// Select the TOML parser and readers for both linking and registration.
-fn build_walk<I>(instruments: I) -> BoundWalk<I, impl SyntaxPort<I>>
+fn build_walk<I>(instruments: I) -> BoundWalk<I, impl SyntaxOutboundPort<I>>
 where
     I: Instruments,
 {
@@ -123,7 +123,7 @@ where
     I: Instruments,
     V: FileView<Instruments = I> + Clone + Send + Sync + 'static,
     D: Documents + Send + Sync + 'static,
-    S: SyntaxPort<I> + 'static,
+    S: SyntaxOutboundPort<I> + 'static,
     G: Vocabulary + Clone + Send + Sync + 'static,
     E: DiagnosticRows + Send + Sync + 'static,
 {

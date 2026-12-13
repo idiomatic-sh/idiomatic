@@ -21,7 +21,7 @@ use crate::domain::{
     },
     tokens::types::Token,
 };
-use crate::outbound::syntax::{interface::SyntaxPort, types::SyntaxSource};
+use crate::outbound::syntax::{interface::SyntaxOutboundPort, types::SyntaxSource};
 use ryo_language::{
     ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees, WalkError,
     WrittenTarget,
@@ -500,7 +500,7 @@ impl<
     T: Trees + Send + Sync,
     W: WriteLexical + Send + Sync,
     A: Attributes + Properties + Send + Sync,
-> SyntaxPort for SyntaxSwcHtmlParserAdapter<I, B, T, W, A>
+> SyntaxOutboundPort for SyntaxSwcHtmlParserAdapter<I, B, T, W, A>
 {
     fn read(
         &self,

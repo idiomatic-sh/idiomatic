@@ -11,7 +11,7 @@ use crate::domain::language::{interface::LanguageServicePort as _, service::Lang
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     Count, DiagnosticRows as _, FileId, FileTree, FrozenDictionary, Lookup as _, Missing, Position,

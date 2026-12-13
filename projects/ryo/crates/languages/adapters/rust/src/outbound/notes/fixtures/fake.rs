@@ -1,7 +1,7 @@
 //! The fake of the `notes` port: what the language's tests stand in for it with.
 
 use super::super::errors::NotesError;
-use super::super::interface::NotesPort;
+use super::super::interface::NotesOutboundPort;
 use crate::domain::fact_notes::types::Note;
 use ryo_language::{ByteSlice, Bytes};
 
@@ -9,7 +9,7 @@ use ryo_language::{ByteSlice, Bytes};
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NotesFake;
 
-impl NotesPort for NotesFake {
+impl NotesOutboundPort for NotesFake {
     fn write(&self, _note: &Note<'_>, out: &mut Bytes) {
         *out = Bytes::from(vec![1_u8]);
     }

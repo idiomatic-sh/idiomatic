@@ -6,7 +6,7 @@ use crate::fixtures::contract::{Cell, OracleRows, RelationRows};
 use crate::fixtures::contracts::{syntax, walk};
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::fixtures::library;
-use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::interface::SyntaxOutboundPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     Count, ElementForm, Fillers as _, Integer, Position, Relation, SourcePath, TextCarriage,

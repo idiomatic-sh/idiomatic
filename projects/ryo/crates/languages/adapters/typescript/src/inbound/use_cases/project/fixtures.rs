@@ -9,7 +9,7 @@ use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use ryo_language::{FilePath, ManifestFile, ManifestName, ProjectRequest, Refused};
 

@@ -6,7 +6,7 @@ use crate::domain::rust_targets::types::Config;
 use crate::domain::rust_targets::types::Manifest;
 
 /// What every `manifest` adapter implements.
-pub(crate) trait ManifestPort: Send + Sync {
+pub(crate) trait ManifestOutboundPort: Send + Sync {
     /// What the text of a `Cargo.toml` declares.
     ///
     /// # Errors

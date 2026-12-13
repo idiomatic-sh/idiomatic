@@ -17,9 +17,9 @@ use crate::domain::modules::interface::Modules;
 use crate::domain::modules::types::{
     GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,
 };
-use crate::outbound::manifest_reading::interface::ManifestReadingPort;
+use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort;
 use crate::outbound::notes::errors::NotesError;
-use crate::outbound::notes::interface::NotesPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files, ManifestDiagnostic, ManifestName,
@@ -35,9 +35,9 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Read the selected file classifier.
     fn files(&self) -> &Self::Files;
     /// Manifest reading adapter (`gomod`).
-    type Manifest: ManifestReadingPort;
+    type Manifest: ManifestReadingOutboundPort;
     /// Per-file note codec (`postcard`).
-    type Notes: NotesPort;
+    type Notes: NotesOutboundPort;
 
     /// Borrows the manifest reader.
     fn manifest(&self) -> &Self::Manifest;

@@ -1,11 +1,11 @@
 //! Python contract fixtures use the same walk and project builders as both registration paths.
 
 use super::contract::QuietKit;
-use crate::outbound::brace_format::interface::BraceFormatPort;
-use crate::outbound::format_syntax::interface::FormatSyntaxPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionPort;
-use crate::outbound::notes::interface::NotesPort;
-use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
+use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
+use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::settings::parser_settings::value::PythonParserSettings;
 use crate::types::{ProviderCells as _, PythonSemantics};
 use ryo_language::project::interface::ProjectUseCase;
@@ -14,11 +14,11 @@ use ryo_language::project::interface::ProjectUseCase;
 #[must_use = "caller walks Python files through this use case"]
 pub(crate) fn walk() -> crate::ProviderWalk<
     QuietKit,
-    impl SyntaxPort<QuietKit>,
-    impl NotesPort,
-    impl BraceFormatPort,
-    impl FormatSyntaxPort,
-    impl LiteralExpressionPort,
+    impl SyntaxOutboundPort<QuietKit>,
+    impl NotesOutboundPort,
+    impl BraceFormatOutboundPort,
+    impl FormatSyntaxOutboundPort,
+    impl LiteralExpressionOutboundPort,
     impl crate::domain::keyed_rows::interface::KeyedRows + Send + Sync,
     impl crate::domain::string_annotations::interface::StringAnnotations + Send + Sync,
     <PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Names,
