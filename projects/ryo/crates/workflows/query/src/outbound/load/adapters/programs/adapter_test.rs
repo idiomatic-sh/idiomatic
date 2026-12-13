@@ -9,9 +9,9 @@ use super::concepts::pack_key::service::PackKeyService;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
-use super::types::PackVersion;
 use super::types::{EncodedPack, PackFrameFault};
 use super::types::{PackDecodeFault, PackGroupKey};
+use super::types::{PackVersion, VersionLabel};
 use super::writer::{pack_file_path, packs_dir};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
 use crate::outbound::load::factory::PackFormat;
@@ -58,8 +58,8 @@ use tempfile::tempdir;
 
 /// Published v1 format, pinned independently of the chosen encoder.
 const V1: PackVersion = PackVersion {
-    frame: *b"RYPK\x01",
-    payload: *b"PROG1",
+    frame: VersionLabel(*b"RYPK\x01"),
+    payload: VersionLabel(*b"PROG1"),
 };
 
 /// Captured hosted relation names and rule ordinals from one forwarded `LoadRequest`.
@@ -490,7 +490,7 @@ struct MarkedFrame<F>(F);
 impl<F: FrameCodec> FrameCodec for MarkedFrame<F> {
     type Instruments = F::Instruments;
     const VERSION: PackVersion = PackVersion {
-        frame: *b"TEST1",
+        frame: VersionLabel(*b"TEST1"),
         payload: F::VERSION.payload,
     };
 
@@ -552,8 +552,8 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         .compute_group_key(V1, &build, &groups[0]);
     let marked = PackKeyService::new(CatalogService, CatalogService.all(), Off).compute_group_key(
         PackVersion {
-            frame: *b"TEST1",
-            payload: *b"TEST2",
+            frame: VersionLabel(*b"TEST1"),
+            payload: VersionLabel(*b"TEST2"),
         },
         &build,
         &groups[0],
@@ -669,11 +669,11 @@ fn numbering_and_each_codec_version_partition_even_an_empty_group() {
     assert_ne!(canonical, other.compute_group_key(V1, &build, &group));
     for version in [
         PackVersion {
-            frame: *b"TEST1",
+            frame: VersionLabel(*b"TEST1"),
             ..V1
         },
         PackVersion {
-            payload: *b"TEST2",
+            payload: VersionLabel(*b"TEST2"),
             ..V1
         },
     ] {

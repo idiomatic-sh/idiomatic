@@ -305,16 +305,16 @@ impl<C: PackRelations + Send + Sync, I: instrumentation::Instruments> PackKey
             concat!(module_path!(), stringify!(::compute_group_key)).into(),
             || {
                 let mut hasher = blake3::Hasher::new();
-                if version.frame == V1_FRAME
-                    && version.payload == V1_PAYLOAD
+                if version.frame.0 == V1_FRAME
+                    && version.payload.0 == V1_PAYLOAD
                     && self.numbering.is_none()
                 {
                     let _header = hasher.update(&V1_FRAME);
                 } else {
                     let _version = hasher
                         .update(VERSIONED_KEY_PREFIX)
-                        .update(&version.frame)
-                        .update(&version.payload);
+                        .update(&version.frame.0)
+                        .update(&version.payload.0);
                     if let Some(numbering) = self.numbering {
                         let _catalog = hasher.update(&[1]).update(numbering.as_bytes());
                     } else {

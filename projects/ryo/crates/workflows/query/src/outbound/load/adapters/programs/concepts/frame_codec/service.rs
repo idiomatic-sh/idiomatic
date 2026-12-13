@@ -1,7 +1,7 @@
 //! Bound program payload codec and checksummed frame conversion.
 use super::super::super::schemas::{checked_payload, frame_payload};
 use super::super::super::types::{
-    EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey, PackVersion,
+    EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey, PackVersion, VersionLabel,
 };
 use super::super::program_codec::service::ProgramCodec;
 use crate::outbound::load::types::PackBuildIdentity;
@@ -88,8 +88,8 @@ impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::I
 {
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {
-        frame: super::super::super::constants::PACK_FILE_HEADER,
-        payload: P::PAYLOAD_VERSION,
+        frame: VersionLabel(super::super::super::constants::PACK_FILE_HEADER),
+        payload: VersionLabel(P::PAYLOAD_VERSION),
     };
 
     fn encode_pack(

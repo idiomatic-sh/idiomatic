@@ -92,12 +92,16 @@ pub(in crate::outbound::load) struct CodecPrimitives<W, O> {
     pub(in crate::outbound::load) operators: O,
 }
 
+/// One fixed-width version label in a rule-pack cache address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::outbound::load) struct VersionLabel(pub [u8; super::constants::VERSION_BYTES]);
+
 /// Stable version labels shared by compatible roots. A byte-incompatible codec must
 /// choose a distinct label so its files never evict another format at the same key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::outbound::load) struct PackVersion {
     /// Outer envelope layout. The build identity scopes domain semantics.
-    pub frame: [u8; super::constants::VERSION_BYTES],
+    pub frame: VersionLabel,
     /// Encoded snapshot layout.
-    pub payload: [u8; super::constants::VERSION_BYTES],
+    pub payload: VersionLabel,
 }

@@ -1,7 +1,7 @@
 //! Sensitivity and determinism tests for [`PackKeyService::compute_group_key`].
 
 use super::super::super::types::PackFileName;
-use super::super::super::types::PackVersion;
+use super::super::super::types::{PackVersion, VersionLabel};
 use super::service::PackKey as _;
 use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
@@ -18,8 +18,8 @@ use ryo_ryoql::{QueryModuleCatalog, QueryText, QueryView, RuleText};
 
 /// Published v1 format, pinned independently of the chosen encoder.
 const V1: PackVersion = PackVersion {
-    frame: *b"RYPK\x01",
-    payload: *b"PROG1",
+    frame: VersionLabel(*b"RYPK\x01"),
+    payload: VersionLabel(*b"PROG1"),
 };
 
 /// Builds a one-kind `LinkedLanguage` for sensitivity tests.
