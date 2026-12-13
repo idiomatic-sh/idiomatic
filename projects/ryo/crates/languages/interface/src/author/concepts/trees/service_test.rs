@@ -226,19 +226,25 @@ impl instrumentation::Instruments for SourceProbe {
 #[test]
 fn source_reader_counts_empty_and_invalid_buffers_and_borrows_the_valid_prefix() {
     let probe = SourceProbe::default();
-    let reader = super::service::SourceTextService::new(&probe);
-    for (bytes, expected) in [
-        (&b""[..], ""),
-        ("aπ".as_bytes(), "aπ"),
-        (&b"ab\xffcd"[..], "ab"),
-        (&b"\xc2"[..], ""),
-        (&b"\xffa"[..], ""),
-    ] {
-        let value = <&str>::from(reader.readable_text(ByteSlice::from(bytes)).0);
-        assert_eq!(value, expected);
-        if !value.is_empty() {
-            assert_eq!(value.as_ptr(), bytes.as_ptr());
+    let borrowed = super::service::SourceTextService::new(&probe);
+    let owned = super::service::SourceTextService::owned(probe.clone());
+    for reader in [borrowed, owned] {
+        for (bytes, expected) in [
+            (&b""[..], ""),
+            ("aπ".as_bytes(), "aπ"),
+            (&b"ab\xffcd"[..], "ab"),
+            (&b"\xc2"[..], ""),
+            (&b"\xffa"[..], ""),
+        ] {
+            let value = <&str>::from(reader.readable_text(ByteSlice::from(bytes)).0);
+            assert_eq!(value, expected);
+            if !value.is_empty() {
+                assert_eq!(value.as_ptr(), bytes.as_ptr());
+            }
         }
     }
-    assert_eq!(*probe.0.lock().expect("source probe"), [0, 3, 5, 1, 2]);
+    assert_eq!(
+        *probe.0.lock().expect("source probe"),
+        [0, 3, 5, 1, 2, 0, 3, 5, 1, 2]
+    );
 }
