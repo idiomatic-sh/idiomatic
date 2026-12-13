@@ -37,7 +37,7 @@ enum Ask {
     LinkedClassifier,
     /// The initial parse and the lazy passes use their selected prefix readers.
     LinkedPrefixReader,
-    /// Production prefix calls are nested in their owning passes on the root kit.
+    /// The root kit records prefix reads in order within each syntax adapter call.
     RootPrefixReader,
     /// Adding an invalid suffix preserves all positions in the translated graph.
     InvalidTail,
@@ -53,7 +53,7 @@ type Failure = ();
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("the_provider_records_each_prefix_within_its_own_pass"),
+        name: CaseName("the_provider_records_prefix_reads_in_order_for_each_adapter_call"),
         word: Word::Succeeds,
         input: || Ask::RootPrefixReader,
         expect: Expect::Value(String::new()),
