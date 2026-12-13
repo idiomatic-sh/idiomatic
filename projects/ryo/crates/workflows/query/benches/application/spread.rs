@@ -1,6 +1,6 @@
 //! Replay the `spread` application service across all four corpora with two real closed groups.
 
-use crate::application::pipeline::{ReplayLanguage, ReplayMissing};
+use crate::application::pipeline::ReplayMissing;
 use crate::fake_store::Store as ReplayStore;
 use crate::outbound::corpus::memory::{InnerOff, expected_lines, load_corpus, matches_rows};
 use instrumentation::Instruments;
@@ -219,7 +219,7 @@ where
 {
     type Trees = ryo_tree::FileTreeFactory<InnerOff>;
     type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
-    type Language = ReplayLanguage<InnerOff>;
+    type Language = ryo_language::LanguagePortService<InnerOff>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
@@ -361,7 +361,10 @@ where
         // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
             dictionaries: ryo_symbols::DictionaryFactory::new(InnerOff),
             trees: ryo_tree::FileTreeFactory::new(InnerOff),
             stores: ReplayStore,

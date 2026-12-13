@@ -1,8 +1,6 @@
 //! Replay the `rows` inbound use case across all four corpora and measure paired N/4N growth.
 
-use crate::application::pipeline::{
-    ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
-};
+use crate::application::pipeline::{ReplayCrossFile, ReplayProgramsLoad, ReplayScan};
 use crate::outbound::corpus::memory::{
     CorpusFixture, InnerOff, expected_lines, load_corpus, make_query, matches_rows,
     materialize_corpus,
@@ -66,7 +64,7 @@ where
 {
     type Scan = ReplayScan<I>;
     type CrossFile = ReplayCrossFile<I>;
-    type Language = ReplayLanguage<I>;
+    type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -94,7 +92,10 @@ where
         RowsPorts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(kit.clone()),
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                kit.clone(),
+            ),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -266,7 +267,10 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
         RowsPorts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(InnerOff),
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: ignore_corpus(
                 RootPath::from(root_str),

@@ -42,9 +42,7 @@ use tempfile::TempDir;
 /// Base input count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
 pub(crate) const BASE_INPUTS: u16 = 64;
 
-use crate::application::pipeline::{
-    ReplayCrossFile, ReplayLanguage, ReplayProgramsLoad, ReplayScan,
-};
+use crate::application::pipeline::{ReplayCrossFile, ReplayProgramsLoad, ReplayScan};
 use crate::outbound::corpus::memory::{
     CorpusFixture, InnerOff, build_request, expected_lines, format_report, load_corpus,
     make_named_query, matches_rows, materialize_corpus,
@@ -70,7 +68,7 @@ where
 {
     type Scan = ReplayScan<I>;
     type CrossFile = ReplayCrossFile<I>;
-    type Language = ReplayLanguage<I>;
+    type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -113,7 +111,10 @@ where
         QueryPorts {
             scan,
             cross_file: ReplayCrossFile(kit.clone()),
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                kit.clone(),
+            ),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -393,7 +394,10 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         QueryPorts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(InnerOff),
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                InnerOff,
+            ),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
             path_globs: globset_globs(InnerOff),

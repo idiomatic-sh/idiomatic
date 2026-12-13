@@ -13,11 +13,7 @@ use ryo_engine::{
     ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
     ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
 };
-use ryo_language::{
-    FilePath, FileProject, LanguageConnection, LanguageError, LanguagePort, LinkedNames,
-    ManifestReading, ProjectAnswer, ProjectEntries, ProjectToRead, RootPath, SymbolTableService,
-    Symbols, ToolMessage, TypedReader, UnknownReasons,
-};
+use ryo_language::{FilePath, FileProject, RootPath, SymbolTableService, ToolMessage, TypedReader};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -54,10 +50,7 @@ use ryo_query::outbound::scheduler::factory::sequential as sequential_scheduler;
 use ryo_query::outbound::scheduler::interface::SchedulerPort;
 use ryo_query::outbound::session_report::factory::off as off_report;
 use ryo_query::outbound::session_report::interface::SessionReportPort;
-use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, Relation, RelationName, RowWriter,
-    TermsService,
-};
+use ryo_relations::{CatalogService, DescriptionService, Relation, RelationName, TermsService};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -95,7 +88,7 @@ where
 {
     type Scan = ReplayScan<I>;
     type CrossFile = ReplayCrossFile<I>;
-    type Language = ReplayLanguage<I>;
+    type Language = ryo_language::LanguagePortService<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -154,7 +147,10 @@ where
             PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
                 scan: ReplayScan::default(),
                 cross_file: ReplayCrossFile(state.kit.clone()),
-                language: ReplayLanguage(PhantomData),
+                language: ryo_language::LanguagePortService::new(
+                    ryo_language::Languages::default(),
+                    state.kit.clone(),
+                ),
                 load: programs_load(ReplayProgramsLoad, state.kit.clone()),
                 corpus: ignore_corpus(
                     RootPath::from(root_str),
@@ -316,47 +312,13 @@ impl MissingContribution for ReplayMissing {
     }
 }
 
-/// Empty `LanguagePort` double.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct ReplayLanguage<I>(pub(crate) PhantomData<I>);
-
-impl<I: Instruments> LanguagePort for ReplayLanguage<I> {
-    type Instruments = I;
-    fn connections(&self) -> &[LanguageConnection<I>] {
-        &[]
-    }
-    fn kind_vocabularies(&self) -> KindVocabularies {
-        KindVocabularies(Vec::new())
-    }
-    fn linked(&self) -> LinkedNames {
-        LinkedNames::default()
-    }
-    fn project(
-        &self,
-        _project: &ProjectToRead<'_>,
-        _symbols: &mut Symbols,
-        _rows: &mut dyn RowWriter,
-    ) -> Result<ProjectAnswer, LanguageError> {
-        Ok(ProjectAnswer::default())
-    }
-    fn project_entries(&self, _project: &ProjectToRead<'_>) -> ProjectEntries {
-        ProjectEntries::default()
-    }
-    fn reads_manifest(&self, _path: &FilePath) -> ManifestReading {
-        ManifestReading::NotRead
-    }
-    fn unknown_reasons(&self) -> UnknownReasons {
-        UnknownReasons::default()
-    }
-}
-
 /// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
 struct CfEnv<I>(PhantomData<I>);
 
 impl<I: Instruments> CrossFileEnv for CfEnv<I> {
     type Trees = ryo_tree::FileTreeFactory<I>;
     type Dictionaries = ryo_symbols::DictionaryFactory<I>;
-    type Language = ReplayLanguage<I>;
+    type Language = ryo_language::LanguagePortService<I>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
@@ -384,7 +346,10 @@ impl<I: Instruments> ReplayCrossFile<I> {
     /// Uses the same worker factories for population and handover.
     fn backend(&self) -> CrossFileService<CfEnv<I>> {
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                self.0.clone(),
+            ),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
@@ -727,7 +692,10 @@ where
         PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(kit.clone()),
-            language: ReplayLanguage(PhantomData),
+            language: ryo_language::LanguagePortService::new(
+                ryo_language::Languages::default(),
+                kit.clone(),
+            ),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: memory_corpus(
                 memory_corpus_files(fixture),
