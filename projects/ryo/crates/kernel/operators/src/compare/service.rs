@@ -26,8 +26,8 @@ pub fn expression(expression: &SharedExpression) -> &PlanExpression {
 use super::collections::functions::{
     self,
     interface::{
-        FunctionKind, FunctionOperation, FunctionsItem as _, PredicateMode, ScalarFunction,
-        ScalarSelection, WriteText,
+        FunctionKind, FunctionOperation, FunctionsItem as _, PredicateInput, PredicateMode,
+        ScalarFunction, ScalarSelection, WriteText,
     },
 };
 use super::collections::functions::{
@@ -170,7 +170,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
         I: Instruments,
     {
         match operation {
-            FunctionOperation::Predicate(bind) => bind(self, bytes),
+            FunctionOperation::Predicate(bind) => bind(self, PredicateInput::Single(bytes)),
             FunctionOperation::MakeText(_) => Err(OperatorFault::WrongTest),
         }
     }
@@ -517,14 +517,13 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
         result
     }
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
-        use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
         let item = self.functions.scalar_function(Function::GlobAny)?;
-        let start = self.functions.instruments().enter(item.point.into());
-        let bound = self.functions.compile_globs(patterns.iter().map(|pattern| {
-            crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
-        }));
-        self.functions.instruments().leave(start, &[]);
-        Ok(BoundComparison::from(BoundPredicate::Globs(bound)))
+        let FunctionOperation::Predicate(bind) = item.operation else {
+            return Err(OperatorFault::WrongBinding);
+        };
+        self.functions.instruments().measure(item.point.into(), || {
+            bind(&self.functions, PredicateInput::Alternatives(patterns))
+        })
     }
 }
 

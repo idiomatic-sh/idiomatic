@@ -582,3 +582,53 @@ fn binding_reports_the_compiler_call_to_the_root_recorder() {
         Some(1)
     );
 }
+
+/// Keep the same pattern spelling but give it two different matching semantics.
+struct DynamicSelection(crate::FunctionItems);
+
+impl<Owner> crate::ScalarSelection<Owner> for DynamicSelection
+where
+    crate::FunctionItems: crate::ScalarSelection<Owner>,
+{
+    fn select(&self, function: Function) -> crate::ScalarFunction<Owner> {
+        self.0.select(if function == Function::StartsWith {
+            Function::Matches
+        } else {
+            function
+        })
+    }
+}
+
+#[test]
+fn remapped_regex_and_glob_do_not_share_dynamic_pattern_answers() {
+    use super::schema::ScalarCell;
+    use super::service::verdict;
+    use super::types::AnswerBank;
+    use ryo_symbols::{FrozenDictionary, Intern as _};
+    use ryo_table::CellKind;
+
+    let compare = CompareService::new(DynamicSelection(crate::FunctionItems::all()), Off);
+    let mut words = DynamicTestWords {
+        dict: DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+        path: Vec::new(),
+    };
+    let mut intern = |text: &[u8]| {
+        let symbol = words.dict.intern(text.into());
+        ScalarCell(CellKind::Symbol, u64::from(u32::from(symbol)).into())
+    };
+    let subject = intern(b"abc");
+    let pattern = intern(b"^a.");
+    let mut bank = AnswerBank::default();
+    for _ in 0_u8..2 {
+        for (function, expected) in [
+            (Function::StartsWith, PredicateOutcome::Holds),
+            (Function::GlobAny, PredicateOutcome::Fails),
+        ] {
+            let cell = compare
+                .evaluate_dynamic_pattern(function, subject, pattern, &mut bank, &mut words)
+                .expect("both expressions bind");
+            assert_eq!(verdict(cell), expected);
+        }
+    }
+    assert_eq!(bank.dynamic_local.len(), 2);
+}

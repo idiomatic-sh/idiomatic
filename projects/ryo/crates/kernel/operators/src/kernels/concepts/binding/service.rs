@@ -365,7 +365,11 @@ impl<
                         }
                     }
                 } else {
-                    return self.bind_item(operation, inputs, symbols);
+                    let step = self.bind_item(operation, inputs, symbols)?;
+                    if step.as_ref().name != name {
+                        return Err(OperatorFault::WrongBinding);
+                    }
+                    return Ok(step);
                 };
                 Ok(select_kernel::wrap_step(name, data?))
             },
