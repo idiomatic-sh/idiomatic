@@ -32,8 +32,14 @@ pub(crate) struct WalkedTargetsService<V, N, U, T, E, I> {
     instruments: I,
 }
 
-impl<V: FileView, N: Nodes, U: Tokens, T: Targets, E: Terms, I: ryo_language::Instruments>
-    WalkedTargetsService<V, N, U, T, E, I>
+impl<
+    V: FileView,
+    N: Nodes<View = V>,
+    U: Tokens<View = V>,
+    T: Targets,
+    E: Terms,
+    I: ryo_language::Instruments,
+> WalkedTargetsService<V, N, U, T, E, I>
 {
     /// Bind the link and row readers once per provider.
     pub(crate) const fn new(
@@ -89,8 +95,14 @@ fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<Text
     }
 }
 
-impl<V: FileView, N: Nodes, U: Tokens, T: Targets, E: Terms, I: ryo_language::Instruments>
-    WalkedTargets for WalkedTargetsService<V, N, U, T, E, I>
+impl<
+    V: FileView,
+    N: Nodes<View = V>,
+    U: Tokens<View = V>,
+    T: Targets,
+    E: Terms,
+    I: ryo_language::Instruments,
+> WalkedTargets for WalkedTargetsService<V, N, U, T, E, I>
 {
     fn import_token(
         &self,

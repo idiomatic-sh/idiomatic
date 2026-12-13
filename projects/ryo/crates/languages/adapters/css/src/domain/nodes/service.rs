@@ -1,13 +1,7 @@
 //! CSS node categories and ownership across nested component values.
 
-use super::interface::Nodes;
+use super::interface::{NodeReads, Nodes};
 use super::types::{Category, Node};
-use crate::domain::file_view::interface::FileView;
-use crate::domain::file_view::types::Syntax;
-use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::types::Token;
-use ryo_language::TreeRead as _;
 use ryo_language::{Instruments, NameText, PointName, Position};
 
 /// Reads CSS nodes with the provider's syntax view and measuring kit.
@@ -19,14 +13,16 @@ pub(crate) struct NodesService<V, I> {
     instruments: I,
 }
 
-impl<V: FileView, I: Instruments> NodesService<V, I> {
+impl<V, I: Instruments> NodesService<V, I> {
     /// Bind the provider's view and kit once for all files.
     pub(crate) const fn new(view: V, instruments: I) -> Self {
         Self { view, instruments }
     }
 }
 
-impl<V: FileView, I: Instruments> Nodes for NodesService<V, I> {
+impl<V, I: Instruments> Nodes for NodesService<V, I> {
+    type View = V;
+
     fn category(&self, node: Node) -> Category {
         match node {
             Node::Stylesheet => Category::Stylesheet,
@@ -36,12 +32,15 @@ impl<V: FileView, I: Instruments> Nodes for NodesService<V, I> {
         }
     }
 
-    fn owner(&self, syntax: &Syntax<'_, impl Instruments>, at: Position) -> Position {
-        let mut place = self.view.parent(syntax, at);
-        while let Kind::Node(node) = self.view.kind(syntax, place)
+    fn owner<'a, S>(&self, syntax: &S, at: Position) -> Position
+    where
+        V: NodeReads<'a, S>,
+    {
+        let mut place = self.view.parent_of(syntax, at);
+        while let Some(node) = self.view.node_at(syntax, place)
             && self.category(node) == Category::ComponentValue
         {
-            let next = self.view.parent(syntax, place);
+            let next = self.view.parent_of(syntax, place);
             if next == place {
                 break;
             }
@@ -50,21 +49,21 @@ impl<V: FileView, I: Instruments> Nodes for NodesService<V, I> {
         place
     }
 
-    fn emit_owned_string_rows<'a>(
+    fn emit_owned_string_rows<'a, S>(
         &self,
-        syntax: &Syntax<'a, impl Instruments>,
+        syntax: &S,
         mut emit: impl FnMut(Position, Position, NameText<'a>),
-    ) {
-        let selected = syntax
-            .table
-            .ids_of_kind(kind_bits(Kind::Token(Token::String)));
+    ) where
+        V: NodeReads<'a, S>,
+    {
+        let selected = self.view.string_positions(syntax);
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(emit_owned_string_rows)
         )));
         for &id in selected {
-            if let Some(payload) = self.view.decoded(syntax, id) {
+            if let Some(payload) = self.view.decoded_string(syntax, id) {
                 emit(id, self.owner(syntax, id), payload);
             }
         }

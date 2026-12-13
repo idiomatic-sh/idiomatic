@@ -38,8 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Classifies `node` into its CSS Syntax Level 3 category.
 fn subject(node: Input) -> Value {
     let kit = crate::fixtures::contract::QuietKit;
-    let view =
-        crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
+    let view = crate::ProviderView::new(ryo_language::CellsService, kit);
     NodesService::new(view, kit).category(node)
 }
 
