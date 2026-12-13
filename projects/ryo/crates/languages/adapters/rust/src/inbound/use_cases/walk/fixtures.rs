@@ -308,19 +308,18 @@ use crate::outbound::syntax::fixtures::trees::tree_of;
 use ryo_language::{
     ByteSpan, Diagnostic, Dictionary, ElementReadsService, Elements, KindBits, Position, Symbols,
 };
-use std::cell::Cell;
 
 /// Records visits and conversions independently of the dispatcher's instrumentation.
 #[derive(Clone)]
 struct TracedReader<'a> {
     /// Calls to the selected traversal.
-    visits: &'a Cell<usize>,
+    visits: &'a AtomicUsize,
     /// Calls to the selected cell conversion.
-    conversions: &'a Cell<usize>,
+    conversions: &'a AtomicUsize,
     /// Source locations read from the selected view.
-    spans: &'a Cell<usize>,
+    spans: &'a AtomicUsize,
     /// Diagnostic traversals on the selected view.
-    diagnostics: &'a Cell<usize>,
+    diagnostics: &'a AtomicUsize,
 }
 
 impl ReadFile for TracedReader<'_> {
@@ -336,7 +335,7 @@ impl ReadFile for TracedReader<'_> {
     }
 
     fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
-        self.spans.set(self.spans.get() + 1);
+        self.spans.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.element_span(elements, at)
     }
 
@@ -344,7 +343,7 @@ impl ReadFile for TracedReader<'_> {
         &self,
         elements: &'e Elements,
     ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        self.diagnostics.set(self.diagnostics.get() + 1);
+        self.diagnostics.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.file_diagnostics(elements)
     }
 
@@ -357,7 +356,7 @@ impl ReadFile for TracedReader<'_> {
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        self.visits.set(self.visits.get() + 1);
+        self.visits.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.visited(elements, scope)
     }
 
@@ -371,7 +370,7 @@ impl ReadFile for TracedReader<'_> {
     where
         T: FileCell,
     {
-        self.conversions.set(self.conversions.get() + 1);
+        self.conversions.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.cell(value, symbols, source, words)
     }
 }
@@ -382,18 +381,18 @@ fn traced_worker(reader: TracedReader<'_>) -> impl RustRelations + '_ {
 }
 
 /// Exercise the selected relation reader on a scripted file.
-pub(super) fn traced_relations(source: &str) -> (usize, usize) {
-    let visits = Cell::new(0);
-    let conversions = Cell::new(0);
-    let spans = Cell::new(0);
-    let diagnostics = Cell::new(0);
+pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
+    let visits = AtomicUsize::new(0);
+    let conversions = AtomicUsize::new(0);
+    let spans = AtomicUsize::new(0);
+    let diagnostics = AtomicUsize::new(0);
     let worker = traced_worker(TracedReader {
         visits: &visits,
         conversions: &conversions,
         spans: &spans,
         diagnostics: &diagnostics,
     });
-    let piece = tree_of(source).unwrap_or_else(|| panic!("scripted function missing"));
+    let piece = tree_of(source)?;
     let (mut elements, mut symbols, text) = table_of(&piece);
     let positions = ElementReadsService
         .visited(&elements, VisitScope::WithExpansions)
@@ -416,37 +415,37 @@ pub(super) fn traced_relations(source: &str) -> (usize, usize) {
         .by_relation
         .get(&Relation::Function)
         .map_or(0, Vec::len);
-    assert_eq!(visits.get(), 1);
-    assert_eq!(conversions.get(), 1);
+    assert_eq!(visits.load(Ordering::Relaxed), 1);
+    assert_eq!(conversions.load(Ordering::Relaxed), 1);
 
     // Every specialized writer must use the selected reader, even for an empty result.
     worker.fill_relation::<AttributePathItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
-        visits.get(),
+        visits.load(Ordering::Relaxed),
         2,
         "attribute_path must traverse the selected reader"
     );
     worker.fill_relation::<StaticImportItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
-        visits.get(),
+        visits.load(Ordering::Relaxed),
         3,
         "static_import must traverse the selected reader"
     );
     worker.fill_relation::<ResolvesItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
-        visits.get(),
+        visits.load(Ordering::Relaxed),
         4,
         "resolves must traverse the selected reader"
     );
     worker.fill_relation::<StringLiteralItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
-        visits.get(),
+        visits.load(Ordering::Relaxed),
         5,
         "string_literal must traverse the selected reader"
     );
     worker.fill_relation::<VisibilityItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
-        visits.get(),
+        visits.load(Ordering::Relaxed),
         6,
         "visibility must traverse the selected reader"
     );
@@ -458,9 +457,9 @@ pub(super) fn traced_relations(source: &str) -> (usize, usize) {
             .map(Vec::len),
         Some(positions)
     );
-    assert_eq!(spans.get(), positions);
+    assert_eq!(spans.load(Ordering::Relaxed), positions);
 
     worker.fill_relation::<SyntaxErrorItem>(&mut file, &mut words, &mut rows);
     assert!(!rows.by_relation.contains_key(&Relation::SyntaxError));
-    (functions, diagnostics.get())
+    Some((functions, diagnostics.load(Ordering::Relaxed)))
 }

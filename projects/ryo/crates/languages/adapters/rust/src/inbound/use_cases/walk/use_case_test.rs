@@ -376,7 +376,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
         Given::SelectedReader => {
-            assert_eq!(super::fixtures::traced_relations("fn f() {}"), (1, 1));
+            assert_eq!(super::fixtures::traced_relations("fn f() {}"), Some((1, 1)));
             Ok("ok")
         }
         Given::KindCount => {
