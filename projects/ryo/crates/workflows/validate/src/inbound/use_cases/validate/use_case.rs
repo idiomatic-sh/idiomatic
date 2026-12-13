@@ -2,16 +2,15 @@
 
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase;
-use super::service::{attributed_origin, declarations};
 use super::types::{
-    ValidateOutcome, ValidatePoint, ValidateReport, ValidateRequest, ValidationContext,
+    AttributedOrigin, ValidateOutcome, ValidatePoint, ValidateReport, ValidateRequest,
 };
+use crate::domain::validation_languages::interface::ValidationLanguages;
 use crate::outbound::check::interface::CheckPort;
 use crate::outbound::judge::interface::JudgePort;
 use core::fmt;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, OutcomeName, PointName};
-use ryo_language::LanguagePort;
 use ryo_plan::PlanError;
 use ryo_ryoql::syntax::service::root;
 use ryo_ryoql::{ByteOffset, CheckError, QueryRequest, QuerySpan, QueryView, RefusedQuery};
@@ -23,7 +22,7 @@ pub trait ValidateEnv: Send + Sync {
     /// Plan judge selected by the edge.
     type Judge: JudgePort;
     /// Declaration source selected by the edge.
-    type Language: LanguagePort;
+    type Language: ValidationLanguages<Instruments = Self::Instruments>;
     /// Measurement kit selected by the edge.
     type Instruments: Instruments;
 }
@@ -38,8 +37,8 @@ impl<C, J, L, I> fmt::Debug for ValidatePorts<C, J, L, I> {
     }
 }
 
-impl<C: CheckPort, J: JudgePort, L: LanguagePort, I: Instruments> ValidateEnv
-    for ValidatePorts<C, J, L, I>
+impl<C: CheckPort, J: JudgePort, L: ValidationLanguages<Instruments = I>, I: Instruments>
+    ValidateEnv for ValidatePorts<C, J, L, I>
 {
     type Check = C;
     type Judge = J;
@@ -54,7 +53,9 @@ pub struct ValidateUseCaseImpl<E: ValidateEnv> {
     /// Plan lowering and kind-check judge.
     judge: E::Judge,
     /// Language declarations and worker kit shared by all calls.
-    context: ValidationContext<E::Language, E::Instruments>,
+    language: E::Language,
+    /// Root measurements for validation.
+    instruments: E::Instruments,
 }
 
 impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
@@ -69,28 +70,25 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
         Self {
             check,
             judge,
-            context: ValidationContext {
-                language,
-                instruments,
-            },
+            language,
+            instruments,
         }
     }
 
     /// Runs kinds collection, front check, judge, and report/error mapping for one query.
     fn checked_verdict(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
         let kinds_start = self
-            .context
             .instruments
             .enter(PointName::from(ValidatePoint::Kinds));
-        let kinds = self.context.language.kind_vocabularies();
-        self.context.instruments.leave(kinds_start, &[]);
+        let kinds = self.language.kind_vocabularies();
+        self.instruments.leave(kinds_start, &[]);
 
         let whole = QuerySpan {
             start: ByteOffset::from(0_usize),
             end: ByteOffset::from(<&str>::from(root(&request.text)).len()),
         };
 
-        let named = declarations(&self.context, request.named);
+        let named = self.language.declarations(request.named);
 
         let asked = QueryRequest {
             text: request.text,
@@ -100,30 +98,27 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
         };
 
         let check_start = self
-            .context
             .instruments
             .enter(PointName::from(ValidatePoint::Check));
         let checked_result = self.check.check(asked);
-        self.context.instruments.leave(check_start, &[]);
+        self.instruments.leave(check_start, &[]);
         let checked = checked_result.map_err(|error| ValidateError::Refused {
             error: RefusedQuery::from(error),
         })?;
 
         let judge_start = self
-            .context
             .instruments
             .enter(PointName::from(ValidatePoint::Judge));
         let judged_result = self.judge.judge(&checked, &kinds);
-        self.context.instruments.leave(judge_start, &[]);
+        self.instruments.leave(judge_start, &[]);
 
         match judged_result {
             Ok(judged) => {
                 let summary_start = self
-                    .context
                     .instruments
                     .enter(PointName::from(ValidatePoint::Summary));
                 let summary = self.check.summary(&checked);
-                self.context.instruments.leave(summary_start, &[]);
+                self.instruments.leave(summary_start, &[]);
                 Ok(ValidateReport {
                     relations: summary.relations,
                     operators: summary.operators,
@@ -135,15 +130,16 @@ impl<E: ValidateEnv> ValidateUseCaseImpl<E> {
             }),
             Err(PlanError::UnknownKind(unknown)) => {
                 let locate_start = self
-                    .context
                     .instruments
                     .enter(PointName::from(ValidatePoint::Locate));
                 let origin = self
                     .check
                     .locate(&checked, QueryView::from(unknown.word.as_ref()));
-                self.context.instruments.leave(locate_start, &[]);
+                self.instruments.leave(locate_start, &[]);
                 let reason = PlanError::UnknownKind(unknown).to_string().into();
-                let span = attributed_origin(&origin).map_or(whole, |place| place.span);
+                let span = AttributedOrigin::from(&origin)
+                    .0
+                    .map_or(whole, |place| place.span);
                 Err(ValidateError::UnknownKind {
                     reason,
                     origin,
@@ -182,7 +178,7 @@ impl<E: ValidateEnv> fmt::Debug for ValidateUseCaseImpl<E> {
 impl<E: ValidateEnv> ValidateUseCase for ValidateUseCaseImpl<E> {
     fn validate(&self, request: ValidateRequest) -> Result<ValidateReport, ValidateError> {
         let point = PointName::from(ValidatePoint::Validate);
-        let start = self.context.instruments.enter(point);
+        let start = self.instruments.enter(point);
         let answer = self.checked_verdict(request);
         let outcome = match &answer {
             Ok(_) => ValidateOutcome::Valid,
@@ -190,10 +186,8 @@ impl<E: ValidateEnv> ValidateUseCase for ValidateUseCaseImpl<E> {
             Err(ValidateError::Uncompilable { .. }) => ValidateOutcome::Uncompilable,
             Err(ValidateError::UnknownKind { .. }) => ValidateOutcome::UnknownKind,
         };
-        self.context
-            .instruments
-            .outcome(point, OutcomeName::from(outcome));
-        self.context.instruments.leave(start, &[]);
+        self.instruments.outcome(point, OutcomeName::from(outcome));
+        self.instruments.leave(start, &[]);
         answer
     }
 }

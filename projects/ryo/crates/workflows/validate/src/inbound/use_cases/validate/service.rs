@@ -1,29 +1,50 @@
-//! Declaration resolution and helpers for `validate` attribution and refusal formatting.
+//! Language vocabulary and declaration resolution for validation.
 
-use super::constants::ANONYMOUS_SOURCE;
-use super::types::{ValidatePoint, ValidationContext};
-use core::fmt;
+use super::types::ValidatePoint;
+use crate::domain::validation_languages::interface::ValidationLanguages;
 use instrumentation::Instruments;
 use ryo_language::{LanguageConnection, LanguagePort};
-use ryo_relations::RelationName;
-use ryo_ryoql::syntax::service::{query_source_id_text, sites};
-use ryo_ryoql::{Attribution, NamedRelationSchema, QueryOrigin, RefusedKind, RefusedQuery};
+use ryo_relations::{KindVocabularies, RelationName};
+use ryo_ryoql::NamedRelationSchema;
 use ryo_table::{ColumnName, ShapeColumn};
 
-/// Collect explicit and linked declarations in the context chosen for this validator.
-pub(super) fn declarations(
-    context: &ValidationContext<impl LanguagePort, impl Instruments>,
-    explicit: Vec<NamedRelationSchema>,
-) -> Vec<NamedRelationSchema> {
-    context
-        .instruments
-        .measure(ValidatePoint::Declarations.into(), || {
-            merge_named_declarations(explicit, context.language.connections())
-        })
+/// Resolves language-dependent inputs with the port and instruments selected at the edge.
+#[derive(Debug)]
+pub struct ValidationLanguagesService<L, I> {
+    /// Supplies linked vocabularies and named declarations.
+    language: L,
+    /// Measures declaration resolution on the caller’s worker.
+    instruments: I,
+}
+
+impl<L: LanguagePort, I: Instruments> ValidationLanguagesService<L, I> {
+    /// Bind the linked languages and measurement kit once for this validator.
+    #[must_use = "supply the resolver to the validate use case"]
+    pub const fn new(language: L, instruments: I) -> Self {
+        Self {
+            language,
+            instruments,
+        }
+    }
+}
+
+impl<L: LanguagePort, I: Instruments> ValidationLanguages for ValidationLanguagesService<L, I> {
+    type Instruments = I;
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        self.language.kind_vocabularies()
+    }
+
+    fn declarations(&self, explicit: Vec<NamedRelationSchema>) -> Vec<NamedRelationSchema> {
+        self.instruments
+            .measure(ValidatePoint::Declarations.into(), || {
+                merge_named_declarations(explicit, self.language.connections())
+            })
+    }
 }
 
 /// Merges explicit named relation schemas before linked language declarations, keeping first match per name.
-pub(super) fn merge_named_declarations(
+fn merge_named_declarations(
     explicit: Vec<NamedRelationSchema>,
     connections: &[LanguageConnection],
 ) -> Vec<NamedRelationSchema> {
@@ -52,48 +73,4 @@ pub(super) fn merge_named_declarations(
         }
     }
     named
-}
-
-/// Returns the inner origin when attribution points at a non-anonymous source or carries a non-empty trace.
-pub(super) fn attributed_origin(attribution: &Attribution) -> Option<&QueryOrigin> {
-    match attribution {
-        Attribution::Located(origin)
-            if <&str>::from(query_source_id_text(&origin.source_id)).as_bytes()
-                != ANONYMOUS_SOURCE
-                || !sites(&origin.trace).is_empty() =>
-        {
-            Some(origin)
-        }
-        Attribution::Located(_) | Attribution::Unlocated => None,
-    }
-}
-
-/// Writes the query-source location suffix for an attributed origin.
-pub(super) fn write_located_suffix(
-    origin: &QueryOrigin,
-    formatter: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-    write!(
-        formatter,
-        " in query source `{}` at byte {}",
-        <&str>::from(query_source_id_text(&origin.source_id)),
-        usize::from(origin.span.start),
-    )
-}
-
-/// Formats a [`RefusedQuery`] with its optional attributed suffix without duplicating `"at byte N"`.
-pub(super) fn write_refused_query(
-    error: &RefusedQuery,
-    formatter: &mut fmt::Formatter<'_>,
-) -> fmt::Result {
-    if let Some(origin) = attributed_origin(&error.origin) {
-        if error.kind == RefusedKind::Syntax {
-            fmt::Display::fmt(&error.message, formatter)?;
-        } else {
-            fmt::Display::fmt(error, formatter)?;
-        }
-        write_located_suffix(origin, formatter)
-    } else {
-        fmt::Display::fmt(error, formatter)
-    }
 }

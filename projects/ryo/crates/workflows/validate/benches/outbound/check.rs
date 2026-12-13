@@ -6,6 +6,7 @@ use crate::inbound::use_cases::validate::{
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Attribution, CheckError, CheckService, QueryRequest, QuerySummary, QueryView};
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::check::interface::CheckPort as _;
 use std::marker::PhantomData;
@@ -246,7 +247,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for DeclarationReplay {
                 received: &received,
             },
             judge_adapter(lower_service(), kit.clone()),
-            language,
+            ValidationLanguagesService::new(language, kit.clone()),
             kit,
         );
         let _report = validator.validate(request).ok()?;

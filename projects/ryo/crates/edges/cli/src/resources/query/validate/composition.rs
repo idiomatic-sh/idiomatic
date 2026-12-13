@@ -17,6 +17,7 @@ use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::service::SyntaxEnv;
 use ryo_ryoql::{CheckService, SyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 
 use super::command::ValidateCommand;
 
@@ -102,7 +103,7 @@ where
     >::new(
         ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        language,
+        ValidationLanguagesService::new(language, kit.clone()),
         kit,
     );
     ValidateCommand::new(validator, operators, edge.kit.clone(), edge.render.as_ref())

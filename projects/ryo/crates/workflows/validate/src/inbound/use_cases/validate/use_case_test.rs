@@ -3,6 +3,7 @@
 use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
 use super::interface::ValidateUseCase as _;
+use super::service::ValidationLanguagesService;
 use super::service_test::{connection_declaring, file_col, file_rel, named_schema};
 use super::types::{ValidateReport, ValidateRequest};
 use super::use_case::{ValidateEnv, ValidatePorts, ValidateUseCaseImpl};
@@ -116,7 +117,7 @@ struct TestEnv;
 impl ValidateEnv for TestEnv {
     type Check = CheckFake;
     type Judge = JudgeFake;
-    type Language = ScriptedLanguage;
+    type Language = ValidationLanguagesService<ScriptedLanguage, NoopInstruments>;
     type Instruments = NoopInstruments;
 }
 
@@ -214,7 +215,12 @@ fn sample_input(
     let check = CheckFake::scripted(None, vec![check_answer], summaries, place).into_fake();
     let judge = JudgeFake::scripted(None, judge_answers).into_fake();
     let language = ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None);
-    let service = ValidateUseCaseImpl::new(check, judge, language, NoopInstruments);
+    let service = ValidateUseCaseImpl::new(
+        check,
+        judge,
+        ValidationLanguagesService::new(language, NoopInstruments),
+        NoopInstruments,
+    );
     (service, plain_request(SAMPLE_ROOT))
 }
 
@@ -523,7 +529,12 @@ fn assert_ab_and_ba_order(root_a: &str, root_b: &str, checked_b: &CheckedQuery) 
         .into_fake();
         let language =
             ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), Some(log.clone()));
-        let service = ValidateUseCaseImpl::<TestEnv>::new(check, judge, language, NoopInstruments);
+        let service = ValidateUseCaseImpl::<TestEnv>::new(
+            check,
+            judge,
+            ValidationLanguagesService::new(language, NoopInstruments),
+            NoopInstruments,
+        );
 
         for tag in order {
             log.clear();
@@ -595,7 +606,7 @@ fn succeeds() {
     let service = ValidateUseCaseImpl::<TestEnv>::new(
         scripted_check.into_fake(),
         scripted_judge.into_fake(),
-        language,
+        ValidationLanguagesService::new(language, NoopInstruments),
         NoopInstruments,
     );
 
@@ -692,7 +703,7 @@ fn no_language_linked_asks_no_kind() {
     let service = ValidateUseCaseImpl::<TestEnv>::new(
         check,
         scripted_judge.into_fake(),
-        language,
+        ValidationLanguagesService::new(language, NoopInstruments),
         NoopInstruments,
     );
 
@@ -724,7 +735,10 @@ fn no_language_linked_asks_no_kind() {
     let real_validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
-        ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
+        ValidationLanguagesService::new(
+            ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
+            NoopInstruments,
+        ),
         NoopInstruments,
     );
     let real_report = real_validator
@@ -758,7 +772,7 @@ fn each_collaborator_is_crossed_once_per_request() {
     let svc_unknown = ValidateUseCaseImpl::<TestEnv>::new(
         check_unknown,
         judge_unknown,
-        lang_unknown,
+        ValidationLanguagesService::new(lang_unknown, NoopInstruments),
         NoopInstruments,
     );
     let unknown_err = svc_unknown
@@ -791,8 +805,12 @@ fn each_collaborator_is_crossed_once_per_request() {
         Vec::new(),
         Some(log_other.clone()),
     );
-    let svc_other =
-        ValidateUseCaseImpl::<TestEnv>::new(check_other, judge_other, lang_other, NoopInstruments);
+    let svc_other = ValidateUseCaseImpl::<TestEnv>::new(
+        check_other,
+        judge_other,
+        ValidationLanguagesService::new(lang_other, NoopInstruments),
+        NoopInstruments,
+    );
     let other_err = svc_other
         .validate(plain_request(root_b))
         .expect_err("missing emit refusal");
@@ -828,7 +846,7 @@ fn front_refusal_skips_judge() {
     let service = ValidateUseCaseImpl::<TestEnv>::new(
         scripted_check.into_fake(),
         scripted_judge.into_fake(),
-        language,
+        ValidationLanguagesService::new(language, NoopInstruments),
         NoopInstruments,
     );
 
@@ -879,7 +897,12 @@ fn judge_refusal_skips_summary() {
     .into_fake();
     let language =
         ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), Some(log.clone()));
-    let service = ValidateUseCaseImpl::<TestEnv>::new(check, judge, language, NoopInstruments);
+    let service = ValidateUseCaseImpl::<TestEnv>::new(
+        check,
+        judge,
+        ValidationLanguagesService::new(language, NoopInstruments),
+        NoopInstruments,
+    );
 
     let err = service
         .validate(plain_request(SAMPLE_ROOT))
@@ -949,14 +972,16 @@ fn validate_ports_env_and_debug() {
     }
     assert_debug::<ValidatePorts<NoDebug, NoDebug, NoDebug, NoDebug>>();
 
-    let service: ValidateUseCaseImpl<
-        ValidatePorts<CheckFake, JudgeFake, ScriptedLanguage, NoopInstruments>,
-    > = ValidateUseCaseImpl::new(
-        CheckFake::in_memory(),
-        JudgeFake::in_memory(),
-        ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
-        NoopInstruments,
-    );
+    let service: ValidateUseCaseImpl<ValidatePorts<CheckFake, JudgeFake, _, NoopInstruments>> =
+        ValidateUseCaseImpl::new(
+            CheckFake::in_memory(),
+            JudgeFake::in_memory(),
+            ValidationLanguagesService::new(
+                ScriptedLanguage::new(KindVocabularies(Vec::new()), Vec::new(), None),
+                NoopInstruments,
+            ),
+            NoopInstruments,
+        );
     let svc_debug = format!("{service:?}");
     assert_eq!(svc_debug, "ValidateUseCaseImpl { .. }");
     let report = service
@@ -1004,13 +1029,16 @@ fn duplicate_named_declarations_resolve_first_match() {
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
-        ScriptedLanguage::new(
-            KindVocabularies(Vec::new()),
-            vec![
-                connection_declaring("alpha", &*FIRST_DECLS),
-                connection_declaring("beta", &*SECOND_DECLS),
-            ],
-            None,
+        ValidationLanguagesService::new(
+            ScriptedLanguage::new(
+                KindVocabularies(Vec::new()),
+                vec![
+                    connection_declaring("alpha", &*FIRST_DECLS),
+                    connection_declaring("beta", &*SECOND_DECLS),
+                ],
+                None,
+            ),
+            NoopInstruments,
         ),
         NoopInstruments,
     );
@@ -1069,14 +1097,17 @@ fn multi_language_unknown_kind_lists_all_languages() {
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
-        ScriptedLanguage::new(
-            KindVocabularies(vec![
-                vocab("alpha", "alpha_def"),
-                vocab("beta", "beta_item"),
-                vocab("gamma", "gamma_decl"),
-            ]),
-            Vec::new(),
-            None,
+        ValidationLanguagesService::new(
+            ScriptedLanguage::new(
+                KindVocabularies(vec![
+                    vocab("alpha", "alpha_def"),
+                    vocab("beta", "beta_item"),
+                    vocab("gamma", "gamma_decl"),
+                ]),
+                Vec::new(),
+                None,
+            ),
+            NoopInstruments,
         ),
         NoopInstruments,
     );

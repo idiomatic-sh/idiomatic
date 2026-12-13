@@ -1,8 +1,11 @@
-//! Unit tests for attribution and refusal formatting helpers in [`super::service`].
+//! Declaration resolution, attribution and refusal display tests.
 
 use super::constants::ANONYMOUS_SOURCE;
 use super::errors::ValidateError;
-use super::service::{attributed_origin, merge_named_declarations};
+use super::service::ValidationLanguagesService;
+use super::types::AttributedOrigin;
+use crate::domain::validation_languages::interface::ValidationLanguages as _;
+use instrumentation::Off;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,
     KindBits, LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile,
@@ -11,6 +14,7 @@ use ryo_language::{
     ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
     Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
+use ryo_language::{LanguagePortService, Languages};
 use ryo_relations::{LanguageName, RelationName, RowWriter};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
@@ -203,13 +207,12 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
 
     let explicit_shared = named_schema("shared", &[("explicit_num", CellKind::Number)]);
     let explicit_only = named_schema("explicit_only", &[("site", CellKind::Span)]);
-    let merged = merge_named_declarations(
-        vec![explicit_shared.clone(), explicit_only.clone()],
-        &[
-            connection_declaring("alpha", &*ALPHA_DECLS),
-            connection_declaring("beta", &*BETA_DECLS),
-        ],
-    );
+    let languages = Languages(vec![
+        connection_declaring("alpha", &*ALPHA_DECLS),
+        connection_declaring("beta", &*BETA_DECLS),
+    ]);
+    let resolver = ValidationLanguagesService::new(LanguagePortService::new(languages, Off), Off);
+    let merged = resolver.declarations(vec![explicit_shared.clone(), explicit_only.clone()]);
     let expected = vec![
         explicit_shared,
         explicit_only,
@@ -252,13 +255,13 @@ fn anonymous_source_str() -> &'static str {
 
 #[test]
 fn attributed_origin_skips_unlocated_and_anonymous_untraced() {
-    assert!(attributed_origin(&Attribution::Unlocated).is_none());
+    assert!(AttributedOrigin::from(&Attribution::Unlocated).0.is_none());
 
     let anon = Attribution::Located(located_origin(anonymous_source_str(), 2, 6));
-    assert!(attributed_origin(&anon).is_none());
+    assert!(AttributedOrigin::from(&anon).0.is_none());
 
     let named = Attribution::Located(located_origin("rules/a.ryoql", 4, 9));
-    assert!(attributed_origin(&named).is_some());
+    assert!(AttributedOrigin::from(&named).0.is_some());
 }
 
 #[test]

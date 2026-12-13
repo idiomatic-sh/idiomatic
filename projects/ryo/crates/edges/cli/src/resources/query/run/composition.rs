@@ -5,6 +5,7 @@
 use core::marker::PhantomData;
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use std::sync::Arc;
 
 use instrumentation::Instruments;
@@ -554,7 +555,7 @@ where
     >::new(
         ryo_validate::outbound::check::factory::ryoql(tools.check.clone(), kit.clone()),
         ryo_validate::outbound::judge::factory::plan(tools.lower.clone(), kit.clone()),
-        language.clone(),
+        ValidationLanguagesService::new(language.clone(), kit.clone()),
         kit.clone(),
     );
     let headings = CliHeadings {

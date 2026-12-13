@@ -3,7 +3,7 @@
 pub(crate) mod constants;
 pub mod errors;
 pub mod interface;
-mod service;
+pub mod service;
 pub mod types;
 pub mod use_case;
 

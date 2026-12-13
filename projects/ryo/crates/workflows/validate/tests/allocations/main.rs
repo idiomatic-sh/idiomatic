@@ -31,6 +31,7 @@ use ryo_ryoql::syntax::types::RyoQlQuery;
 use ryo_ryoql::{CheckEnv, CheckService, QueryView, SyntaxEnv, SyntaxService};
 use ryo_validate::ValidateRequest;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
@@ -268,7 +269,7 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, AllocOff),
         judge_adapter(lower_svc, AllocOff),
-        AllocLanguage(vocab),
+        ValidationLanguagesService::new(AllocLanguage(vocab), AllocOff),
         AllocOff,
     );
 

@@ -33,6 +33,7 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
@@ -642,7 +643,7 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
             check_adapter(check, state.kit.clone()),
             judge_adapter(lower, state.kit.clone()),
-            language,
+            ValidationLanguagesService::new(language, state.kit.clone()),
             state.kit.clone(),
         );
         std::mem::take(&mut state.requests)
@@ -724,7 +725,7 @@ pub(crate) fn validate_growth(
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_service(), Off),
         judge_adapter(lower_service(), Off),
-        CorpusLanguage::new(kinds, &[]),
+        ValidationLanguagesService::new(CorpusLanguage::new(kinds, &[]), Off),
         Off,
     );
     bencher

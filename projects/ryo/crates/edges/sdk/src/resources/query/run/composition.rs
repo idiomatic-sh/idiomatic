@@ -75,6 +75,7 @@ use ryo_ryoql::{CheckService, ParseService, RyoQlQuery, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::PackTables;
 use ryo_tree::LocateService;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use std::sync::Arc;
 
 impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
@@ -1023,7 +1024,7 @@ impl<K: Instruments> RunComposer<K> {
         >::new(
             ryo_validate::outbound::check::factory::ryoql(kernels.check.clone(), self.kit.clone()),
             ryo_validate::outbound::judge::factory::plan(kernels.lower.clone(), self.kit.clone()),
-            language.clone(),
+            ValidationLanguagesService::new(language.clone(), self.kit.clone()),
             self.kit.clone(),
         );
         let refusal = SharedRefusal(Arc::new(SdkRefusal::new(validator)));

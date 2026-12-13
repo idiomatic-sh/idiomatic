@@ -5,7 +5,7 @@ use super::types::{MeasuredValidation, Validator};
 use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedSyntax};
 use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_language::{LanguagePort, LanguagePortService, Languages};
+use ryo_language::{LanguagePortService, Languages};
 use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
@@ -18,6 +18,8 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_validate::domain::validation_languages::interface::ValidationLanguages;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
 
@@ -27,7 +29,7 @@ pub(crate) struct QueryValidateParts<C, J, L, K> {
     pub(crate) check: C,
     /// Plan lowering and typing judge port.
     pub(crate) judge: J,
-    /// Linked languages port.
+    /// Linked language resolver.
     pub(crate) language: L,
     /// Measuring kit.
     pub(crate) kit: K,
@@ -39,7 +41,7 @@ pub(crate) fn compose<C, J, L, K, V, F>(parts: QueryValidateParts<C, J, L, K>, m
 where
     C: CheckPort,
     J: JudgePort,
-    L: LanguagePort,
+    L: ValidationLanguages<Instruments = K>,
     K: Instruments,
     F: FnOnce(C, J, L, K) -> V,
 {
@@ -88,7 +90,10 @@ where
     let parts = QueryValidateParts {
         check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         judge: ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
-        language: LanguagePortService::new(Languages(languages.connections), kit.clone()),
+        language: ValidationLanguagesService::new(
+            LanguagePortService::new(Languages(languages.connections), kit.clone()),
+            kit.clone(),
+        ),
         kit: kit.clone(),
     };
     let inner = compose(

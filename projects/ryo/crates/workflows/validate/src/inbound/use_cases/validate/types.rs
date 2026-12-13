@@ -8,7 +8,7 @@ use instrumentation::{OutcomeName, PointName, outcome_literal, point_literal};
 use ryo_operators::{OperatorName, StepCount};
 use ryo_relations::{HostedRelation, RelationName};
 use ryo_ryoql::{
-    Attribution, BoundObservationInput, NamedRelationSchema, RefusedQuery, RyoQlQuery,
+    BoundObservationInput, NamedRelationSchema, QueryOrigin, RefusedQuery, RyoQlQuery,
 };
 
 /// One query to validate, as the caller writes it.
@@ -39,11 +39,11 @@ pub struct ValidateReport {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RefusedDisplay<'a>(pub &'a RefusedQuery);
 
-/// Formatting wrapper appending the source and byte suffix once for named or traced attributions.
+/// Named or traced query location shared by error spans and their display.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct LocatedSuffix<'a>(pub &'a Attribution);
+pub(super) struct AttributedOrigin<'a>(pub Option<&'a QueryOrigin>);
 
-/// Crate-private measuring points emitted by [`super::use_case::ValidateUseCaseImpl`].
+/// Measuring points for validation and its injected language resolver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ValidatePoint {
     /// `validate.validate`: the whole call.
@@ -98,12 +98,4 @@ impl From<ValidateOutcome> for OutcomeName {
             ValidateOutcome::UnknownKind => const { outcome_literal(OUTCOME_UNKNOWN_KIND) },
         }
     }
-}
-
-/// Language declarations and measurement kit bound at validator construction.
-pub(super) struct ValidationContext<L, I> {
-    /// Vocabulary and linked relation source.
-    pub(super) language: L,
-    /// Worker measurements for preparation and dispatch.
-    pub(super) instruments: I,
 }

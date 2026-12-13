@@ -48,6 +48,7 @@ use ryo_ryoql::{
 };
 use ryo_table::{CellKind, ColumnName};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidateEnv, ValidateUseCaseImpl};
 use ryo_validate::{CheckPort, JudgePort, ValidateError, ValidateReport, ValidateRequest};
 use std::collections::VecDeque;
@@ -303,7 +304,7 @@ struct BddEnv;
 impl ValidateEnv for BddEnv {
     type Check = BddCheck;
     type Judge = BddJudge;
-    type Language = BddLanguage;
+    type Language = ValidationLanguagesService<BddLanguage, BddInstruments>;
     type Instruments = BddInstruments;
 }
 
@@ -358,7 +359,12 @@ fn run_scenario(world: &mut Behavior) {
         log: Arc::clone(&log),
         kinds: KindVocabularies(world.kinds.clone()),
     };
-    let service = ValidateUseCaseImpl::<BddEnv>::new(check, judge, language, BddInstruments);
+    let service = ValidateUseCaseImpl::<BddEnv>::new(
+        check,
+        judge,
+        ValidationLanguagesService::new(language, BddInstruments),
+        BddInstruments,
+    );
     let request = ValidateRequest {
         observations: world.observations.clone(),
         text: query,

@@ -33,6 +33,7 @@ use ryo_ryoql::check::types::{QueryRequest, QuerySummary};
 use ryo_ryoql::syntax::types::{Attribution, RyoQlQuery};
 use ryo_ryoql::{Check, CheckEnv, CheckService, CheckedQuery, QueryView, SyntaxEnv, SyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
@@ -269,14 +270,19 @@ fn assert_balanced(events: &[RecordedEvent]) {
     assert!(stack.is_empty(), "unclosed measuring points: {stack:?}");
 }
 
-/// Drives real check + real lower traces (success and front check refusal).
-fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
-    let check_svc = CheckService::<PointCheckEnv>::new(
+/// Build the production checker with internal clocks disabled for point isolation.
+fn point_checker() -> CheckService<PointCheckEnv> {
+    CheckService::<PointCheckEnv>::new(
         SyntaxService::new(InnerOff),
         CatalogService,
         OperatorCatalogService::new(InnerOff),
         InnerOff,
-    );
+    )
+}
+
+/// Drives real check + real lower traces (success and front check refusal).
+fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
+    let check_svc = point_checker();
     let lower_svc = LowerService::<PointLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(InnerOff),
@@ -303,12 +309,15 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, kit.clone()),
         judge_adapter(lower_svc, kit.clone()),
-        PointLanguage(KindVocabularies(vec![KindVocabulary {
-            language: LanguageName::from(String::from("demo")),
-            kinds: vec![KindWord::from(String::from("function_item"))],
-            fields: Vec::new(),
-            fixed: Vec::new(),
-        }])),
+        ValidationLanguagesService::new(
+            PointLanguage(KindVocabularies(vec![KindVocabulary {
+                language: LanguageName::from(String::from("demo")),
+                kinds: vec![KindWord::from(String::from("function_item"))],
+                fields: Vec::new(),
+                fixed: Vec::new(),
+            }])),
+            kit.clone(),
+        ),
         kit.clone(),
     );
 
@@ -380,12 +389,7 @@ fn record_scripted_traces(
     pts: &ExpectedPoints,
     all: &mut Vec<RecordedEvent>,
 ) {
-    let check_svc = CheckService::<PointCheckEnv>::new(
-        SyntaxService::new(InnerOff),
-        CatalogService,
-        OperatorCatalogService::new(InnerOff),
-        InnerOff,
-    );
+    let check_svc = point_checker();
     let scripted_lower = ScriptedLower(Mutex::new(
         vec![
             Err(PlanError::UnknownKind(UnknownKind {
@@ -403,7 +407,7 @@ fn record_scripted_traces(
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, kit.clone()),
         judge_adapter(scripted_lower, kit.clone()),
-        PointLanguage(KindVocabularies(Vec::new())),
+        ValidationLanguagesService::new(PointLanguage(KindVocabularies(Vec::new())), kit.clone()),
         kit.clone(),
     );
 
@@ -476,7 +480,7 @@ fn record_scripted_traces(
     all.extend(uncompilable_events);
 }
 
-/// Plain custom `CheckPort` with no instrumentation of its own, proving `ValidateUseCaseImpl` owns all 6 points.
+/// Plain custom `CheckPort` with no instrumentation of its own, isolating validation and its resolver from adapter measurements.
 struct PlainCheck(CheckService<PointCheckEnv>);
 
 impl CheckPort for PlainCheck {
@@ -516,12 +520,7 @@ fn record_custom_port_traces(
     pts: &ExpectedPoints,
     all: &mut Vec<RecordedEvent>,
 ) {
-    let check_svc = CheckService::<PointCheckEnv>::new(
-        SyntaxService::new(InnerOff),
-        CatalogService,
-        OperatorCatalogService::new(InnerOff),
-        InnerOff,
-    );
+    let check_svc = point_checker();
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         PlainCheck(check_svc),
         PlainJudge(Mutex::new(
@@ -537,7 +536,7 @@ fn record_custom_port_traces(
             ]
             .into(),
         )),
-        PointLanguage(KindVocabularies(Vec::new())),
+        ValidationLanguagesService::new(PointLanguage(KindVocabularies(Vec::new())), kit.clone()),
         kit.clone(),
     );
 
@@ -646,4 +645,48 @@ fn validate_enters_every_point() {
         assert!(entered > 0, "point {point:?} was never entered");
         assert_eq!(entered, left, "point {point:?} enter/leave mismatch");
     }
+}
+
+/// Check that the declaration span belongs to the injected resolver, including on refusal.
+#[test]
+fn declaration_span_follows_the_resolver_recorder() {
+    use instrumentation::recording::Recorder;
+
+    let root = Recorder::default();
+    let detached = Recorder::default();
+    let validate = |resolver_kit| {
+        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+            PlainCheck(point_checker()),
+            PlainJudge(Mutex::new(VecDeque::new())),
+            ValidationLanguagesService::new(
+                PointLanguage(KindVocabularies(Vec::new())),
+                resolver_kit,
+            ),
+            root.clone(),
+        );
+        assert!(matches!(
+            validator.validate(request_for("let = ;")),
+            Err(ValidateError::Refused { .. })
+        ));
+    };
+    let calls = |kit: &Recorder, point: &str| {
+        let snapshot = kit.snapshot().expect("all validation spans are balanced");
+        let worker = snapshot
+            .threads
+            .get(&std::thread::current().id())
+            .expect("current thread recorded");
+        worker.points.get(point).map(|entry| entry.calls)
+    };
+    let request_point = "validate.validate";
+    let declaration_point = "validate.declarations";
+    validate(root.clone());
+    assert_eq!(calls(&root, request_point), Some(1));
+    assert_eq!(calls(&root, declaration_point), Some(1));
+    // Disconnect only the resolver. Validation still runs, but its second declaration
+    // must be absent from the root and attributable to the other recorder.
+    validate(detached.clone());
+    assert_eq!(calls(&root, request_point), Some(2));
+    assert_eq!(calls(&root, declaration_point), Some(1));
+    assert_eq!(calls(&detached, declaration_point), Some(1));
+    assert_eq!(calls(&detached, request_point), None);
 }
