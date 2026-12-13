@@ -1025,7 +1025,7 @@ fn query_run_preserves_output_errors() {
         limit: RowLimit::default(),
     };
     for format in [Format::Json, Format::Terminal] {
-        let edge = edge_of(SAMPLE.to_owned(), format);
+        let edge = edge_of(SAMPLE.to_owned(), format, Off);
         let executor = RunExecutor::new(
             FakeRows {
                 answer: Ok(RunReport::default()),

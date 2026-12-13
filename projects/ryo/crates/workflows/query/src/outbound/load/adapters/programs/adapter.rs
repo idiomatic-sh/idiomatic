@@ -30,7 +30,7 @@ pub(in crate::outbound::load) trait PackKey: Send + Sync {
 pub(crate) struct LoadProgramsAdapter<L, I, C> {
     /// Underlying `ryo_programs::Load` collaborator.
     loader: L,
-    /// Optional resolved on-disk pack cache state.
+    /// Cache policy state. The uncached adapter stores `()`, the cached adapter holds the resolved state when available.
     cache: C,
     /// Injected measurement kit.
     instruments: I,
