@@ -336,3 +336,12 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Correctness | A CLI source-location query for `<p>sample</p>` failed on an implied element. Native location projection now excludes the exact missing-span sentinel, including count-only queries. Invalid real offsets still fail. |
 | Verified locally | `798f58b49` passed 659 operator and 52 CLI unit tests, 48 contracts, 106 component and seven workflow replays, formatting, strict Clippy and Opus review. The production change left the workspace scan at 4,925 findings, including 586 in operators. The tests include a located embedded row. |
 | Outstanding | Remote CI starts on publication. Architecture work continues separately. |
+
+### RyoQL document grammar · 2026-12-13
+
+| Evidence | Result |
+|---|---|
+| Published parent | [#796](https://github.com/idiomatic-sh/idiomatic/pull/796) at `1bfaf1c9c`. |
+| Change | CLI and SDK run and validate roots select the document reader and grammar stages. The four root tests observe the selected recorders through eight named points. A dedicated fragment replay compares the output column names, order and types to the captured reference. |
+| Verified locally | At `4063ba6df`, the full scan fell from 4,925 to 4,868. RyoQL fell from 159 to 102 with 52 trait-operation findings and five concrete-implementation findings removed, zero new findings. Strict all-target Clippy and formatting passed in the seven affected packages, with 542 library tests, 15 behavior scenarios, contract, allocation and point checks, and 109 replay checks across four packages. Opus passed. |
+| Outstanding | Remote CI starts on publication. Timing and architecture failures remain open on earlier PRs. The integration branch includes additional work beyond this PR. |
