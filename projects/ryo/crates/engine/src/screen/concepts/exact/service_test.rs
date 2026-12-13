@@ -608,3 +608,21 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["expect".to_owned()])
     );
 }
+
+#[test]
+fn fact_key_resolves_physical_column_only_for_indexed_relations() {
+    use super::interface::{RelationFacts as _, SourceMetadata as _};
+    use super::types::FactKeyColumn;
+
+    let analyzer = exact_service();
+    let key = |relation| analyzer.key_column_for(relation, analyzer.fact_form(relation));
+    assert_eq!(
+        key(Relation::CallArgument),
+        FactKeyColumn::Indexed(ColumnNumber::from(2_u32))
+    );
+    assert_eq!(
+        key(Relation::FilesystemExecutable),
+        FactKeyColumn::Unindexed
+    );
+    assert_eq!(key(Relation::SyntaxTree), FactKeyColumn::Unindexed);
+}

@@ -7,7 +7,7 @@ use super::interface::{
 };
 use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
-    LocationColumn, RowDerivation, SourceColumnInfo, TreeDepth,
+    FactKeyColumn, LocationColumn, RowDerivation, SourceColumnInfo, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
@@ -566,27 +566,30 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadata
     }
 
     /// Resolves the physical key column ordinal for a keyed filled relation, when present.
-    fn key_column_for(&self, relation: Relation, form: FactForm) -> Option<ColumnNumber> {
+    fn key_column_for(&self, relation: Relation, form: FactForm) -> FactKeyColumn {
         match form {
             FactForm::Filled {
                 key: FilledKey::Unique(col) | FilledKey::Many(col),
                 ..
             } => {
-                let pos = self
+                let Some(pos) = self
                     .catalog
                     .columns(relation)
                     .iter()
-                    .position(|&candidate| candidate == col)?;
+                    .position(|&candidate| candidate == col)
+                else {
+                    return FactKeyColumn::Unindexed;
+                };
                 match u32::try_from(pos) {
-                    Ok(val) => Some(ColumnNumber::from(val)),
-                    Err(_) => None,
+                    Ok(val) => FactKeyColumn::Indexed(ColumnNumber::from(val)),
+                    Err(_) => FactKeyColumn::Unindexed,
                 }
             }
             FactForm::Filled {
                 key: FilledKey::Whole,
                 ..
             }
-            | FactForm::NodeTable(_) => None,
+            | FactForm::NodeTable(_) => FactKeyColumn::Unindexed,
         }
     }
 }

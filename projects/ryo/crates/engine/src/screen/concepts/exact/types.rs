@@ -97,3 +97,12 @@ pub(crate) struct SourceColumnInfo {
     /// Declared cell kind of that column.
     pub kind: CellKind,
 }
+
+/// Usable physical key for a fact relation during node-domain evaluation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FactKeyColumn {
+    /// Use this physical column to index rows by node.
+    Indexed(ColumnNumber),
+    /// No physical key is available for indexing this relation.
+    Unindexed,
+}

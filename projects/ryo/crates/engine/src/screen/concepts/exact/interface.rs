@@ -1,6 +1,7 @@
 //! Column provenance, clause extraction and exact row proofs.
 use super::types::{
-    CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactField, SourceColumnInfo,
+    CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn,
+    SourceColumnInfo,
 };
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, DerivedRequirements, RawClause,
@@ -43,7 +44,7 @@ pub trait SourceMetadata: RelationFacts {
     fn tree_reading(&self, relation: Relation) -> TreeReading;
     /// Resolves the physical key column ordinal for a keyed filled relation, when present.
     #[must_use = "Store the key column ordinal on WitnessFact for node-domain evaluation."]
-    fn key_column_for(&self, relation: Relation, form: FactForm) -> Option<ColumnNumber>;
+    fn key_column_for(&self, relation: Relation, form: FactForm) -> FactKeyColumn;
 }
 
 /// Resolution of logical input columns and their tree origins.

@@ -15,7 +15,8 @@ use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactAnalysis, RelationFacts};
 use crate::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, ExactField, LocationColumn, RowDerivation, TreeDepth,
+    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn,
+    RowDerivation, TreeDepth,
 };
 use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
 use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
@@ -746,7 +747,10 @@ where
             }
         };
         let form = self.exact.fact_form(relation);
-        let key_column = self.exact.key_column_for(relation, form);
+        let key_column = match self.exact.key_column_for(relation, form) {
+            FactKeyColumn::Indexed(column) => Some(column),
+            FactKeyColumn::Unindexed => None,
+        };
         let exact = if matches!(
             form,
             FactForm::Filled {
