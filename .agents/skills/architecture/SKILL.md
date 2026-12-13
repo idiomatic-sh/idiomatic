@@ -1,0 +1,19 @@
+---
+name: architecture
+description: Locate the governing Tastemaker specs before adding or changing a crate, component, boundary or shared pattern in this repository.
+---
+
+# Repository architecture
+
+Start in the workspace that owns the change. Read its `tastemaker.toml` and run `tm explain <existing-path>` on a sibling with the same role. Follow the resolved versions in `tastemaker.lock`. Check nested manifests too.
+
+| Change | Where to start |
+|---|---|
+| Repository, CI, shared tooling or skills | Root `tastemaker.toml`. Shared definitions live in `tastemaker/` under `idiomatic.arch`. |
+| Rust product | Use `idiomatic-project` and `idiomatic-rust` through the product’s workspace spec or direct entries. Follow the product’s crate and distribution specs. |
+| Tastemaker or Asymptote | In `projects/<product>`, use `crate` for packaging, `nu-hex` for core and values, `pipeline` for staged use cases and `cli` for the edge. |
+| Ryo | In `projects/ryo`, use `idiomatic.ryo/workspace` and the matching `domain-crate`, `domain-adapter-crate`, `workflow-crate`, `language-crate`, `cli-crate` or `sdk-crate`. Follow the composed specs for nested roles, collections, tests and replays. |
+
+Run the [scaffold workflow](../enforce-with-tools/SKILL.md#start-from-tastemaker) before writing code. Use `tm list specs` and `tm explain spec/<name>` to find a new placement. Generate the structure and fill in the behavior. Fix a missing pattern in the shared assets before applying it across instances.
+
+Follow [interface ownership](../interface-ownership/SKILL.md) for dependencies and composition, [testing contracts](../testing-contracts/SKILL.md) for proof and [Asymptote](../asymptote/SKILL.md) for verification.
