@@ -1,7 +1,7 @@
 //! Unit tests for the `language` concept: file recognition and supported relation lookup.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::{interface::LanguageServicePort as _, service::LanguageService};
 use ryo_language::{Recognition, SourcePath};
 
 /// Scenarios exercising `LanguageService::recognizes`.

@@ -123,7 +123,7 @@ where
     X: Hydration + Send + Sync + 'static,
     R: crate::inbound::use_cases::walk::use_case::WalkNames + Send + Sync + 'static,
     V: RustRelations + Send + Sync + 'static,
-    L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    L: crate::domain::language::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,

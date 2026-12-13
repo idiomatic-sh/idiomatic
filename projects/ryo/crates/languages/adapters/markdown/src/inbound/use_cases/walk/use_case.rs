@@ -6,7 +6,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk, PendingCarry};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::interface::Language;
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -93,7 +93,7 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, L: Language, V: FileView<Instruments = I>, I, D, K> WalkUseCase
+impl<S, L: LanguageServicePort, V: FileView<Instruments = I>, I, D, K> WalkUseCase
     for MarkdownWalk<WalkPorts<S, L, V, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<

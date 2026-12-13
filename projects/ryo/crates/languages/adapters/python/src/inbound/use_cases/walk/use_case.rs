@@ -3,7 +3,7 @@
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::language::interface::Language as _;
+use crate::domain::language::interface::LanguageServicePort as _;
 
 use crate::domain::model::interface::ResetKeyTable;
 use crate::domain::model_lexical::types::TypedTree;

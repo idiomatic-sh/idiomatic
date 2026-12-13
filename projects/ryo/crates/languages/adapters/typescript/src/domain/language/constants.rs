@@ -2,7 +2,7 @@
 
 /// The ending of the paths of the files the language reads: TypeScript's, and JavaScript's, which TypeScript reads as well.
 pub(crate) const EXTENSIONS: &[&str] = &[
-    PLAIN_EXTENSION,
+    EXTENSION,
     JSX_EXTENSION,
     MODULE_EXTENSION,
     COMMONJS_EXTENSION,
@@ -23,7 +23,7 @@ pub(crate) const MODULE_EXTENSION: &str = ".mts";
 /// The ending of the paths of TypeScript files that are always `CommonJS`.
 pub(crate) const COMMONJS_EXTENSION: &str = ".cts";
 /// The ending of the paths of plain TypeScript files.
-pub(crate) const PLAIN_EXTENSION: &str = ".ts";
+pub(crate) const EXTENSION: &str = ".ts";
 /// The ending of the paths of plain JavaScript files.
 pub(crate) const SCRIPT_EXTENSION: &str = ".js";
 /// The ending of the paths of JavaScript files with JSX.

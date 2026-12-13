@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::{interface::LanguageServicePort as _, service::LanguageService};
 use crate::domain::syntax::types::{Dialect, Scripting, Stretch, Written};
 
 /// What a row asks of a path.

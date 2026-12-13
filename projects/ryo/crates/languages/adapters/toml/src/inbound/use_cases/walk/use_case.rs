@@ -6,7 +6,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::TomlScratch;
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::interface::Language;
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -122,7 +122,7 @@ where
             File<'f> = crate::domain::file_view::types::TomlFile<'f, I>,
         >,
     V: FileView<Instruments = I> + 'static,
-    L: Language + 'static,
+    L: LanguageServicePort + 'static,
     M: Model + 'static,
     S: SyntaxPort<I> + 'static,
     I: Instruments,

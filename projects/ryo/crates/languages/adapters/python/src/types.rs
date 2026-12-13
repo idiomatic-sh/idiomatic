@@ -41,7 +41,7 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Sync
         + 'static;
     /// Native path recognition and manifest classification.
-    type Language: crate::domain::language::interface::Language + Send + Sync + 'static;
+    type Language: crate::domain::language::interface::LanguageServicePort + Send + Sync + 'static;
     /// Bound shapes pass.
     type ShapeFacts: crate::domain::shape_facts::interface::ShapeFacts + Send + Sync + 'static;
     /// Bound keys pass.

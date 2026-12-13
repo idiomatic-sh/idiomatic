@@ -4,7 +4,7 @@ use super::constants::{
     COMMENTED_DOTFILES, COMMENTED_EXTENSION, COMMENTED_PREFIXES, EXTENSION, MANIFEST_EXTENSION,
     WORKSPACE_EXTENSION,
 };
-use super::interface::Language;
+use super::interface::LanguageServicePort;
 use crate::domain::syntax::types::{Dialect, SourceSlice};
 use ryo_language::{Recognition, SourcePath};
 
@@ -50,7 +50,7 @@ impl<I: ryo_language::Instruments> LanguageService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> Language for LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let start = self
             .instruments

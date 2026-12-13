@@ -5,7 +5,7 @@
 use super::fixtures;
 use super::fixtures::support::fake_contract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::interface::Language as _;
+use crate::domain::language::interface::LanguageServicePort as _;
 use crate::fixtures::projects::notes_of;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{

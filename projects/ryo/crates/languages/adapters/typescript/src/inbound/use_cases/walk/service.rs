@@ -20,7 +20,7 @@ use ryo_language::{
     Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
-use crate::domain::language::interface::Language;
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::syntax::types::Scripting;
 use crate::types::TypescriptPoint;
 use ryo_language::{ByteSlice, PointName, Recognition, SourcePath, WalkError};
@@ -46,8 +46,8 @@ impl<I: Instruments, L, E> ScriptSelectionService<I, L, E> {
     }
 }
 
-impl<I: Instruments, L: Language + Send + Sync + 'static, E: EmbeddedReaders> ScriptSelection
-    for ScriptSelectionService<I, L, E>
+impl<I: Instruments, L: LanguageServicePort + Send + Sync + 'static, E: EmbeddedReaders>
+    ScriptSelection for ScriptSelectionService<I, L, E>
 {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         if self.language.recognizes(path) == Recognition::Reads

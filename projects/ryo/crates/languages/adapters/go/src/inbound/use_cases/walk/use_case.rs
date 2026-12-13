@@ -7,7 +7,7 @@ use crate::domain::field_classification::interface::FieldClassification;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{GoFillScratch, GoWalkFile};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::interface::Language;
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::Modfile;
 
@@ -106,7 +106,7 @@ where
         >,
     S: SyntaxPort + 'static,
     F: FieldClassification + Send + Sync + 'static,
-    L: Language + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
     M: Modfile + Send + Sync + 'static,
     V: FileView<Kit = I> + Send + Sync + 'static,
     A: FactNotes + Send + Sync + 'static,

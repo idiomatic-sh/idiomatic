@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// An application that excludes every source from native processing.
 struct DeclineFiles;
 
-impl crate::domain::language::interface::Language for DeclineFiles {
+impl crate::domain::language::interface::LanguageServicePort for DeclineFiles {
     fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
         ryo_language::Recognition::Declines
     }
@@ -39,7 +39,7 @@ fn selected_walk<L, M>(
     marks: M,
 ) -> impl WalkUseCase<Instruments = QuietKit, Scratch = super::use_case::RustScratch>
 where
-    L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    L: crate::domain::language::interface::LanguageServicePort + Send + Sync + 'static,
     M: ryo_language::ExpansionMarks + Send + Sync + 'static,
 {
     let selected = crate::build_walk(QuietKit).ports;

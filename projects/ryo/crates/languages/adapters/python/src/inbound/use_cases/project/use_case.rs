@@ -2,7 +2,7 @@
 
 use super::service::{ManifestReading, ProjectPorts, ReadPackages};
 use crate::domain::fact_notes::types::Note;
-use crate::domain::language::interface::Language as _;
+use crate::domain::language::interface::LanguageServicePort as _;
 
 use crate::domain::manifests::interface::LinksDemand;
 

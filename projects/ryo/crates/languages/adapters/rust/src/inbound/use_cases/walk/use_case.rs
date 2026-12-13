@@ -455,7 +455,7 @@ where
             Instruments = I,
             File<'file> = WalkFile<'file, WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>, I, H>,
         >,
-    L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    L: crate::domain::language::interface::LanguageServicePort + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
     H: crate::domain::rust_shapes::interface::RustShapes + Send + Sync + 'static,

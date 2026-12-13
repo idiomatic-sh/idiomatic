@@ -1,7 +1,7 @@
 //! Native path recognition and file classification.
 
 use super::constants::{EXTENSION, LOCK_FILES};
-use super::interface::Language;
+use super::interface::LanguageServicePort;
 use ryo_language::{Recognition, SourcePath};
 
 /// Whether `path` names a TOML file: one ending in `.toml`, or a lock file written in TOML.
@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments> LanguageService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> Language for LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let start = self
             .instruments

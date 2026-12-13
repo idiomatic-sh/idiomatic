@@ -5,7 +5,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::interface::Language;
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -113,7 +113,7 @@ impl WalkScratch for CssScratch {
     }
 }
 
-impl<S, L: Language, O: FileView<Instruments = I>, I, D, K> WalkUseCase
+impl<S, L: LanguageServicePort, O: FileView<Instruments = I>, I, D, K> WalkUseCase
     for CssWalk<WalkPorts<S, L, O, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<

@@ -6,7 +6,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{JsonScratch, JsonWalk};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::interface::Language;
+use crate::domain::language::interface::LanguageServicePort;
 use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -78,7 +78,7 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, L: Language, O: FileView<Instruments = I>, M: Model, I, D, K> WalkUseCase
+impl<S, L: LanguageServicePort, O: FileView<Instruments = I>, M: Model, I, D, K> WalkUseCase
     for JsonWalk<WalkPorts<S, L, O, M, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<

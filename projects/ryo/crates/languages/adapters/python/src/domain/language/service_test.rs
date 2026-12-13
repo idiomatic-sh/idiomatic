@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::interface::Language as _;
+use crate::domain::language::interface::LanguageServicePort as _;
 
 /// A path.
 type Input = &'static str;

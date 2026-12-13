@@ -1,7 +1,7 @@
 //! Native path recognition and file classification.
 
 use super::constants::EXTENSIONS;
-use super::interface::Language;
+use super::interface::LanguageServicePort;
 use super::types::PythonFileKind;
 use ryo_language::{Recognition, SourcePath};
 
@@ -45,7 +45,9 @@ impl<I: ryo_language::Instruments, F> LanguageService<I, F> {
     }
 }
 
-impl<I: ryo_language::Instruments, F: ryo_language::Files> Language for LanguageService<I, F> {
+impl<I: ryo_language::Instruments, F: ryo_language::Files> LanguageServicePort
+    for LanguageService<I, F>
+{
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let start = self
             .instruments

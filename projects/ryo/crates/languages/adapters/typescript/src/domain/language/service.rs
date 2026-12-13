@@ -1,11 +1,11 @@
 //! Native path recognition and file classification.
 
 use super::constants::{
-    COMMONJS_EXTENSION, DECLARATIONS_END, DECLARATIONS_MARK, EXTENSIONS, JSX_EXTENSION,
-    MODULE_EXTENSION, PLAIN_EXTENSION, SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION,
-    SCRIPT_JSX_EXTENSION, SCRIPT_MODULE_EXTENSION,
+    COMMONJS_EXTENSION, DECLARATIONS_END, DECLARATIONS_MARK, EXTENSION, EXTENSIONS, JSX_EXTENSION,
+    MODULE_EXTENSION, SCRIPT_COMMONJS_EXTENSION, SCRIPT_EXTENSION, SCRIPT_JSX_EXTENSION,
+    SCRIPT_MODULE_EXTENSION,
 };
-use super::interface::Language;
+use super::interface::LanguageServicePort;
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::syntax::types::{Dialect, Scripting, Stretch, Written};
 use ryo_language::{ByteSlice, Bytes, Recognition, SourcePath};
@@ -36,7 +36,7 @@ impl<I: ryo_language::Instruments> LanguageService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> Language for LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let start = self
             .instruments
@@ -87,9 +87,7 @@ impl<I: ryo_language::Instruments> Language for LanguageService<I> {
                 Dialect::CommonJs
             };
         }
-        if name.ends_with(PLAIN_EXTENSION)
-            && name.rfind(DECLARATIONS_MARK).is_some_and(|at| at != 0)
-        {
+        if name.ends_with(EXTENSION) && name.rfind(DECLARATIONS_MARK).is_some_and(|at| at != 0) {
             Dialect::Declarations
         } else {
             Dialect::TypeScript
