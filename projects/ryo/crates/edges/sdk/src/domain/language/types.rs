@@ -26,6 +26,12 @@ pub struct LanguageRegistrations<K: Instruments = InstrumentsOff> {
     pub(crate) connections: Vec<LanguageConnection<K>>,
 }
 
+impl Default for LanguageRegistrations<InstrumentsOff> {
+    fn default() -> Self {
+        Self::instrumented(InstrumentsOff)
+    }
+}
+
 impl<K: Instruments> fmt::Debug for LanguageRegistrations<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(LanguageRegistrations))

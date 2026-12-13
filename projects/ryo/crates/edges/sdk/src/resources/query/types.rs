@@ -1,7 +1,6 @@
 //! Edge-side language registration methods attaching `WalkUseCase` providers to
 //! [`LanguageRegistrations`].
 
-use super::InstrumentsOff;
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
 use instrumentation::Instruments;
@@ -33,12 +32,6 @@ fn relation_columns(relation: &ryo_language::FileRelation) -> Vec<ShapeColumn> {
 /// Collects the walk and project engine returned by a provider's registration function.
 #[derive(Clone, Copy, Debug)]
 pub struct ProviderRegistrar;
-
-impl Default for LanguageRegistrations<InstrumentsOff> {
-    fn default() -> Self {
-        Self::instrumented(InstrumentsOff)
-    }
-}
 
 impl<K: Instruments> LanguageRegistrations<K> {
     /// Select the recorder for provider registration, validation, and all query workers.
