@@ -6,7 +6,7 @@ The stack stays open. Add a ready PR per independent change and check it against
 
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
-**Run a short performance trial after replay verification.** First close all discovered replay gaps and run the automatic wrong-answer audit across the workspace. Then test two focused hypotheses before resuming the shared interface and implementation test rollout. Keep existing gates active. The wider optimization program still requires the architecture, regression, behavior, CI and parity work below.
+**Finish replay verification and whole-program profiling before performance trials.** Confirm root-selected instruments reach nested components. Check time, memory and observer overhead before trying two #194 hypotheses. Keep existing behavior gates active. Resume the broader interface test rollout after those trials.
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
@@ -14,14 +14,14 @@ At each integrated batch the coordinator records the revision for each result, v
 
 | Workstream | Evidence | Next action and exit condition |
 |---|---|---|
-| Replay and profiling | Source discovery at #748 (`d8bb0180a`) found 762 of 766 placements declared and 907 component selectors across 1,543 captures. At local candidate `b921d04f3`, Tastemaker and source discovery agreed on 766 declarations. Three additional architecture findings held that candidate back. | Verify the remaining Python and three shared language services. Run each selector, the workflows and the new negative controls on the same integrated revision. |
+| Replay and profiling | #753 closed the last four declarations. #759 verified 1,766 captures locally. Production propagation and heap attribution remain open. | Prove that the root receives worker observations. Retain the same answers with profiling off. |
 | Shared behavior tests | #240 covers 143 provider relation items. The compiled gates verified 51 adapters across 37 outbound ports and 78 collection members. The latter include 34 operators, 14 scalar functions, three Rust link readers, four CLI renderers and 23 manifest readers. | Keep the denominators separate. Complete the remaining family audit below and exercise omitted tests and wrong answers independently. |
 | Unit regressions | #226 covers a dropped recorder, #298 checks reachable plan steps and #340 checks query projection. #354 tests Python note framing, truncation and trailing data on the real adapter. | Reconcile each defect with a failing test at its owner and prove the fix. Track missing tests independently from missing replays. |
 | Expected outputs | #332 and #333 require pinned expected artifacts and complete named comparisons. #338 checks for lost comparisons against the PR base. | Audit the substance of each reference. Challenge values, errors and ordering with counts unchanged. A matching name alone proves no value comparison. |
-| Architecture and DI | The full scan at #746 has six missing replays, 64 ignored port parameters and nine default fallbacks. The source inventory agrees on every missing path. Since #737, eight findings disappeared with no new fingerprints. | Reconcile the full scan after each batch. Composition roots choose instruments. Keep languages, rules and benchmarks behind their respective boundaries. |
+| Architecture and DI | The #757 scan and source inventory agree on 766 of 766 declared placements. The scan also reported 64 ignored port parameters and nine default fallbacks. | Test the shared domain rules across domain, domain adapter, nested concepts and workflow domains. Audit language placements separately. Track existing findings independently. |
 | Remote CI and review | [#373](https://github.com/idiomatic-sh/idiomatic/pull/373) brings the stack through main #181. Asymptote 0.2.3 runs the combined PR group with GitHub annotations and JUnit. Root CI tests, workflow audit and root TM passed locally. A deliberate lint and JUnit failure produced both errors. | Verify each PR head remotely, record the failure and its fixing PR, and close Claude review findings. Check that allocation, timing, replay and compiled contracts remain selected. |
 | Benchmark correctness | Use the matrix below for local verification. The four saved replay corpora cover a different workload. | Reduce each mismatch to a regression at the owning layer. Require matching inputs, finding identities and spans. Keep corpus selection and native comparisons in benchmark tooling. |
-| Performance | The short trial follows verified replay coverage. Historical timings used different workloads and machine loads. | Compare turnaround and application performance separately. Keep provisional trial results distinct from parity claims. |
+| Performance | On hold for measurement verification. Historical timings used different workloads and machine loads. | Compare turnaround and application performance separately. Require exact native answers before claiming parity. |
 
 ## Local benchmark and replay matrix
 
@@ -38,19 +38,20 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 
 ## Replay ownership
 
-| Area | #373 gaps | #588 gaps | #612 gaps | #622 gaps | #640 gaps | #661 gaps | #675 gaps | #683 gaps | #693 gaps | #715 gaps | #737 gaps | #748 gaps | Next verification |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Operators | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Keep cache hit and rebuild paths distinguishable. |
-| Language providers | 188 | 121 | 114 | 110 | 100 | 81 | 66 | 61 | 44 | 21 | 6 | 1 | Python node classification remains open. |
-| Engine and query | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Retain early decision checks where later guards mask errors. |
-| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 31 | 17 | 16 | 15 | 14 | 14 | 14 | 14 | 14 | 8 | 3 | Walk dispatch, parse memory and decoded values. |
-| Total | 368 | 152 | 131 | 126 | 115 | 95 | 80 | 75 | 58 | 35 | 14 | 4 | Source inventory at the published revision. |
+| Area | #373 gaps | #588 gaps | #612 gaps | #622 gaps | #640 gaps | #661 gaps | #675 gaps | #683 gaps | #693 gaps | #715 gaps | #737 gaps | #748 gaps |#753 gaps | Next verification |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Operators | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Keep cache hit and rebuild paths distinguishable. |
+| Language providers | 188 | 121 | 114 | 110 | 100 | 81 | 66 | 61 | 44 | 21 | 6 | 1 | 0 | Recheck provider clocks on real workers. |
+| Engine and query | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Retain early decision checks where later guards mask errors. |
+| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 31 | 17 | 16 | 15 | 14 | 14 | 14 | 14 | 14 | 8 | 3 | 0 | Check propagation through tree and symbol storage. |
+| Total | 368 | 152 | 131 | 126 | 115 | 95 | 80 | 75 | 58 | 35 | 14 | 4 | 0 | Source inventory at the published revision. |
 
 ## Current priorities
 
-1. Finish node classification and the three shared language services. Verify all discovered placements against Tastemaker and run the isolated selectors.
-2. Run the automatic negative controls locally and in CI. Preserve expected output names and counts where possible. Verify that missing controls, constant success, skipped components and altered answers fail.
-3. Run the two experiments below. Resume shared behavioral tests, owner regressions and the remaining architecture findings afterwards. Continue tracking historical CI failures and full-workload discrepancies separately.
+1. Monitor the remote replay audit. Locally validate reference provenance separately from sensitivity to a wrong answer. A single rejected edit cannot prove every field is checked. Keep the 413-rule saved captures distinct from full 418-rule verification.
+2. Make dependency injection a service contract. The edge selects implementations. Workers create state through injected factories. Domain operations use stored collaborators, while test fixtures choose test kits. Prove that production worker, cache, tree and dictionary calls reach the selected recorder.
+3. Verify nested and concurrent self time, inclusive time, allocation ownership, cross-thread frees, retained memory and peak RSS. Report unassigned work and observer overhead. Test cold, warm and one-file execution. Check answers without instrumentation.
+4. After review and verification, update #194 onto the stack and try the two hypotheses below. Keep #195 and #196 on hold until their turn. Resume the outstanding behavioral test families separately.
 
 ## Latest verification
 
@@ -93,7 +94,9 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 | #730–737 cover Rust declaration and token decisions, TypeScript flow and Python parser paths. | On `d5a635ed7`, workspace Clippy with warnings denied, formatting, the language, Python and TypeScript tests and the full local replay sweep passed. The workspace scan dropped from 109 findings to 87 with no new fingerprints. | Local checks leave remote timing, allocation and native parity open. |
 | #739–746 select linked vocabulary and manifest work, Python lexical and parser decisions, grammar registration, retained tables and visibility spelling. | The #746 architecture scan found 79 findings, down from 87 at #737. A separate development candidate at `584078083` passed 908 component selections and 60 workflows. | That candidate introduced architecture findings in three later Python changes. It was held for correction. |
 | #747–748 exercise equivalent integer and float keys and a branch join. | The join now combines a return and fallthrough so neither branch alone produces the expected result. Returning just the left branch failed the row check. | Verify each new selector and its negative control together at the batch head. |
-| Local audit prototype on the #738 snapshot | The decoded-value challenge passed 186 Python cases, including 145 with compiled expected rows. A length-only verifier failed the audit. | Check every package together. One rejected edit per capture leaves other fields and branches unproven. |
+| #750–753 finish binary64, Python node classification, keyed dispatch and parse memory. | At #753 all 911 component selectors passed individually. The 1,547 component captures and 219 workflow captures exercise 971 operations. | A selector can run successfully even if the live application drops the kit. |
+| #754–757 route mixed harnesses into the audit, separate parser refusal from checker rows and challenge the decoded reference. | All 1,766 captures passed twice locally. Every prior component workload retained comparable timing scopes. | A changed artifact digest or failed decoder cannot count as a rejected answer. |
+| #758–759 reject unstable references and unchanged controls and enable the audit in the local and PR groups. | At `915f478dd` all 1,766 challenges passed across 24 packages. Strict workspace Clippy, formatting, replay and RyoQL tests, 355 Python checks and seven subtests passed locally. | Remote verdicts pending. The challenge checks at least one wrong value per capture. |
 | [Asymptote #578](https://github.com/idiomatic-sh/idiomatic/pull/578) targets main separately. | The original GitHub annotation contained only Cargo progress. The new regression checks both streams, escaping and the combined limit. | Ryo still runs Asymptote 0.2.3. #549 provides the timing summary on stderr there. |
 
 ## Store, plan and provider checkpoints
@@ -119,7 +122,7 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 - [x] #550–553 complete all 47 planner placements. The planner passed 121 library tests, its contract, 51 component selectors and five workflows. #554–556 cover four renderers and two commands and preserve panic details. Opus identified a bypass of the pager decision. The styled answer and stream regression failed before the fix and passed afterward. All 63 CLI tests passed. Each selector rejected an altered answer even with a matching digest.
 - [x] #546 accidentally added a replay file to the frozen route corpus. #557 adds a focused inventory test that caught the extra path and restores the 83 expected samples. Its rename still violated the TM relation fixture template. #560 separates the diagnostic capture from the catalog relation directories. Preserve all frozen records and verify both the full provider suite and TM before publishing further fixture changes.
 - [x] #558 and #559 cover two Python layout operations and seven lazy model stages. All 35 negative controls on the model passes failed as intended. At `333e49706`, strict all-target Clippy for Python, the complete provider suite, 51 compiled adapter checks and the workspace replay run passed. The #560 provider retest included all 120 Python selections, the inventory test and frozen routes. The scan of the move before rustfmt cleared the missing input finding.
-- [ ] Finish the shared language interface and remaining provider operations. Retain all 18 RyoQL placements. Keep the open shared behavior families and raw TM findings separate from replay totals.
+- [x] #753 completes the four remaining declarations. #759 exercises the integrated negative controls. Track shared behavior and raw TM findings separately.
 
 ## Integration
 
@@ -128,7 +131,7 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 - [x] Track the [linked PR index](https://github.com/idiomatic-sh/idiomatic/pull/374). Each new change gets its own ready PR after Claude Opus review. Do not merge. Keep the three Agy drafts separate until the enforcement checkpoint.
 - [x] The integrated candidate `ebbce05c6` passed a workspace all-target check, strict all-target Clippy for 13 affected packages and 1,424 library tests on a pinned CPU. After review, #414 measures the full Oxc flow pass including parsing and CFG construction separately from graph projection. The revised provider passed 61 library tests and strict Clippy.
 - [x] Wrong-answer trials failed on forced dispatch rebuilds, lost early refusals, a missing lowering error and forced predicate survival. #416 checks the exact shared-contract receipt with reporting enabled and disabled.
-- [ ] At 2026-12-13 00:07 UTC the audit through #748 covered 579 ready heads. GitHub reported 33 passed, 249 failed, 274 queued, 1 pending, 19 running, 3 cancelled and 0 missing. The [index](https://github.com/idiomatic-sh/idiomatic/pull/374) follows six linked segments. Claude Opus reviewed each added head at the published revision. The standalone Asymptote fix and three Agy drafts are separate.
+- [ ] At 2026-12-13 00:34 UTC the [stack index](https://github.com/idiomatic-sh/idiomatic/pull/374) through #759 had 590 ready heads. GitHub reported 33 passed, 260 failed, 274 queued, one pending, 19 running and three cancelled. All six new checks for #754–759 were queued. Each head received Claude Opus review. No Ryo PR was merged.
 - [ ] The #748 audit found overlapping failure reports in retained logs including 137 `ci-tests`, 124 `cargo-fmt`, 83 `component-timings`, 47 `test-affected`, 39 `taplo`, 1 `yamllint`. Recheck each remote result.
 - [ ] Additional failed heads since the #737 snapshot include #405, #409, #411, #415, #432, #438, #443, #451, #452, #456, #465, #473. Compare timing failures against each parent and track formatting failures independently.
 - [ ] Nine earlier heads failed since the #715 snapshot. #416 failed timing and affected tests. #428, #434, #441 and #476 failed timing and Taplo. #431, #435, #445 and #457 failed Taplo.

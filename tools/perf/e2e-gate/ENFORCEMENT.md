@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #748. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #759. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -30,7 +30,9 @@ This is the enforcement review for the open stack through #748. The [plan](PLAN.
 
 ## What the later replay checks proved
 
-At #748, source discovery leaves four service gaps. The last complete published architecture scan at #746 had six. Tastemaker checks whether the required roles have replay declarations. The harness verifies execution and results. An additional local prototype changes an already decoded expectation after a clean baseline and requires rejection under the original comparison names. The 145 Python cases backed by compiled expected rows require this distinction because a file edit can abort preparation before any comparison. A malformed input, panic or missing check supplies no evidence. Publication, workspace verification and remote activation of this audit remain open.
+At #753, the source inventory and Tastemaker agreed on all 766 placements. At #759, the [audit](../../../ci/scripts/checks/replay_audit.py) checked all 1,766 captures locally. Run `python3 ci/scripts/checks/replay_audit.py` to reproduce it. The same command is required in the local and PR groups.
+
+The runner checks the original output, restores a stable reference, runs the operation again and changes the decoded expectation. The comparison must reject at least one value under the original check names. A panic, omitted check, unchanged reference edit or altered point count fails the audit. This proves sensitivity to the tested change. Reference provenance, completeness of individual comparisons and propagation of the recorder during a full lint run still require separate evidence.
 
 At #737, Tastemaker and the source inventory agree on 14 missing service declarations. Separately, the local harness passed 897 component selections and 60 workflows at `d5a635ed7`. GitHub had queued the #737 run at the snapshot. The shared behavior audit remains open.
 
@@ -89,4 +91,4 @@ Run `python3 ci/scripts/checks/collection_contracts.py --base "origin/$BASE_REF"
 - The runtime gate checks the concrete type reported by a test-only fixture. It relies on the pinned Rust toolchain's test names and diagnostic type names. An absent or unrecognized report fails. A matching report cannot establish that every branch or error is asserted.
 - CLI renderer coverage is separate from the 51 outbound port adapters. Audit the remaining contract families and nested services individually in the plan.
 - The base check follows surviving paths and Git-detected moves within the Ryo workspace for covered collections. A full rewrite, a deletion or an unassigned family can escape move detection. A passing test can still have weak assertions. Keep the family audit, focused unit regressions and negative controls separate.
-- No performance result is accepted until the missing replays, behavior checks, benchmark mismatches and relevant remote failures are resolved. Record a quiet baseline and recheck exact answers on the full workload for every proposed win.
+- No performance result is accepted until whole-program measurement, behavior checks, benchmark mismatches and relevant remote failures are resolved. Record a quiet baseline and recheck exact answers on the full workload for every proposed win.
