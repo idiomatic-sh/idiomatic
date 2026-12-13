@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.inherits" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.inherits"
+point = "symbols.intern"
+calls = 7
+counts = {}

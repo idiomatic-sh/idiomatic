@@ -64,3 +64,9 @@ operation = "syntax.type_switch"
 point = "ryo_go::domain::statements::service::StatementsService.type_switch"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 75
+counts = {}

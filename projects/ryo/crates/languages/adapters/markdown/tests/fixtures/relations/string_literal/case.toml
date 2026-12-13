@@ -44,3 +44,9 @@ operation = "fill.string_literal"
 point = "ryo_markdown::domain::walked_prose::service::WalkedProseService.string_literal_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 3
+counts = {}

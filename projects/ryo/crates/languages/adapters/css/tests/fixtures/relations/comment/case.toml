@@ -78,3 +78,9 @@ operation = "css.sheet"
 point = "ryo_css::outbound::syntax::adapters::cssparser::writer::service::SheetWriter.sheet_into"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "symbols.intern"
+calls = 2
+counts = {}

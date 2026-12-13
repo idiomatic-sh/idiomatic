@@ -93,3 +93,9 @@ operation = "fill.static_import"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "symbols.intern"
+calls = 25
+counts = {}

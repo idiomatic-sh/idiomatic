@@ -32,3 +32,9 @@ operation = "fill.entry"
 point = "ryo_json::domain::walked_values::service::FileViews.places"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.entry"
+point = "symbols.intern"
+calls = 25
+counts = {}

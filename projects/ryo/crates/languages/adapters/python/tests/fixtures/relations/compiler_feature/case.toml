@@ -40,3 +40,15 @@ counts = {}
 [expected_outputs]
 "fill.compiler_feature.disabled.py" = ["decoded-rows"]
 "fill.compiler_feature.py" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.compiler_feature.disabled.py"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.py"
+point = "tree.text.property"
+calls = 1
+counts = {}

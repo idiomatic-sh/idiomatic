@@ -52,3 +52,15 @@ operation = "ruff.write_module"
 point = "ryo_python::outbound::syntax::adapters::ruff_python_parser::writer::service::RuffPasses.write_module"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.function"
+point = "symbols.intern"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.function.key"
+point = "symbols.intern"
+calls = 1
+counts = {}

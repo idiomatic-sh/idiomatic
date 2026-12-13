@@ -44,3 +44,9 @@ operation = "fill.attribute_path"
 point = "ryo_rust::domain::attribute_paths::service::AttributePathsService.attribute_path_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.attribute_path"
+point = "symbols.intern"
+calls = 7
+counts = {}

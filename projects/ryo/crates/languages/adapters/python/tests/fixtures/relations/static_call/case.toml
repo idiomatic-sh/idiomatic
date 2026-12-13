@@ -50,3 +50,9 @@ operation = "fill.static_call"
 point = "ryo_python::domain::model_view::service::ModelBuilder.prepare_lexical"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "symbols.intern"
+calls = 5
+counts = {}

@@ -107,3 +107,9 @@ operation = "fill.static_import"
 point = "ryo_rust::domain::imports::service::ImportsService.static_import_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "symbols.intern"
+calls = 8
+counts = {}

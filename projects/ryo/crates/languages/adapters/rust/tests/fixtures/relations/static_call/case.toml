@@ -44,3 +44,9 @@ operation = "fill.static_call"
 point = "ryo_rust::domain::references::service::ReferenceWriter.static_call_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "symbols.intern"
+calls = 3
+counts = {}

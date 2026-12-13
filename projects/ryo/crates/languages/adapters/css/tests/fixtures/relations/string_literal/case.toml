@@ -60,3 +60,9 @@ operation = "fill.string_literal"
 point = "ryo_css::domain::nodes::service::emit_owned_string_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 3
+counts = {}

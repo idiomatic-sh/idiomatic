@@ -44,3 +44,9 @@ operation = "fill.resolves"
 point = "ryo_go::domain::specs::service::ResolutionWriter.resolves_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "symbols.intern"
+calls = 7
+counts = {}

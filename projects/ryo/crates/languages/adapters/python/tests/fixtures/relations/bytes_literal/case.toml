@@ -68,3 +68,9 @@ operation = "fill.bytes_literal"
 point = "ryo_python::domain::literal_facts::service::LiteralWriter.bytes_literal_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.bytes_literal"
+point = "symbols.intern"
+calls = 1
+counts = {}

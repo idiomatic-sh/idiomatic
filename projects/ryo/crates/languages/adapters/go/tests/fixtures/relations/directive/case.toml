@@ -44,3 +44,9 @@ operation = "fill.directive"
 point = "ryo_go::domain::constraints::service::DirectiveWriter.directive_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "symbols.intern"
+calls = 4
+counts = {}

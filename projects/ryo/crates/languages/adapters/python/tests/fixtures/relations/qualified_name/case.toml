@@ -100,3 +100,9 @@ operation = "names.unknown_origin"
 point = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.qualified_name"
+point = "symbols.intern"
+calls = 1
+counts = {}

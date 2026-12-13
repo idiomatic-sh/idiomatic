@@ -60,3 +60,9 @@ operation = "fill.reference"
 point = "ryo_css::domain::tokens::service::emit_url_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "symbols.intern"
+calls = 2
+counts = {}

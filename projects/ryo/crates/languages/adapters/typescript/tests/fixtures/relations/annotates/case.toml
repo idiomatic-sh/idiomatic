@@ -44,3 +44,9 @@ operation = "fill.annotates"
 point = "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "symbols.intern"
+calls = 1
+counts = {}

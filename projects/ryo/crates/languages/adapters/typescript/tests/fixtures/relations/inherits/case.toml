@@ -44,3 +44,9 @@ operation = "fill.inherits"
 point = "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "symbols.intern"
+calls = 1
+counts = {}

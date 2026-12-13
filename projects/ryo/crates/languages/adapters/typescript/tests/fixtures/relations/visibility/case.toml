@@ -44,3 +44,9 @@ operation = "fill.visibility"
 point = "ryo_typescript::domain::visibilities::service::VisibilitiesService.visibility_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.visibility"
+point = "symbols.intern"
+calls = 10
+counts = {}

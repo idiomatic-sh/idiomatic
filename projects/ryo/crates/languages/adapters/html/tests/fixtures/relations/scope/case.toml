@@ -44,3 +44,9 @@ operation = "fill.scope"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "tree.text.property"
+calls = 12
+counts = {}

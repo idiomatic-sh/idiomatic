@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.syntax_error" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.syntax_error"
+point = "symbols.intern"
+calls = 12
+counts = {}

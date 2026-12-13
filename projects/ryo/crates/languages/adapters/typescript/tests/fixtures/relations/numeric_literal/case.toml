@@ -44,3 +44,15 @@ operation = "fill.numeric_literal"
 point = "ryo_typescript::domain::syntax_reading::service::NumericWriter.numeric_literal_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "symbols.intern"
+calls = 8
+counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "tree.text.property"
+calls = 8
+counts = {}

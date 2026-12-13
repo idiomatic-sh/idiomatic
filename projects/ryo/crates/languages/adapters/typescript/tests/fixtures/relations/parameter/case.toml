@@ -44,3 +44,9 @@ operation = "fill.parameter"
 point = "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "symbols.intern"
+calls = 16
+counts = {}

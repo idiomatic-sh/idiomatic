@@ -44,3 +44,15 @@ operation = "fill.prose"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.prose_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.prose"
+point = "symbols.intern"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "fill.prose"
+point = "tree.text.property"
+calls = 108
+counts = {}

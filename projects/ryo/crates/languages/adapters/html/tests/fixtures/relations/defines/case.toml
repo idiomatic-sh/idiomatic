@@ -44,3 +44,15 @@ operation = "fill.defines"
 point = "ryo_html::domain::walked_values::service::WalkedValuesService.defines_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "symbols.intern"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "fill.defines"
+point = "tree.text.property"
+calls = 58
+counts = {}

@@ -44,3 +44,9 @@ operation = "fill.interpolated_string_literal"
 point = "ryo_python::domain::literal_facts::service::LiteralWriter.interpolated_string_literal_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.interpolated_string_literal"
+point = "symbols.intern"
+calls = 1
+counts = {}

@@ -44,3 +44,9 @@ operation = "fill.annotates"
 point = "ryo_go::domain::definitions::service::DefinitionsService.annotates_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.annotates"
+point = "symbols.intern"
+calls = 13
+counts = {}

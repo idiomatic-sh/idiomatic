@@ -44,3 +44,9 @@ operation = "fill.reference"
 point = "ryo_go::domain::slots::service::SlotsService.reference_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "symbols.intern"
+calls = 18
+counts = {}

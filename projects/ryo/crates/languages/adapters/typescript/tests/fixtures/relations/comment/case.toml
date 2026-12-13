@@ -96,3 +96,21 @@ counts = {}
 "fill.comment.js" = ["decoded-rows"]
 "fill.comment.mts" = ["decoded-rows"]
 "fill.comment.ts" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.comment.js"
+point = "symbols.intern"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.comment.mts"
+point = "symbols.intern"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "fill.comment.ts"
+point = "symbols.intern"
+calls = 2
+counts = {}

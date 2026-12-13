@@ -44,3 +44,9 @@ operation = "fill.binding_read"
 point = "ryo_typescript::domain::bindings::service::BindingsService.indexed"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_read"
+point = "symbols.intern"
+calls = 16
+counts = {}

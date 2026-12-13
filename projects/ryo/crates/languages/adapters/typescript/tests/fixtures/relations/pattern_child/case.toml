@@ -44,3 +44,9 @@ operation = "fill.pattern_child"
 point = "ryo_typescript::domain::patterns::service::PatternsService.pattern_child_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.pattern_child"
+point = "symbols.intern"
+calls = 8
+counts = {}

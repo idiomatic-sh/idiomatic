@@ -44,3 +44,9 @@ operation = "fill.string_literal"
 point = "ryo_toml::domain::walked_values::service::WalkedValuesService.string_literal_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "symbols.intern"
+calls = 3
+counts = {}

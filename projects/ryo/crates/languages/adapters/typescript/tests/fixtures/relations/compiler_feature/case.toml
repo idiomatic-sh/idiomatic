@@ -82,3 +82,63 @@ counts = {}
 "fill.compiler_feature.jsx" = ["decoded-rows"]
 "fill.compiler_feature.mjs" = ["decoded-rows"]
 "fill.compiler_feature.ts" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.compiler_feature.cjs"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.cjs"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.js"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.js"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.jsx"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.jsx"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.mjs"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.mjs"
+point = "tree.text.property"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.ts"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.compiler_feature.ts"
+point = "tree.text.property"
+calls = 1
+counts = {}

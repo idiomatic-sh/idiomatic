@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.reference" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.reference"
+point = "symbols.intern"
+calls = 12
+counts = {}

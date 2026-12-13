@@ -102,3 +102,9 @@ operation = "fill.binding_event"
 point = "ryo_python::domain::model_frames::service::FrameInterpreter.interpret"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.binding_event"
+point = "symbols.intern"
+calls = 1
+counts = {}

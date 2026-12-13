@@ -68,3 +68,15 @@ counts = {}
 "walk.syntax" = ["decoded-rows"]
 "walk.finished" = ["decoded-rows"]
 "fill.comment" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.comment"
+point = "symbols.intern"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "tree.text.property"
+calls = 1
+counts = {}

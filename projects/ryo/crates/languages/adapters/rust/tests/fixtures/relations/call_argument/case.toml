@@ -44,3 +44,9 @@ operation = "fill.call_argument"
 point = "ryo_rust::domain::references::service::ReferenceWriter.call_argument_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.call_argument"
+point = "symbols.intern"
+calls = 5
+counts = {}

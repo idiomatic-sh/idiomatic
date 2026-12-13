@@ -78,3 +78,9 @@ operation = "toml.events"
 point = "ryo_toml::outbound::syntax::adapters::toml_parser::writer::service::TomlPasses.parse_events"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "symbols.intern"
+calls = 2
+counts = {}

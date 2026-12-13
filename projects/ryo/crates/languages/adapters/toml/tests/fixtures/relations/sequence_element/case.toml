@@ -56,3 +56,9 @@ operation = "fill.sequence_element"
 point = "ryo_toml::domain::documents::service::DocumentReader.visit_document"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.sequence_element"
+point = "symbols.intern"
+calls = 17
+counts = {}

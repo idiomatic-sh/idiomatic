@@ -26,3 +26,9 @@ counts = {}
 
 [expected_outputs]
 "fill.annotates" = ["decoded-rows"]
+
+[[points]]
+operation = "fill.annotates"
+point = "symbols.intern"
+calls = 9
+counts = {}

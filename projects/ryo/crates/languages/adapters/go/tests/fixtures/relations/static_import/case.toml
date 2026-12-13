@@ -95,3 +95,9 @@ operation = "fill.static_import"
 point = "ryo_go::domain::go_names::service::NameWriter.static_import_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "symbols.intern"
+calls = 7
+counts = {}

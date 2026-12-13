@@ -44,3 +44,9 @@ operation = "fill.static_import"
 point = "ryo_css::domain::walked_targets::service::TargetWriter.static_import_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "symbols.intern"
+calls = 2
+counts = {}
