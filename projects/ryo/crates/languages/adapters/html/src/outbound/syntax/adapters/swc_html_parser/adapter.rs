@@ -23,8 +23,8 @@ use crate::domain::{
 };
 use crate::outbound::syntax::{interface::SyntaxPort, types::SyntaxSource};
 use ryo_language::{
-    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, SourceTextService,
-    Trees as _, WalkError, WrittenTarget,
+    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees, WalkError,
+    WrittenTarget,
 };
 use std::collections::HashSet;
 use swc_atoms::Atom;
@@ -38,7 +38,9 @@ use swc_html_parser::{
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
-pub(crate) struct SyntaxSwcHtmlParserAdapter<I> {
+pub(crate) struct SyntaxSwcHtmlParserAdapter<I, T> {
+    /// Reads the valid UTF-8 prefix of the source.
+    pub(crate) source: T,
     /// The instrument kit supplied by the language composition root.
     pub(crate) writer: LexicalWriter<I>,
     /// Determines the document base before URL resolution.
@@ -324,15 +326,11 @@ fn child(out: &mut impl Output, value: &Child, at: &Targeting<'_>, url_scratch: 
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
+impl<I: ryo_language::Instruments, T: Trees> SyntaxSwcHtmlParserAdapter<I, T> {
     /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
     /// tokens its tokenizer delivered.
     fn reading(&self, out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
-        let source = <&str>::from(
-            SourceTextService::new(&self.writer.instruments)
-                .readable_text(ByteSlice::from(text.0))
-                .0,
-        );
+        let source = <&str>::from(self.source.readable_text(ByteSlice::from(text.0)).0);
         let readable = source.len();
         let lexer = Lexer::new(StringInput::new(
             source,
@@ -407,7 +405,9 @@ impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
         out.leave(offset(SourceLength(text.0.len())));
     }
 }
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> {
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxPort
+    for SyntaxSwcHtmlParserAdapter<I, T>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,

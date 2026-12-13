@@ -8,12 +8,17 @@ use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `swc_html_parser` syntax adapter: the parser library the language reads with.
 #[must_use = "returns the SWC HTML parser adapter implementing SyntaxPort"]
-pub(crate) fn swc_html_parser<I>(instruments: I, bases: BaseReader<I>) -> impl SyntaxPort
+pub(crate) fn swc_html_parser<I>(
+    instruments: I,
+    bases: BaseReader<I>,
+    source: impl ryo_language::Trees + Send + Sync,
+) -> impl SyntaxPort
 where
     I: ryo_language::Instruments,
 {
     super::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserAdapter {
-        bases,
+        source,
         writer: LexicalWriter { instruments },
+        bases,
     }
 }

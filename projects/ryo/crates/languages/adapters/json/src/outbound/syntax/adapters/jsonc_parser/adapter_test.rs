@@ -2,7 +2,6 @@
 //! the cases specific to it, including exact tree comparison against every RFC 8259 dump pinned in
 //! `tests/fixtures/standard/`.
 
-use super::adapter::SyntaxJsoncParserAdapter;
 use super::fixtures::projection::{bare, differences, dumped, onto, ours};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
@@ -10,6 +9,7 @@ use crate::domain::file_view::types::{Decodings, OpenConstruct};
 use crate::domain::language::{interface::Language as _, service::LanguageService};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind};
+use crate::fixtures::contracts::syntax;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -150,10 +150,7 @@ fn read(bytes: &[u8], dialect: Dialect) -> FileTree<crate::fixtures::contract::Q
     let mut builder = writer(&mut table, Count::from(64_usize));
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();
-    SyntaxJsoncParserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    }
-    .read(
+    syntax().read(
         SyntaxSource(bytes),
         dialect,
         &mut decodings,
@@ -264,17 +261,11 @@ fn reports(text: &str, dialect: Dialect) -> String {
 /// Evaluates one `Given` scenario and returns the full owned string.
 fn evaluate(given: Input) -> Result<String, Failure> {
     match given {
-        Given::Tree(text) => Ok(elements_of(
-            &SyntaxJsoncParserAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-            },
-            text,
-            Dialect::Jsonc,
-        )
-        .iter()
-        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-        .collect::<Vec<_>>()
-        .join(" ")),
+        Given::Tree(text) => Ok(elements_of(&syntax(), text, Dialect::Jsonc)
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ")),
         Given::Reports(text, dialect) => Ok(reports(text, dialect)),
         Given::Standard(text, dump) => {
             Ok(against(text.as_bytes(), Dialect::Strict, dump).unwrap_or_default())
@@ -330,8 +321,6 @@ fn subject(given: Input) -> Result<&'static str, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&SyntaxJsoncParserAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    });
+    check(&syntax());
     run(CASES, Word::Succeeds, subject);
 }

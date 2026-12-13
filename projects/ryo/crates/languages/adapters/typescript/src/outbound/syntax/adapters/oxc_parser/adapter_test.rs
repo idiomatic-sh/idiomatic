@@ -100,7 +100,10 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxOxcParserAdapter::new(crate::fixtures::contract::QuietKit);
+    let adapter = SyntaxOxcParserAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::TreesService,
+    );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::EmptyRoot => {
@@ -146,8 +149,7 @@ fn subject(ask: Input) -> Value {
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
-            let mut scratch =
-                <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort<crate::fixtures::contract::QuietKit>>::Scratch::default();
+            let mut scratch = super::types::OxcWalkScratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
@@ -211,7 +213,8 @@ impl OxcPassLog {
 /// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
 fn check_piggybacked_semantics() -> String {
     let log = OxcPassLog::default();
-    let adapter = SyntaxOxcParserAdapter::new(log.clone());
+    let reader = ryo_language::SourceTextService::owned(log.clone());
+    let adapter = SyntaxOxcParserAdapter::new(log.clone(), reader);
     let samples = [
         (
             Dialect::TypeScript,
@@ -232,8 +235,7 @@ fn check_piggybacked_semantics() -> String {
             ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
-        let mut scratch =
-            <SyntaxOxcParserAdapter<OxcPassLog> as crate::outbound::syntax::interface::SyntaxPort<OxcPassLog>>::Scratch::default();
+        let mut scratch = super::types::OxcWalkScratch::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,
@@ -313,7 +315,10 @@ fn check_piggybacked_semantics() -> String {
 
 /// Compare graph-only, full and nodes-only work with the standalone semantic pass.
 fn check_flow_passes(
-    adapter: &SyntaxOxcParserAdapter<OxcPassLog>,
+    adapter: &impl crate::outbound::syntax::interface::SyntaxPort<
+        OxcPassLog,
+        Scratch = super::types::OxcWalkScratch,
+    >,
     log: &OxcPassLog,
     dialect: Dialect,
     source: &str,
@@ -388,7 +393,21 @@ fn check_flow_passes(
 
 #[test]
 fn succeeds() {
-    let adapter = SyntaxOxcParserAdapter::new(crate::fixtures::contract::QuietKit);
+    let adapter = SyntaxOxcParserAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::TreesService,
+    );
     check(&adapter);
+    let log = OxcPassLog::default();
+    let measured = crate::outbound::syntax::factory::oxc_parser(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::SourceTextService::owned(log.clone()),
+    );
+    let sample = "const café = 1;";
+    assert_eq!(
+        elements_of(&measured, sample),
+        elements_of(&adapter, sample)
+    );
+    assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -8,7 +8,6 @@ use crate::domain::inline_prose::{interface::InlineProse as _, service::InlinePr
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::factory::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
@@ -65,7 +64,7 @@ fn parse(source: &[u8]) -> (FileTree<crate::fixtures::contract::QuietKit>, Decod
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
-        pulldown_cmark(crate::fixtures::contract::QuietKit).read(
+        crate::build_syntax(crate::fixtures::contract::QuietKit).read(
             SyntaxSource(source),
             &mut decodings,
             &mut walk,

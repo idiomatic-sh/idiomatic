@@ -29,9 +29,9 @@ use toml_parser::{ErrorSink, Span};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTomlParserAdapter<I> {
-    /// The instrument kit supplied by the language composition root.
-    pub(crate) passes: TomlPasses<I>,
+pub(crate) struct SyntaxTomlParserAdapter<I, S> {
+    /// Parser passes bound to the provider kit and source reader.
+    pub(crate) passes: TomlPasses<I, S>,
 }
 
 impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
@@ -179,7 +179,9 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxTomlParserAdapter<I> {
+impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxPort<I>
+    for SyntaxTomlParserAdapter<I, S>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,

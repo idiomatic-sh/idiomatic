@@ -251,3 +251,35 @@ fn every_reference() -> Result<String, String> {
     }
     Ok(format!("{} trees", documents.len()))
 }
+
+#[test]
+fn parser_uses_the_selected_source_reader() {
+    use crate::domain::bases::{interface::Bases as _, service::BasesService};
+    use crate::inbound::use_cases::walk::fixtures::CountingKit;
+    use crate::outbound::syntax::factory::swc_html_parser;
+    use std::sync::atomic::Ordering;
+
+    let kit = CountingKit {
+        selected: Some("language.source.prefix".into()),
+        ..CountingKit::default()
+    };
+    let plain = swc_html_parser(
+        kit.clone(),
+        BasesService.reader(kit.clone()),
+        ryo_language::TreesService,
+    );
+    let input = "<p>café</p>";
+    let expected = elements_of(&plain, input).expect("parse with plain source reader");
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
+
+    let measured = swc_html_parser(
+        kit.clone(),
+        BasesService.reader(kit.clone()),
+        ryo_language::SourceTextService::owned(kit.clone()),
+    );
+    let actual = elements_of(&measured, input).expect("parse with measured source reader");
+    assert_eq!(actual, expected);
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+}

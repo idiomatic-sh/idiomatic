@@ -29,6 +29,7 @@ where
             syntax: swc_html_parser(
                 instruments.clone(),
                 BasesService.reader(instruments.clone()),
+                ryo_language::SourceTextService::owned(instruments.clone()),
             ),
             instruments,
         },

@@ -17,7 +17,7 @@ pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             model: crate::domain::model::service::ModelService::new(QuietKit),
-            syntax: jsonc_parser(QuietKit),
+            syntax: syntax(),
             instruments: QuietKit,
         },
     }
@@ -27,4 +27,9 @@ pub(crate) fn walk() -> JsonWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
 #[must_use = "builds the concrete JSON project reader for crate unit tests"]
 pub(crate) const fn project() -> ProjectContract<QuietKit> {
     ProjectContract::new(QuietKit)
+}
+
+/// Real JSON parser with the fixture kit bound to its source reader.
+pub(crate) fn syntax() -> impl SyntaxPort<QuietKit> {
+    jsonc_parser(QuietKit, ryo_language::SourceTextService::owned(QuietKit))
 }

@@ -6,7 +6,6 @@ use crate::domain::file_view::types::MarkdownWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over the language's real `pulldown_cmark` adapter.
@@ -16,7 +15,7 @@ pub(crate) fn walk() -> MarkdownWalk<WalkPorts<impl SyntaxPort<QuietKit>, QuietK
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),
-            syntax: pulldown_cmark(QuietKit),
+            syntax: crate::build_syntax(QuietKit),
             instruments: QuietKit,
         },
     }

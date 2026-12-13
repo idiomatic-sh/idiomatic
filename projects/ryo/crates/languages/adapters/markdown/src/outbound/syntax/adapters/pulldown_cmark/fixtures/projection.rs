@@ -1,6 +1,5 @@
 //! Test support split from `adapter_test`: nesting, `mdast_name`, `is_phrasing`, and projection.
 
-use super::super::adapter::SyntaxPulldownCmarkAdapter;
 use super::walk::{Shape, shape};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{Decodings, WalkBuffers};
@@ -215,10 +214,7 @@ pub(in super::super) fn walked_table(text: &str) -> FileTree<crate::fixtures::co
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut table, Count::from(64_usize));
-        SyntaxPulldownCmarkAdapter {
-            instruments: crate::fixtures::contract::QuietKit,
-        }
-        .read(
+        crate::build_syntax(crate::fixtures::contract::QuietKit).read(
             SyntaxSource(text.as_bytes()),
             &mut decodings,
             &mut walk,

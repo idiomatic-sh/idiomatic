@@ -114,7 +114,7 @@ pub(in super::super) trait PublishDiagnostics {
     );
 }
 
-impl<I: ryo_language::Instruments> PublishDiagnostics for TomlPasses<I> {
+impl<I: ryo_language::Instruments, S> PublishDiagnostics for TomlPasses<I, S> {
     fn publish(
         &self,
         parsed: ParsedEvents<Numbered<'_, '_, '_, '_, impl ryo_language::Instruments>>,

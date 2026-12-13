@@ -28,7 +28,10 @@ where
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
             model: domain::model::service::ModelService::new(instruments.clone()),
-            syntax: jsonc_parser(instruments.clone()),
+            syntax: jsonc_parser(
+                instruments.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
+            ),
             instruments,
         },
     }

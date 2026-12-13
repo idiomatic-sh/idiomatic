@@ -31,5 +31,9 @@ pub(crate) const fn project() -> ProjectContract<QuietKit> {
 
 /// Real parser with both document and token readers bound to the quiet fixture kit.
 pub(crate) fn syntax() -> impl SyntaxPort {
-    swc_html_parser(QuietKit, BasesService.reader(QuietKit))
+    swc_html_parser(
+        QuietKit,
+        BasesService.reader(QuietKit),
+        ryo_language::SourceTextService::owned(QuietKit),
+    )
 }

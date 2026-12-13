@@ -25,7 +25,10 @@ where
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: cssparser(instruments.clone()),
+            syntax: cssparser(
+                instruments.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
+            ),
             instruments,
         },
     }

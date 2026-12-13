@@ -67,6 +67,7 @@ where
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(
                 instruments.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
                 domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
                 domain::pieces::service::PiecesService.arranger(instruments.clone()),
             ),

@@ -108,7 +108,9 @@ pub(super) struct Recovered<'a>(pub &'a str);
 
 /// Whole-file stylesheet writer bound to the provider kit.
 #[derive(Debug)]
-pub(crate) struct SheetWriter<I> {
+pub(crate) struct SheetWriter<I, T> {
+    /// Source prefix reader chosen at provider composition.
+    pub(crate) trees: T,
     /// Measuring kit supplied by the language composition root.
     pub(crate) instruments: I,
 }

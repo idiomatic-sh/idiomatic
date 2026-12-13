@@ -7,7 +7,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::factory::toml_parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of, tree_of};
 use ryo_language::{FileTree, Position, TreeRead as _, TreeText as _};
 use std::borrow::Cow;
@@ -278,7 +277,10 @@ fn differences(mine: &Shape, theirs: &Shape, path: &str) -> Option<String> {
 /// What differs between the tree of `bytes` and the standard's `dump`. A file the standard refuses has no tree to differ from: ours
 /// must say it is refused, with a piece of text it could not read or a diagnostic.
 fn against(bytes: &[u8], dump: &str) -> Option<String> {
-    let tree = tree_of(&toml_parser(crate::fixtures::contract::QuietKit), bytes);
+    let tree = tree_of(
+        &crate::build_syntax(crate::fixtures::contract::QuietKit),
+        bytes,
+    );
     if dump.starts_with("refused") {
         let count = u32::try_from(usize::from(tree.element_count())).unwrap_or(u32::MAX);
         let says = usize::from(tree.syntax_error_count()) > 0
@@ -329,17 +331,23 @@ fn pinned(standard: &Path) -> Result<Vec<PathBuf>, ()> {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Diagnostics(bytes) => {
-            let tree = tree_of(&toml_parser(crate::fixtures::contract::QuietKit), bytes);
+            let tree = tree_of(
+                &crate::build_syntax(crate::fixtures::contract::QuietKit),
+                bytes,
+            );
             Ok(Cow::Owned(
                 usize::from(tree.syntax_error_count()).to_string(),
             ))
         }
         Given::Tree(text) => {
-            let shown = elements_of(&toml_parser(crate::fixtures::contract::QuietKit), text)
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let shown = elements_of(
+                &crate::build_syntax(crate::fixtures::contract::QuietKit),
+                text,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             Ok(Cow::Owned(shown))
         }
         Given::Standard(text, dump) => {
@@ -376,6 +384,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&toml_parser(crate::fixtures::contract::QuietKit));
+    check(&crate::build_syntax(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);
 }

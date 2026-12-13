@@ -22,15 +22,16 @@ use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
 use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, SyntaxAcceptance,
-    TreeWrite as _, Trees as _,
+    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _,
 };
 
 /// The `pulldown_cmark` syntax adapter.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SyntaxPulldownCmarkAdapter<I> {
+#[derive(Debug)]
+pub(crate) struct SyntaxPulldownCmarkAdapter<I, S> {
     /// The instrument kit supplied by the language composition root.
     pub(crate) instruments: I,
+    /// Reads the valid UTF-8 source prefix.
+    pub(crate) source: S,
 }
 
 /// The offset of a byte index of the text.
@@ -194,7 +195,9 @@ fn handle_event(
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxPulldownCmarkAdapter<I> {
+impl<I: ryo_language::Instruments, S: ryo_language::Trees + Send + Sync> SyntaxPort<I>
+    for SyntaxPulldownCmarkAdapter<I, S>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -210,9 +213,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxPulldownCmarkAdapter<
                 stringify!(SyntaxPulldownCmarkAdapter.read)
             )));
         let content = MarkdownText(<&str>::from(
-            SourceTextService::new(&self.instruments)
-                .readable_text(ByteSlice::from(text.0))
-                .0,
+            self.source.readable_text(ByteSlice::from(text.0)).0,
         ));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),

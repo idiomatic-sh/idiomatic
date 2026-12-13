@@ -202,7 +202,10 @@ where
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
-            syntax: oxc_parser(instruments.clone()),
+            syntax: oxc_parser(
+                instruments.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
+            ),
             embedded: TypeScriptEmbeddedReaders {
                 vue: vue(instruments.clone()),
                 svelte: svelte(instruments.clone()),

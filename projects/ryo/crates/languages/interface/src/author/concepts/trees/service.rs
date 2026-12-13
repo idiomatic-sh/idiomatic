@@ -10,6 +10,7 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_table::{NameText, Offset};
 use ryo_tree::KindBits;
+use std::borrow::Cow;
 
 impl<'b, 'w> Lossless<'b, 'w> {
     /// Creates a `Lossless` cursor starting at byte offset `start`.
@@ -140,14 +141,26 @@ impl Trees for TreesService {
 #[derive(Debug)]
 pub struct SourceTextService<'i, I: Instruments> {
     /// Records each source request, including a zero-byte file.
-    instruments: &'i I,
+    instruments: Cow<'i, I>,
 }
 
 impl<'i, I: Instruments> SourceTextService<'i, I> {
     /// Borrow the kit of the parser receiving this source.
     #[must_use = "use the bound service to read source text"]
     pub fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+        Self {
+            instruments: Cow::Borrowed(instruments),
+        }
+    }
+}
+
+impl<I: Instruments> SourceTextService<'static, I> {
+    /// Keep the linked kit in a reader that lives across file visits.
+    #[must_use = "use the bound service to read source text"]
+    pub fn owned(instruments: I) -> Self {
+        Self {
+            instruments: Cow::Owned(instruments),
+        }
     }
 }
 

@@ -21,9 +21,9 @@ use ryo_language::{
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxCssparserAdapter<I> {
-    /// The instrument kit supplied by the language composition root.
-    pub(crate) writer: SheetWriter<I>,
+pub(crate) struct SyntaxCssparserAdapter<I, T> {
+    /// The stylesheet writer bound to the provider’s source reader and kit.
+    pub(crate) writer: SheetWriter<I, T>,
 }
 
 impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
@@ -128,7 +128,9 @@ impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxCssparserAdapter<I> {
+impl<I: ryo_language::Instruments, T: ryo_language::Trees + Send + Sync> SyntaxPort<I>
+    for SyntaxCssparserAdapter<I, T>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,

@@ -16,6 +16,17 @@ use crate::outbound::syntax::factory::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
+/// Bind the parser and its UTF-8 source reader to the provider's kit.
+fn build_syntax<I>(instruments: I) -> impl SyntaxPort<I>
+where
+    I: Instruments,
+{
+    pulldown_cmark(
+        instruments.clone(),
+        ryo_language::SourceTextService::owned(instruments),
+    )
+}
+
 /// Builds the concrete Markdown walk wired with its parser and measuring kit.
 fn build_walk<I>(instruments: I) -> MarkdownWalk<WalkPorts<impl SyntaxPort<I>, I>, I>
 where
@@ -25,7 +36,7 @@ where
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: pulldown_cmark(instruments.clone()),
+            syntax: build_syntax(instruments.clone()),
             instruments,
         },
     }

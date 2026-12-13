@@ -11,7 +11,6 @@ use crate::domain::file_view::{
 };
 use crate::domain::model::types::{Scoped, Sections};
 use crate::domain::model::{interface::Model as _, service::ModelService};
-use crate::outbound::syntax::factory::pulldown_cmark;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Position, SourcePath, finished, writer};
@@ -49,7 +48,7 @@ fn subject(text: Input) -> Value {
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
-        pulldown_cmark(crate::fixtures::contract::QuietKit).read(
+        crate::build_syntax(crate::fixtures::contract::QuietKit).read(
             SyntaxSource(text.as_bytes()),
             &mut decodings,
             &mut walk,

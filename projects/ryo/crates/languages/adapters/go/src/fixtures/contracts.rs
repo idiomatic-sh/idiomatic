@@ -55,6 +55,7 @@ pub(crate) fn walk() -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, QuietK
             views: FileViewService.opener(QuietKit),
             syntax: tree_sitter_go(
                 QuietKit,
+                ryo_language::SourceTextService::owned(QuietKit),
                 crate::domain::tree_shapes::service::TreeShapesService::new(QuietKit),
                 crate::domain::pieces::service::PiecesService.arranger(QuietKit),
             ),

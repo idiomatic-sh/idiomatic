@@ -9,7 +9,7 @@ use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, H
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::{ByteSlice, SourceTextService, Trees as _};
+use ryo_language::{ByteSlice, Trees};
 use ryo_language::{Count, Offset};
 use std::fmt::{Debug, Display, Formatter, Write as _};
 use toml_parser::decoder::{Encoding, ScalarKind};
@@ -375,7 +375,7 @@ pub(in super::super) trait ParseEvents {
         T: TreeSink;
 }
 
-impl<I: ryo_language::Instruments> ParseEvents for TomlPasses<I> {
+impl<I: ryo_language::Instruments, S: Trees> ParseEvents for TomlPasses<I, S> {
     fn parse_events<T>(
         &self,
         tree: T,
@@ -396,8 +396,7 @@ impl<I: ryo_language::Instruments> ParseEvents for TomlPasses<I> {
                 stringify!(TomlPasses.parse_events)
             )));
         // TOML is UTF-8: the library reads the text up to the first byte that is not, and the rest is text it could not read.
-        let readable_text =
-            SourceTextService::new(&self.instruments).readable_text(ByteSlice::from(text.0));
+        let readable_text = self.source.readable_text(ByteSlice::from(text.0));
         let content = TomlText(<&str>::from(readable_text.0));
         let source = Source::new(content.0);
         let tokens = source.lex().into_vec();

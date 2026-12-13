@@ -7,7 +7,6 @@ use crate::domain::file_view::types::{CssScratch, Syntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, Flag, SourcePath, TreeRead as _, finished, writer};
@@ -46,7 +45,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walked_targets` scenario through the cssparser adapter.
 fn subject(scenario: Input) -> Value {
-    let adapter = cssparser(crate::fixtures::contract::QuietKit);
+    let adapter = crate::fixtures::contracts::walk().ports.syntax;
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));

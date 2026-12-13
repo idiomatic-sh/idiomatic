@@ -31,13 +31,14 @@ use jsonc_parser::{
     parse_to_ast,
 };
 use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, SyntaxAcceptance,
-    TreeWrite as _, Trees as _,
+    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _, Trees,
 };
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxJsoncParserAdapter<I> {
+pub(crate) struct SyntaxJsoncParserAdapter<I, T> {
+    /// Reads the valid UTF-8 prefix of the source.
+    pub(crate) source: T,
     /// The instrument kit supplied by the language composition root.
     pub(crate) instruments: I,
 }
@@ -238,7 +239,9 @@ fn refusal(error: &ParseError, builder: &mut impl Sink) {
     );
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxJsoncParserAdapter<I> {
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxPort<I>
+    for SyntaxJsoncParserAdapter<I, T>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -254,8 +257,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxJsoncParserAdapter<I>
                 stringify!(::),
                 stringify!(SyntaxJsoncParserAdapter.read)
             )));
-        let readable =
-            SourceTextService::new(&self.instruments).readable_text(ByteSlice::from(text.0));
+        let readable = self.source.readable_text(ByteSlice::from(text.0));
         let content = JsoncText(<&str>::from(readable.0));
         builder.enter_node(
             kind_bits(piece_kind(Piece::File)),
