@@ -1,5 +1,5 @@
 //! Direct proof of worker graph reuse on disjoint tables.
-use crate::operator_catalog::concepts::columns::interface::WriteProjection as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 #[cfg(test)]
 mod adjacency;
 use super::schema::{Endpoints, GraphScratch};

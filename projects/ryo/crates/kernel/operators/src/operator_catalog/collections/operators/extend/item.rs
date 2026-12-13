@@ -2,9 +2,9 @@
 use crate::compare::types::{PlanConstant, PlanNumber};
 use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnField as _, InputShapes as _, ShapeColumns as _,
-};
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `extend`: every input row with constant columns added.

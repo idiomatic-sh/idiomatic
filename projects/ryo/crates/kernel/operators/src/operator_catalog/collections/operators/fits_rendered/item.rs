@@ -1,9 +1,11 @@
 //! Arguments of the fits-rendered operator.
 use crate::compare::types::{LiteralText, WholeNumber};
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _, WriteProjection as _,
-};
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 

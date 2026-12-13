@@ -2,9 +2,10 @@
 use crate::operator_catalog::concepts::arguments::types::AsOfBound;
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::InputShapes as _;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `as-of`: each left row with the nearest right row of its key on the order the bound names.
@@ -42,9 +43,7 @@ fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(AsOf, AsOfArguments);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::AsOfKernel for Owner
-{
+impl<Owner: OperationInstruments + OrderedPairing> super::super::interface::AsOfKernel for Owner {
     type Arguments = AsOfArguments;
     /// Pair each left row with its nearest eligible peers.
     fn write_as_of<T>(

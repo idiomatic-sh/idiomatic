@@ -1,9 +1,12 @@
 //! Arguments of the worklist operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnCache, ColumnField as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
-    StepLookup as _, WriteProjection as _,
-};
+use crate::operator_catalog::concepts::column_cache::interface::ColumnCache as _;
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::step_lookup::interface::StepLookup as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// Roots, edges and lattice bounds of a worklist traversal.
@@ -534,10 +537,9 @@ struct EdgeColumns<C> {
 /// Bind the input columns and build the ordered, validated transition index.
 fn index_edges<'a, E, C>(
     arguments: &WorklistArguments,
-    edges: &'a E,
     edge_shape: &Shape,
     edge_keys: &[impl ryo_table::ColumnRead],
-    opened: &mut impl ColumnCache<E::Cursor<'a>>,
+    opened: &mut crate::operator_catalog::concepts::columns::schema::OpenedColumns<'a, E>,
     lattice: &Order<'_, C>,
     ordered: &mut Vec<RowNumber>,
 ) -> Result<EdgeColumns<E::Cursor<'a>>, OperatorFault>
@@ -553,7 +555,7 @@ where
     let rank = opened.open_column(edge_shape.ordinal(&arguments.order)?);
     order_edges(
         ordered,
-        edges.rows(),
+        opened.reader().rows(),
         |row| {
             let _: StateId = state_id(lattice, after.at(row))?;
             let _: StateId = state_id(lattice, before.at(row))?;
@@ -625,7 +627,6 @@ pub(super) fn run(
     let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
     let transitions = index_edges(
         arguments,
-        edges,
         edge_shape,
         edge_keys,
         &mut edge_opened,

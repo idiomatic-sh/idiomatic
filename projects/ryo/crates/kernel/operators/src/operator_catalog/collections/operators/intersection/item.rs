@@ -1,7 +1,9 @@
 //! Operations for intersection calls.
 use super::super::difference::item::SetArguments;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::StepLookup as _;
+use crate::operator_catalog::concepts::columns::interface::FilteredRows;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::step_lookup::interface::StepLookup as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &SetArguments) -> StepInputs {
@@ -21,8 +23,8 @@ fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorF
 use crate::operator_catalog::collections::operators::difference::item::bind_recipe;
 item!(Intersection, SetArguments, bind_recipe);
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::IntersectionKernel for Owner
+impl<Owner: OperationInstruments + FilteredRows> super::super::interface::IntersectionKernel
+    for Owner
 {
     /// Keep distinct left rows found in the right input.
     fn intersection(

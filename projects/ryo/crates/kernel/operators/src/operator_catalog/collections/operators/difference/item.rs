@@ -1,8 +1,11 @@
 //! Arguments of the difference operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    ReadColumns as _, RowNumbers as _, ShapeColumns as _, StepLookup as _,
-};
+use crate::operator_catalog::concepts::columns::interface::FilteredRows;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::step_lookup::interface::StepLookup as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// Inputs and operand ordering for set difference or intersection.
@@ -33,7 +36,7 @@ fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorF
 
 /// Keep complete rows belonging to the indicated set, once each in left-input order.
 pub(in crate::operator_catalog::collections::operators) fn members(
-    owner: &impl crate::operator_catalog::concepts::columns::interface::FilteredRows,
+    owner: &impl FilteredRows,
     left: &impl ryo_table::TableColumns,
     right: &impl ryo_table::TableColumns,
     order: &[ryo_table::ColumnNumber],
@@ -91,8 +94,8 @@ pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(order.into()))
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::super::interface::DifferenceKernel for Owner
+impl<Owner: OperationInstruments + FilteredRows> super::super::interface::DifferenceKernel
+    for Owner
 {
     /// Keep distinct left rows missing from the right input.
     fn difference(
@@ -107,5 +110,32 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 members(self, left, right, order, ryo_table::RowHit::Miss, writer)
             })
+    }
+}
+
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
+impl<C, I, Ops, Fns> FilteredRows for crate::kernels::service::KernelsService<C, I, Ops, Fns>
+where
+    Self: OperationInstruments,
+{
+    fn copy_matching(
+        &self,
+        source: &impl ryo_table::StoredRead,
+        columns: &[impl ryo_table::ColumnRead],
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        mut keep: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
+    ) -> Result<(), OperatorFault> {
+        use instrumentation::Instruments as _;
+        self.operation_observer().measure_result(
+            "ryo_operators::operator_catalog::concepts::columns::service::copy_matching".into(),
+            || {
+                for row in source.rows().row_numbers()? {
+                    if keep(row) == ryo_table::RowHit::Hit {
+                        writer.selected(source, columns, row);
+                    }
+                }
+                Ok(())
+            },
+        )
     }
 }

@@ -1,10 +1,9 @@
 //! Arguments of the rows operator.
 use crate::operator_catalog::concepts::arguments::types::ConstantRow;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnField as _, WriteProjection as _,
-};
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
 use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 use crate::operator_catalog::errors::OperatorFault;
 
 /// `rows`: a constant table.

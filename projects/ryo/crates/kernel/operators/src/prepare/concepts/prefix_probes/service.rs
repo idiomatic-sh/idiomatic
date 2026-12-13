@@ -1,5 +1,5 @@
 //! Existential witness probes, `Antijoin`, and `Axis` lowering onto multi-hop [`ChainState`]s.
-use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 
 use super::schema::{
     LinearProbeStep, ProbeLinkIdx, ResolvedAxisDomain, SiblingSide, UniversalAxisDomain,

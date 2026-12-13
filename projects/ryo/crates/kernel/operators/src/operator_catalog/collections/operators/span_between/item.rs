@@ -1,8 +1,10 @@
 //! Arguments of the span-between operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnField as _, InputShapes as _, RowNumbers as _, ShapeColumns as _, SpanOperands as _,
-};
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::span_operands::interface::SpanOperands as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `span-between`: every input row with the span from the start of one span to the end of another.

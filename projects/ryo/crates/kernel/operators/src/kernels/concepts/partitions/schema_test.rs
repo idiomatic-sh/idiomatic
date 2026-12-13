@@ -1,8 +1,9 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
 use super::schema::{GraphColumns, Partitions};
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnCache as _, PartitionIndex as _, PartitionOutput as _, ReadColumns as _,
-};
+use crate::operator_catalog::concepts::column_cache::interface::ColumnCache as _;
+use crate::operator_catalog::concepts::partition_index::interface::PartitionIndex as _;
+use crate::operator_catalog::concepts::partition_output::interface::PartitionOutput as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableColumns as _, Tables as _};
 

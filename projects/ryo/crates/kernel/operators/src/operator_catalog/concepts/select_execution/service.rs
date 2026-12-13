@@ -8,7 +8,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, SelectArguments, Selection,
 };
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark, SelectedColumns};
-use crate::operator_catalog::concepts::columns::interface::ColumnField as _;
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
     CellKind, ColumnNumber, ColumnRead as _, Count, RowCount, RowHit, RowNumber, Shape, TableRead,

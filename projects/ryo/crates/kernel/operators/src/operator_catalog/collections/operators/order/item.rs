@@ -3,9 +3,11 @@ use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::arguments::types::{
     OrderComparison, OrderKind, SortDirection,
 };
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
-};
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;

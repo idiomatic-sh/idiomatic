@@ -2,7 +2,7 @@
 use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::InputShapes as _;
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
 use crate::{OperatorFault, OperatorName, RelationInput};
 
 use ryo_symbols::Intern;

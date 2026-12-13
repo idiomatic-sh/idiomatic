@@ -2,9 +2,9 @@
 use super::schema::Components;
 use crate::cases::check;
 use crate::kernels::concepts::traversal::service::emit_components as emit;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnCache as _, PartitionIndex as _, ReadColumns as _,
-};
+use crate::operator_catalog::concepts::column_cache::interface::ColumnCache as _;
+use crate::operator_catalog::concepts::partition_index::interface::PartitionIndex as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::TableColumns as _;
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber, Shape, ShapeColumn, TableWrite as _};

@@ -1,7 +1,8 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
-use crate::operator_catalog::concepts::columns::interface::{InputShapes as _, ReadColumns as _};
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::test_tables::{PortCall, TestTable};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, CellWord, ColumnNumber, Shape, ShapeColumn};

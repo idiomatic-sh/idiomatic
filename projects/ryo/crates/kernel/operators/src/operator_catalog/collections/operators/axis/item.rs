@@ -1,6 +1,6 @@
 //! Arguments of the axis operator.
 use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark, StepInputs};
-use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::StepNumber;

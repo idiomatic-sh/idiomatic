@@ -2,9 +2,10 @@
 use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::columns::interface::{
-    ReadColumns as _, RowNumbers as _, ShapeColumns as _, WriteProjection as _,
-};
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;

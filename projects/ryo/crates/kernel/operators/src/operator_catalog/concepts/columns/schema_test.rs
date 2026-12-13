@@ -1,8 +1,10 @@
 //! Verify catalog column resolution and output shape helpers.
 use crate::operator_catalog::concepts::arguments::types::{OutputColumn, Side, StepInputs};
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnField as _, InputShapes as _, ReadColumns as _, ShapeColumns as _, StepLookup as _,
-};
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::step_lookup::interface::StepLookup as _;
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]

@@ -1,7 +1,7 @@
 //! The original equality and key cases, through stored postings and borrowed row keys.
 #![cfg(test)]
 use super::schema::{DistinctRows, Occurrence};
-use crate::operator_catalog::concepts::columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::run::concepts::resources::service::{clear, first, row_hash};
 use crate::{
     OperatorFault, PlanInput, test_dispatch, test_streams, test_tables::TestTable, test_worker,

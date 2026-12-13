@@ -1,7 +1,7 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
 use super::types::Input;
 use super::types::Pairing;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorFault, OutputColumn, Side};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -9,6 +9,25 @@ use ryo_table::{CellKind, CellWord, ColumnName, Shape, ShapeColumn, TableWrite a
 
 /// Exercise the actual two-sided join over public column readers and a separate writer.
 pub(crate) fn outcomes(
+    left: &[(i64, i64)],
+    right: &[(i64, i64)],
+    kind: CellKind,
+    pairing: Pairing<'_, instrumentation::Off>,
+    excluded: Option<&[CellWord]>,
+) -> Result<Vec<(i64, i64)>, OperatorFault> {
+    paired(
+        &crate::test_worker::kernels(instrumentation::Off),
+        left,
+        right,
+        kind,
+        pairing,
+        excluded,
+    )
+}
+
+/// Exercise the same fixture with a selected pairing owner.
+fn paired(
+    owner: &impl OrderedPairing,
     left: &[(i64, i64)],
     right: &[(i64, i64)],
     kind: CellKind,
@@ -70,7 +89,7 @@ pub(crate) fn outcomes(
         .collect::<Vec<_>>()
         .into();
     let mut writer = TestWriter::new(&out_shape);
-    crate::test_worker::kernels(instrumentation::Off).pair_rows(
+    owner.pair_rows(
         &left_input,
         &right_input,
         &output,
@@ -407,4 +426,54 @@ fn operator_contract() {
         crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),
         crate::cases::Recipe::Read,
     );
+}
+
+/// Record the merge inputs while delegating comparisons to the worker chosen by the test.
+struct ObservedMerge<Worker> {
+    worker: Worker,
+    lengths: std::cell::Cell<(usize, usize)>,
+}
+use super::types::OrderedKey;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge;
+impl<Worker: OperationInstruments> OperationInstruments for ObservedMerge<Worker> {
+    type Kit = Worker::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.worker.operation_observer()
+    }
+}
+impl<Worker: OrderedMerge> OrderedMerge for ObservedMerge<Worker> {
+    fn merge_keys<K>(
+        &self,
+        left: &[OrderedKey<K>],
+        right: &[OrderedKey<K>],
+        emit: impl FnMut(ryo_table::RowNumber, ryo_table::RowNumber),
+    ) -> Result<(), OperatorFault>
+    where
+        K: Ord,
+    {
+        self.lengths.set((left.len(), right.len()));
+        self.worker.merge_keys(left, right, emit)
+    }
+}
+#[test]
+fn pairing_uses_the_selected_merge_with_both_ordered_inputs() {
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = ObservedMerge {
+        worker: crate::test_worker::kernels(kit),
+        lengths: std::cell::Cell::new((0, 0)),
+    };
+    let words = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
+    let pairs = paired(
+        &owner,
+        &[(4, 8), (4, 2)],
+        &[(4, 10), (4, 1), (4, 7)],
+        CellKind::Number,
+        Pairing::Consume(&words),
+        None,
+    )
+    .expect("matched numbers");
+    assert_eq!(pairs, [(2, 7), (8, 10)]);
+    assert_eq!(owner.lengths.get(), (2, 3));
 }

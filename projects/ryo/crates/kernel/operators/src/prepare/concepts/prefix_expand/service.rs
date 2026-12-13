@@ -1,5 +1,5 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
-use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 
 use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;

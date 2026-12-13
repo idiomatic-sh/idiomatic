@@ -3,7 +3,7 @@
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
 use crate::kernels::concepts::traversal::service::{index, scratch_edges, scratch_walk};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::operator_catalog::concepts::columns::interface::PartitionIndex as _;
+use crate::operator_catalog::concepts::partition_index::interface::PartitionIndex as _;
 use crate::{cases::check, test_tables::TestTable};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, TableError};
 

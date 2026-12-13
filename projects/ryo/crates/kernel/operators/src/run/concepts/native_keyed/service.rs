@@ -2,7 +2,7 @@
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
-use crate::operator_catalog::concepts::columns::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::Producer;

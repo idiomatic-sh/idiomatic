@@ -1,10 +1,13 @@
 //! Arguments of the ordered-dfs operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnCache as _, ColumnField as _, PartitionIndex as _, ReadColumns as _, RowNumbers as _,
-    ShapeColumns as _, WriteProjection as _,
-};
+use crate::operator_catalog::concepts::column_cache::interface::ColumnCache as _;
+use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
+use crate::operator_catalog::concepts::partition_index::interface::PartitionIndex as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `ordered-dfs`: a depth-first walk of an edge relation from each root, in the order column's order.

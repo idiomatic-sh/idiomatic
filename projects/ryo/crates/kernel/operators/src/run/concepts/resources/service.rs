@@ -1,5 +1,5 @@
 //! Retain and borrow the native path supplied to a capture.
-use crate::operator_catalog::concepts::columns::interface::WriteProjection as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 
 /// Retain the caller's path allocation across capture operations.
 ///

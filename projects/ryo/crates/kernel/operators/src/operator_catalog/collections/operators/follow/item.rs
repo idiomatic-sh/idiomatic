@@ -2,7 +2,8 @@
 use super::super::closure::item::EdgeArguments;
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::interface::{InputShapes as _, ShapeColumns as _};
+use crate::operator_catalog::concepts::input_shapes::interface::InputShapes as _;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 

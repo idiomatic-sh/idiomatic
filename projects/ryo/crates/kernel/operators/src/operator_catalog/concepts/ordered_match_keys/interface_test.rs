@@ -1,6 +1,6 @@
 //! Verify semantic key cell ordering and symbol bounds checking.
 use super::schema::Key;
-use super::service::{checked_semantic_key, part};
+use crate::operator_catalog::concepts::semantic_ordering::interface::SemanticOrdering as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern as _};
@@ -27,44 +27,43 @@ fn orders_symbols_lexically_and_numbers_signed() {
     let alpha = CellWord::from(u64::from(u32::from(
         dict.intern(b"alpha".as_slice().into()),
     )));
-    assert!(part(&dict, CellKind::Symbol, alpha) < part(&dict, CellKind::Symbol, zebra));
+    assert!(dict.part(CellKind::Symbol, alpha) < dict.part(CellKind::Symbol, zebra));
 
     let neg = CellWord::from((-5_i64).cast_unsigned());
     let pos = CellWord::from(3_u64);
-    assert!(part(&dict, CellKind::Number, neg) < part(&dict, CellKind::Number, pos));
+    assert!(dict.part(CellKind::Number, neg) < dict.part(CellKind::Number, pos));
 
     let words = [zebra, alpha];
     let columns = [SliceColumn(&words)];
     let kinds = [CellKind::Symbol];
-    let first = checked_semantic_key(
-        Key {
-            columns: &columns,
-            row: 0.into(),
-        },
-        &dict,
-        &kinds,
-    )
-    .expect("valid symbol");
-    let second = checked_semantic_key(
-        Key {
-            columns: &columns,
-            row: 1.into(),
-        },
-        &dict,
-        &kinds,
-    )
-    .expect("valid symbol");
+    let first = dict
+        .checked_semantic_key(
+            Key {
+                columns: &columns,
+                row: 0.into(),
+            },
+            &kinds,
+        )
+        .expect("valid symbol");
+    let second = dict
+        .checked_semantic_key(
+            Key {
+                columns: &columns,
+                row: 1.into(),
+            },
+            &kinds,
+        )
+        .expect("valid symbol");
     assert!(second < first);
 
     let bad_words = [CellWord::from(999_u64)];
     let bad_cols = [SliceColumn(&bad_words)];
     assert_eq!(
-        checked_semantic_key(
+        dict.checked_semantic_key(
             Key {
                 columns: &bad_cols,
                 row: 0.into(),
             },
-            &dict,
             &kinds,
         )
         .err(),

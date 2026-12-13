@@ -1,6 +1,6 @@
 //! Verify single-row table and cursor trait adapters.
 use super::schema::Row;
-use crate::operator_catalog::concepts::columns::interface::ReadColumns as _;
+use crate::operator_catalog::collections::operators::ordered_match::types::BoundInput;
 use ryo_table::{CellKind, CellWord, ColumnRead as _, StoredRead as _, TableColumns as _};
 
 #[test]
@@ -62,40 +62,37 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
         column: source.to_owned().into(),
     };
     let _prior = PORTS.replace(Some(Vec::new()));
-    let mut left_opened = input.rows.opened_columns();
-    let mut right_opened = other.rows.opened_columns();
+    let mut left_input = BoundInput::from(&input);
+    let mut right_input = BoundInput::from(&other);
     for side in [Side::Left, Side::Right] {
         assert!(matches!(
             owner.bind_projection(
-                &input,
-                &other,
+                &mut left_input,
+                &mut right_input,
                 &[column(side, "unknown")],
-                &mut left_opened,
-                &mut right_opened
             ),
             Err(OperatorFault::NoColumnNamed(_))
         ));
     }
     let picks = owner
         .bind_projection(
-            &input,
-            &other,
+            &mut left_input,
+            &mut right_input,
             &[
                 column(Side::Right, "value"),
                 column(Side::Left, "value"),
                 column(Side::Right, "value"),
             ],
-            &mut left_opened,
-            &mut right_opened,
         )
         .unwrap();
-    assert_eq!(
-        PORTS.take().expect("projection input trace"),
-        [
-            PortCall::Column(Arc::as_ptr(right.as_ref()).addr(), 0.into()),
-            PortCall::Column(Arc::as_ptr(left.as_ref()).addr(), 0.into())
-        ]
-    );
+    let calls = PORTS.take().expect("projection input trace");
+    assert_eq!(calls.len(), 2);
+    for table in [&left, &right] {
+        assert!(calls.contains(&PortCall::Column(
+            Arc::as_ptr(table.as_ref()).addr(),
+            0.into()
+        )));
+    }
     assert_eq!(
         picks
             .into_iter()
