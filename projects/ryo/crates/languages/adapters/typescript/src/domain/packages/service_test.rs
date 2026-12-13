@@ -3,6 +3,7 @@
 use super::interface::{AssemblePackages as _, Packages as _};
 use super::types::{Declared, Fact, ManifestPath, Package, PackageName};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use std::borrow::Cow;
 
 #[derive(Clone)]
 struct KeepPrimary;
@@ -14,58 +15,55 @@ impl super::interface::CombineDeclarations for KeepPrimary {
 }
 
 #[derive(Clone, Copy)]
-enum Input {
-    Relative(&'static str, &'static str, &'static str),
+enum Scenario {
+    Relative(&'static str, &'static str),
     SecondaryManifest,
 }
-type Value = bool;
+type Input = Scenario;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Observed {
+    Path(Cow<'static, str>),
+    Members { merged: usize, primary: usize },
+}
+type Value = Observed;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("sibling_reference"),
         word: Word::Succeeds,
-        input: || {
-            Input::Relative(
-                "packages/util",
-                "../core/tsconfig.json",
-                "packages/core/tsconfig.json",
-            )
-        },
-        expect: Expect::Value(true),
+        input: || Input::Relative("packages/util", "../core/tsconfig.json"),
+        expect: Expect::Value(Observed::Path(Cow::Borrowed("packages/core/tsconfig.json"))),
     },
     Case {
         name: CaseName("current_directory_reference"),
         word: Word::Succeeds,
-        input: || {
-            Input::Relative(
-                "packages/core",
-                "./tsconfig.json",
-                "packages/core/tsconfig.json",
-            )
-        },
-        expect: Expect::Value(true),
+        input: || Input::Relative("packages/core", "./tsconfig.json"),
+        expect: Expect::Value(Observed::Path(Cow::Borrowed("packages/core/tsconfig.json"))),
     },
     Case {
         name: CaseName("selected_combiner_controls_workspace_members_from_secondary_manifests"),
         word: Word::Succeeds,
         input: || Input::SecondaryManifest,
-        expect: Expect::Value(true),
+        expect: Expect::Value(Observed::Members {
+            merged: 1,
+            primary: 0,
+        }),
     },
 ];
 
 fn subject(input: Input) -> Value {
-    let Input::Relative(base, path, expected) = input else {
+    let Input::Relative(base, path) = input else {
         return selected_combiner_controls_workspace_members();
     };
-    crate::fixtures::packages()
+    let normalized = crate::fixtures::packages()
         .relative(
             super::types::Directory(base),
             super::types::RepositoryPath(path),
         )
-        .0
-        .as_ref()
-        == expected
+        .0;
+    Observed::Path(Cow::Owned(AsRef::<str>::as_ref(&normalized).to_owned()))
 }
 
 #[test]
@@ -135,12 +133,11 @@ fn selected_combiner_controls_workspace_members() -> Value {
         let merged = project().resolve(input).expect("merge workspace");
         let kept = primary.resolve(input).expect("primary only");
         let packages = crate::fixtures::packages();
-        packages
-            .members(input.files, &merged.derived.packages)
-            .len()
-            == 1
-            && packages
-                .members(input.files, &kept.derived.packages)
-                .is_empty()
+        Observed::Members {
+            merged: packages
+                .members(input.files, &merged.derived.packages)
+                .len(),
+            primary: packages.members(input.files, &kept.derived.packages).len(),
+        }
     })
 }
