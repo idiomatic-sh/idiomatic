@@ -14,6 +14,8 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 | Tastemaker or Asymptote | In `projects/<product>`, use `crate` for packaging, `nu-hex` for core and values, `pipeline` for staged use cases and `cli` for the edge. |
 | Ryo | In `projects/ryo`, use `idiomatic.ryo/workspace` and the matching `domain-crate`, `domain-adapter-crate`, `workflow-crate`, `language-crate`, `cli-crate` or `sdk-crate`. Follow the composed specs for nested roles, collections, tests and replays. |
 
+**A spec defines production readiness.** Design the implementation, its tests, tooling, replays and profiling together. Discover them from the same role. A new implementation inherits every obligation without a second registration step. A missing check is a gap in the spec.
+
 **Keep designs canonical and closed.** Only domain needs determine which features exist. A crate may have no collections. Once a collection exists its contract, items and proofs follow the spec. Never offer a choice of architecture, wiring path or test obligation.
 
 **Let related implementations evolve independently.** Use TM to repeat the required structure. Similar factories can stay local. Share Rust code only when it represents one concept with a common owner and a reason to change together. Before extracting it, name the invariant every consumer must preserve.

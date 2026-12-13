@@ -5,6 +5,8 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 
 # Testing contracts
 
+Write the test strategy in the owning Tastemaker spec when defining a role. Give every implementation its own unit cases and run the same behavioral contract on every implementation. Require each executable role’s replay and measurements from that same placement. Prove a new sibling inherits the checks without editing a list. Record what TM checks structurally and which local and CI tools execute the proof.
+
 | Test | What to check |
 |---|---|
 | Unit | Reduce each defect to a case at its owner. Verify it fails before the fix and passes afterward. |

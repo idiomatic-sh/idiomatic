@@ -16,6 +16,8 @@ description: Write or revise Tastemaker specs, templates and rules. Automate mis
 
 Use a closed design with required primitives by default. For each zero minimum or condition, name a valid domain instance that omits the feature. Allow variation only at that feature boundary, such as zero collections. Discover each present instance and require its complete shape, contracts and proofs. Reject alternate layouts. Prove absence is valid, then delete a required child and verify TM rejects it. Check the scaffold against the full composed workspace.
 
+**Specify how each role proves it works.** Include local tests, shared behavior checks, production wiring, replay inputs and independent expected results, profiling points and regression checks in the owning design. Scaffold required files and named blanks. Apply rules to every discovered instance, including nested ones. Keep tool configuration with its runner and make the spec require the relevant checks. A workspace scan alone cannot establish that an isolated instance is complete.
+
 Generalize by default. Write each asset for every instance of the design, even when one crate exposed the gap. Tailor an asset to a particular project, crate or domain concept only when the user explicitly requests it.
 
 - **Spec** — Own one design. Register its instance once and discover nested roles from the tree. Attach the obligations directly. Keep relationships between specs in their composition. For example, the same Rust CLI spec must serve any product without branching on its identity.
@@ -27,6 +29,7 @@ Prove the lifecycle with `tm validate` scenarios and a fresh scaffold in a dispo
 1. **Unfilled** — Generate without a consumer or stand-ins. Require a specific `tm check` finding for each blank. Verify Rust rejects unfinished code for those blanks.
 2. **Filled** — Wire real dependencies at the composition root. Require `tm check`, compilation and tests to pass. Reopen one required blank at a time and verify both TM and Rust reject it for the intended reason.
 3. **Repeated** — Add a differently named sibling without editing the manifest. Verify the same enforcement and confirm scaffolding again preserves completed work.
+4. **Enforced** — Delete a required test or replay, disconnect a measurement and supply a wrong answer. Show which check fails for each. Use TM scenarios for structural omissions and the same executable checks locally and in CI for behavior, instrumentation and performance.
 
 ## Choose the enforcement layer
 
