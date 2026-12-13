@@ -295,6 +295,12 @@ enum RunVerdict {
         rounds: usize,
         /// Times the retained query ran.
         queries: usize,
+        /// Cumulative identity checks after the first and second queries.
+        checks: [usize; 2],
+        /// The first round returns the unmodified success.
+        first_succeeded: bool,
+        /// The second round replaces that success with the selected cache failure.
+        second_refused: bool,
     },
     /// Pool sizing, clamping, and empty-batch measurement check.
     PoolAndEmpty {
@@ -419,6 +425,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             builds: 1_usize,
             rounds: 2_usize,
             queries: 2_usize,
+            checks: [1_usize, 2_usize],
+            first_succeeded: true,
+            second_refused: true,
         }),
     },
     Case {
@@ -569,17 +578,23 @@ fn empty_request(root: PathBuf, corpus: Corpus) -> QueryRequest {
 
 /// A cache that loses its identity after the first corpus refresh.
 #[derive(Clone, Default)]
-struct RoundProbe(Arc<AtomicUsize>);
+struct RoundProbe {
+    /// Number of refreshes observed by the shared probe.
+    rounds: Arc<AtomicUsize>,
+    /// Number of identity queries made by the router.
+    checks: Arc<AtomicUsize>,
+}
 
 impl RoundCorpus for RoundProbe {
     fn begin_round(&self) {
-        let _previous = self.0.fetch_add(1_usize, Ordering::Relaxed);
+        let _previous = self.rounds.fetch_add(1_usize, Ordering::Relaxed);
     }
 }
 
 impl CacheIdentity for RoundProbe {
     fn unidentified_reason(&self) -> Option<ryo_query::Message> {
-        (self.0.load(Ordering::Relaxed) == 2_usize)
+        let _previous = self.checks.fetch_add(1_usize, Ordering::Relaxed);
+        (self.rounds.load(Ordering::Relaxed) == 2_usize)
             .then(|| ryo_query::Message::from("identity lost"))
     }
 }
@@ -603,15 +618,19 @@ fn check_retained_root() -> RunVerdict {
         probe.clone(),
     );
     let request = || empty_request(PathBuf::from("."), Corpus::Disk(CorpusListing::Walked));
-    assert!(matches!(router.query(vec![request()]).as_slice(), [Ok(_)]));
-    assert!(matches!(
+    let first_succeeded = matches!(router.query(vec![request()]).as_slice(), [Ok(_)]);
+    let first_checks = probe.checks.load(Ordering::Relaxed);
+    let second_refused = matches!(
         router.query(vec![request()]).as_slice(),
         [Err(QueryError::Execution { reason })] if reason.as_ref() == "identity lost"
-    ));
+    );
     RunVerdict::RetainedRoot {
         builds: builds.load(Ordering::Relaxed),
-        rounds: probe.0.load(Ordering::Relaxed),
+        rounds: probe.rounds.load(Ordering::Relaxed),
         queries: calls.load(Ordering::Relaxed),
+        checks: [first_checks, probe.checks.load(Ordering::Relaxed)],
+        first_succeeded,
+        second_refused,
     }
 }
 

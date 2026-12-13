@@ -1221,6 +1221,62 @@ fn query_run_executes_over_demo_language_truncates_by_limit_and_enforces_budget(
 }
 
 #[test]
+fn runner_headings_and_validation_agree_on_query_operators_and_refusals() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("sample.demo"), "fn_sample").expect("write demo");
+    let languages = demo_registrations::<InstrumentsOff>(DemoWalk::default()).expect("demo");
+    let validator = Validator::new(languages.clone());
+    let runner = Runner::new(
+        languages,
+        WorkerPool::current_thread(InstrumentsOff),
+        MemoryBudget::Unbounded,
+    );
+    let validate = |text: &str| {
+        validator.validate(ValidateRequest {
+            text: query_of(text).expect("non-blank query"),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+            named: Vec::new(),
+        })
+    };
+    let execute = |text: &str| {
+        runner.run(RunRequest {
+            root: dir.path().to_path_buf(),
+            queries: vec![query_of(text).expect("non-blank query")],
+            limit: RowLimit::default(),
+        })
+    };
+
+    let projected = r#"let f = select path from "filesystem.file";
+let p = project(from=f, columns=["path"]);
+emit p subject "path" key("path");"#;
+    let report = validate(projected).expect("project validates");
+    assert!(report.operators.contains(&OperatorName::Project));
+    let table = execute(projected).expect("project executes");
+    let columns: Vec<&str> = table.columns.iter().map(AsRef::as_ref).collect();
+    assert_eq!(columns, ["path", "line", "column"]);
+    assert_eq!(usize::from(table.total), 1_usize);
+
+    for (text, kind) in [
+        ("let = ;", RefusedKind::Syntax),
+        (
+            r#"let f = select path from "unknown.files";
+emit f subject "path" key("path");"#,
+            RefusedKind::UnknownRelation,
+        ),
+    ] {
+        let Err(ValidateError::Refused { error }) = validate(text) else {
+            panic!("validation did not refuse {text}");
+        };
+        assert_eq!(error.kind, kind);
+        let Err(RowsError::Query { reason }) = execute(text) else {
+            panic!("heading resolution did not refuse {text}");
+        };
+        assert_eq!(reason.as_ref(), error.to_string());
+    }
+}
+
+#[test]
 fn validate_accepts_operator_examples_and_refuses_invalid_queries() {
     let kit = RecordingInstruments::default();
     let languages = demo_registrations(DemoWalk::new(kit.clone())).expect("demo");

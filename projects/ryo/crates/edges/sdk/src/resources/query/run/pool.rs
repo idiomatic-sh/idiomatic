@@ -4,7 +4,7 @@ use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{SchedulerError, SchedulerPort, WorkerCount};
 use std::sync::Arc;
 
-/// The selected scheduler and closed-spread policy for this session.
+/// The session scheduler, with a worker count for direct dispatch.
 #[derive(Debug)]
 pub(super) enum PoolScheduler<S, R> {
     /// Caller-supplied or already-instrumented scheduler paired with its pool worker count.
