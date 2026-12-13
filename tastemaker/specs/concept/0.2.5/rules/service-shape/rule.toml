@@ -1,5 +1,5 @@
 description = "A concept's `service.rs` holds its interface's implementation: `impl <Trait> for` blocks, the one struct `<Concept>Service` and its inherent `impl` (its `new`), private free functions, `macro_rules!`, and the one `<Concept>Env` trait of its environment; no other struct, no enum, no union, no other trait, no inherent `impl` of another type and no `pub fn` outside an impl."
-why = "A domain concept sits behind its interface (PATTERN.md section 2): `interface.rs` declares the trait, and `service.rs` implements it, for the concept's own `<Concept>Service` (stateless, or holding its collaborators as type parameters, built by its `new`) or for a value of the concept (`impl Lookup for Dictionary`). So the service holds the `impl` blocks, the private functions they share and the `macro_rules!` that expand a collection; a value's own behaviour and its checked construction are its `value.rs`, plain data is `types.rs`, and a free `pub fn` would be logic a caller reaches around the interface. Once the service holds another crate's service or more than three collaborators, one trait `<Concept>Env` names them (section 7, form B): `env-beside-struct` holds its shape, and this rule admits it. The struct's name is the directory's in PascalCase plus `Service` (`tree_read/` gives `TreeReadService`). Read as written: struct, enum, union and trait items at any depth, top-level `fn` items and inherent `impl` blocks by the last segment of their type; an item a macro generates is not seen."
+why = "A domain concept sits behind its interface (PATTERN.md section 2): `interface.rs` declares the trait, and `service.rs` implements it, for the concept's own `<Concept>Service` (stateless, or holding its collaborators as type parameters, built by its `new`) or for a value of the concept (`impl LookupServicePort for Dictionary`). So the service holds the `impl` blocks, the private functions they share and the `macro_rules!` that expand a collection; a value's own behaviour and its checked construction are its `value.rs`, plain data is `types.rs`, and a free `pub fn` would be logic a caller reaches around the interface. Once the service holds another crate's service or more than three collaborators, one trait `<Concept>Env` names them (section 7, form B): `env-beside-struct` holds its shape, and this rule admits it. The struct's name is the directory's in PascalCase plus `Service` (`tree_read/` gives `TreeReadService`). Read as written: struct, enum, union and trait items at any depth, top-level `fn` items and inherent `impl` blocks by the last segment of their type; an item a macro generates is not seen."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -49,7 +49,7 @@ include = ['**/service.rs']
 id = 'service-implements-its-interface'
 scenario = "The concept's service struct, its constructor, its interface's impl, an impl for a value, a private helper and a macro."
 given.files.'src/domain/tree_read/service.rs' = '''
-use super::interface::TreeRead;
+use super::interface::TreeReadServicePort;
 
 pub struct TreeReadService {
     limit: u32,
@@ -61,13 +61,13 @@ impl TreeReadService {
     }
 }
 
-impl TreeRead for TreeReadService {
+impl TreeReadServicePort for TreeReadService {
     fn root(&self) -> u32 {
         clamp(self.limit)
     }
 }
 
-impl TreeRead for super::frozen::value::Frozen {
+impl TreeReadServicePort for super::frozen::value::Frozen {
     fn root(&self) -> u32 {
         0
     }
@@ -100,7 +100,7 @@ impl<E> LoadService<E> {
     }
 }
 
-impl<E: LoadEnv> Load for LoadService<E> {
+impl<E: LoadEnv> LoadServicePort for LoadService<E> {
     fn load(&self) -> usize {
         0
     }
@@ -113,7 +113,7 @@ scenario = 'A free `pub fn` beside the impl.'
 given.files.'src/load/service.rs' = '''
 pub struct LoadService;
 
-impl Load for LoadService {
+impl LoadServicePort for LoadService {
     fn load(&self) -> usize {
         count()
     }

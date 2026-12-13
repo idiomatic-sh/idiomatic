@@ -1,0 +1,517 @@
+description = "Check the name of each part's public interface against its role."
+why = "A directory owns one public contract. The suffix identifies a use case, outbound port, collection item or domain service. A domain concept with only associated data or marker bounds can use its directory name alone. Traits referenced by the interface describe its handles and do not count as additional roots. The rule checks top-level traits with explicit visibility, including restricted visibility, and reads methods directly declared on the trait. It does not expand macros."
+params = { kind = { type = "string", description = "The interface kind is use-case, port, collection or concept." }, exposed = { type = "set<string>", description = "SDK-exposed port directories that can use a plain noun." } }
+
+query = '''
+param kind: string;
+param exposed: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let source-files = select * from tree-nodes where kind = "source-file";
+let top-edges = select r."child" as "child" from source-files as l join "syntax-child" as r on l."id" = r."parent";
+let top-items = select r."id" as "id", r."kind" as "kind", r."file" as "file", r."span" as "span" from top-edges as l join tree-nodes as r on l."child" = r."id";
+let traits-all = select * from top-items where kind = "trait";
+let n-name-nodes-all = select * from tree-nodes where kind = "name";
+let n-kids = select l."id" as "id", r."child" as "child" from traits-all as l join "syntax-child" as r on l."id" = r."parent";
+let n-name-nodes = select l."id" as "id", r."id" as "name-node" from n-kids as l join n-name-nodes-all as r on l."child" = r."id";
+let n-name-tokens = select l."id" as "id", r."child" as "token" from n-name-nodes as l join "syntax-child" as r on l."name-node" = r."parent";
+let n-name-texts = select l."id" as "id", r."text" as "name" from n-name-tokens as l join tree-tokens as r on l."token" = r."id";
+let trait-named = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", r."name" as "name" from traits-all as l join n-name-texts as r on l."id" = r."id";
+let v-vis-nodes = select * from tree-nodes where kind = "visibility";
+let v-pub-kw = select * from tree-tokens where kind = "pub-kw";
+let v-pub-vis = select l."parent" as "vis" from "syntax-child" as l join v-pub-kw as r on l."child" = r."id";
+let v-vis-kids = select l."id" as "id", r."child" as "child" from traits-all as l join "syntax-child" as r on l."id" = r."parent";
+let v-item-vis = select l."id" as "id", r."id" as "vis" from v-vis-kids as l join v-vis-nodes as r on l."child" = r."id";
+let pub-ids = select l."id" as "id" from v-item-vis as l join v-pub-vis as r on l."vis" = r."vis";
+let pub-traits = select l."id" as "id", l."file" as "file", l."span" as "span", l."name" as "name" from trait-named as l join pub-ids as r on l."id" = r."id";
+let paths = select id from tree-nodes where kind = "path";
+let references = axis(from=pub-traits, relation="syntax-child", direction=descendant, domain=paths);
+let written = select l.id as owner, r.file as file, r.target as target from references as l join "reference" as r on l.related = r.occurrence;
+let handles = select l.id as id from pub-traits as l join written as r on l.file = r.file where l.id != r.owner and (r.target = l.name or r.target = concat("self::",l.name));
+let pub-roots = antijoin(left=pub-traits, right=handles, left-on=["id"], right-on=["id"]);
+let pub-paths = project(from=pub-roots, columns=["file"]);
+let absent = antijoin(left=source-files, right=pub-paths, left-on=["file"], right-on=["file"]);
+let absent-rows = project(from=absent, columns=["file", "span"]);
+let absent-findings = extend(from=absent-rows, values={"name": "interface.rs", "problem": "needs one public interface distinct from the handles it names"});
+let counts = group-count(from=pub-roots, keys=["file"], count="n", distinct="id");
+let plural = select * from counts where n > 1;
+let plural-rows = select l."file" as "file", l."span" as "span", l."name" as "name" from pub-roots as l join plural as r on l."file" = r."file";
+let plural-findings = extend(from=plural-rows, values={"problem": "is one of several `pub trait`s in this file, which holds exactly one"});
+let kinded = extend(from=pub-roots, values={"k": $kind});
+let k-use-case = select * from kinded where k = "use-case";
+let good-use-case = select * from k-use-case where glob_any(name, "*UseCase");
+let bad-use-case = antijoin(left=k-use-case, right=good-use-case, left-on=["id"], right-on=["id"]);
+let retired-use-case = select * from bad-use-case where glob_any(name, "*Interface");
+let misnamed-use-case = antijoin(left=bad-use-case, right=retired-use-case, left-on=["id"], right-on=["id"]);
+let retired-rows-use-case = project(from=retired-use-case, columns=["file", "span", "name"]);
+let retired-findings-use-case = extend(from=retired-rows-use-case, values={"problem": "keeps the retired `Interface` suffix: the trait of a use case is named `<Dir>UseCase`"});
+let misnamed-rows-use-case = project(from=misnamed-use-case, columns=["file", "span", "name"]);
+let misnamed-findings-use-case = extend(from=misnamed-rows-use-case, values={"problem": "does not end in `UseCase`: the trait of a use case is named `<Dir>UseCase`"});
+let k-port = select * from kinded where k = "port";
+let port-dirs = capture(from=k-port, path="file", pattern="{*prefix}/{part}/interface.rs", captures=["prefix", "part"]);
+let listed-port = select * from port-dirs where part in $exposed;
+let unlisted-port = select * from port-dirs where part not in $exposed;
+let good-port = select * from unlisted-port where glob_any(name, "?*OutboundPort");
+let bad-port = antijoin(left=unlisted-port, right=good-port, left-on=["id"], right-on=["id"]);
+let retired-port = select * from bad-port where glob_any(name, "*Interface");
+let misnamed-port = antijoin(left=bad-port, right=retired-port, left-on=["id"], right-on=["id"]);
+let retired-rows-port = project(from=retired-port, columns=["file", "span", "name"]);
+let retired-findings-port = extend(from=retired-rows-port, values={"problem": "keeps the retired `Interface` suffix: the trait of an outbound port is named `<Dir>OutboundPort`"});
+let misnamed-rows-port = project(from=misnamed-port, columns=["file", "span", "name"]);
+let misnamed-findings-port = extend(from=misnamed-rows-port, values={"problem": "does not end in `OutboundPort`: the trait of an outbound port is named `<Dir>OutboundPort`, or its plain noun only when the product lists the port as exposed by its SDK (`exposed`)"});
+let listed-other = select * from listed-port where glob_any(name, "{*UseCase,*Item,*Interface,*ServicePort}");
+let listed-other-rows = project(from=listed-other, columns=["file", "span", "name"]);
+let listed-findings-port = extend(from=listed-other-rows, values={"problem": "ends in the suffix of another kind: the trait of an exposed port is its plain noun"});
+let k-collection = select * from kinded where k = "collection";
+let good-collection = select * from k-collection where glob_any(name, "*Item");
+let bad-collection = antijoin(left=k-collection, right=good-collection, left-on=["id"], right-on=["id"]);
+let retired-collection = select * from bad-collection where glob_any(name, "*Interface");
+let misnamed-collection = antijoin(left=bad-collection, right=retired-collection, left-on=["id"], right-on=["id"]);
+let retired-rows-collection = project(from=retired-collection, columns=["file", "span", "name"]);
+let retired-findings-collection = extend(from=retired-rows-collection, values={"problem": "keeps the retired `Interface` suffix: the trait of a collection is named `<Dir>Item`"});
+let misnamed-rows-collection = project(from=misnamed-collection, columns=["file", "span", "name"]);
+let misnamed-findings-collection = extend(from=misnamed-rows-collection, values={"problem": "does not end in `Item`: the trait of a collection is named `<Dir>Item`"});
+let k-concept = select * from kinded where k = "concept";
+let concept-dirs = capture(from=k-concept, path="file", pattern="{*prefix}/{part}/interface.rs", captures=["prefix", "part"]);
+let children = select l.parent as parent, r.id as id, r.kind as kind from "syntax-child" as l join tree-nodes as r on l.child = r.id;
+let lists = select l.id as owner, r.id as list from concept-dirs as l join children as r on l.id = r.parent where r.kind = "assoc-item-list";
+let methods = select l.owner as id from lists as l join children as r on l.list = r.parent where r.kind = "fn";
+let passive = antijoin(left=concept-dirs, right=methods, left-on=["id"], right-on=["id"]);
+let plain = select id from passive where name = pascal(part) and not glob_any(name, "{*UseCase,*Port,*Item,*Interface}");
+let services = select id from concept-dirs where name = concat(pascal(part), "ServicePort");
+let allowed = union(left=plain, right=services);
+let misnamed-concept = antijoin(left=concept-dirs, right=allowed, left-on=["id"], right-on=["id"]);
+let misnamed-rows-concept = project(from=misnamed-concept, columns=["file", "span", "name"]);
+let misnamed-findings-concept = extend(from=misnamed-rows-concept, values={"problem": "must use the directory's PascalCase name followed by ServicePort. Only a concept without methods may use the plain directory name."});
+let all-1 = union(left=absent-findings, right=plural-findings);
+let all-2 = union(left=all-1, right=retired-findings-use-case);
+let all-3 = union(left=all-2, right=misnamed-findings-use-case);
+let all-4 = union(left=all-3, right=retired-findings-port);
+let all-5 = union(left=all-4, right=misnamed-findings-port);
+let all-6 = union(left=all-5, right=retired-findings-collection);
+let all-7 = union(left=all-6, right=misnamed-findings-collection);
+let all-8 = union(left=all-7, right=listed-findings-port);
+let all-9 = union(left=all-8, right=misnamed-findings-concept);
+emit all-9 subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem}"
+help = "Name the primary public trait <Dir>UseCase, <Dir>OutboundPort, <Dir>Item or <Dir>ServicePort according to the part. Use the directory name in PascalCase for <Dir>. Move unrelated contracts to their own parts."
+
+[[scenarios]]
+id = 'use-case'
+scenario = "A use case's trait ends in UseCase."
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What the `greet` use case promises.
+
+/// The promise.
+pub trait GreetUseCase {
+    /// Does it.
+    fn run(&self);
+}
+'''
+
+[[scenarios]]
+id = 'outbound-port-suffix'
+scenario = "An outbound port's trait ends in OutboundPort."
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = [] }
+given.files.'src/outbound/names/interface.rs' = '''
+//! What the `names` port asks of the outside.
+
+/// The promise.
+pub trait NamesOutboundPort {
+    /// Does it.
+    fn run(&self);
+}
+'''
+
+[[scenarios]]
+id = 'collection-s-trait-ends-item'
+scenario = "A collection's trait ends in Item."
+given.include = ['**/interface.rs']
+given.params = { kind = 'collection', exposed = [] }
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The shape every item of `shapes` implements.
+
+/// The promise.
+pub trait ShapesItem {
+    /// Does it.
+    fn run(&self);
+}
+'''
+
+[[scenarios]]
+id = 'private-helper'
+scenario = 'A private trait beside the pub one is not the interface.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What `greet` promises.
+
+/// The promise.
+pub trait GreetUseCase {
+    /// Does it.
+    fn run(&self);
+}
+
+trait Helper {}
+'''
+
+[[scenarios]]
+id = 'retired-suffix'
+scenario = 'The retired Interface suffix.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What `greet` promises.
+
+/// The promise.
+pub trait GreetInterface {
+    /// Does it.
+    fn run(&self);
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/interface.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'use-case-without-suffix'
+scenario = "A use case's trait without its suffix."
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What `greet` promises.
+
+/// The promise.
+pub trait GreetUseCaseImpl {
+    /// Does it.
+    fn run(&self);
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/interface.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'port-with-use-case-suffix'
+scenario = 'A port named like a use case.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = [] }
+given.files.'src/outbound/names/interface.rs' = '''
+//! What `names` asks.
+
+/// The promise.
+pub trait NamesUseCase {
+    /// Does it.
+    fn run(&self);
+}
+'''
+then.findings = [
+  { path = 'src/outbound/names/interface.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'collection-without-suffix'
+scenario = "A collection's trait without its suffix."
+given.include = ['**/interface.rs']
+given.params = { kind = 'collection', exposed = [] }
+given.files.'src/collections/shapes/interface.rs' = '''
+//! The shape.
+
+/// The promise.
+pub trait Shapes {
+    /// Does it.
+    fn run(&self);
+}
+'''
+then.findings = [
+  { path = 'src/collections/shapes/interface.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'no-trait'
+scenario = 'A file with no trait.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What `greet` promises.
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'private-trait-only'
+scenario = 'A trait that is not pub.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What `greet` promises.
+
+trait GreetUseCase {}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/interface.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'two-traits'
+scenario = 'Two pub traits in one file.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'use-case', exposed = [] }
+given.files.'src/inbound/use_cases/greet/interface.rs' = '''
+//! What `greet` promises.
+
+/// The promise.
+pub trait GreetUseCase {
+    /// Does it.
+    fn run(&self);
+}
+
+/// Another.
+pub trait FarewellUseCase {}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/greet/interface.rs', line = 4 },
+  { path = 'src/inbound/use_cases/greet/interface.rs', line = 10 },
+]
+
+[[scenarios]]
+id = 'port-plain-noun'
+scenario = 'A port trait under its plain noun, as the SDK exposes it.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = ['language'] }
+given.files.'src/outbound/language/interface.rs' = '''
+//! What the `language` port asks of the outside.
+
+/// The promise, named for its noun because the SDK exposes it.
+pub trait Language {
+    /// Does it.
+    fn run(&self);
+}
+'''
+
+[[scenarios]]
+id = 'port-plain-noun-unlisted'
+scenario = 'A port under its plain noun when the product does not list it as exposed.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = [] }
+given.files.'src/outbound/language/interface.rs' = '''
+//! What the `language` port asks of the outside.
+
+/// The promise, named for its noun because the SDK exposes it.
+pub trait Language {
+    /// Does it.
+    fn run(&self);
+}
+'''
+then.findings = [
+  { path = 'src/outbound/language/interface.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'port-with-handle'
+scenario = 'A handle a port method returns is not named by the kind.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = [] }
+given.files.'src/outbound/facts/interface.rs' = '''
+//! What the `facts` port asks of the outside.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// Starts a worker.
+    fn worker(&self) -> Box<dyn FactsWorkerServicePort>;
+}
+
+/// One worker the port hands out.
+pub trait FactsWorkerServicePort {
+    /// Adds a row.
+    fn add(&self, id: u32);
+}
+'''
+
+[[scenarios]]
+id = 'unreturned-second-trait'
+scenario = 'A second trait no method returns.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = [] }
+given.files.'src/outbound/facts/interface.rs' = '''
+//! What the `facts` port asks of the outside.
+
+/// What every `facts` adapter implements.
+pub trait FactsOutboundPort {
+    /// Starts a worker.
+    fn worker(&self) -> Box<dyn FactsWorkerServicePort>;
+}
+
+/// One worker the port hands out.
+pub trait FactsWorkerServicePort {
+    /// Adds a row.
+    fn add(&self, id: u32);
+}
+
+/// A trait no method returns.
+pub trait FactsSink {
+    /// Writes a row.
+    fn write(&self, id: u32);
+}
+'''
+then.findings = [
+  { path = 'src/outbound/facts/interface.rs', line = 4 },
+  { path = 'src/outbound/facts/interface.rs', line = 16 },
+  { path = 'src/outbound/facts/interface.rs', line = 16 },
+]
+
+[[scenarios]]
+id = 'concept-named-for-its-directory'
+scenario = "An executable domain concept uses its directory stem and the ServicePort suffix. Referenced traits are handles."
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/store_factory/interface.rs' = '''
+pub trait StoreFactoryServicePort: Send + Sync {
+    type Store: TablesServicePort;
+    fn store(&self) -> Self::Store;
+}
+
+pub trait TablesServicePort {
+    type Reader<'t>: TableReadServicePort + Copy
+    where
+        Self: 't;
+    fn read(&self) -> Self::Reader<'_>;
+    fn fill(&mut self, sink: &mut impl SinkServicePort);
+    fn term<T: Term>(&self, term: T);
+}
+
+pub trait TableReadServicePort: RowsServicePort {
+    fn rows(&self) -> usize;
+}
+
+pub trait RowsServicePort {
+    fn row(&self, at: usize) -> u64;
+}
+
+pub trait SinkServicePort {
+    fn column(&mut self, cells: Vec<u64>);
+}
+
+pub trait Term: Copy {}
+'''
+
+[[scenarios]]
+id = 'concept-suffixed'
+scenario = "A domain concept's interface carrying a hex part's suffix."
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/lookup/interface.rs' = '''
+pub trait LookupPort {
+    fn find(&self, text: &str) -> u32;
+}
+'''
+then.findings = [
+  { path = 'src/lookup/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'concept-interface-suffix'
+scenario = "A domain concept's interface named `<Dir>Interface`."
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/lookup/interface.rs' = '''
+pub trait LookupInterface {
+    fn find(&self, text: &str) -> u32;
+}
+'''
+then.findings = [
+  { path = 'src/lookup/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'concept-misnamed'
+scenario = "A domain concept's interface not named for its directory."
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/tree_read/interface.rs' = '''
+pub trait Reading {
+    fn root(&self) -> u32;
+}
+'''
+then.findings = [
+  { path = 'src/tree_read/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'concept-two-roots'
+scenario = "Two pub traits of a concept's interface.rs, neither naming the other: both are roots, and the second is also not named for the directory."
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/terms/interface.rs' = '''
+pub trait TermsServicePort {
+    fn count(&self) -> usize;
+}
+
+pub trait Words {
+    fn count(&self) -> usize;
+}
+'''
+then.findings = [
+  { path = 'src/terms/interface.rs', line = 1 },
+  { path = 'src/terms/interface.rs', line = 5 },
+  { path = 'src/terms/interface.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'unexposed-port-roles'
+scenario = 'An unexposed port requires a stem and the complete OutboundPort suffix.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'port', exposed = [] }
+given.files.'src/outbound/archive/interface.rs' = 'pub trait ArchivePort {}'
+given.files.'src/outbound/report/interface.rs' = 'pub trait ReportServicePort {}'
+given.files.'src/outbound/ledger/interface.rs' = 'pub trait OutboundPort {}'
+then.findings = [
+  { path = 'src/outbound/archive/interface.rs', line = 1 },
+  { path = 'src/outbound/report/interface.rs', line = 1 },
+  { path = 'src/outbound/ledger/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'concept-operations'
+scenario = 'Method declarations, associated functions and default implementations require the concept stem and ServicePort suffix. Markers and associated data keep their names.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/report/interface.rs' = 'pub trait Report { fn render(&self); }'
+given.files.'src/ledger/interface.rs' = 'pub(crate) trait Ledger { fn balance() -> usize; }'
+given.files.'src/counter/interface.rs' = 'pub trait Counter { fn count(&self) -> usize { 0 } }'
+given.files.'src/currency/interface.rs' = 'pub trait OtherServicePort { fn exchange(&self); }'
+given.files.'src/amount/interface.rs' = 'pub trait Amount { type Units; const SCALE: usize; }'
+given.files.'src/number_kind/interface.rs' = 'pub trait NumberKind: Copy {}'
+given.files.'src/price/interface.rs' = 'pub trait PriceServicePort { fn value(&self); }'
+then.findings = [
+  { path = 'src/report/interface.rs', line = 1 },
+  { path = 'src/ledger/interface.rs', line = 1 },
+  { path = 'src/counter/interface.rs', line = 1 },
+  { path = 'src/currency/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'concealed-root'
+scenario = 'A private helper cannot hide a misnamed public interface. Mutually referencing declarations still need a primary interface.'
+given.include = ['**/interface.rs']
+given.params = { kind = 'concept', exposed = [] }
+given.files.'src/quota/interface.rs' = '''
+pub trait Quota { fn get(&self); }
+trait Private: Quota {}
+'''
+given.files.'src/charge/interface.rs' = '''
+pub trait Charge { fn get(&self) -> &dyn Bill; }
+pub trait Bill { fn get(&self) -> &dyn Charge; }
+'''
+then.findings = [
+  { path = 'src/quota/interface.rs', line = 1 },
+  { path = 'src/charge/interface.rs', line = 1 },
+]

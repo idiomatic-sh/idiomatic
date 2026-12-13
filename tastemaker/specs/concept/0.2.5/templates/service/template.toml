@@ -24,12 +24,12 @@ scenario = "A file may carry more than its template: the service's struct and it
 given.files.'service.rs' = '''
 //! The `short` service: the implementation of the concept's interface, with no IO and no ports.
 
-use super::interface::Short;
+use super::interface::ShortServicePort;
 
 /// The `short` concept's implementation.
 pub struct ShortService;
 
-impl Short for ShortService {
+impl ShortServicePort for ShortService {
     fn order(&self) -> usize {
         0
     }

@@ -1,5 +1,5 @@
 description = "Selects each concept the placing spec lists in `contracts`: the condition on which it has its crate-local cases and no service."
-why = "A contract concept is one whose interface another crate implements (the store implements `ryo_table::Tables`, a language `ryo_relations::RowWriter`): its crate owns the trait and its crate-local cases (`fixtures/contract.rs`), and has no implementation of its own. The product states which concepts these are, by directory name, so the spec can ask for the cases and refuse a service there, and ask for a service everywhere else."
+why = "A contract concept is one whose interface another crate implements (the store implements `demo_table::TablesServicePort`, a language `demo_relations::RowWriterServicePort`): its crate owns the trait and its crate-local cases (`fixtures/contract.rs`), and has no implementation of its own. The product states which concepts these are, by directory name, so the spec can ask for the cases and refuse a service there, and ask for a service everywhere else."
 params = { contracts = { type = "set<string>", description = "The directory names of the contract concepts." } }
 
 query = '''
@@ -24,7 +24,7 @@ params = { contracts = ['tables'] }
 id = 'listed-concept-selected'
 scenario = 'A listed concept is selected.'
 given.files.'src/tables/interface.rs' = '''
-pub trait Tables {
+pub trait TablesServicePort {
     fn rows(&self) -> usize;
 }
 '''
@@ -36,7 +36,7 @@ then.findings = [
 id = 'other-concept'
 scenario = 'A concept not listed is not selected.'
 given.files.'src/lookup/interface.rs' = '''
-pub trait Lookup {
+pub trait LookupServicePort {
     fn find(&self) -> u32;
 }
 '''

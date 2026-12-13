@@ -1,0 +1,44 @@
+description = "A domain concept's public contract and the handles it names."
+why = "New services start with a public ServicePort. The kind-suffix rule checks the name against the directory and the methods declared by the interface, allowing plain names for markers and associated data. Existing contracts can have restricted visibility."
+content = '''
+{% if scaffold | default(false) -%}
+pub trait {{ part | pascal }}ServicePort {}
+{%- endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The concept directory supplies the stem of the service contract." }
+
+[given]
+file = 'interface.rs'
+params = { part = 'tree_read' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The trait named for its directory, with its methods.'
+given.files.'interface.rs' = '''
+pub trait TreeReadServicePort {
+    fn root(&self) -> u32;
+}
+'''
+
+[[scenarios]]
+id = 'associated-data'
+scenario = 'A contract with associated data may use a plain name.'
+given.files.'interface.rs' = 'pub trait TreeRead { type Row; }'
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'concept-interface#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'crate-visible-trait'
+scenario = "A nu-hex crate's concept declares its interface `pub(crate)`."
+given.files.'interface.rs' = '''
+pub(crate) trait TreeReadServicePort {
+    fn root(&self) -> u32;
+}
+'''
