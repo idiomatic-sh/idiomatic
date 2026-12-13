@@ -14,7 +14,22 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current full scan
 
-The local scan corresponding to [`09ba51231`](https://github.com/idiomatic-sh/idiomatic/commit/09ba51231) found **5,587 findings in 23 crates**. The gate is closed. Record each new total against the same scope. Never reduce coverage to reach zero.
+At [`6ddfbbe58`](https://github.com/idiomatic-sh/idiomatic/commit/6ddfbbe58), the full local scan found **4,930 findings across 23 crates**. Compared with `09ba51231`, 664 cleared and seven appeared. The gate remains closed. The integrated branch passed strict all-target Clippy, 2,470 library tests and 1,770 replay captures with wrong-answer controls. The latest follow-up code needs another full run.
+
+| Work | Evidence on the integrated revision | Remaining work |
+|---|---|---|
+| Common language roots | All nine directories receive `provider-composition` through `language-crate`. The initial focused check found ten violations across CSS, JSON, Markdown, Python and TOML. All nine now pass. The rule requires shared builders for both use cases, checks the selected bindings reach the link macro and rejects discarded and shadowed results. | Align the generator and verify real implementations. The structural check cannot prove arbitrary Rust data flow. |
+| Python | 1,260 to 1,117. One injected projection handles modules and embedded annotations. A substitute projection observes both calls. | Three new findings concerned a return-type import and test structure. The case-table and typed-root fix passed Python tests and strict Clippy locally. Recheck TM. |
+| Rust | 571 to 366. The project root selects Cargo discovery and resolution. The walk owns syntax and note services. | Recheck the new closure finding and follow-ups from Opus review. |
+| Go | 448 to 194. The root supplies syntax projections, module readers and field classification. | Continue with remaining nested services. |
+| TypeScript | 516 to 458. Walk and project roots select grammar and resolution services. | Validate additional typed walk ports and lazy tree readers. |
+| Shared fill boundary | Static fill items still accept per-call dependencies. | Migrate through the shared walk contract. Do not introduce per-language dispatch wrappers. |
+| Collaborator identity | Three new operator findings name a local data record `Fields` after other crates began injecting traits with that name. | Prove the distinction with a cross-crate control and retain detection for the real trait. |
+| Remote | [#785](https://github.com/idiomatic-sh/idiomatic/pull/785) is open on stack 781 with Opus review. The corrected title passed the pull-request job. [#784](https://github.com/idiomatic-sh/idiomatic/actions/runs/49061129317) passed root checks but lost 11 timing comparisons. | Track CI to completion. Verify the fixture identity repair without changing the regression thresholds. |
+
+### Earlier full scan
+
+The previous local scan corresponding to [`09ba51231`](https://github.com/idiomatic-sh/idiomatic/commit/09ba51231) found **5,587 findings in 23 crates**. The gate is closed. Record each new total against the same scope. Never reduce coverage to reach zero.
 
 | Tastemaker rule | Findings |
 |---|---:|
