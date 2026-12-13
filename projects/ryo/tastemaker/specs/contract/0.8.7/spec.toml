@@ -1,12 +1,15 @@
 description = "One inbound language use case and its provider tests."
 why = "Ryo defines the inbound traits in `ryo_language`. Each provider implements `ryo_language::walk::interface::WalkUseCase` for file visits and lazy relation fills. Its `ryo_language::project::interface::ProjectUseCase` resolves manifests and supplies project relations. Each use case imports its trait in `use_case.rs` and exercises the implementation in `use_case_test.rs`. The provider composition root injects the selected ports and the caller’s measuring kit through constructors or typed parts. Both `linked` and `register` use the same builders. The `contract-implements` rule checks that the provider implements the trait named by the language spec."
+specs = [
+  { spec = "idiomatic.arch/subconcept@0.1.2", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
+]
 templates = [
+  { alias = "concepts-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts.rs", count = { min = 0 }, description = "Declares private sub-concepts of this operation." },
+  { alias = "subconcept-module", template = "idiomatic.arch/part-module@0.1.0", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "Module file of one private sub-concept." },
   { template = "contract", file = "use_case.rs", params = { lang = { param = "lang" }, trait = { param = "trait" } }, description = "The contract's body: the struct that implements the engine's trait, imported by its path." },
   { template = "contract-test", file = "use_case_test.rs", description = "The language's own cases of the contract, through the engine's current entry points, in the one test shape." },
   { template = "semantics", file = "semantics.rs", count = { min = 0 }, params = { trait = { param = "trait" } }, description = "The walk use case may supply optional relation implementations in `semantics.rs`." },
   { template = "idiomatic.arch/constants@0.1.0", alias = "contract-constants", file = "constants.rs", count = { min = 0 }, description = "The words the contract's code uses: no literal sits in code." },
-  { template = "idiomatic.arch/service-interface@0.1.0", alias = "contract-service-interface", file = "interface.rs", count = { min = 0 }, params = { concept = "contract" }, description = "The consumer-owned service port." },
-  { template = "idiomatic.arch/service@0.1.1", alias = "contract-service", file = "service.rs", count = { min = 0 }, params = { concept = "contract" }, description = "The contract service implements its service port." },
   { template = "reader-list", file = "readers.rs", count = { min = 0 }, description = "The list of the contract's reader concepts, one module each, when it has readers." },
   { template = "reader-module", file = "readers/{concept}.rs", count = { min = 0 }, description = "One reader concept's module file." },
   { template = "reader-composition", file = "readers/{concept}/composition.rs", count = { min = 0 }, description = "The concept's readers bound to the grammar adapters that serve them: the home of a parse reader." },
@@ -60,7 +63,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -95,15 +98,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -113,7 +107,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -291,7 +288,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -326,15 +323,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -344,7 +332,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -525,7 +516,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -560,15 +551,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -578,7 +560,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -746,7 +731,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -781,15 +766,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -799,7 +775,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -981,14 +960,6 @@ impl<P> WalkUseCaseImpl<P> {
     }
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
 '''
 given.files.'src/inbound/use_cases/walk/use_case_test.rs' = '''
 //! The provider ignores project context and the engine refuses an unrecognized file.
@@ -1107,7 +1078,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1142,15 +1113,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -1160,7 +1122,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -1334,7 +1299,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1369,15 +1334,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -1387,7 +1343,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =

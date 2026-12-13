@@ -1320,7 +1320,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -1355,15 +1355,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -1373,7 +1364,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -14936,7 +14930,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -14971,15 +14965,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -14989,7 +14974,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -15703,7 +15691,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 131 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 125 },
 ]
 
 [[scenarios]]
@@ -15858,7 +15846,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -15893,15 +15881,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -15911,7 +15890,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -16626,7 +16608,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 134 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 128 },
 ]
 
 [[scenarios]]
@@ -17574,7 +17556,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -17609,15 +17591,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -17627,7 +17600,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -18494,7 +18470,7 @@ use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort, WalkScratchServicePort as _,
+    Count, Expansions, FileRelation, Instruments, ParsedFile, ParsedVisitServicePort,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
     count_from_le_bytes,
@@ -18529,15 +18505,6 @@ pub(crate) struct WalkPorts<S, I, L, V, F> {
     pub(crate) fills: F,
 }
 
-impl ryo_language::WalkScratchServicePort for DemoScratch {
-    fn reset_after_file(&mut self) {
-        // The scaffold's root has at most a text child and an error child.
-        const RETAINED_CHILDREN: usize = 2;
-        self.pending.clear();
-        self.pending.shrink_to(RETAINED_CHILDREN);
-    }
-}
-
 impl<S, I, L, V, F> WalkUseCase for WalkUseCaseImpl<WalkPorts<S, I, L, V, F>>
 where
     S: SyntaxOutboundPort<I>,
@@ -18547,7 +18514,10 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
 {
     fn reset_after_file(&mut self) {
-        self.scratch.reset_after_file();
+        // The scaffold's root has at most a text child and an error child.
+        const RETAINED_CHILDREN: usize = 2;
+        self.scratch.pending.clear();
+        self.scratch.pending.shrink_to(RETAINED_CHILDREN);
     }
 
     const KIND_COUNT: Count =
@@ -19261,7 +19231,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 132 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 126 },
 ]
 
 [[scenarios]]
