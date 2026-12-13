@@ -1,8 +1,11 @@
 description = "Keep configured dependencies on constructed owners, out of operation parameters."
-why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Nominal data containers parameterized by a kit stay ordinary inputs. Callbacks supply executable behavior. Mutable references to impl Trait and trait objects supply a per-call implementation. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution."
+why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Nominal data containers parameterized by a kit stay ordinary inputs. Callbacks supply executable behavior. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution."
 
 query = '''
 param dependencies: set<string>;
+param wiring: set<string>;
+param provider-root: string;
+param entry-root: string;
 param dependency-names: set<string>;
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
@@ -35,6 +38,10 @@ let returns = union(left=direct, right=successes);
 
 let fn-items = select id, file, span from nodes where kind = "fn";
 let functions = antijoin(left=fn-items, right=tests, left-on=["id"], right-on=["id"]);
+let wiring-files = select id from functions where glob_any(file, $wiring) or glob_any(file, concat($provider-root,"/*/src/lib.rs")) or glob_any(file, concat($entry-root,"/**/entry.rs"));
+let module-items = select r.id as id from nodes as l join live as r on l.id = r.parent where glob_any(l.kind, "{source-file,item-list}") and r.kind = "fn";
+let free-wiring = select l.id as id from wiring-files as l join module-items as r on l.id = r.id;
+let checked-functions = antijoin(left=functions, right=free-wiring, left-on=["id"], right-on=["id"]);
 let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
 let associated-results = select l.id as id, l.impl as impl, r.target as target from static as l join returns as r on l.id = r.id;
 let self-returns = select id from associated-results where target = "Self";
@@ -146,7 +153,22 @@ let forwarded-args = select l.ty as ty, r.arg as arg from applications as l join
 let substitutions = select l.ty as src, r.id as dst from forwarded-args as l join children as r on l.arg = r.parent;
 let type-edges = union(left=fixed-edges, right=substitutions);
 let reach = closure(edges=type-edges, source="src", destination="dst");
-let configured = select l.src as subject from reach as l join direct-types as r on l.dst = r.ty;
+let written-types = select l.dst as ty, r.target as target from restrictions as l join original as r on l.dst = r.ty;
+let canonical = antijoin(left=written-types, right=aliases, left-on=["ty"], right-on=["ty"]);
+let imported-bounds = select l.ty as ty, r.target as target from written-types as l join aliases as r on l.ty = r.ty;
+let resolved-bounds = union(left=canonical, right=imported-bounds);
+let bound-names = replace(from=resolved-bounds, text="target", pattern="^.*::", replacement="", output="leaf");
+let potential = select ty from bound-names where not glob_any(leaf, "{From,FromStr,Serialize,Deserialize,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Sized,Unpin,UnwindSafe,RefUnwindSafe}");
+let external = antijoin(left=potential, right=selected, left-on=["ty"], right-on=["ty"]);
+let method-owners = select l.id as owner from trait-ids as l join methods as r on l.id = r.impl;
+let known-behavior = select l.ty as ty from selected as l join method-owners as r on l.owner = r.owner;
+let behavioral = union(left=external, right=known-behavior);
+let behavior-bounds = select l.src as subject from restrictions as l join behavioral as r on l.dst = r.ty;
+let inherited-behavior = select l.src as ty from self-constraints as l join behavior-bounds as r on l.dst = r.subject;
+let contracts = select l.subject as ty from behavior-bounds as l join nodes as r on l.subject = r.id where glob_any(r.kind,"{trait,dyn-trait-type}");
+let contract-types = union(left=contracts, right=inherited-behavior);
+let dependency-types = union(left=direct-types, right=contract-types);
+let configured = select l.src as subject from reach as l join dependency-types as r on l.dst = r.ty;
 let specific = select l.owner as owner, l.name as name from subjects as l join configured as r on l.subject = r.subject;
 let assoc = select l.owner as owner, l.name as name from associated-types as l join configured as r on l.id = r.subject;
 
@@ -163,18 +185,28 @@ let method-inputs = select l.id as id, l.impl as impl, r.target as target from s
 let same-owner = select l.id as id from method-inputs as l join self-types as r on l.impl = r.impl and l.target = r.target;
 let transforms = union(left=existing, right=same-owner);
 let constructors = antijoin(left=candidates-for-construction, right=transforms, left-on=["id"], right-on=["id"]);
-let operations = antijoin(left=functions, right=constructors, left-on=["id"], right-on=["id"]);
+let operations = antijoin(left=checked-functions, right=constructors, left-on=["id"], right-on=["id"]);
 let slots = select l.id as fn, r.slot as slot from operations as l join parameters as r on l.id = r.id where r.kind = "param";
 let local = select fn, fn as scope from slots;
 let inherited = select l.fn as fn, r.impl as scope from slots as l join methods as r on l.fn = r.id;
 let scopes = union(left=local, right=inherited);
 
 let configured-types = select subject as ty from configured;
-let dependencies-found = union(left=direct-types, right=configured-types);
+let dependencies-found = union(left=dependency-types, right=configured-types);
 let supplied = select l.slot as slot from outer as l join dependencies-found as r on l.ty = r.ty;
 let nominal = select l.slot as slot from slots as l join supplied as r on l.slot = r.slot;
 let typed = select l.fn as fn, l.slot as slot, r.target as target from exposed as l join paths as r on l.ty = r.ty;
 let scoped = select l.fn as fn, l.slot as slot, l.target as target, r.scope as scope from typed as l join scopes as r on l.fn = r.fn;
+let owned = select ty from spelled where glob_any(leaf,"{Box,Arc,Rc}");
+let carriers = union(left=mutable-refs, right=owned);
+let supplied-carriers = select l.slot as slot, l.ty as ty from exposed as l join carriers as r on l.ty = r.ty;
+let carried = select l.slot as slot, r.dst as ty from supplied-carriers as l join exposed-reach as r on l.ty = r.src;
+let carried-contracts = select l.slot as slot from carried as l join behavior-bounds as r on l.ty = r.subject;
+let opaque-sinks = select l.slot as slot from slots as l join carried-contracts as r on l.slot = r.slot;
+let carried-paths = select l.slot as slot, r.target as target from carried as l join paths as r on l.ty = r.ty;
+let carried-scopes = select l.slot as slot, l.scope as scope, l.target as target from scoped as l join carried-paths as r on l.slot = r.slot and l.target = r.target;
+let behavior-params = select l.owner as owner, l.name as name from subjects as l join behavior-bounds as r on l.subject = r.subject;
+let generic-sinks = select l.slot as slot from carried-scopes as l join behavior-params as r on l.scope = r.owner and l.target = r.name;
 let bounded = select l.slot as slot from scoped as l join specific as r on l.scope = r.owner and l.target = r.name;
 let definitions = select l.owner as owner, l.name as name, r.dst as ty from associated-types as l join exposed-reach as r on l.id = r.src;
 let values = select l.owner as owner, l.name as name, r.target as target from definitions as l join paths as r on l.ty = r.ty;
@@ -198,12 +230,26 @@ let named-params = select l.slot as slot, r.text as name from tokens as l join "
 let clean = replace(from=named-params, text="name", pattern="^_+", replacement="", output="label");
 let labels = select slot from clean where glob_any(label, $dependency-names);
 let named = select l.slot as slot from unbounded as l join labels as r on l.slot = r.slot;
-let constrained = union(left=bounded, right=projected);
+let sink-params = union(left=opaque-sinks, right=generic-sinks);
+let bounded-sinks = union(left=bounded, right=sink-params);
+let constrained = union(left=bounded-sinks, right=projected);
 let implicit = union(left=constrained, right=named);
 let violations = union(left=nominal, right=implicit);
 let findings = select r.file as file, r.span as span from violations as l join nodes as r on l.slot = r.id;
 emit findings subject "file" key("span");
 '''
+
+[params.wiring]
+type = "set<string>"
+description = "Composition files where free functions may bind dependencies."
+
+[params.provider-root]
+type = "string"
+description = "Directory whose child providers bind dependencies in src/lib.rs."
+
+[params.entry-root]
+type = "string"
+description = "Directory whose entry modules compose workers."
 
 [params.dependencies]
 type = "set<string>"
@@ -220,7 +266,7 @@ help = "Inject the dependency through the owner's constructor and read it from t
 
 [given]
 include = ["**/*.rs"]
-params = { dependencies = ["Instruments", "*Settings", "*OutboundPort", "*ServicePort", "?*Item", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Factory", "?*Reader", "?*Writer", "?*Adapter"], dependency-names = ["kit", "instruments", "settings"] }
+params = { wiring = ["**/main.rs", "**/connections.rs", "**/factory.rs", "**/composition.rs"], provider-root = "providers", entry-root = "edge", dependencies = ["Instruments", "*Settings", "*OutboundPort", "*ServicePort", "?*Item", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Factory", "?*Reader", "?*Writer", "?*Adapter"], dependency-names = ["kit", "instruments", "settings"] }
 
 [[scenarios]]
 id = "healthy"
@@ -718,4 +764,77 @@ then.findings = [
   { path = "src/interface.rs", line = 3 },
   { path = "src/interface.rs", line = 4 },
   { path = "src/interface.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "wiring-receivers"
+scenario = "Only free wiring functions and genuine constructors may accept dependencies in composition files."
+given.files.'src/domain/scan/factory.rs' = '''
+fn build(sink: impl PublishOutboundPort) -> ScanFactory { ScanFactory::new(sink) }
+impl ScanFactory {
+    fn new(sink: impl PublishOutboundPort) -> Self { Self { sink } }
+    fn send(sink: impl PublishOutboundPort) {}
+}
+impl OpenServicePort for ScanFactory {
+    fn open(&self, sink: &mut impl PublishOutboundPort) {}
+}
+'''
+given.files.'src/connections.rs' = 'trait Open { fn open(&mut self, value: impl ReadServicePort); }'
+given.files.'src/composition.rs' = 'fn build(value: impl ReadServicePort) {}'
+given.files.'src/main.rs' = 'impl App { fn run(self, value: impl ReadServicePort) {} }'
+given.files.'providers/demo/src/lib.rs' = '''
+fn register(kit: impl Instruments) {}
+impl Registry { fn register(&self, kit: impl Instruments) {} }
+'''
+given.files.'edge/src/run/entry.rs' = '''
+fn build(kit: impl Instruments) {}
+impl Command { fn run(&self, kit: impl Instruments) {} }
+'''
+then.findings = [
+  { path = "src/domain/scan/factory.rs", line = 4 },
+  { path = "src/domain/scan/factory.rs", line = 7 },
+  { path = "src/connections.rs", line = 1 },
+  { path = "src/main.rs", line = 1 },
+  { path = "providers/demo/src/lib.rs", line = 2 },
+  { path = "edge/src/run/entry.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "neutral-contracts"
+scenario = "Mutable generic sinks and boxed or borrowed implementations carry behavior even without a role suffix. Marker bounds and nominal data remain valid."
+given.files.'src/interface.rs' = '''
+use core::fmt::Write as Output;
+use std::fmt::Debug as Printable;
+trait Sink: std::io::Write {}
+trait Wrapped where Self: Sink {}
+trait Passive: Send + Sync + Clone {}
+trait Job<W: Output> {
+    fn emit<T: core::fmt::Write>(&self, value: &mut T);
+    fn send<S: Sink>(&self, sink: &mut S);
+    fn submit<T>(&self, sink: Option<&mut T>) where T: Output;
+    fn inherited(&self, sink: &mut W);
+    fn boxed(&self, sink: Box<dyn std::io::Write>);
+    fn shared(&self, sink: Arc<dyn Output + Send>);
+    fn borrowed(&self, sink: &dyn Output);
+    fn indirect<T: Wrapped>(&self, sink: &T);
+    fn generic<T: Output>(&self, sink: Arc<T>);
+    fn marker<T: Printable + Copy>(&self, data: &mut T);
+    fn passive<T: Passive>(&self, data: &mut T);
+    fn buffer<T: Output>(&self, data: &mut Buffer<T>);
+    fn input(&self, data: Box<dyn std::fmt::Debug>);
+    fn init<T: Output>(sink: &mut T) -> Self;
+    fn opaque(&self, value: Box<impl Output>);
+}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 7 },
+  { path = "src/interface.rs", line = 8 },
+  { path = "src/interface.rs", line = 9 },
+  { path = "src/interface.rs", line = 10 },
+  { path = "src/interface.rs", line = 11 },
+  { path = "src/interface.rs", line = 12 },
+  { path = "src/interface.rs", line = 13 },
+  { path = "src/interface.rs", line = 14 },
+  { path = "src/interface.rs", line = 15 },
+  { path = "src/interface.rs", line = 21 },
 ]
