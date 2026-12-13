@@ -1,0 +1,49 @@
+description = "The syntax operations implemented by the scaffolded service."
+why = "A new provider starts with a trait beside its syntax service. Each provider keeps the operations its readers require and may use a shared interface."
+content = '''
+{% if scaffold | default(false) %}
+//! Operations over the language's syntax tree.
+
+use super::types::{Kind, Leaf};
+use ryo_language::{self, Tree};
+
+/// The syntax operations used by this provider.
+pub(crate) trait SyntaxServicePort {
+    /// The element's kind.
+    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind;
+
+    /// Whether the element is a token.
+    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf;
+
+    /// The element's kind as an interned name.
+    fn kind_symbol(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut ryo_language::Symbols,
+        at: ryo_language::Position,
+    ) -> ryo_language::Symbol;
+
+    /// The text of a token.
+    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol;
+}
+{% endif %}
+'''
+
+[given]
+file = 'src/domain/syntax/interface.rs'
+
+[[scenarios]]
+id = 'syntax-interface'
+scenario = 'A provider keeps the operations its readers use.'
+given.files.'src/domain/syntax/interface.rs' = '''
+pub(crate) trait SyntaxServicePort {
+    fn is_token(&self, at: ryo_language::Position) -> bool;
+}
+'''
+
+[[scenarios]]
+id = 'required-template-instance-missing'
+scenario = 'Standalone template scenarios use the default count of one. The language placement overrides the minimum to zero, as tested by optional-syntax-interface in language-crate.'
+then.findings = [
+  { rule = 'language-domain-syntax-interface#count', path = '.' },
+]
