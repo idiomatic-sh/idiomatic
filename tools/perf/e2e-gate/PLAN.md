@@ -14,21 +14,49 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-At [`c3102259b`](https://github.com/idiomatic-sh/idiomatic/commit/c3102259b), the full workspace scan found **3,995 findings across 22 crates**. Compared with [`e30977526`](https://github.com/idiomatic-sh/idiomatic/commit/e30977526) at 4,373, the scan removed 378 and added 0 by rule, file and message, counting repeated occurrences. Python dropped from 878 to 662 and TypeScript from 432 to 270. The separate published PR lineage includes a subset of this work. Its counts cannot be added to these reductions.
+At [`738e9bafc`](https://github.com/idiomatic-sh/idiomatic/commit/738e9bafc), the full workspace scan found **3,256 findings across 22 crates**. Against [`c3102259b`](https://github.com/idiomatic-sh/idiomatic/commit/c3102259b) at 3,995, the scan removed 739 and added 0 by rule, path and message, counting repeated occurrences. The published branch contains a subset of the integration work. Keep their totals separate.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 0 | 69 | 1,904 |
-| component-construction-at-root | 290 | 550 | 1,285 |
-| concrete-service-implementation | 0 | 9 | 245 |
-| no-collaborator-params | 54 | 119 | 106 |
-| service-constructor-kit | 16 | 28 | 146 |
-| no-operation-dependency-params | 14 | 84 | 107 |
-| role-construction-at-root | 4 | 53 | 133 |
+| service-operations-on-traits | 5 | 74 | 1,899 |
+| component-construction-at-root | 591 | 1,141 | 694 |
+| concrete-service-implementation | 2 | 11 | 243 |
+| no-collaborator-params | 42 | 161 | 64 |
+| service-constructor-kit | 30 | 58 | 116 |
+| no-operation-dependency-params | 42 | 126 | 65 |
+| role-construction-at-root | 27 | 80 | 106 |
 | no-ignored-port-params | 0 | 3 | 60 |
 | provider-fill-receivers | 0 | 25 | 0 |
 | no-unwrap-or-default | 0 | 0 | 9 |
 | contract-operation-receiver | 0 | 18 | 0 |
+
+### Language worker and project composition
+
+| Scope | Before | Remaining | Removed |
+|---|---:|---:|---:|
+| languages/adapters/python | 662 | 301 | 361 |
+| languages/adapters/typescript | 270 | 75 | 195 |
+| languages/adapters/rust | 239 | 81 | 158 |
+| languages/interface | 236 | 217 | 19 |
+| languages/adapters/css | 89 | 88 | 1 |
+| languages/adapters/go | 190 | 189 | 1 |
+| languages/adapters/html | 89 | 88 | 1 |
+| languages/adapters/json | 55 | 54 | 1 |
+| languages/adapters/markdown | 75 | 74 | 1 |
+| languages/adapters/toml | 118 | 117 | 1 |
+
+| Work | Evidence |
+|---|---|
+| Two entry points | All nine language registrations wire file walks and project classification. Python uses the same two builders for direct linking and registration. CLI tests cover source paths, manifests and lookalikes on the selected recorder. A malformed byte triggers a nonempty diagnostic batch and exactly one root recording in each of the eight shared writers. Rust uses its own syntax tree. |
+| Dependency selection | Tests substitute policies for token lookup, flow words, key refusal, name completion, note assignment and diagnostic IDs. The test codec emits IDs 700 and 701. Tests also check the default encoding, metadata and order. The shared `DiagnosticRows` interface replaces the duplicate `Connection::syntax_error_rows` method, including fixtures and the connection benchmark. External callers must use the new writer. |
+| Provider checks | Python verifies nine linked measurements with an independent recorder for file trees. TypeScript selects numeric projection through its syntax reader and uses the selected cell encoding for both diagnostic streams. Tests check worker events and that writer events stay off the separate tree recorder. Rust adds six reader attribution checks. |
+| Scan corrections | A broad Python Node bound matched unrelated syntax data in other crates. The narrower NodeLookup contract removed the collision. The next scan flagged a raw stream argument, file length and a missing constructor reason. The first writer change split the interface into unrelated contracts. The walk root now selects the raw grammar for both segment and field readers. The grammar specifies its associated writer and the constructor binds the worker and lending stream. No rules or limits changed. |
+| Replay correction | Moving the connection benchmark onto the measured writer made the audit reject an unexpected diagnostic batch for Django, Dagster, VS Code and Ruff. Independent decoding of each SHA-checked input showed exactly one Diagnose event in the final file, at file index 7, 9, 11 and 5 respectively. Each manifest now requires one nested call with one row during the connection replay. The saved inputs and expected output files are unchanged. All 93 shared language captures passed again. |
+| Local verification | Formatting and strict workspace Clippy passed. All 2,496 workspace library tests passed, including 241 language library tests. Also passed 30 compile cases, 17 language contracts and 1,778 replay captures with wrong-answer controls. The replay gate test suites also passed 76 tests and seven subtests. These runs check selected behavior and recording. Full workload parity and heap attribution remain open. |
+| Review | Opus requested changes on the integration branch. Addressed untested shared policies, TypeScript numeric selection, diagnostic routing, Rust dispatch, and direct calls in Python readers. Open work includes static Python token and source projections, concrete PythonSemantics bindings, Rust numeric writer selection, TypeScript carrier selection, HTML and TOML test builders and more substitution tests. Opus passed the follow-up at `738e9bafc` and recommended adding a substitute Python raw grammar and configuring the test tree separately through the registry. The integration branch has no overall sign-off. |
+| Published | [#798](https://github.com/idiomatic-sh/idiomatic/pull/798) retains the selected reader and leaves scan dispatch in the engine. Its comparison against #797 removed five findings with zero additions, from 4,868 to 4,863. The fresh-reader benchmark retains its twelve opens. Opus passed the PR. Local checks included 2,480 library tests, 62 contracts, 14 workflow scenarios, seven CLI cases, three smoke checks and 440 replay controls. |
+| CI at 2026-12-13 08:07 UTC | Verified the heads and latest check runs for all 64 members of stack #781. 33 passed, 30 failed and 1 in progress. [#796](https://github.com/idiomatic-sh/idiomatic/actions/runs/49078711570) failed two Django query entry timing comparisons. [#797](https://github.com/idiomatic-sh/idiomatic/actions/runs/49080417246) failed four SDK report writer timing comparisons. [#798](https://github.com/idiomatic-sh/idiomatic/actions/runs/49083703990) status was `in_progress`. No threshold changes. |
+| Next | Work through the outstanding provider and shared service findings, then verify every crate and resolve CI failures before profiling. Publish cohesive issues separately from this integration checkpoint and review each PR with Opus. |
 
 ### Injected relation readers
 
@@ -55,7 +83,7 @@ At [`c3102259b`](https://github.com/idiomatic-sh/idiomatic/commit/c3102259b), th
 | Correctness | [#796](https://github.com/idiomatic-sh/idiomatic/pull/796) fixes a failure discovered by running the same source-location query for all nine languages. HTML creates implied nodes without source bytes. The native projection now omits the exact missing-span sentinel even for count-only queries. Invalid real offsets still fail. The CLI regression checks the affected file. The operator test independently checks counts and invalid offsets. 659 operator and 52 CLI tests, 48 contracts, 113 replay checks and Opus passed. The production change left the full scan at 4,925. |
 | Integrated tests | Strict workspace Clippy, 2,484 library tests, 29 compile cases and 17 language contracts passed on the worker snapshot at `d363e0682`. The Rust fixture now uses atomic counters and propagates a missing sample. The test exercises traversal in each of the five injected writers, source spans and diagnostics. Opus passed `d363e0682` after the extra substitution checks. At `c6dc33861`, all 101 Rust tests, strict Rust Clippy and workspace formatting passed after the fixture updates. |
 | Replay verification | The isolated worker snapshot passed all 1,778 replay captures and wrong-answer controls. One earlier concurrent audit encountered an incomplete Python edit. The isolated audit and the subsequent Python suite were run independently. |
-| Remote CI | At 07:33 UTC on December 13, I checked all 63 PR heads on stack 781 through #797. 33 passed, 28 failed and two were running (#796 and #797). [#794](https://github.com/idiomatic-sh/idiomatic/actions/runs/49077247670/job/150964146546) and [#795](https://github.com/idiomatic-sh/idiomatic/actions/runs/49077628515/job/150965255869) reported architecture errors including concrete services selected outside composition. The Ryo timing gate reported 26 regressions on [#791](https://github.com/idiomatic-sh/idiomatic/actions/runs/49074726999/job/150956059215), 124 on [#792](https://github.com/idiomatic-sh/idiomatic/actions/runs/49075555307/job/150958710823) and 48 on [#793](https://github.com/idiomatic-sh/idiomatic/actions/runs/49075872455/job/150959725006). Architecture violations also remain. Multiple measurements can concern a single operation. Leave these failures open until resolved. |
+| Earlier CI snapshot | At 07:33 UTC on December 13, I checked all 63 PR heads on stack 781 through #797. 33 passed, 28 failed and two were running (#796 and #797). [#794](https://github.com/idiomatic-sh/idiomatic/actions/runs/49077247670/job/150964146546) and [#795](https://github.com/idiomatic-sh/idiomatic/actions/runs/49077628515/job/150965255869) reported architecture errors including concrete services selected outside composition. The Ryo timing gate reported 26 regressions on [#791](https://github.com/idiomatic-sh/idiomatic/actions/runs/49074726999/job/150956059215), 124 on [#792](https://github.com/idiomatic-sh/idiomatic/actions/runs/49075555307/job/150958710823) and 48 on [#793](https://github.com/idiomatic-sh/idiomatic/actions/runs/49075872455/job/150959725006). Architecture violations also remain. Multiple measurements can concern a single operation. Leave these failures open until resolved. |
 | Next | Keep clearing the architecture findings and checking replay behavior. Profiling and optimization remain paused. |
 
 ### Previous integration at aa688c975
