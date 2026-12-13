@@ -3,11 +3,12 @@ use super::catalog::{check_length, edges, lines, verdict};
 use instrumentation::Instruments;
 use ryo_relations::{
     Cells as _, CellsService, FileId, Missing, RelationsItem as _, ReportText, Rows,
+    row_writer::service::row_kind_literal,
     syntax_child::{SyntaxChild, SyntaxChildRow},
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 /// Stable row kind used for the independent partial-row check.
-const TOKEN: &str = "token";
+const TOKEN: ryo_relations::RowKind = row_kind_literal(b"token");
 /// A consumer that retains only the emitted records, outside the production crate.
 pub(crate) struct Sink {
     /// Encoded row words in column order.
@@ -89,7 +90,7 @@ impl<I: Instruments> ReplayCase<I> for RowWriterReplay {
         }
         state
             .sink
-            .partial("missing token".into(), Missing::Kind(TOKEN.into()));
+            .partial("missing token".into(), Missing::Kind(TOKEN));
         &state.sink
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

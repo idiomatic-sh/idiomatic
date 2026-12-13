@@ -158,11 +158,6 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
     type Run = TestRunService;
     type Locate = LocateService<Off>;
     type Spread = Sp;
@@ -241,11 +236,6 @@ where
         spread,
         budget,
         missing: TestMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
         instruments: Off,
     })
 }
@@ -484,11 +474,6 @@ impl CrossFileEnv for CountingEnv {
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
     type Run = TestRunService;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<Off>;
@@ -590,11 +575,6 @@ fn make_counting_service(
         spread: SerialSpread::new(Off),
         budget: UnboundedBudget::new(Off),
         missing: TestMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
         instruments: Off,
     });
     (svc, calls)

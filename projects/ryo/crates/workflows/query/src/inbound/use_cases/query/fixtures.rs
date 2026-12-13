@@ -110,12 +110,7 @@ impl ScanWorkers for FakeScan {
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        FakeAnswers,
-        Recorder,
-        SymbolTableService,
-        <FakeCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -232,18 +227,13 @@ impl CrossFile for FakeCrossFile {
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>
     where
         O: FileProject,
     {
@@ -256,7 +246,6 @@ impl CrossFile for FakeCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<Recorder>;
             type Symbols = SymbolTableService;
-            type Projector = <FakeCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<Recorder>, Recorder>,
                 StopsService<Recorder>,
@@ -286,11 +275,6 @@ impl CrossFile for FakeCrossFile {
                 spread: ryo_engine::SerialSpread::new(rec.clone()),
                 budget: ryo_engine::UnboundedBudget::new(rec.clone()),
                 missing: DummyMissing,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-                    ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
-                    rec.clone(),
-                ),
                 instruments: rec,
             });
         let dummy_programs = programs(

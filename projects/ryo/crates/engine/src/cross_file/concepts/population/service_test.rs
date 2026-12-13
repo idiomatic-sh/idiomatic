@@ -1,6 +1,5 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
-use super::interface::BuildPopulation as _;
 use super::service::ProjectPopulationService;
 use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
@@ -110,9 +109,8 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         Arc::new(CatalogService),
         DescriptionService,
         Arc::new(SymbolTableService),
-        ryo_relations::form::service::FormService::new(
+        ryo_relations::form::service::TypedBatchProjector::new(
             ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
             Off,
         ),
         Off,
@@ -172,19 +170,9 @@ fn sample_visit(files: Vec<FilePath>) -> VisitContext {
     }
 }
 
-type TestProjector<I> = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<I>,
-    ryo_relations::row_writer::service::RowWriterService<I>,
-    I,
->;
-
-fn empty_population<I>(
-    kit: I,
+fn empty_population(
     catalog: PopulationCatalog,
-) -> ProjectPopulation<<Store as PackTables>::Packed, I, SymbolTableService, TestProjector<I>>
-where
-    I: instrumentation::Instruments,
-{
+) -> ProjectPopulation<<Store as PackTables>::Packed, Off, SymbolTableService> {
     ProjectPopulation {
         reach: FxHashMap::default(),
         parts: FxHashMap::default(),
@@ -192,12 +180,11 @@ where
         visit: None,
         catalog,
         symbols: Arc::new(SymbolTableService),
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-            kit.clone(),
+        projector: ryo_relations::form::service::TypedBatchProjector::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            Off,
         ),
-        instruments: kit,
+        instruments: Off,
     }
 }
 
@@ -216,7 +203,7 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
         &prep,
     )];
     let mut res = ProjectFileRead::default();
-    let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
+    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
@@ -255,7 +242,7 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         &prep,
     )];
     let mut res = ProjectFileRead::default();
-    let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
+    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
@@ -351,7 +338,7 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
         kind: CellKind::File,
     }]);
     let prep = ryo_operators::run::service::prepare(&mut buffers, &custom_shape);
-    let pop = empty_population(Off, PopulationCatalog::from_catalog(&SingleColCatalog));
+    let pop = empty_population(PopulationCatalog::from_catalog(&SingleColCatalog));
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
@@ -540,7 +527,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
         &prep,
     )];
     let mut res = ProjectFileRead::default();
-    let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
+    let pop = empty_population(PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
     let visit_indices = [Count::from(0_usize)];
@@ -605,19 +592,12 @@ impl ProjectEngine for PerFileNamespaceAndWholeAnalyzedProject {
     fn file_rows(
         &self,
         _request: &ProjectRequest<'_>,
-        file: FileId,
+        _file: FileId,
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut Symbols,
-        rows: &mut ProjectFileRows,
+        _rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        use ryo_relations::project_namespace_membership::ProjectNamespaceMembershipRow;
-        ryo_relations::Rows::<ProjectNamespaceMembershipRow>::partial_at(
-            rows,
-            file,
-            "incomplete namespace".into(),
-            ryo_relations::Missing::Any,
-        );
         Ok(Resolved::default())
     }
 
@@ -693,9 +673,8 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
         Arc::new(CatalogService),
         DescriptionService,
         Arc::new(SymbolTableService),
-        ryo_relations::form::service::FormService::new(
+        ryo_relations::form::service::TypedBatchProjector::new(
             ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
             Off,
         ),
         Off,
@@ -722,54 +701,4 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
         ryo_tree::Presence::Absent,
         "mixed set containing a whole-project-only relation must fall back to whole-project"
     );
-}
-
-#[test]
-fn visit_delivers_partial_through_the_selected_projector_and_writer() {
-    let kit = instrumentation::recording::Recorder::default();
-    let pop = empty_population(
-        kit.clone(),
-        PopulationCatalog::from_catalog(&CatalogService),
-    );
-    let relation = Relation::ProjectNamespaceMembership;
-    let mut visit = sample_visit(vec![FilePath::from("a.py".to_owned())]);
-    visit.wanted = vec![relation];
-    visit.connections.push(LanguageConnection::new(
-        LanguageName::from("py-like".to_owned()),
-        LanguageBuild::from("0.1.0".to_owned()),
-        DummyWalkEngine,
-        PerFileNamespaceAndWholeAnalyzedProject,
-    ));
-    let mut buffers =
-        ryo_operators::run::service::open(&Store::default(), WorkerShare(Count::from(1_usize)));
-    let prep = ryo_operators::run::service::prepare(
-        &mut buffers,
-        &catalog_shape(&CatalogService, relation),
-    );
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
-    let mut result = ProjectFileRead::default();
-    let mut words = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
-    let request = VisitReadRequest {
-        file: FileId::from(7_u32),
-        path: SourcePath::from("a.py"),
-        observe: &EmptyObs(ProjectSearchScope::Undeclared),
-        notes: &Bytes::default(),
-        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
-        visit_rels: &[relation],
-        visit_indices: &[Count::from(0_usize)],
-    };
-    let rows = pop
-        .read_visit_tables(&visit, &request, &mut words, &mut fills, &mut result)
-        .expect("read namespace reports");
-    assert_eq!(rows, Count::from(0_usize));
-    assert_eq!(result.partial.len(), 1);
-    assert_eq!(result.partial[0].cause.as_ref(), "incomplete namespace");
-
-    let snapshot = kit.snapshot().expect("visit recorded");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["relations.form.project"].calls, 1);
-    assert_eq!(points["relations.row_writer.partial"].calls, 1);
 }

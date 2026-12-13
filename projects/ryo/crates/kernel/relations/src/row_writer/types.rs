@@ -2,6 +2,8 @@
 
 /// Borrowed spelling supplied by a row writer.
 pub(super) type ReportSpelling<'a> = &'a str;
+/// UTF-8 bytes supplied by a writer for a fixed row kind.
+pub(super) type RowKindBytes<const N: usize> = [u8; N];
 
 /// What a parser or a reader says about a file, borrowed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +42,10 @@ impl From<RowKind> for &'static str {
     fn from(value: RowKind) -> Self {
         value.0
     }
+}
+/// Attach the checked row kind representation.
+pub(super) const fn wrap_row_kind(value: ReportSpelling<'static>) -> RowKind {
+    RowKind(value)
 }
 /// Attach the checked report text representation.
 pub(super) const fn wrap_report_text(value: ReportSpelling<'_>) -> ReportText<'_> {

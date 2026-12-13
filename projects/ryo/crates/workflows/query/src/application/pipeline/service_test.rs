@@ -284,12 +284,7 @@ impl ScanWorkers for MatrixScan {
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        FakeAnswers,
-        Recorder,
-        SymbolTableService,
-        <MatrixCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -421,17 +416,12 @@ impl CrossFile for MatrixCrossFile {
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>
     where
         O: FileProject,
     {
@@ -444,7 +434,6 @@ impl CrossFile for MatrixCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<Recorder>;
             type Symbols = SymbolTableService;
-            type Projector = <MatrixCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<Recorder>, Recorder>,
                 StopsService<Recorder>,
@@ -473,11 +462,6 @@ impl CrossFile for MatrixCrossFile {
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
             missing: MatrixMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
-                rec.clone(),
-            ),
             instruments: rec,
         });
         svc.project_population(&empty_programs(), &[], inputs)
@@ -667,12 +651,7 @@ where
     Sc: Scan<
             Store = FakeStore,
             Host = RequestHosts,
-            Project = ProjectPopulation<
-                FakeAnswers,
-                Recorder,
-                SymbolTableService,
-                <MatrixCrossFile as CrossFile>::Projector,
-            >,
+            Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>,
         > + 'static,
 {
     type CrossFile = MatrixCrossFile;
@@ -1445,11 +1424,6 @@ where
                 <FakeStore as ryo_table::PackTables>::Packed,
                 instrumentation::Off,
                 SymbolTableService,
-                ryo_relations::form::service::FormService<
-                    ryo_relations::cells::service::RowEncoder<instrumentation::Off>,
-                    ryo_relations::row_writer::service::RowWriterService<instrumentation::Off>,
-                    instrumentation::Off,
-                >,
             >,
         >,
     Ca: crate::outbound::cache::interface::CachePort,
@@ -2390,12 +2364,7 @@ impl ScanWorkers for OverBudgetScan {
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        FakeAnswers,
-        Recorder,
-        SymbolTableService,
-        <MatrixCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
     type Shared<'p>
         = ()
     where

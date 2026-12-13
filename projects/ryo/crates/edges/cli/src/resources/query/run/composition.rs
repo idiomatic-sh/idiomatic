@@ -52,15 +52,8 @@ use super::connections::{
 
 /// Concrete store factory backed by `ryo_store`.
 type CliStores<I> = Stores<ColumnPoolService<I>, I>;
-/// Project rows and report partials through the same worker kit.
-type CliProjector<I> = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<I>,
-    ryo_relations::row_writer::service::RowWriterService<I>,
-    I,
->;
 /// Concrete project population shared between scan and cross-file services.
-type CliProjectPopulation<I> =
-    ProjectPopulation<PackedTable, I, SymbolTableService, CliProjector<I>>;
+type CliProjectPopulation<I> = ProjectPopulation<PackedTable, I, SymbolTableService>;
 /// Concrete operator runner shared by scan and cross-file services.
 type CliRun<I> = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
 /// Concrete operator preparer shared by load and bind services.
@@ -277,7 +270,6 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
-    type Projector = CliProjector<Self::Instruments>;
     type Run = CliRun<I>;
     type Locate = LocateService<I>;
     type Spread = SchedulerCrossFileSpread<SharedScheduler<S>, I>;
@@ -607,11 +599,6 @@ where
                 ryo_query::outbound::corpus::factory::ignore(root, Vec::new(), skipped, instruments)
             },
         },
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
         instruments: kit.clone(),
     });
 

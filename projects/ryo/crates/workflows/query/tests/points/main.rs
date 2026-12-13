@@ -209,12 +209,7 @@ impl ScanWorkers for PointsScan {
     type Locate = LocateService<InnerOff>;
     type Store = PointsStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        PointsAnswers,
-        InnerOff,
-        SymbolTableService,
-        <PointsCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<PointsAnswers, InnerOff, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -349,18 +344,13 @@ impl CrossFile for PointsCrossFile {
     type Host = RequestHosts;
     type Instruments = InnerOff;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::FormService<
-        ryo_relations::RowEncoder<Self::Instruments>,
-        ryo_relations::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<PointsAnswers, InnerOff, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<PointsAnswers, InnerOff, SymbolTableService>
     where
         O: FileProject,
     {
@@ -373,7 +363,6 @@ impl CrossFile for PointsCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<InnerOff>;
             type Symbols = SymbolTableService;
-            type Projector = <PointsCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<InnerOff>, InnerOff>,
                 StopsService<InnerOff>,
@@ -401,11 +390,6 @@ impl CrossFile for PointsCrossFile {
             spread: SerialSpread::new(InnerOff),
             budget: UnboundedBudget::new(InnerOff),
             missing: PointsMissing,
-            projector: ryo_relations::FormService::new(
-                ryo_relations::RowEncoder::new(InnerOff),
-                ryo_relations::RowWriterService::new(InnerOff),
-                InnerOff,
-            ),
             instruments: InnerOff,
         });
         let empty = programs(
@@ -828,7 +812,6 @@ impl<S: ryo_query::SchedulerPort + 'static> CrossFileEnv for SpreadEnv<S> {
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Symbols = SymbolTableService;
-    type Projector = <PointsCrossFile as CrossFile>::Projector;
     type Run = RunService<
         KernelsService<CompareService<InnerOff>, InnerOff>,
         StopsService<InnerOff>,
@@ -860,11 +843,6 @@ fn exercise_spread_point(kit: &TestInstruments) {
         spread: SchedulerCrossFileSpread::new(sched, kit.clone()),
         budget: UnboundedBudget::new(InnerOff),
         missing: PointsMissing,
-        projector: ryo_relations::FormService::new(
-            ryo_relations::RowEncoder::new(InnerOff),
-            ryo_relations::RowWriterService::new(InnerOff),
-            InnerOff,
-        ),
         instruments: InnerOff,
     });
     let mut retained = ClosedPopulations::new();

@@ -274,12 +274,11 @@ where
 
 /// Owned per-file project population returned by `CrossFile::project_population` and lent to
 /// per-file scanning through `ProjectTables`.
-pub struct ProjectPopulation<K, I, Sym, P>
+pub struct ProjectPopulation<K, I, Sym>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
     /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
     pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
@@ -294,17 +293,19 @@ where
     /// Shared language symbol table reader retained for in-visit project reads.
     pub(crate) symbols: Arc<Sym>,
     /// Encoder bound once for all live typed batches on this population.
-    pub(crate) projector: P,
+    pub(crate) projector: ryo_relations::form::service::TypedBatchProjector<
+        ryo_relations::cells::service::RowEncoder<I>,
+        I,
+    >,
     /// Measuring adapter retained for `ProjectTables::file_tables`.
     pub(crate) instruments: I,
 }
 
-impl<K, I, Sym, P> fmt::Debug for ProjectPopulation<K, I, Sym, P>
+impl<K, I, Sym> fmt::Debug for ProjectPopulation<K, I, Sym>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
-    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectPopulation))

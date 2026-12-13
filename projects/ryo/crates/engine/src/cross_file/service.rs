@@ -9,7 +9,6 @@ use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
-use super::concepts::population::interface::BuildPopulation as _;
 use super::concepts::population::service::ProjectPopulationService;
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
@@ -58,8 +57,6 @@ pub trait CrossFileEnv: Send + Sync {
     type Operators: OperatorCatalog + Send + Sync;
     /// Language symbol table reader for decoding language symbols during project reads.
     type Symbols: SymbolTable + Send + Sync;
-    /// Selected projector for live typed project batches.
-    type Projector: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone;
     /// Operator graph evaluator.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
     /// Template line/column locator cloned per file on each shard.
@@ -91,8 +88,6 @@ where
     pub operators: E::Operators,
     /// Language symbol table reader for project symbol decoding.
     pub symbols: E::Symbols,
-    /// Typed projector and its worker-bound report delivery.
-    pub projector: E::Projector,
     /// Operator graph evaluator.
     pub run: E::Run,
     /// Template line/column locator cloned per file on each shard.
@@ -125,7 +120,6 @@ type EnvPopulationService<E> = ProjectPopulationService<
     <E as CrossFileEnv>::Description,
     <E as CrossFileEnv>::Symbols,
     <E as CrossFileEnv>::Instruments,
-    <E as CrossFileEnv>::Projector,
 >;
 
 /// Environment-specialized closed project collection sub-service.
@@ -351,7 +345,10 @@ where
             Arc::clone(&catalog),
             parts.description,
             Arc::clone(&symbols),
-            parts.projector,
+            ryo_relations::form::service::TypedBatchProjector::new(
+                ryo_relations::cells::service::RowEncoder::new(parts.instruments.clone()),
+                parts.instruments.clone(),
+            ),
             parts.instruments.clone(),
         );
         let project_collect = ProjectCollectService::new(
@@ -615,19 +612,13 @@ where
     type Host = E::Host;
     type Instruments = E::Instruments;
     type Symbols = E::Symbols;
-    type Projector = E::Projector;
 
     fn project_population<O>(
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<
-        <Self::Store as PackTables>::Packed,
-        Self::Instruments,
-        Self::Symbols,
-        Self::Projector,
-    >
+    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments, Self::Symbols>
     where
         O: FileProject,
     {

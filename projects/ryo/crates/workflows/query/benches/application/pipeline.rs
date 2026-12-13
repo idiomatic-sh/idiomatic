@@ -204,12 +204,7 @@ impl ScanWorkers for ReplayScan {
     type Locate = LocateService<InnerOff>;
     type Store = ReplayStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        ReplayAnswers,
-        InnerOff,
-        SymbolTableService,
-        <ReplayCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<ReplayAnswers, InnerOff, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -348,11 +343,6 @@ impl CrossFileEnv for CfEnv {
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
     type Run = RunService<
         KernelsService<CompareService<InnerOff>, InnerOff>,
         StopsService<InnerOff>,
@@ -374,18 +364,13 @@ impl CrossFile for ReplayCrossFile {
     type Host = RequestHosts;
     type Instruments = InnerOff;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
 
     fn project_population<O>(
         &self,
         _programs: &Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<ReplayAnswers, InnerOff, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<ReplayAnswers, InnerOff, SymbolTableService>
     where
         O: FileProject,
     {
@@ -405,11 +390,6 @@ impl CrossFile for ReplayCrossFile {
             spread: SerialSpread::new(InnerOff),
             budget: UnboundedBudget::new(InnerOff),
             missing: ReplayMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
-                InnerOff,
-            ),
             instruments: InnerOff,
         });
         let empty = programs(

@@ -117,12 +117,7 @@ impl ScanWorkers for RichScan {
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        FakeAnswers,
-        Recorder,
-        SymbolTableService,
-        <FakeCrossFile as ryo_engine::CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<FakeAnswers, Recorder, SymbolTableService>;
     type Shared<'p>
         = ()
     where

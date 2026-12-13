@@ -34,7 +34,16 @@ path = "run.expected"
 roles = ["expected"]
 sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
 
+[[files]]
+path = "lines.expected"
+roles = ["expected"]
+sha256 = "5942bcc6d71df80e791eef902729c4ea576890239b5c2033d7a75042d9f0463a"
+
+[entry_clocks]
+"cli.render.rows.lines" = "cli.render.rows"
+
 [components]
+"cli.render.rows.lines" = "src/output/schemas.rs"
 "cli.render.rows" = "src/output/schemas.rs"
 "cli.render.json" = "src/output/render/adapters/json/adapter.rs"
 "cli.render.markdown" = "src/output/render/adapters/markdown/adapter.rs"
@@ -44,6 +53,7 @@ sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
 "cli.query.run" = "src/resources/query/run/command.rs"
 
 [operations]
+"cli.render.rows.lines" = 1
 "cli.render.rows" = 1
 "cli.render.json" = 1
 "cli.render.markdown" = 1
@@ -94,7 +104,14 @@ point = "cli.query.run"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "cli.render.rows.lines"
+point = "cli.render.rows"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"cli.render.rows.lines" = ["exit-and-output"]
 "cli.render.rows" = ["exit-and-output"]
 "cli.render.json" = ["exit-and-output"]
 "cli.render.markdown" = ["exit-and-output"]

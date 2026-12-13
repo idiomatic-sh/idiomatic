@@ -1,34 +1,24 @@
-//! Project typed rows into encoded batches.
+//! Eligibility and keyed access derived from a declared relation.
 
-use crate::catalog::types::Relation;
-use crate::row_writer::interface::RowWriter;
-use crate::row_writer::types::ReportScope;
-use crate::row_writer::types::{Missing, ReportText};
+use crate::catalog::types::{
+    Column, ColumnKeyness, Expansions, FactForm, NodeExtent, Relation, RowScope, TreeCoverage,
+    TreeReading,
+};
 
-/// A buffered sequence of admitted rows and partial reports.
-pub trait TypedBatch {
-    /// Drain the batch once in emission order.
-    fn drain(&mut self, out: &mut impl RowWriter);
-}
-
-/// Destination for encoded relation rows and their partial reports.
-pub trait EncodedRows {
-    /// Consume one row's words before the row buffer is reused.
-    fn words(&mut self, relation: Relation, words: &[ryo_table::CellWord]);
-    /// Preserve the reported scope and any affected file.
-    fn report(
-        &mut self,
-        relation: Relation,
-        scope: ReportScope,
-        report: ReportText<'_>,
-        missing: Missing,
-    );
-}
-
-/// Project a typed sequence into stored words and partial reports.
-pub trait ProjectRows {
-    /// Drain the batch without buffering an intermediate copy.
-    fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows)
-    where
-        Self: Sized;
+/// Interpret indexing and tree coverage from the fixed schema.
+pub(crate) trait Form {
+    /// How this relation supplies its rows.
+    fn fact_form(&self, relation: Relation) -> FactForm;
+    /// The file or project scope for the relation.
+    fn scope_of(&self, relation: Relation) -> RowScope;
+    /// Declared columns used for keyed filling.
+    fn key_columns(&self, relation: Relation) -> &'static [Column];
+    /// Whether the column itself uniquely identifies a row.
+    fn is_key(&self, column: Column) -> ColumnKeyness;
+    /// The source extent visible under the selected expansion mode.
+    fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent;
+    /// Whether the effective extent covers the own tree.
+    fn covers_own_tree_for(&self, relation: Relation, expansions: Expansions) -> TreeCoverage;
+    /// How to read the given relation from a file.
+    fn tree_reading(&self, relation: Relation) -> TreeReading;
 }

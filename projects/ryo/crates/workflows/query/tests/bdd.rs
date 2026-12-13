@@ -159,12 +159,7 @@ impl ScanWorkers for BddScan {
     type Locate = LocateService<Recorder>;
     type Store = BddStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        BddAnswers,
-        Recorder,
-        SymbolTableService,
-        <BddCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<BddAnswers, Recorder, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -296,18 +291,13 @@ impl CrossFile for BddCrossFile {
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::FormService<
-        ryo_relations::RowEncoder<Self::Instruments>,
-        ryo_relations::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<BddAnswers, Recorder, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<BddAnswers, Recorder, SymbolTableService>
     where
         O: FileProject,
     {
@@ -320,7 +310,6 @@ impl CrossFile for BddCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<Recorder>;
             type Symbols = SymbolTableService;
-            type Projector = <BddCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<Recorder>, Recorder>,
                 StopsService<Recorder>,
@@ -350,11 +339,6 @@ impl CrossFile for BddCrossFile {
             spread: SerialSpread::new(rec.clone()),
             budget: UnboundedBudget::new(rec.clone()),
             missing: BddMissing,
-            projector: ryo_relations::FormService::new(
-                ryo_relations::RowEncoder::new(rec.clone()),
-                ryo_relations::RowWriterService::new(rec.clone()),
-                rec.clone(),
-            ),
             instruments: rec,
         });
         let empty = programs(

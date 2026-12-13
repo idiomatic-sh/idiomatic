@@ -155,12 +155,9 @@ pub(crate) fn form_covers_own_tree_for(bencher: divan::Bencher<'_, '_>, size: u3
     });
 }
 
-use ryo_relations::cells::interface::EncodeRow as _;
+use ryo_relations::cells::interface::{EncodeRow as _, EncodedRows, ProjectRows as _, TypedBatch};
 use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
-use ryo_relations::form::service::FormService;
-use ryo_relations::row_writer::interface::ReportDelivery as _;
-use ryo_relations::row_writer::service::RowWriterService;
+use ryo_relations::form::service::TypedBatchProjector;
 use ryo_relations::row_writer::types::ReportScope;
 use ryo_relations::source_dependency::{SourceDependency, SourceDependencyRow};
 use ryo_relations::{FileId, Missing, ReportText, RowWriter, Rows};
@@ -304,7 +301,7 @@ pub(crate) struct ProjectReplay;
 impl ReplayCase<RecordingKit> for ProjectReplay {
     const OPERATION: OperationId = OperationId::new("relations.form.project");
     type Prepared = (
-        FormService<RowEncoder<ComponentKit>, RowWriterService<ComponentKit>, ComponentKit>,
+        TypedBatchProjector<RowEncoder<ComponentKit>, ComponentKit>,
         Batch,
         Sink,
     );
@@ -314,17 +311,7 @@ impl ReplayCase<RecordingKit> for ProjectReplay {
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (batch, expected) = project_input(capture, Self::OPERATION)?;
-        let kit = kit.at_point(<&str>::from(Self::OPERATION));
-        let projector = FormService::new(
-            RowEncoder::new(kit.clone()),
-            RowWriterService::new(kit.clone()),
-            kit,
-        );
-        Ok(Preparation {
-            prepared: (projector, batch, Sink(Vec::with_capacity(2))),
-            expected,
-        })
+        project_input(capture, &kit, Self::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state.0.project_rows(&mut state.1, &mut state.2);
@@ -350,65 +337,21 @@ impl ReplayCase<RecordingKit> for ProjectReplay {
     }
 }
 
-/// A typed dependency sink for the direct partial-delivery entry.
-impl Rows<SourceDependencyRow> for Sink {
-    fn write(&mut self, row: SourceDependencyRow) {
-        use ryo_relations::RelationsItem as _;
-        self.words(Relation::SourceDependency, &SourceDependency::words(row));
-    }
-
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.report(
-            Relation::SourceDependency,
-            ReportScope::Project,
-            report,
-            missing,
-        );
-    }
-
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.report(
-            Relation::SourceDependency,
-            ReportScope::File(file),
-            report,
-            missing,
-        );
-    }
-}
-
 /// Measure file-scoped delivery independently of encoding and batch preparation.
 pub(crate) struct PartialReplay;
 impl ReplayCase<RecordingKit> for PartialReplay {
     const OPERATION: OperationId = OperationId::new("relations.row_writer.partial");
-    type Prepared = (RowWriterService<ComponentKit>, Batch, Sink);
+    type Prepared = <ProjectReplay as ReplayCase<RecordingKit>>::Prepared;
     type Expected = Vec<String>;
     type Output<'a> = &'a [Event];
     fn prepare(
         capture: &Capture,
         kit: RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (batch, expected) = project_input(capture, Self::OPERATION)?;
-        Ok(Preparation {
-            prepared: (
-                RowWriterService::new(kit.at_point(<&str>::from(Self::OPERATION))),
-                batch,
-                Sink(Vec::with_capacity(2)),
-            ),
-            expected,
-        })
+        project_input(capture, &kit, Self::OPERATION)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (writer, batch, sink) = state;
-        if let Some(row) = batch.row.take() {
-            sink.write(row);
-        }
-        writer.deliver(
-            sink,
-            ReportScope::File(batch.file),
-            batch.report.as_str().into(),
-            Missing::Any,
-        );
-        &sink.0
+        ProjectReplay::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -421,8 +364,12 @@ impl ReplayCase<RecordingKit> for PartialReplay {
 /// The batch and partial selectors share an exact row, scope and diagnostic reference.
 fn project_input(
     capture: &Capture,
+    kit: &RecordingKit,
     operation: OperationId,
-) -> Result<(Batch, Vec<String>), ReplayError> {
+) -> Result<
+    Preparation<<ProjectReplay as ReplayCase<RecordingKit>>::Prepared, Vec<String>>,
+    ReplayError,
+> {
     check_length(capture, operation, 1)?;
     let (file, report) = lines(capture, "input.capture")?
         .nth(1)
@@ -436,13 +383,18 @@ fn project_input(
         file: file.into(),
         report: report.to_owned(),
     };
+    let kit = kit.at_point(<&str>::from(operation));
+    let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit);
     let expected = lines(capture, "expected.capture")?
         .map(str::to_owned)
         .collect::<Vec<_>>();
     if expected.len() != 2 {
         return Err(ReplayError::new("expected one row and one report"));
     }
-    Ok((batch, expected))
+    Ok(Preparation {
+        prepared: (projector, batch, Sink(Vec::with_capacity(2))),
+        expected,
+    })
 }
 
 impl ryo_replay::Counterexample<FormReplay> for RowScope {

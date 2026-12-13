@@ -100,12 +100,7 @@ impl ScanWorkers for RowsFakeScan {
     type Locate = LocateService<Recorder>;
     type Store = RowsFakeStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        RowsFakeAnswers,
-        Recorder,
-        SymbolTableService,
-        <RowsFakeCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<RowsFakeAnswers, Recorder, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -213,18 +208,13 @@ impl CrossFile for RowsFakeCrossFile {
     type Host = RequestHosts;
     type Instruments = Recorder;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<RowsFakeAnswers, Recorder, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<RowsFakeAnswers, Recorder, SymbolTableService>
     where
         O: FileProject,
     {
@@ -237,7 +227,6 @@ impl CrossFile for RowsFakeCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<Recorder>;
             type Symbols = SymbolTableService;
-            type Projector = <RowsFakeCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<Recorder>, Recorder>,
                 StopsService<Recorder>,
@@ -267,11 +256,6 @@ impl CrossFile for RowsFakeCrossFile {
                 spread: ryo_engine::SerialSpread::new(rec.clone()),
                 budget: ryo_engine::UnboundedBudget::new(rec.clone()),
                 missing: RowsDummyMissing,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-                    ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
-                    rec.clone(),
-                ),
                 instruments: rec,
             });
         let empty = programs(

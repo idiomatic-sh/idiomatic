@@ -1,6 +1,6 @@
 //! How relation rows are produced and indexed.
 
-pub mod interface;
+pub(crate) mod interface;
 pub mod service;
 mod types;
 

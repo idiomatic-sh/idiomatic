@@ -23,8 +23,6 @@ pub trait CrossFile: Send + Sync {
     type Instruments: Instruments;
     /// Language symbol table reader retained by owned per-file project populations.
     type Symbols: SymbolTable + Send + Sync;
-    /// Selected projector for live typed project batches.
-    type Projector: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone;
 
     /// Builds an owned per-file project population for `selected` rules before files are scanned.
     fn project_population<O>(
@@ -32,12 +30,7 @@ pub trait CrossFile: Send + Sync {
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<
-        <Self::Store as PackTables>::Packed,
-        Self::Instruments,
-        Self::Symbols,
-        Self::Projector,
-    >
+    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments, Self::Symbols>
     where
         O: FileProject;
 

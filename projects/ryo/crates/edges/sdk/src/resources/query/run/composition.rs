@@ -235,15 +235,8 @@ impl<U: QueryUseCase, K: Instruments> QueryUseCase for Measured<U, K> {
 /// Concrete SDK store factory backed by `ryo_store`.
 type SdkStores<K> = Stores<ColumnPoolService<K>, K>;
 
-/// Project rows and report partials through the same worker kit.
-type SdkProjector<I> = ryo_relations::form::service::FormService<
-    ryo_relations::cells::service::RowEncoder<I>,
-    ryo_relations::row_writer::service::RowWriterService<I>,
-    I,
->;
 /// Concrete project population type shared by `ScanService` and `CrossFileService`.
-type SdkProjectPopulation<K> =
-    ProjectPopulation<PackedTable, K, SymbolTableService, SdkProjector<K>>;
+type SdkProjectPopulation<K> = ProjectPopulation<PackedTable, K, SymbolTableService>;
 
 /// Concrete operator runner type wired into scan and cross-file services.
 type SdkRun<K> = RunService<KernelsService<CompareService<K>, K>, StopsService<K>, K>;
@@ -403,7 +396,6 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<K>;
     type Symbols = SymbolTableService;
-    type Projector = SdkProjector<Self::Instruments>;
     type Run = SdkRun<K>;
     type Locate = LocateService<K>;
     type Spread = SchedulerCrossFileSpread<CS, K>;
@@ -427,19 +419,13 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
     type Host = T::Host;
     type Instruments = T::Instruments;
     type Symbols = T::Symbols;
-    type Projector = T::Projector;
 
     fn project_population<O>(
         &self,
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<
-        <Self::Store as PackTables>::Packed,
-        Self::Instruments,
-        Self::Symbols,
-        Self::Projector,
-    >
+    ) -> ProjectPopulation<<Self::Store as PackTables>::Packed, Self::Instruments, Self::Symbols>
     where
         O: FileProject,
     {
@@ -886,11 +872,6 @@ where
             spread: SchedulerCrossFileSpread::new(closed_scheduler, kit.clone()),
             budget: parts.budget,
             missing: parts.missing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-                kit.clone(),
-            ),
             instruments: kit.clone(),
         }),
     ));
@@ -1391,11 +1372,6 @@ where
             spread: SchedulerCrossFileSpread::new(self.closed_scheduler.clone(), self.kit.clone()),
             budget: resident_budget,
             missing: self.missing.clone(),
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(self.kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
-                self.kit.clone(),
-            ),
             instruments: self.kit.clone(),
         })));
 

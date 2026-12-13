@@ -101,12 +101,7 @@ impl ScanWorkers for AllocScan {
     type Locate = LocateService<AllocOff>;
     type Store = AllocStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<
-        AllocAnswers,
-        AllocOff,
-        SymbolTableService,
-        <AllocCrossFile as CrossFile>::Projector,
-    >;
+    type Project = ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService>;
     type Shared<'p>
         = ()
     where
@@ -240,18 +235,13 @@ impl CrossFile for AllocCrossFile {
     type Host = RequestHosts;
     type Instruments = AllocOff;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::FormService<
-        ryo_relations::RowEncoder<Self::Instruments>,
-        ryo_relations::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService>
     where
         O: FileProject,
     {
@@ -264,7 +254,6 @@ impl CrossFile for AllocCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<AllocOff>;
             type Symbols = SymbolTableService;
-            type Projector = <AllocCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<AllocOff>, AllocOff>,
                 StopsService<AllocOff>,
@@ -292,11 +281,6 @@ impl CrossFile for AllocCrossFile {
             spread: SerialSpread::new(AllocOff),
             budget: UnboundedBudget::new(AllocOff),
             missing: AllocMissing,
-            projector: ryo_relations::FormService::new(
-                ryo_relations::RowEncoder::new(AllocOff),
-                ryo_relations::RowWriterService::new(AllocOff),
-                AllocOff,
-            ),
             instruments: AllocOff,
         });
         let empty = programs(

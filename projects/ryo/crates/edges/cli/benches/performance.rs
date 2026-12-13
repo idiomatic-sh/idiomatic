@@ -139,9 +139,12 @@ impl Invocation {
 /// Keep each clock directly selectable while sharing the command and byte comparison.
 macro_rules! command_case {
     ($name:ident, $point:literal, $command:literal, $format:expr, $expected:literal) => {
+        command_case!($name, $point, $point, $command, $format, $expected);
+    };
+    ($name:ident, $operation:literal, $point:literal, $command:literal, $format:expr, $expected:literal) => {
         struct $name;
         impl ReplayCase<RecordingKit> for $name {
-            const OPERATION: OperationId = OperationId::new($point);
+            const OPERATION: OperationId = OperationId::new($operation);
             type Prepared = Option<Invocation>;
             type Expected = Vec<u8>;
             type Output<'a> = Result<Vec<u8>, ReplayError>;
@@ -218,6 +221,14 @@ command_case!(
     "run.expected"
 );
 command_case!(
+    RenderLines,
+    "cli.render.rows.lines",
+    "cli.render.rows",
+    "run",
+    &["--format", "terminal"],
+    "lines.expected"
+);
+command_case!(
     RunCommand,
     "cli.query.run",
     "run",
@@ -242,6 +253,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<TerminalAnswer>(&capture)?;
     suite.run::<QuietAnswer>(&capture)?;
     suite.run::<RenderRows>(&capture)?;
+    suite.run::<RenderLines>(&capture)?;
     suite.run::<RunCommand>(&capture)?;
     suite.run::<ValidateCommand>(&capture)?;
     suite.finish()

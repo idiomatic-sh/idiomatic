@@ -1,59 +1,9 @@
-//! Delivery uses the selected recorder and retains file and row specificity.
-
-use super::constants::UNLOCATED;
-use super::interface::ReportDelivery as _;
-use super::service::RowWriterService;
-use super::types::{Missing, ReportScope, ReportText};
-use crate::{FileId, Rows, syntax_tree::SyntaxTreeRow};
-
-#[derive(Default)]
-struct Reports(Vec<(ReportScope, String, Missing)>);
-
-impl Rows<SyntaxTreeRow> for Reports {
-    fn write(&mut self, _: SyntaxTreeRow) {
-        panic!("a partial report must never produce a row");
-    }
-    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-        self.0.push((
-            ReportScope::Project,
-            String::from(<&str>::from(report)),
-            missing,
-        ));
-    }
-    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-        self.0.push((
-            ReportScope::File(file),
-            String::from(<&str>::from(report)),
-            missing,
-        ));
-    }
-}
-
+//! Fixed row kind and report spelling boundaries.
+use super::types::Missing;
 #[test]
-fn delivery_preserves_the_affected_rows_and_location() {
-    let kit = instrumentation::recording::Recorder::default();
-    let writer = RowWriterService::new(kit.clone());
-    let mut sink = Reports::default();
-    let scope = ReportScope::File(FileId::from(13));
-    writer.deliver(&mut sink, scope, UNLOCATED, Missing::Kind("token".into()));
-    writer.deliver(
-        &mut sink,
-        ReportScope::Project,
-        "partial".into(),
-        Missing::Any,
-    );
-    assert_eq!(
-        sink.0,
-        [
-            (
-                scope,
-                String::from("unlocated"),
-                Missing::Kind("token".into())
-            ),
-            (ReportScope::Project, String::from("partial"), Missing::Any)
-        ]
-    );
-    let snapshot = kit.snapshot().expect("partials delivered");
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["relations.row_writer.partial"].calls, 2);
+fn report_inputs_keep_the_literal_row_kind_and_missing_location() {
+    use super::{constants::UNLOCATED, service::row_kind_literal};
+    const TOKEN: crate::RowKind = row_kind_literal(b"token");
+    assert_eq!(Missing::Kind(TOKEN), Missing::Kind("token".into()));
+    assert_eq!(<&str>::from(UNLOCATED), "unlocated");
 }

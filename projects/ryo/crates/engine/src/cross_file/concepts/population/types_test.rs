@@ -105,19 +105,9 @@ fn closed_populations_matches_full_key_and_evicts_beyond_limit() {
 fn project_population_defaults_unknown_rules_to_whole_project() {
     let mut reach = FxHashMap::default();
     let _prev = reach.insert(RuleOrdinal::from(1_u32), ProjectReach::PerFile);
-    let pop = ProjectPopulation::<
-        StorePacked,
-        Off,
-        SymbolTableService,
-        ryo_relations::form::service::FormService<
-            ryo_relations::cells::service::RowEncoder<Off>,
-            ryo_relations::row_writer::service::RowWriterService<Off>,
-            Off,
-        >,
-    > {
-        projector: ryo_relations::form::service::FormService::new(
+    let pop = ProjectPopulation::<StorePacked, Off, SymbolTableService> {
+        projector: ryo_relations::form::service::TypedBatchProjector::new(
             ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
             Off,
         ),
         reach,

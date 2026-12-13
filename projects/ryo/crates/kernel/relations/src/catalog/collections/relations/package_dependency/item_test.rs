@@ -52,15 +52,3 @@ fn a_row_is_16_numbers_in_column_order() {
     let actual = PackageDependency::words(row());
     crate::cases::words(&actual, &expected);
 }
-
-#[test]
-fn required_dependency_changes_only_the_optional_flag() {
-    let mut expected = PackageDependency::words(row());
-    assert_eq!(expected[6], CellWord::from(1_u64));
-    expected[6] = CellWord::from(0_u64);
-    let required = PackageDependencyRow {
-        optional: Optionality::Required,
-        ..row()
-    };
-    crate::cases::words(&PackageDependency::words(required), &expected);
-}

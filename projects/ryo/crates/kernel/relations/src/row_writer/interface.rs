@@ -3,19 +3,8 @@
 use crate::cells::types::FileId;
 use crate::row_writer::types::{Missing, ReportText};
 
-/// Deliver a partial report to the destination of the current batch.
-pub trait ReportDelivery {
-    /// Preserve the relation, scope, text and affected rows in emission order.
-    fn deliver<R>(
-        &self,
-        out: &mut impl Rows<R>,
-        scope: super::types::ReportScope,
-        report: ReportText<'_>,
-        missing: Missing,
-    );
-}
-
-/// The typed row sink for one row type implemented by the language's filler writer.
+/// The typed row sink for one row type; outbound/language's filler writer implements it, so this crate has no
+/// service for it.
 pub trait Rows<Row> {
     /// Writes one row; called once per row a language fills.
     fn write(&mut self, row: Row);

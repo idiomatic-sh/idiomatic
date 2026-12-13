@@ -140,11 +140,6 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
     type Run = BenchRunner;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<I>;
@@ -282,11 +277,6 @@ where
         spread: SerialSpread::new(kit.clone()),
         budget: UnboundedBudget::new(kit.clone()),
         missing: BenchMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(kit.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
-            kit.clone(),
-        ),
         instruments: kit,
     });
     CrossFilePrepared(svc, programs, present.to_owned(), files, inv)

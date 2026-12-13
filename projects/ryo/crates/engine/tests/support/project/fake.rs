@@ -203,11 +203,6 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::form::service::FormService<
-        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
-        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
-        Self::Instruments,
-    >;
     type Run = ProjectRun;
     type Locate = LocateService<Off>;
     type Spread = Sp;
@@ -244,11 +239,6 @@ where
         spread,
         budget,
         missing: DemoMissing,
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(instruments.clone()),
-            ryo_relations::row_writer::service::RowWriterService::new(instruments.clone()),
-            instruments.clone(),
-        ),
         instruments,
     })
 }
