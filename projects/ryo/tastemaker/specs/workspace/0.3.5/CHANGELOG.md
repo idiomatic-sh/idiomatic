@@ -1,6 +1,6 @@
 ## 0.3.5
 
-Require receivers on executable trait operations across all Ryo production crates. Keep the sealed relation schema under its declarative checks.
+Require receivers on executable trait operations across all Ryo production crates. Check generated provider fills in the SDK and all adapters. Keep the sealed relation schema under its declarative checks.
 
 ## 0.3.4
 

@@ -10,7 +10,8 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
-  { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "crates/kernel/relations/src/catalog/collections/relations/interface.rs"], description = "Executable contracts need receivers throughout the workspace. The sealed row schema is declarative and checked by registered-relation-trait." },
+  { rule = "idiomatic.ryo/provider-fill-receivers@0.1.0", include = ["crates/languages/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs"], description = "Inspect generated fill contracts at their definition in the shared SDK and every provider." },
+  { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/tests.rs", "**/tests/**", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "crates/kernel/relations/src/catalog/collections/relations/interface.rs"], description = "Executable contracts need receivers throughout the workspace. The sealed row schema is declarative and checked by registered-relation-trait." },
   { rule = "idiomatic.arch/role-construction-at-root@0.2.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], params = { roles = ["*Factory", "*Port", "*UseCase"], roots = ["crates/languages/adapters/*/src/lib.rs", "**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs"], constructors = ["new", "default", "from_parts"] }, description = "Select implementations at composition and keep consumer types independent of concrete collaborators." },
   { alias = "non-provider-library", rule = "idiomatic.arch/component-construction-at-root@0.1.0", include = ["crates/**/src/lib.rs"], exclude = ["crates/languages/adapters/*/src/lib.rs"], params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"], constructors = ["new", "default", "from_parts"] }, description = "Language registration assembles a provider with the caller’s kit. Other library modules expose the product API." },
   { alias = "inherited-provider-kit", rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.1", include = ["crates/**/src/**/factory.rs", "crates/**/src/**/composition.rs", "crates/**/src/**/connections.rs"], exclude = ["crates/edges/**", "**/fixtures/**", "**/*_test/**"], params = { concrete-implementers = ["idiomatic_instrumentation::Off", "instrumentation::Off"] }, description = "Nested builders inherit the process kit even when they create local workers." },
@@ -464,10 +465,38 @@ given.files.'crates/kernel/relations/src/catalog/collections/relations/interface
 given.files.'crates/engine/src/nested/deeper.rs' = 'trait Future { fn deliver(value: Value); }'
 given.files.'crates/engine/src/nested/fixtures/fake.rs' = 'trait Probe { fn sample() -> Value; }'
 given.files.'crates/workflows/query/src/outbound/remote/interface.rs' = 'trait Remote { fn deliver(&self, value: Value); }'
+given.files.'crates/engine/src/nested/tests.rs' = 'trait Probe { fn sample() -> Value; }'
+given.files.'crates/engine/src/nested/tests/data.rs' = 'trait Probe { fn sample() -> Value; }'
 then.only = ["idiomatic.arch/contract-operation-receiver"]
 then.findings = [
   { rule = "idiomatic.arch/contract-operation-receiver", path = "crates/languages/adapters/probe/src/domain/items/interface.rs", line = 1 },
   { rule = "idiomatic.arch/contract-operation-receiver", path = "crates/languages/interface/src/connection/interface.rs", line = 1 },
   { rule = "idiomatic.arch/contract-operation-receiver", path = "crates/kernel/operators/src/catalog/collections/items/interface.rs", line = 1 },
   { rule = "idiomatic.arch/contract-operation-receiver", path = "crates/engine/src/nested/deeper.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "generated-fill-operations"
+scenario = "Each new adapter and the shared SDK must bind their generated fills. Fixture helpers stay outside the production selection."
+given.files.'crates/languages/interface/src/bridge/service.rs' = '''
+macro_rules! write {
+    ($name:ident) => {
+        fn $name(demand: &Demand, rows: &mut impl Rows<Row>) -> Fill;
+    };
+}
+'''
+given.files.'crates/languages/adapters/probe/src/inbound/use_cases/walk/service.rs' = '''
+macro_rules! route {
+    ($name:ident) => {
+        fn $name(&self, injected: &impl Instruments, demand: &Demand, rows: &mut impl Rows<Row>) -> Fill { todo!() }
+    };
+}
+'''
+given.files.'crates/languages/adapters/probe/src/fixtures/fake.rs' = '''
+macro_rules! fake { ($name:ident) => { fn $name(demand: &Demand, rows: &mut impl Rows<Row>) -> Fill; }; }
+'''
+then.only = ["idiomatic.ryo/provider-fill-receivers"]
+then.findings = [
+  { rule = "idiomatic.ryo/provider-fill-receivers", path = "crates/languages/interface/src/bridge/service.rs", line = 3 },
+  { rule = "idiomatic.ryo/provider-fill-receivers", path = "crates/languages/adapters/probe/src/inbound/use_cases/walk/service.rs", line = 3 },
 ]
