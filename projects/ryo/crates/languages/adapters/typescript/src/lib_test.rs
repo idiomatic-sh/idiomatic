@@ -650,20 +650,22 @@ fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
 struct ProjectProbe<'a>(&'a WorkerTrace);
 
 impl LanguageRegistration<WorkerTrace> for ProjectProbe<'_> {
-    type Registered = ();
+    type Registered = LanguageName;
 
     fn register<W, P, D>(
         &mut self,
-        _: LanguageName,
+        name: LanguageName,
         _: LanguageBuild,
         _: NumberedWalk<W, WorkerTrace, D>,
         project: P,
-    ) where
+    ) -> Self::Registered
+    where
         W: WalkUseCase<Instruments = WorkerTrace>,
         D: ryo_language::Dictionaries<Instruments = WorkerTrace>,
         P: ProjectEngine + 'static,
     {
         assert_project_measurements(self.0, &project);
+        name
     }
 }
 
@@ -673,12 +675,13 @@ fn both_roots_measure_selected_project_workers_only_when_requested() {
     let connection = crate::linked(trace.clone()).expect("link TypeScript");
     assert_project_measurements(&trace, connection.project());
     let registered = WorkerTrace::default();
-    crate::register(
+    let name = crate::register(
         registered.clone(),
         ryo_language::DictionaryFactory::new(registered.clone()),
         &mut ProjectProbe(&registered),
     )
     .expect("register TypeScript");
+    assert_eq!(name.as_ref(), "typescript");
 }
 
 fn assert_project_measurements(trace: &WorkerTrace, project: &(impl ProjectEngine + ?Sized)) {

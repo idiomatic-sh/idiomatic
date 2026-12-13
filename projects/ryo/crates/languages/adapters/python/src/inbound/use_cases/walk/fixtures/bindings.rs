@@ -215,6 +215,24 @@ pub(in super::super) fn batches() {
                 );
                 assert_eq!(answer, FactAnswer::Answered(FillExtent::Asked));
                 assert_eq!(selected.columns.get(*index), Some(&vec![key]));
+            } else {
+                let mut decoded = ColumnSink::default();
+                let key = *all
+                    .columns
+                    .first()
+                    .and_then(|column| column.first())
+                    .expect("first decoded field");
+                let demand = Demand::Key {
+                    column: ColumnNumber::from(0_u32),
+                    key,
+                };
+                let answer = facts.fill(relation, &demand, &mut words, &mut decoded);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(FillExtent::Whole),
+                    "{relation:?}"
+                );
+                assert_eq!(decoded.columns, all.columns, "{relation:?}");
             }
         }
     });

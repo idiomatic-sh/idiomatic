@@ -556,6 +556,32 @@ where
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
 {
+    let direct = read_route::<Item>(case, inventory, Route::Direct)?;
+    let registered = read_route::<Item>(case, inventory, Route::Registered)?;
+    assert_eq!(
+        direct, registered,
+        "registered projection must preserve every row and cause"
+    );
+    Ok(direct)
+}
+
+#[derive(Clone, Copy)]
+enum Route {
+    Direct,
+    Registered,
+}
+
+fn read_route<Item>(
+    case: RepositoryCase,
+    inventory: Inventory,
+    route: Route,
+) -> Result<Wrote, ryo_language::ProjectError>
+where
+    Item: ryo_language::ManifestItem<FixtureReaders, Derived = crate::domain::links::types::Linked>,
+    ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
+    super::contract::Collect:
+        ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
+{
     use ryo_language::RelationsItem as _;
     use ryo_language::project::interface::ProjectUseCase as _;
     let (held, mut notes, mut files) = match case {
@@ -589,10 +615,8 @@ where
     with_request(&manifests, &notes, &files, relation, |request| {
         let mut symbols = ryo_language::Symbols::default();
         let mut out = super::contract::Collect::default();
-        // The original inventory exercises this item directly. Shifted file IDs
-        // exercise the registered manifest plan against the same expectations.
-        let unlisted = match inventory {
-            Inventory::Original => {
+        let unlisted = match route {
+            Route::Direct => {
                 let project = use_case(held);
                 let resolved = project.resolve(request)?;
                 (Item::READER.read)(
@@ -606,7 +630,7 @@ where
                 );
                 resolved.unlisted
             }
-            Inventory::WithUnrelatedFile => {
+            Route::Registered => {
                 super::contract::read_project(&registered(held), request, &mut symbols, &mut out)?
                     .unlisted
             }
