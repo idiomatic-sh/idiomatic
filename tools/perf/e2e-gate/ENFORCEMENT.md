@@ -1,6 +1,6 @@
 # What protects Ryo before a performance change
 
-This is the enforcement review for the open stack through #737. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
+This is the enforcement review for the open stack through #748. The [plan](PLAN.md) tracks unfinished families and remote results. A count is a snapshot. The obligations below come from the source tree, Cargo targets, shared contracts and the PR base.
 
 ## What changed and what runs again
 
@@ -29,6 +29,8 @@ This is the enforcement review for the open stack through #737. The [plan](PLAN.
 | Independent CI results (#343, #367–368) | A lint failure no longer prevents test execution after successful setup. | The combined PR check reports both lint and test failures. Repository tests check that the Ryo test groups still invoke the contract, replay and timing commands. A queued run supplies no verdict. |
 
 ## What the later replay checks proved
+
+At #748, source discovery leaves four service gaps. The last complete published architecture scan at #746 had six. Tastemaker checks whether the required roles have replay declarations. The harness verifies execution and results. An additional local prototype changes an already decoded expectation after a clean baseline and requires rejection under the original comparison names. The 145 Python cases backed by compiled expected rows require this distinction because a file edit can abort preparation before any comparison. A malformed input, panic or missing check supplies no evidence. Publication, workspace verification and remote activation of this audit remain open.
 
 At #737, Tastemaker and the source inventory agree on 14 missing service declarations. Separately, the local harness passed 897 component selections and 60 workflows at `d5a635ed7`. GitHub had queued the #737 run at the snapshot. The shared behavior audit remains open.
 

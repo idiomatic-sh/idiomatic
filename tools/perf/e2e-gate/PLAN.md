@@ -6,7 +6,7 @@ The stack stays open. Add a ready PR per independent change and check it against
 
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
-**Performance experiments remain paused.** Exit requires verified replay coverage, shared behavior coverage, defect regressions, architectural checks, remote CI and benchmark parity. An unknown denominator keeps its workstream open.
+**Run a short performance trial after replay verification.** First close all discovered replay gaps and run the automatic wrong-answer audit across the workspace. Then test two focused hypotheses before resuming the shared interface and implementation test rollout. Keep existing gates active. The wider optimization program still requires the architecture, regression, behavior, CI and parity work below.
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
@@ -14,14 +14,14 @@ At each integrated batch the coordinator records the revision for each result, v
 
 | Workstream | Evidence | Next action and exit condition |
 |---|---|---|
-| Replay and profiling | At #737, 752 of 766 placements have declarations. At `d5a635ed7`, the local harness verified 897 individually selected component operations across 1,530 captures and 60 workflows. Since #715, this adds 21 placements and 23 operations. Several operations may share one placement. | Cover the remaining six Python and eight shared language placements. Verify the production entry, dispatch, clocks and exact answers separately. |
+| Replay and profiling | Source discovery at #748 (`d8bb0180a`) found 762 of 766 placements declared and 907 component selectors across 1,543 captures. At local candidate `b921d04f3`, Tastemaker and source discovery agreed on 766 declarations. Three additional architecture findings held that candidate back. | Verify the remaining Python and three shared language services. Run each selector, the workflows and the new negative controls on the same integrated revision. |
 | Shared behavior tests | #240 covers 143 provider relation items. The compiled gates verified 51 adapters across 37 outbound ports and 78 collection members. The latter include 34 operators, 14 scalar functions, three Rust link readers, four CLI renderers and 23 manifest readers. | Keep the denominators separate. Complete the remaining family audit below and exercise omitted tests and wrong answers independently. |
 | Unit regressions | #226 covers a dropped recorder, #298 checks reachable plan steps and #340 checks query projection. #354 tests Python note framing, truncation and trailing data on the real adapter. | Reconcile each defect with a failing test at its owner and prove the fix. Track missing tests independently from missing replays. |
 | Expected outputs | #332 and #333 require pinned expected artifacts and complete named comparisons. #338 checks for lost comparisons against the PR base. | Audit the substance of each reference. Challenge values, errors and ordering with counts unchanged. A matching name alone proves no value comparison. |
-| Architecture and DI | The full scan at #737 has 14 missing replays, 64 ignored port parameters and nine default fallbacks. The source inventory agrees on every missing path. Since #715, 22 findings disappeared with no new fingerprints. | Reconcile the full scan after each batch. Composition roots choose instruments. Keep languages, rules and benchmarks behind their respective boundaries. |
+| Architecture and DI | The full scan at #746 has six missing replays, 64 ignored port parameters and nine default fallbacks. The source inventory agrees on every missing path. Since #737, eight findings disappeared with no new fingerprints. | Reconcile the full scan after each batch. Composition roots choose instruments. Keep languages, rules and benchmarks behind their respective boundaries. |
 | Remote CI and review | [#373](https://github.com/idiomatic-sh/idiomatic/pull/373) brings the stack through main #181. Asymptote 0.2.3 runs the combined PR group with GitHub annotations and JUnit. Root CI tests, workflow audit and root TM passed locally. A deliberate lint and JUnit failure produced both errors. | Verify each PR head remotely, record the failure and its fixing PR, and close Claude review findings. Check that allocation, timing, replay and compiled contracts remain selected. |
 | Benchmark correctness | Use the matrix below for local verification. The four saved replay corpora cover a different workload. | Reduce each mismatch to a regression at the owning layer. Require matching inputs, finding identities and spans. Keep corpus selection and native comparisons in benchmark tooling. |
-| Performance | Paused. Historical timings used different workloads and machine loads. | Complete enforcement and parity first. Then use the experiment sequence below. |
+| Performance | The short trial follows verified replay coverage. Historical timings used different workloads and machine loads. | Compare turnaround and application performance separately. Keep provisional trial results distinct from parity claims. |
 
 ## Local benchmark and replay matrix
 
@@ -38,19 +38,19 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 
 ## Replay ownership
 
-| Area | #373 gaps | #588 gaps | #612 gaps | #622 gaps | #640 gaps | #661 gaps | #675 gaps | #683 gaps | #693 gaps | #715 gaps | #737 gaps | Next verification |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| Operators | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Keep cache hit and rebuild paths distinguishable. |
-| Language providers | 188 | 121 | 114 | 110 | 100 | 81 | 66 | 61 | 44 | 21 | 6 | Python has six open services. The other eight providers have no missing placements. |
-| Engine and query | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Retain early decision checks where later guards mask errors. |
-| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 31 | 17 | 16 | 15 | 14 | 14 | 14 | 14 | 14 | 8 | All eight are in the shared language interface. |
-| Total | 368 | 152 | 131 | 126 | 115 | 95 | 80 | 75 | 58 | 35 | 14 | All 14 open roles are services. |
+| Area | #373 gaps | #588 gaps | #612 gaps | #622 gaps | #640 gaps | #661 gaps | #675 gaps | #683 gaps | #693 gaps | #715 gaps | #737 gaps | #748 gaps | Next verification |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Operators | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Keep cache hit and rebuild paths distinguishable. |
+| Language providers | 188 | 121 | 114 | 110 | 100 | 81 | 66 | 61 | 44 | 21 | 6 | 1 | Python node classification remains open. |
+| Engine and query | 15 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Retain early decision checks where later guards mask errors. |
+| Other kernel crates, language interface, workflows, SDK and CLI | 158 | 31 | 17 | 16 | 15 | 14 | 14 | 14 | 14 | 14 | 8 | 3 | Walk dispatch, parse memory and decoded values. |
+| Total | 368 | 152 | 131 | 126 | 115 | 95 | 80 | 75 | 58 | 35 | 14 | 4 | Source inventory at the published revision. |
 
 ## Current priorities
 
-1. Finish the six Python and eight shared language gaps in parallel. Preserve existing scopes for hot scalar operations. Review the 64 ignored parameters by contract and the nine fallbacks by failure mode.
-2. Audit every replay for a real production call and independent expected results. Track operation and capture coverage separately from tested wrong answers. Include cases where an implementation could skip work, return one input or report an empty result. Continue the shared behavior and owner regression audit below. The remaining replay count excludes that work.
-3. Resolve historical CI failures and recheck each head. Refresh the 413-rule Python captures and reconcile native answers on the seven workloads before starting performance experiments.
+1. Finish node classification and the three shared language services. Verify all discovered placements against Tastemaker and run the isolated selectors.
+2. Run the automatic negative controls locally and in CI. Preserve expected output names and counts where possible. Verify that missing controls, constant success, skipped components and altered answers fail.
+3. Run the two experiments below. Resume shared behavioral tests, owner regressions and the remaining architecture findings afterwards. Continue tracking historical CI failures and full-workload discrepancies separately.
 
 ## Latest verification
 
@@ -91,6 +91,9 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 | #717–724 cover Python package membership, formatting and builtin versions, Rust manifest decisions and shared target normalization. | Tastemaker caught two import cycles during development. Borrowing workspace entries and using a typed label sink removed both. | Check module dependencies on the combined branch after each batch. |
 | #725–729 add optional leaf measurement, Python fields and frame transitions, worker-bound file selection and Rust note assignment. | The file check distinguishes Cargo.toml from NotCargo.toml. The Rust owner checks one index build and the exact number of assignments. Replacing deletion with assignment fails Python replay. | All nine file providers take the worker. External callers must migrate to the new constructor. |
 | #730–737 cover Rust declaration and token decisions, TypeScript flow and Python parser paths. | On `d5a635ed7`, workspace Clippy with warnings denied, formatting, the language, Python and TypeScript tests and the full local replay sweep passed. The workspace scan dropped from 109 findings to 87 with no new fingerprints. | Local checks leave remote timing, allocation and native parity open. |
+| #739–746 select linked vocabulary and manifest work, Python lexical and parser decisions, grammar registration, retained tables and visibility spelling. | The #746 architecture scan found 79 findings, down from 87 at #737. A separate development candidate at `584078083` passed 908 component selections and 60 workflows. | That candidate introduced architecture findings in three later Python changes. It was held for correction. |
+| #747–748 exercise equivalent integer and float keys and a branch join. | The join now combines a return and fallthrough so neither branch alone produces the expected result. Returning just the left branch failed the row check. | Verify each new selector and its negative control together at the batch head. |
+| Local audit prototype on the #738 snapshot | The decoded-value challenge passed 186 Python cases, including 145 with compiled expected rows. A length-only verifier failed the audit. | Check every package together. One rejected edit per capture leaves other fields and branches unproven. |
 | [Asymptote #578](https://github.com/idiomatic-sh/idiomatic/pull/578) targets main separately. | The original GitHub annotation contained only Cargo progress. The new regression checks both streams, escaping and the combined limit. | Ryo still runs Asymptote 0.2.3. #549 provides the timing summary on stderr there. |
 
 ## Store, plan and provider checkpoints
@@ -125,8 +128,9 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 - [x] Track the [linked PR index](https://github.com/idiomatic-sh/idiomatic/pull/374). Each new change gets its own ready PR after Claude Opus review. Do not merge. Keep the three Agy drafts separate until the enforcement checkpoint.
 - [x] The integrated candidate `ebbce05c6` passed a workspace all-target check, strict all-target Clippy for 13 affected packages and 1,424 library tests on a pinned CPU. After review, #414 measures the full Oxc flow pass including parsing and CFG construction separately from graph projection. The revised provider passed 61 library tests and strict Clippy.
 - [x] Wrong-answer trials failed on forced dispatch rebuilds, lost early refusals, a missing lowering error and forced predicate survival. #416 checks the exact shared-contract receipt with reporting enabled and disabled.
-- [ ] At 2026-12-12 23:47 UTC, the audit through #737 covered 568 ready heads. GitHub reported 33 passed, 237 failed, 274 queued, 1 pending, 20 running, 3 cancelled and 0 missing. All 22 heads added since #715 were queued. Recheck cancellations at #127, #142 and #143. The [index](https://github.com/idiomatic-sh/idiomatic/pull/374) follows six linked segments. Claude Opus reviewed each new change at its published revision. The standalone Asymptote fix and three Agy drafts are separate.
-- [ ] The #737 audit found these overlapping failure reports in retained logs. 137 `ci-tests`, 124 `cargo-fmt`, 76 `component-timings`, 45 `test-affected`, 31 `taplo`, 1 `yamllint`. Link each failed head to the appropriate fix and verify the remote result.
+- [ ] At 2026-12-13 00:07 UTC the audit through #748 covered 579 ready heads. GitHub reported 33 passed, 249 failed, 274 queued, 1 pending, 19 running, 3 cancelled and 0 missing. The [index](https://github.com/idiomatic-sh/idiomatic/pull/374) follows six linked segments. Claude Opus reviewed each added head at the published revision. The standalone Asymptote fix and three Agy drafts are separate.
+- [ ] The #748 audit found overlapping failure reports in retained logs including 137 `ci-tests`, 124 `cargo-fmt`, 83 `component-timings`, 47 `test-affected`, 39 `taplo`, 1 `yamllint`. Recheck each remote result.
+- [ ] Additional failed heads since the #737 snapshot include #405, #409, #411, #415, #432, #438, #443, #451, #452, #456, #465, #473. Compare timing failures against each parent and track formatting failures independently.
 - [ ] Nine earlier heads failed since the #715 snapshot. #416 failed timing and affected tests. #428, #434, #441 and #476 failed timing and Taplo. #431, #435, #445 and #457 failed Taplo.
 - [ ] Seven earlier heads failed since the #693 snapshot. #408 and #417 failed timing, #437 and #448 failed Taplo, and #421, #425 and #475 failed both. Check the historical timing changes against their individual parents. Local formatting success cannot change the verdict on an earlier head.
 - [ ] The root workflow test at #234 still expected only `test-main` after replay and timing checks joined the group. The local reproduction failed that assertion with 446 tests passing. The same test passed locally at #343. Earlier remote failures remain recorded. Check each failed job for additional causes, including formatting.
@@ -163,6 +167,8 @@ Track each family separately. At commit `3c80879f4` the source census found 415 
 - [ ] For each family, compare the production members discovered by the spec with the members that ran the suite. Record uncovered members and close the gap without a manual enrollment list.
 
 ## Performance experiments
+
+For the short trial, start with two separate #194 hypotheses. Check whether avoiding single-use indexes helps a measured lookup path and whether reusing a select plan reduces repeated planning. Profile first and replace a hypothesis if it misses the hotspot. For each trial time a focused replay and a comparable full run separately. Record build time, time to reproduce, time to verify, unchanged answers and the workload measurements below. Compare the instrumented baseline against the same workload before instrumentation where inputs and outputs are equivalent. Report any overhead. Keep provisional results separate from the seven-workload comparison and resume the shared contract rollout after the trial.
 
 1. Record time from hypothesis to verified result on the first experiments. Measure a quiet release baseline at one and ten workers. Record cold wall time, CPU, peak RSS, warm runs and a one-file edit. Compare equivalent work against native tools.
 2. Resume #194 for syntax materialization, single-use indexes, select planning and worker memory. Measure each hypothesis separately.
