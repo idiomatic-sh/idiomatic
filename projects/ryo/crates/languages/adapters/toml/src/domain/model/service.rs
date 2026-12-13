@@ -3,7 +3,7 @@
 use super::constants::{NONEMPTY_TABLES, USED_TABLES};
 use super::interface::Model;
 use super::types::TomlModel;
-use crate::domain::key_slots::interface::ClearSlots;
+use crate::domain::key_slots::interface::KeySlots;
 use ryo_language::{CountName, Instruments, MeasurementCount, PointName};
 
 /// Resets the model without releasing reusable capacity.
@@ -15,7 +15,7 @@ pub(crate) struct ModelService<I, S> {
     slots: S,
 }
 
-impl<I: Instruments, S: ClearSlots> ModelService<I, S> {
+impl<I: Instruments, S: KeySlots> ModelService<I, S> {
     /// Bind the provider's instruments once for all files.
     #[must_use = "inject this service into the walk"]
     pub(crate) const fn new(instruments: I, slots: S) -> Self {
@@ -23,7 +23,7 @@ impl<I: Instruments, S: ClearSlots> ModelService<I, S> {
     }
 }
 
-impl<I: Instruments, S: ClearSlots> Model for ModelService<I, S> {
+impl<I: Instruments, S: KeySlots> Model for ModelService<I, S> {
     fn clear(&self, model: &mut TomlModel) {
         let used = used_tables(model, CountName::from(USED_TABLES));
         if u64::from(used.value) == 0 {

@@ -5,7 +5,7 @@ use super::super::constants::NOT_UTF8;
 use super::super::types::{ParsedEvents, TomlPasses};
 use super::super::writer::service::{TreeSink, offset};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::RecordDecoded;
+use crate::domain::file_view::interface::FileView;
 
 use crate::domain::file_view::types::{DecodedSlice, Decodings};
 use crate::domain::nodes::types::Node;
@@ -64,7 +64,7 @@ impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, R> Numbered<'b, 'w, 'd, 'o, I
     }
 }
 
-impl<I: ryo_language::Instruments, R: RecordDecoded> TreeSink for Numbered<'_, '_, '_, '_, I, R> {
+impl<I: ryo_language::Instruments, R: FileView> TreeSink for Numbered<'_, '_, '_, '_, I, R> {
     fn end(&self) -> Offset {
         self.end
     }
@@ -114,7 +114,7 @@ pub(in super::super) trait PublishDiagnostics {
     fn publish(
         &self,
         parsed: ParsedEvents<
-            Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+            Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
         >,
         bytes: Count,
     );
@@ -124,7 +124,7 @@ impl<I: ryo_language::Instruments, U> PublishDiagnostics for TomlPasses<I, U> {
     fn publish(
         &self,
         parsed: ParsedEvents<
-            Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+            Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
         >,
         bytes: Count,
     ) {

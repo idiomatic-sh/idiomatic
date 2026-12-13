@@ -3,7 +3,6 @@
 use super::interface::FileView as _;
 use super::types::{DecodedSlice, Decodings, TomlSyntax, WrittenSlice};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::RecordDecoded as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};

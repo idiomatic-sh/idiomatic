@@ -10,7 +10,7 @@ use super::interface::SyntaxPort;
 #[must_use = "constructs the toml_parser syntax adapter"]
 pub(crate) fn toml_parser<I>(
     instruments: I,
-    recorder: impl crate::domain::file_view::interface::RecordDecoded + Send + Sync + 'static,
+    recorder: impl crate::domain::file_view::interface::FileView + Send + Sync + 'static,
     source: impl ryo_language::Trees + Send + Sync + 'static,
 ) -> impl SyntaxPort<I>
 where

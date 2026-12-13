@@ -3,7 +3,7 @@
 use super::interface::WalkedValues as _;
 use super::service::WalkedValuesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::RecordDecoded as _;
+use crate::domain::file_view::interface::FileView as _;
 use crate::fixtures::contracts::view;
 
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};

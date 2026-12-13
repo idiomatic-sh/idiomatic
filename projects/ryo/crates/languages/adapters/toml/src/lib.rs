@@ -7,13 +7,9 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
-use crate::domain::documents::{
-    interface::{Documents, VisitDocument},
-    service::DocumentsService,
-};
-use crate::domain::file_view::interface::{FileView, OpenFile};
+use crate::domain::documents::{interface::Documents, service::DocumentsService};
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TomlScratch;
 use crate::domain::file_view::types::TomlWalk;
 use crate::domain::key_slots::service::KeySlotsService;
 use crate::domain::model::service::ModelService;
@@ -27,7 +23,6 @@ use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::toml_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::DiagnosticRows;
-use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// TOML readers selected for this provider.
@@ -62,33 +57,65 @@ impl<V: FileView, D: WalkedDocuments, W: WalkedValues, E: DiagnosticRows> ReadFi
     }
 }
 
+/// One encoder for syntax and diagnostic identifiers.
+type ProviderView<I> = FileViewService<I, ryo_language::CellsService>;
+/// Shared model storage policy.
+type ProviderModel<I> = ModelService<I, KeySlotsService<I>>;
+/// Walk assembled at the TOML provider root.
+type ProviderWalk<I, S, V, D, E> = TomlWalk<
+    WalkPorts<S, domain::language::service::LanguageService<I>, V, ProviderModel<I>>,
+    I,
+    ryo_language::FillService<
+        I,
+        ryo_language::CatalogService,
+        FileReaders<
+            V,
+            WalkedDocumentsService<I, V, D, KeySlotsService<I>, ProviderModel<I>>,
+            WalkedValuesService<I, V>,
+            E,
+        >,
+    >,
+>;
+/// Concrete document traversal and diagnostic projection for both entry points.
+type BoundWalk<I, S> = ProviderWalk<
+    I,
+    S,
+    ProviderView<I>,
+    DocumentsService<I, ProviderView<I>>,
+    ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+>;
+
 /// Select the TOML parser and readers for both linking and registration.
-fn build_walk<I>(instruments: I) -> impl WalkUseCase<Instruments = I, Scratch = TomlScratch>
+fn build_walk<I>(instruments: I) -> BoundWalk<I, impl SyntaxPort<I>>
 where
     I: Instruments,
 {
-    let view = FileViewService::new(instruments.clone(), ryo_language::CellsService);
+    let cells = ryo_language::CellsService;
+    let view = FileViewService::new(instruments.clone(), cells);
+    let diagnostics = ryo_language::DiagnosticRowsService::new(cells, instruments.clone());
     let documents = DocumentsService::new(instruments.clone(), view.clone());
     let syntax = toml_parser(
         instruments.clone(),
         view.clone(),
         ryo_language::SourceTextService::owned(instruments.clone()),
     );
-    compose_walk(instruments, view, documents, syntax)
+    compose_walk(instruments, view, documents, syntax, diagnostics)
 }
 
 /// Bind the selected readers and parser to one provider.
-fn compose_walk<I, V, D, S>(
+fn compose_walk<I, V, D, S, E>(
     instruments: I,
     view: V,
     documents: D,
     syntax: S,
-) -> impl WalkUseCase<Instruments = I, Scratch = TomlScratch>
+    diagnostics: E,
+) -> ProviderWalk<I, S, V, D, E>
 where
     I: Instruments,
-    V: FileView + OpenFile<I> + Clone + Send + Sync + 'static,
-    D: Documents + VisitDocument + Send + Sync + 'static,
+    V: FileView<Instruments = I> + Clone + Send + Sync + 'static,
+    D: Documents + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
+    E: DiagnosticRows + Send + Sync + 'static,
 {
     let slots = KeySlotsService::new(instruments.clone());
     let model = ModelService::new(instruments.clone(), slots.clone());
@@ -102,10 +129,7 @@ where
             model.clone(),
         ),
         values: WalkedValuesService::new(instruments.clone(), view.clone()),
-        diagnostics: ryo_language::DiagnosticRowsService::new(
-            ryo_language::CellsService,
-            instruments.clone(),
-        ),
+        diagnostics,
     };
     TomlWalk {
         fills: ryo_language::FillService::with_readers(
@@ -123,13 +147,12 @@ where
     }
 }
 
+/// Project ports shared by linking and registration.
+type ProviderProject<I> =
+    ProjectContract<I, ryo_language::FilesService<I>, ryo_language::ProjectContextService>;
+
 /// Bind the project use case for both linking and registration.
-fn build_project<I>(
-    instruments: I,
-) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = (),
-    PerFile = ryo_language::NoPerFileProject,
->
+fn build_project<I>(instruments: I) -> ProviderProject<I>
 where
     I: Instruments,
 {

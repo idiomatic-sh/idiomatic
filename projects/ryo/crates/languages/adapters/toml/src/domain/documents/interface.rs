@@ -9,10 +9,7 @@ use ryo_language::Position;
 pub(crate) trait Documents {
     /// Whether an element of `kind` can be a part of a key.
     fn keyness(&self, kind: Kind) -> Keyness;
-}
 
-/// Traverse the key-values and headers of a walked document with their current owner.
-pub(crate) trait VisitDocument {
     /// A header establishes the owner of subsequent entries, or refuses the block.
     fn visit_document<D>(
         &self,

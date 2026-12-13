@@ -36,6 +36,8 @@ enum Given {
     CoverageAbsent,
     /// Verifies `Demand::Columns` fills all 14 columns of `entry` and answers `Answered(Asked)`.
     DemandColumns,
+    /// The entry fill calls the provider-selected document traversal.
+    SelectedDocuments,
     /// Verifies `Demand::Exists` fills `entry` and answers `Answered(Asked)`.
     DemandExists,
     /// Verifies requesting any named relation returns `WalkError::Unsupported`.
@@ -86,6 +88,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::DemandColumns,
         expect: Expect::Value("asked,14,1"),
+    },
+    Case {
+        name: CaseName("entry_fill_reaches_the_selected_document_reader"),
+        word: Word::Succeeds,
+        input: || Given::SelectedDocuments,
+        expect: Expect::Value("asked,2,1,2"),
     },
     Case {
         name: CaseName("demand_exists_answers_asked"),
@@ -261,6 +269,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
+        Given::SelectedDocuments => probe_selected_documents(),
         Given::DemandColumns => {
             let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(
                 SourcePath::from("sample.toml"),
@@ -340,8 +349,8 @@ fn refuses() {
     run(CASES, Word::Refuses, subject);
 }
 
-#[test]
-fn entry_fill_reaches_the_selected_document_reader() -> Result<(), WalkError> {
+/// Observe real relation dispatch through a replacement reader.
+fn probe_selected_documents() -> Result<&'static str, WalkError> {
     use crate::fixtures::contract::QuietKit;
     use crate::fixtures::contracts::{CountedReader, view};
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -349,16 +358,34 @@ fn entry_fill_reaches_the_selected_document_reader() -> Result<(), WalkError> {
         reader: crate::domain::documents::service::DocumentsService::new(QuietKit, view()),
         calls: std::sync::Arc::clone(&calls),
     };
-    let syntax = crate::fixtures::contracts::parser();
-    let instance = crate::compose_walk(QuietKit, view(), documents, syntax);
+    let decoded = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let recorder = CountedReader {
+        reader: view(),
+        calls: std::sync::Arc::clone(&decoded),
+    };
+    let syntax = crate::outbound::syntax::factory::toml_parser(
+        QuietKit,
+        recorder,
+        ryo_language::SourceTextService::owned(QuietKit),
+    );
+    let diagnostics =
+        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit);
+    let instance = crate::compose_walk(QuietKit, view(), documents, syntax, diagnostics);
     let summary = FillProbe::new(&instance, QuietKit).fill(
         SourcePath::from("sample.toml"),
-        SyntaxSource(b"alpha = 1\nbeta = 2\n"),
+        SyntaxSource(b"alpha = 'one'\nbeta = 'two'\n"),
         Relation::Entry,
         all_columns(Count::from(14_usize)),
     )?;
-    assert_eq!(summary.answer, FactAnswer::Answered(FillExtent::Asked));
-    assert_eq!(usize::from(summary.rows), 2);
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
-    Ok(())
+    Ok(
+        match (
+            summary.answer,
+            usize::from(summary.rows),
+            calls.load(Ordering::Relaxed),
+            decoded.load(Ordering::Relaxed),
+        ) {
+            (FactAnswer::Answered(FillExtent::Asked), 2, 1, 2) => "asked,2,1,2",
+            _ => "unexpected",
+        },
+    )
 }

@@ -1,6 +1,6 @@
 //! Implementation of `Documents`: classifying TOML key-part element kinds.
 
-use super::interface::{Documents, VisitDocument};
+use super::interface::Documents;
 use super::types::Header;
 use super::types::Keyness;
 use crate::domain::file_view::{interface::FileView, types::TomlSyntax};
@@ -36,9 +36,7 @@ impl<I: Instruments, V: FileView> Documents for DocumentsService<I, V> {
             Keyness::Other
         }
     }
-}
 
-impl<I: Instruments, V: FileView> VisitDocument for DocumentsService<I, V> {
     fn visit_document<D>(
         &self,
         tree: &TomlSyntax<'_, impl Instruments>,

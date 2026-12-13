@@ -260,6 +260,12 @@ fn check_value_writers() -> Result<(), String> {
 
 /// The syntax-only writer precedes one model build shared by all modelled batches.
 fn assert_value_order(events: &[Event], source: &str) {
+    const STRING_FILL: &str = "ryo_toml::domain::relations::collections::relations::string_literal::item::StringLiteralItem.fill";
+    const ENTRY_FILL: &str =
+        "ryo_toml::domain::relations::collections::relations::entry::item::EntryItem.fill";
+    const ELEMENT_FILL: &str = "ryo_toml::domain::relations::collections::relations::sequence_element::item::SequenceElementItem.fill";
+    const PREFIX: &str = "language.source.prefix";
+    const MODEL_CLEAR: &str = "ryo_toml::domain::model::service::ModelService.clear";
     const VISIT: &str = "ryo_toml::domain::documents::service::DocumentReader.visit_document";
     const RESET: &str = "ryo_toml::domain::key_slots::service::SlotReset.clear";
     const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";
@@ -269,20 +275,36 @@ fn assert_value_order(events: &[Event], source: &str) {
     const ELEMENT: &str =
         "ryo_toml::domain::walked_values::service::WalkedValuesService.sequence_element_rows";
     assert_lifo_and_paired(events, 1);
+    let order = [
+        PREFIX,
+        STRING_FILL,
+        STRING,
+        STRING_FILL,
+        STRING,
+        ENTRY_FILL,
+        BUILD,
+        VISIT,
+        ENTRY,
+        ENTRY_FILL,
+        ENTRY,
+        ELEMENT_FILL,
+        ELEMENT,
+        ELEMENT_FILL,
+        ELEMENT,
+        MODEL_CLEAR,
+        RESET,
+    ];
     let measured: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            Event::Enter(name) if [STRING, ENTRY, ELEMENT, BUILD, VISIT, RESET].contains(name) => {
-                Some(*name)
-            }
+            Event::Enter(name) if order.contains(name) => Some(*name),
             Event::Enter(_) | Event::Leave(..) => None,
         })
         .collect();
-    let order = [STRING, STRING, BUILD, VISIT, ENTRY, ENTRY, ELEMENT, ELEMENT];
-    if source.is_empty() {
-        assert_eq!(measured, order, "no populated key table to clear");
-    } else {
-        let expected: Vec<_> = order.into_iter().chain([RESET]).collect();
-        assert_eq!(measured, expected, "batch order for {source}");
-    }
+    // No keys are retained by an empty document.
+    let expected: Vec<_> = order
+        .into_iter()
+        .filter(|point| *point != RESET || !source.is_empty())
+        .collect();
+    assert_eq!(measured, expected, "batch order for {source}");
 }

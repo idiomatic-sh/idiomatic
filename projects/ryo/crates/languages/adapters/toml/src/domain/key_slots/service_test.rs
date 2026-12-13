@@ -1,6 +1,6 @@
 //! Unit cases for `KeySlotsService`.
 
-use super::interface::{ClearSlots as _, KeySlots as _};
+use super::interface::KeySlots as _;
 use super::service::KeySlotsService;
 use super::types::{Child, ChildKey, KeyDigestKind, KeyProbe, KeySlot, KeyText, NamedKey};
 use crate::cases::{Case, CaseName, Expect, Word, run};

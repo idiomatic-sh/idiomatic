@@ -79,7 +79,7 @@ fn succeeds() {
 
 /// Header refusal suppresses its own entries until the next accepted header.
 fn document_blocks() -> Value {
-    use super::{interface::VisitDocument as _, types::Header};
+    use super::types::Header;
     use crate::domain::file_view::types::{Decodings, TomlSyntax};
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::{

@@ -1,6 +1,6 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
 
-use super::interface::{FileView, OpenFile, RecordDecoded};
+use super::interface::FileView;
 use super::types::{
     DecodedSlice, Decodings, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
@@ -30,6 +30,7 @@ impl<I: Instruments, C: Cells> FileViewService<I, C> {
 }
 
 impl<I: Instruments, C: Cells> FileView for FileViewService<I, C> {
+    type Instruments = I;
     fn kind(&self, syntax: &TomlSyntax<'_, impl Instruments>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -105,9 +106,7 @@ impl<I: Instruments, C: Cells> FileView for FileViewService<I, C> {
                 .map_or_else(|| self.written(tree, at).0, |slice| slice.0)
         })
     }
-}
 
-impl<I: Instruments, C: Cells> RecordDecoded for FileViewService<I, C> {
     fn record(
         &self,
         decodings: &mut Decodings,
@@ -126,9 +125,7 @@ impl<I: Instruments, C: Cells> RecordDecoded for FileViewService<I, C> {
             },
         );
     }
-}
 
-impl<I: Instruments, C: Cells> OpenFile<I> for FileViewService<I, C> {
     fn open<'f>(
         &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,

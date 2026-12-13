@@ -3,7 +3,6 @@
 use super::interface::WalkedDocuments as _;
 use super::service::WalkedDocumentsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::RecordDecoded as _;
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::file_view::{
     interface::FileView as _,
@@ -105,6 +104,12 @@ fn subject((text, token, end, decodings): Input) -> Value {
         decodings: &decodings,
     };
     let mut model = TomlModel::default();
+    // The previous document already wrote entries under this root.
+    let previous = model.counts.insert(
+        ryo_language::Position::from(0_u32),
+        ryo_language::Integer::from(7_i64),
+    );
+    assert!(previous.is_none());
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let kit = crate::fixtures::contract::QuietKit;
     let documents = crate::fixtures::contracts::CountedReader {
@@ -135,6 +140,7 @@ fn subject((text, token, end, decodings): Input) -> Value {
         model.entries.len(),
         model.elements.len(),
         model.entries.first().map(|entry| {
+            assert_eq!(i64::from(entry.ordinal), 0);
             assert_eq!(view().written(&syntax, entry.occurrence).0, "a");
             assert_eq!(
                 entry

@@ -6,6 +6,8 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Sym
 
 /// Operations over a walked TOML file view.
 pub(crate) trait FileView {
+    /// The worker kit bound to the file writer.
+    type Instruments: ryo_language::Instruments;
     /// The kind of the element `at`.
     fn kind(&self, syntax: &TomlSyntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind;
 
@@ -74,21 +76,15 @@ pub(crate) trait FileView {
         tree: &TomlSyntax<'a, impl ryo_language::Instruments>,
         at: Position,
     ) -> crate::domain::key_slots::types::KeyText<'a>;
-}
 
-/// Retain token decodings while writing the syntax tree.
-pub(crate) trait RecordDecoded {
     /// Keeps what the library decoded of the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: DecodedSlice<'_>);
-}
 
-/// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile<I: ryo_language::Instruments> {
     /// Commit the syntax tree and bind the file's reusable side tables.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Instruments>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut TomlScratch,
-    ) -> TomlFile<'f, I>;
+    ) -> TomlFile<'f, Self::Instruments>;
 }

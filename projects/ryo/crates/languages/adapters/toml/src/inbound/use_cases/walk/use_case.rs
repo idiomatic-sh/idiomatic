@@ -3,7 +3,7 @@
 //! the file over the language's fillers while the parse lives.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{TomlScratch, TomlWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::interface::Language;
@@ -102,7 +102,7 @@ where
             Instruments = I,
             File<'f> = crate::domain::file_view::types::TomlFile<'f, I>,
         >,
-    V: OpenFile<I> + 'static,
+    V: FileView<Instruments = I> + 'static,
     L: Language + 'static,
     M: Model + 'static,
     S: SyntaxPort<I> + 'static,

@@ -17,10 +17,7 @@ pub(crate) trait KeySlots {
         part: Position,
         child: Child,
     );
-}
 
-/// Release the bindings of one completed document.
-pub(crate) trait ClearSlots {
     /// Drop each key while retaining the allocated table.
     fn clear(&self, children: &mut HashMap<ChildKey, NamedKey>);
 }

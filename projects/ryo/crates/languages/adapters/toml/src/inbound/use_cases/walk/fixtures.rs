@@ -67,7 +67,9 @@ where
     let view = FileViewService::new(instruments.clone(), ryo_language::CellsService);
     let documents =
         crate::domain::documents::service::DocumentsService::new(instruments.clone(), view.clone());
-    crate::compose_walk(instruments, view, documents, FailingSyntax)
+    let diagnostics =
+        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone());
+    crate::compose_walk(instruments, view, documents, FailingSyntax, diagnostics)
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.

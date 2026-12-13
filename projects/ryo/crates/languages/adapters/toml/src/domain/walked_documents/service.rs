@@ -5,8 +5,8 @@
 //! its most recent member, as TOML says. An ordinal counts among the entries of the owner the entry resolves to.
 //! The pass is made once for a file, by the first fill that needs it.
 
-use super::interface::{BuildDocument, WalkedDocuments};
-use crate::domain::documents::interface::{Documents, VisitDocument};
+use super::interface::WalkedDocuments;
+use crate::domain::documents::interface::Documents;
 use crate::domain::documents::types::{Header, Keyness};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
@@ -39,7 +39,7 @@ pub(crate) struct WalkedDocumentsService<I, V, D, S, M> {
     model: M,
 }
 
-impl<I: ryo_language::Instruments, V: FileView, D: Documents + VisitDocument, S: KeySlots, M: Model>
+impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Model>
     WalkedDocumentsService<I, V, D, S, M>
 {
     /// Bind dependencies for the lifetime of the provider.
@@ -369,8 +369,8 @@ impl<I: ryo_language::Instruments, V: FileView, D: Documents + VisitDocument, S:
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView, D: Documents + VisitDocument, S: KeySlots, M: Model>
-    WalkedDocuments for WalkedDocumentsService<I, V, D, S, M>
+impl<I: ryo_language::Instruments, V: FileView, D: Documents, S: KeySlots, M: Model> WalkedDocuments
+    for WalkedDocumentsService<I, V, D, S, M>
 {
     fn modelled<'a, K>(&self, file: &'a mut TomlFile<'_, K>) -> ModelledFile<'a, K>
     where
@@ -385,6 +385,40 @@ impl<I: ryo_language::Instruments, V: FileView, D: Documents + VisitDocument, S:
             model: &*file.model,
             syntax,
         }
+    }
+
+    fn build(&self, tree: &TomlSyntax<'_, impl ryo_language::Instruments>, model: &mut TomlModel) {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FileViews.build)
+            )));
+        self.model.clear(model);
+        let root = Position::from(0_u32);
+        // The document is a table of keys: its root mapping, `standard`, anchored at the root and owned by it.
+        record_mapping(
+            model,
+            root,
+            MappingKind::Standard,
+            root,
+            Count::from(0_usize),
+        );
+        self.documents.visit_document(
+            tree,
+            root,
+            model,
+            |model, header| match header {
+                Header::Table(at) => self.table(tree, model, at),
+                Header::Member(at) => self.member(tree, model, at),
+            },
+            |model, owner, at| self.pair(tree, model, owner, at),
+        );
+        model.mappings.sort_unstable_by_key(|each| each.id);
+        model.entries.sort_unstable_by_key(|each| each.occurrence);
+        model.elements.sort_unstable_by_key(|each| each.occurrence);
+        self.instruments.leave(start, &[]);
     }
 }
 
@@ -446,42 +480,4 @@ fn record_element(
         owner,
         ordinal: Integer::from(i64::try_from(usize::from(ordinal)).unwrap_or(i64::MAX)),
     });
-}
-
-impl<I: ryo_language::Instruments, V: FileView, D: Documents + VisitDocument, S: KeySlots, M: Model>
-    BuildDocument for WalkedDocumentsService<I, V, D, S, M>
-{
-    fn build(&self, tree: &TomlSyntax<'_, impl ryo_language::Instruments>, model: &mut TomlModel) {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(FileViews.build)
-            )));
-        self.model.clear(model);
-        let root = Position::from(0_u32);
-        // The document is a table of keys: its root mapping, `standard`, anchored at the root and owned by it.
-        record_mapping(
-            model,
-            root,
-            MappingKind::Standard,
-            root,
-            Count::from(0_usize),
-        );
-        self.documents.visit_document(
-            tree,
-            root,
-            model,
-            |model, header| match header {
-                Header::Table(at) => self.table(tree, model, at),
-                Header::Member(at) => self.member(tree, model, at),
-            },
-            |model, owner, at| self.pair(tree, model, owner, at),
-        );
-        model.mappings.sort_unstable_by_key(|each| each.id);
-        model.entries.sort_unstable_by_key(|each| each.occurrence);
-        model.elements.sort_unstable_by_key(|each| each.occurrence);
-        self.instruments.leave(start, &[]);
-    }
 }

@@ -39,7 +39,7 @@ fn subject((): Input) -> Result<Value, Failure> {
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::new(observed.clone());
     let root = RootPath::from(String::new());
-    let resolved = contract.resolve(&ProjectRequest {
+    let request = ProjectRequest {
         search_scope: &search_scope,
         given_inventory: &given_inventory,
         observed_entries: &observed_entries,
@@ -49,7 +49,18 @@ fn subject((): Input) -> Result<Value, Failure> {
         files: &[],
         notes: &[],
         wanted: &[],
-    })?;
+    };
+    let resolved = contract.resolve(&request)?;
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let context = crate::fixtures::contracts::CountedReader {
+        reader: ryo_language::ProjectContextService,
+        calls: std::sync::Arc::clone(&calls),
+    };
+    let kit = crate::fixtures::contract::QuietKit;
+    let counted =
+        super::use_case::ProjectContract::new(kit, ryo_language::FilesService::new(kit), context);
+    assert_eq!(counted.resolve(&request)?.observed_entries, observed);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
     let reasons_ok = format!(
         "{:?}",
         contract.module_identity::<crate::fixtures::contract::QuietKit>()

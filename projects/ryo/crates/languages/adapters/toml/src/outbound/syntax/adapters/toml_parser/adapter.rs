@@ -32,7 +32,7 @@ use toml_parser::{ErrorSink, Span};
 pub(crate) struct SyntaxTomlParserAdapter<I, R, U> {
     /// Retains decoded tokens for the relation readers.
     pub(crate) recorder: R,
-    /// The instrument kit supplied by the language composition root.
+    /// Parser passes bound to the provider's source reader and measuring kit.
     pub(crate) passes: TomlPasses<I, U>,
 }
 
@@ -183,7 +183,7 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
 
 impl<
     I: ryo_language::Instruments,
-    R: crate::domain::file_view::interface::RecordDecoded + Send + Sync,
+    R: crate::domain::file_view::interface::FileView + Send + Sync,
     U: ryo_language::Trees + Send + Sync,
 > SyntaxPort<I> for SyntaxTomlParserAdapter<I, R, U>
 {
