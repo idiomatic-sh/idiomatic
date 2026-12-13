@@ -206,7 +206,7 @@ impl crate::subject::HostTables for LargeTextHost {
     fn shapes(&self) -> &[ryo_table::Shape] {
         &self.shapes
     }
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         relation: ryo_operators::HostedNumber,
         words: &mut ryo_language::Dictionary<K>,
@@ -214,6 +214,7 @@ impl crate::subject::HostTables for LargeTextHost {
     ) -> Result<(), crate::subject::FileRefusal>
     where
         W: ryo_language::TableFill,
+        K: instrumentation::Instruments,
     {
         use ryo_symbols::{Intern as _, TextBytes};
         use ryo_table::CellWord;

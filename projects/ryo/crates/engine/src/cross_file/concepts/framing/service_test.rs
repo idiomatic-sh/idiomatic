@@ -53,7 +53,7 @@ impl HostTables for MockHost {
         &self.shapes
     }
 
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -61,6 +61,7 @@ impl HostTables for MockHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         if let Some(err) = &self.fail {
             return Err(err.clone());
@@ -144,7 +145,7 @@ impl HostTables for FileAndNumberHost {
         &self.shapes
     }
 
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -152,6 +153,7 @@ impl HostTables for FileAndNumberHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         let mut c0 = fill.take();
         let mut c1 = fill.take();
@@ -258,7 +260,7 @@ impl HostTables for EmptyHost {
         &[]
     }
 
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -266,6 +268,7 @@ impl HostTables for EmptyHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }

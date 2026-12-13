@@ -59,7 +59,7 @@ impl HostTables for NoHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _: HostedNumber,
         _: &mut Dictionary<K>,
@@ -67,6 +67,7 @@ impl HostTables for NoHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
@@ -74,17 +75,20 @@ impl HostTables for NoHost {
 
 struct NoRun;
 impl Run<TestStore> for NoRun {
-    fn run<K: instrumentation::Instruments>(
+    fn run<K>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
         _: &mut impl PlanInputs<TestStore, Instruments = K>,
         _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
-    fn as_of_excluding<K: instrumentation::Instruments>(
+    fn as_of_excluding<K>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
@@ -92,7 +96,10 @@ impl Run<TestStore> for NoRun {
         _: &mut FileBuffers<TestStore>,
         _: &mut impl PlanInputs<TestStore, Instruments = K>,
         _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
 }

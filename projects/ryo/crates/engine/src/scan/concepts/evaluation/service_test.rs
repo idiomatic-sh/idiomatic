@@ -71,7 +71,7 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _: HostedNumber,
         _: &mut Dictionary<K>,
@@ -79,6 +79,7 @@ impl HostTables for EmptyHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
@@ -91,7 +92,7 @@ impl ProjectTables for EmptyProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K: instrumentation::Instruments>(
+    fn witness<W, K>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
@@ -101,16 +102,18 @@ impl ProjectTables for EmptyProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K: instrumentation::Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         if self.fail {
             Err(FileRefusal::Project(ProjectRefusal::from(
@@ -131,7 +134,7 @@ impl ProjectTables for CountingProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K: instrumentation::Instruments>(
+    fn witness<W, K>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
@@ -141,16 +144,18 @@ impl ProjectTables for CountingProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K: instrumentation::Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
         for (&rel, filler) in request.wanted.iter().zip(request.fills.iter_mut()) {
@@ -275,17 +280,20 @@ impl ScreeningPassEnv for PassEnv {
 
 struct EmptyRunner;
 impl Run<TestStore> for EmptyRunner {
-    fn run<K: instrumentation::Instruments>(
+    fn run<K>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
         _: &mut FileBuffers<TestStore>,
         _: &mut impl PlanInputs<TestStore, Instruments = K>,
         _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
-    fn as_of_excluding<K: instrumentation::Instruments>(
+    fn as_of_excluding<K>(
         &self,
         _: &PreparedProgram,
         _: PlanNodeId,
@@ -293,7 +301,10 @@ impl Run<TestStore> for EmptyRunner {
         _: &mut FileBuffers<TestStore>,
         _: &mut impl PlanInputs<TestStore, Instruments = K>,
         _: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
 }

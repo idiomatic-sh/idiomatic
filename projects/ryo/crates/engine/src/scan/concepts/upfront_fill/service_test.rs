@@ -167,7 +167,7 @@ impl ProjectTables for MalformedWitnessProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K: instrumentation::Instruments>(
+    fn witness<W, K>(
         &self,
         _relation: Relation,
         _path: SourcePath<'_>,
@@ -177,6 +177,7 @@ impl ProjectTables for MalformedWitnessProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         // Write 1 column when the project relation requires more, triggering TableError.
         let mut col = output.take();
@@ -184,13 +185,14 @@ impl ProjectTables for MalformedWitnessProject {
         output.column(col);
         WitnessAvailability::Known
     }
-    fn file_tables<O, W, K: instrumentation::Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(ProjectFileRead {
             partial: Vec::new(),

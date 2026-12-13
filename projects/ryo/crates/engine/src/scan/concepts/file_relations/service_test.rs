@@ -36,7 +36,7 @@ impl HostTables for StaticHost {
         &self.shapes
     }
 
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         relation: HostedNumber,
         words: &mut Dictionary<K>,
@@ -44,6 +44,7 @@ impl HostTables for StaticHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         if u32::from(relation) == 1_u32 && self.fail_second {
             return Err(FileRefusal::Project("bad host".to_owned().into()));

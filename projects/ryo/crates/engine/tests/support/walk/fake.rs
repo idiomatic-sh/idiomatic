@@ -333,7 +333,10 @@ impl ProjectEngine for NoopProjectEngine {
 }
 
 /// Builds a `LanguageConnection` backed by `DemoWalk`.
-pub(crate) fn demo_connection<I: Instruments>(name: &str, kit: I) -> LanguageConnection<I> {
+pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection<I>
+where
+    I: Instruments,
+{
     let walk = NumberedWalk::new(
         DemoWalk(kit.clone()),
         ryo_symbols::DictionaryFactory::new(kit.clone()),

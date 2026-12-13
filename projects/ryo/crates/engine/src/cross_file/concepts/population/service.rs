@@ -859,7 +859,7 @@ where
         }
     }
 
-    fn witness<W, Kit: Instruments>(
+    fn witness<W, Kit>(
         &self,
         part: Relation,
         path: SourcePath<'_>,
@@ -869,6 +869,7 @@ where
     ) -> WitnessAvailability
     where
         W: TableFill,
+        Kit: Instruments,
     {
         let Some(entry) = self.parts.get(&part) else {
             return WitnessAvailability::Unavailable;
@@ -882,13 +883,14 @@ where
         WitnessAvailability::Known
     }
 
-    fn file_tables<O, W, Kit: Instruments>(
+    fn file_tables<O, W, Kit>(
         &self,
         request: FileTablesRequest<'_, O, W, Kit>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        Kit: Instruments,
     {
         let FileTablesRequest {
             file,

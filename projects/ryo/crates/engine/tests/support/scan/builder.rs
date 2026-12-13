@@ -37,7 +37,7 @@ impl HostTables for DemoHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -45,6 +45,7 @@ impl HostTables for DemoHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: Instruments,
     {
         Ok(())
     }
@@ -58,7 +59,7 @@ impl ProjectTables for DemoProjectTables {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K: Instruments>(
+    fn witness<W, K>(
         &self,
         _relation: Relation,
         _path: SourcePath<'_>,
@@ -68,16 +69,18 @@ impl ProjectTables for DemoProjectTables {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K: Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: Instruments,
     {
         Ok(ProjectFileRead::default())
     }
@@ -313,13 +316,16 @@ impl<C> CrossFileSink<Store<C>> for RecordingSink
 where
     C: CrossingCounter + 'static,
 {
-    fn carry<'t, K: Instruments>(
+    fn carry<'t, K>(
         &mut self,
         _source: CarrySource<'_, K>,
         buffers: &mut FileBuffers<Store<C>>,
         _file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, TestTable<C>>>,
-    ) -> Result<(), TableError> {
+    ) -> Result<(), TableError>
+    where
+        K: Instruments,
+    {
         for item in tables {
             self.carried_blocks += 1_usize;
             let reader = ryo_operators::run::service::read(buffers, item.table);

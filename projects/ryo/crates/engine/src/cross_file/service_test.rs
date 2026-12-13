@@ -63,7 +63,7 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _: HostedNumber,
         _: &mut Dictionary<K>,
@@ -71,6 +71,7 @@ impl HostTables for TestHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }

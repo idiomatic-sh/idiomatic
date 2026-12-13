@@ -13,9 +13,8 @@ use instrumentation::{Instruments, Off};
 use ryo_engine::{
     BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handover, Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach,
-    ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
-    UnboundedBudget,
+    Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
+    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread, UnboundedBudget,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -298,10 +297,7 @@ where
 }
 
 /// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
-fn run_cross_file_pass<I, const REQUESTS: usize>(
-    state: &CrossFilePrepared<I>,
-    mut handovers: Vec<Handover<BenchStore, I>>,
-) -> CrossFileObserved
+fn run_cross_file_pass<I, const REQUESTS: usize>(state: &CrossFilePrepared<I>) -> CrossFileObserved
 where
     I: Instruments + Clone,
 {
@@ -323,6 +319,10 @@ where
         .0
         .project_population(&state.1, &[RuleOrdinal::from(2)], mk_in());
     let reach = u64::from(pop.per_file(RuleOrdinal::from(2)) == ProjectReach::WholeProject);
+    let Ok(mut handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1, &state.0)
+    else {
+        return CrossFileObserved::default();
+    };
     for handover in &mut handovers {
         state.0.receive(handover);
     }
@@ -436,10 +436,7 @@ where
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        carry_files_into_handovers(&state.2, &state.3, &state.1, &state.0).map_or_else(
-            |_| CrossFileObserved::default(),
-            |handovers| run_cross_file_pass::<_, REQUESTS>(state, handovers),
-        )
+        run_cross_file_pass::<_, REQUESTS>(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -467,8 +464,6 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
     let state = build_cross_file_state("target", files, memberships, Off);
     bencher.bench_local(|| {
-        if let Ok(handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1, &state.0) {
-            let _observed = black_box(run_cross_file_pass::<_, 2>(&state, handovers));
-        }
+        let _observed = black_box(run_cross_file_pass::<_, 2>(&state));
     });
 }

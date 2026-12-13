@@ -66,7 +66,7 @@ impl HostTables for TestHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -74,6 +74,7 @@ impl HostTables for TestHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
@@ -84,7 +85,7 @@ impl ProjectTables for TestProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K: instrumentation::Instruments>(
+    fn witness<W, K>(
         &self,
         _part: Relation,
         _path: SourcePath<'_>,
@@ -94,16 +95,18 @@ impl ProjectTables for TestProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K: instrumentation::Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(ProjectFileRead::default())
     }

@@ -49,7 +49,7 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: instrumentation::Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -57,6 +57,7 @@ impl HostTables for EmptyHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(())
     }
@@ -69,7 +70,7 @@ impl ProjectTables for StubProject {
     fn reads_in_visit(&self) -> NoteRequest {
         self.wants_notes
     }
-    fn witness<W, K: instrumentation::Instruments>(
+    fn witness<W, K>(
         &self,
         _part: Relation,
         _path: SourcePath<'_>,
@@ -79,16 +80,18 @@ impl ProjectTables for StubProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K: instrumentation::Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         Ok(ProjectFileRead::default())
     }
@@ -194,17 +197,20 @@ impl ScreeningPassEnv for StubPassEnv {
 
 struct StubRunner;
 impl Run<TestStore> for StubRunner {
-    fn run<K: instrumentation::Instruments>(
+    fn run<K>(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
         _buffers: &mut FileBuffers<TestStore>,
         _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
         _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
-    fn as_of_excluding<K: instrumentation::Instruments>(
+    fn as_of_excluding<K>(
         &self,
         _program: &PreparedProgram,
         _node: PlanNodeId,
@@ -212,7 +218,10 @@ impl Run<TestStore> for StubRunner {
         _buffers: &mut FileBuffers<TestStore>,
         _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
         _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         Ok(())
     }
 }

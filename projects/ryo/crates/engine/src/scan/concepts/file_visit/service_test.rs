@@ -37,7 +37,7 @@ impl HostTables for NoopHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         _words: &mut Dictionary<K>,
@@ -45,6 +45,7 @@ impl HostTables for NoopHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: Instruments,
     {
         Ok(())
     }
@@ -175,11 +176,12 @@ fn compute_file_demand_records_out_of_range_binding_as_unbound() {
     ));
 }
 
-fn assert_interned_demand_borrows_without_cloning<S, L, H, I: Instruments>(
+fn assert_interned_demand_borrows_without_cloning<S, L, H, I>(
     core: &super::types::ScanScratchCore<'_, S, L, H, I>,
     enabled: &[EnabledRule],
 ) where
     S: ryo_table::Tables,
+    I: Instruments,
 {
     let common_rules = EnabledRules {
         selection: SelectionNumber::from(7_u32),
@@ -473,7 +475,7 @@ impl HostTables for CountingHost {
         &self.shapes
     }
 
-    fn fill<W, K: Instruments>(
+    fn fill<W, K>(
         &self,
         _relation: HostedNumber,
         words: &mut Dictionary<K>,
@@ -481,6 +483,7 @@ impl HostTables for CountingHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: Instruments,
     {
         let _prev = self.fills.fetch_add(1_usize, Ordering::SeqCst);
         let word = words.intern(TextBytes::from(&b"shared_host_token"[..]));
@@ -794,7 +797,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
         shared.host_tables.groups.get(&k1).expect("k1 hosts"),
     ));
 
-    let core = visit.open_core_with_hosts(
+    let mut core = visit.open_core_with_hosts(
         &shared,
         WorkerShare(Count::from(1_usize)),
         JobRules(&places),
@@ -810,6 +813,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
             rules: &[],
         },
     );
+    visit.ensure_language_groups_opened(&mut core, lang1);
     let counters = core.open_counters;
     let mut scratch: ScanScratch<'_, _, _, _, (), Off> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);

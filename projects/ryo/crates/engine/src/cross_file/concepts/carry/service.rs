@@ -248,12 +248,14 @@ where
 ///
 /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
 /// reserved vocabulary for `source.language` differ in length.
-pub(crate) fn source_numbers<'a, S, I: Instruments, K: Instruments>(
+pub(crate) fn source_numbers<'a, S, I, K>(
     source: CarrySource<'a, K>,
     handover: &'a mut Handover<S, I>,
 ) -> Result<SourceNumbers<'a, S, I, K>, TableError>
 where
     S: Tables,
+    I: Instruments,
+    K: Instruments,
 {
     let mut words = FxHashMap::default();
     let dst_reasons: &[TextId] = match source.language {
@@ -336,7 +338,7 @@ impl<S, I: Instruments> CrossFileSink<S> for FileHandover<'_, S, I>
 where
     S: Tables,
 {
-    fn carry<'t, K: Instruments>(
+    fn carry<'t, K>(
         &mut self,
         source: CarrySource<'_, K>,
         buffers: &mut FileBuffers<S>,
@@ -345,6 +347,7 @@ where
     ) -> Result<(), TableError>
     where
         S::Table: 't,
+        K: Instruments,
     {
         if self.intake == IntakeState::Finalized {
             return Err(TableError::UnboundFile {
@@ -480,12 +483,13 @@ impl PackedSuffix {
 
 /// Interns all distinct suffix words and paths across every worker handover in deterministic
 /// sorted order so subsequent per-worker consumption needs only read-only canonical lookups.
-fn intern_canonical_vocabulary<S, I: Instruments>(
+fn intern_canonical_vocabulary<S, I>(
     handed: &[Handover<S, I>],
     joined: &mut JoinedHandovers<S, I>,
 ) -> Result<(), TableError>
 where
     S: Tables,
+    I: Instruments,
 {
     let total_words: usize = handed
         .iter()
@@ -515,7 +519,7 @@ where
 }
 
 /// Builds one worker's canonical word and file renumbering tables into reusable scratch vectors.
-fn fill_worker_maps<S, I: Instruments>(
+fn fill_worker_maps<S, I>(
     handover: &Handover<S, I>,
     joined: &JoinedHandovers<S, I>,
     wmap: &mut Vec<Half>,
@@ -523,6 +527,7 @@ fn fill_worker_maps<S, I: Instruments>(
 ) -> Result<(), TableError>
 where
     S: Tables,
+    I: Instruments,
 {
     let prefix = handover.prefix_count.0;
     let prefix_usize = usize::try_from(prefix).unwrap_or(0_usize);
@@ -557,13 +562,14 @@ where
 
 /// Consumes worker handovers one at a time, dropping each worker's suffix, paths, and packed
 /// blocks immediately as its records are renumbered and folded into `joined`.
-fn consume_renumbered_handovers<S, I: Instruments>(
+fn consume_renumbered_handovers<S, I>(
     handed: Handovers<S, I>,
     store: &mut S,
     joined: &mut JoinedHandovers<S, I>,
 ) -> Result<BlockCount, TableError>
 where
     S: Tables,
+    I: Instruments,
 {
     let shared_rejected = std::sync::Arc::new(OwnedCutFrontier::SyntaxRejected);
     let (mut total_blocks, mut total_frontiers, mut total_dispatched) = (0_usize, 0_usize, 0_usize);
@@ -674,8 +680,8 @@ where
     /// Constructs a carry service instrumented with `instruments`.
     pub(crate) const fn new(instruments: I, dictionaries: D) -> Self {
         Self {
-            instruments,
             dictionaries,
+            instruments,
         }
     }
 

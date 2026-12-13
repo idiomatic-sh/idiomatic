@@ -311,12 +311,15 @@ where
 }
 
 /// Runs `ScanService` over two worker shards for split Rule 2 into two authentic [`Handover`]s.
-pub(crate) fn carry_files_into_handovers<I: Instruments>(
+pub(crate) fn carry_files_into_handovers<I>(
     present: &str,
     raw: &[FixtureFile],
     programs: &Programs,
     cross_file: &impl CrossFile<Store = BenchStore, Instruments = I>,
-) -> Result<Vec<Handover<BenchStore, I>>, ReplayError> {
+) -> Result<Vec<Handover<BenchStore, I>>, ReplayError>
+where
+    I: Instruments,
+{
     let state = build_scan_state(build_engine_programs(present), raw.to_vec(), Off)?;
     let place = BindingPlace(Count::from(0));
     let enabled = [0_u32, 1].map(|req| EnabledRule {

@@ -124,14 +124,17 @@ struct RecordingRunner {
 }
 
 impl Run<TestStore> for RecordingRunner {
-    fn run<K: instrumentation::Instruments>(
+    fn run<K>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
         buffers: &mut FileBuffers<TestStore>,
         _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
         _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         let shape = ryo_operators::prepare::service::shape(program, node);
         let prepared = ryo_operators::run::service::prepare(buffers, shape);
         let mut writer = ryo_operators::run::service::write(
@@ -146,7 +149,7 @@ impl Run<TestStore> for RecordingRunner {
         Ok(())
     }
 
-    fn as_of_excluding<K: instrumentation::Instruments>(
+    fn as_of_excluding<K>(
         &self,
         program: &PreparedProgram,
         node: PlanNodeId,
@@ -154,7 +157,10 @@ impl Run<TestStore> for RecordingRunner {
         buffers: &mut FileBuffers<TestStore>,
         _inputs: &mut impl PlanInputs<TestStore, Instruments = K>,
         _resources: &mut impl Resources<Instruments = K>,
-    ) -> Result<(), OperatorFault> {
+    ) -> Result<(), OperatorFault>
+    where
+        K: instrumentation::Instruments,
+    {
         self.excluded_seen
             .lock()
             .expect("lock")

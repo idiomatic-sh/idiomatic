@@ -164,7 +164,10 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     );
 }
 
-fn sample_visit<I: instrumentation::Instruments>(files: Vec<FilePath>) -> VisitContext<I> {
+fn sample_visit<I>(files: Vec<FilePath>) -> VisitContext<I>
+where
+    I: instrumentation::Instruments,
+{
     VisitContext {
         root: RootPath::from("/repo".to_owned()),
         repository: Repository::Given,

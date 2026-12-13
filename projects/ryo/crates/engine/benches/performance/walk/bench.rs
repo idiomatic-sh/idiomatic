@@ -48,7 +48,7 @@ impl HostTables for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
-    fn fill<W, K: Instruments>(
+    fn fill<W, K>(
         &self,
         _: HostedNumber,
         _: &mut Dictionary<K>,
@@ -56,6 +56,7 @@ impl HostTables for EmptyHost {
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: Instruments,
     {
         Ok(())
     }
@@ -75,7 +76,7 @@ impl ProjectTables for EmptyHost {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K: Instruments>(
+    fn witness<W, K>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
@@ -85,16 +86,18 @@ impl ProjectTables for EmptyHost {
     ) -> WitnessAvailability
     where
         W: TableFill,
+        K: Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K: Instruments>(
+    fn file_tables<O, W, K>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
+        K: Instruments,
     {
         Ok(ProjectFileRead::default())
     }
@@ -400,7 +403,7 @@ impl<I: Instruments> WalkUseCase for ScanWalk<I> {
 #[derive(Default)]
 pub(crate) struct CountingSink(pub u64, pub u64);
 impl CrossFileSink<Store> for CountingSink {
-    fn carry<'t, K: Instruments>(
+    fn carry<'t, K>(
         &mut self,
         _: CarrySource<'_, K>,
         _: &mut FileBuffers<Store>,
@@ -409,6 +412,7 @@ impl CrossFileSink<Store> for CountingSink {
     ) -> Result<(), TableError>
     where
         TestTable: 't,
+        K: Instruments,
     {
         self.0 = self
             .0

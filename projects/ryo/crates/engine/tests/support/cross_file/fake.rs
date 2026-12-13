@@ -61,13 +61,16 @@ impl RuleBudget for SelectiveBudget {
 }
 
 /// Scans one file with a real `ScanService` into a fresh `Handover` via `FileHandover`.
-pub(crate) fn scan_file_into_handover<I: instrumentation::Instruments>(
+pub(crate) fn scan_file_into_handover<I>(
     svc: &impl crate::subject::CrossFile<Store = CrossFileStore, Instruments = I>,
     programs: &ryo_programs::Programs,
     paths: &[SourcePath<'_>],
     file_id: u32,
     bytes: &[u8],
-) -> Handover<CrossFileStore, I> {
+) -> Handover<CrossFileStore, I>
+where
+    I: instrumentation::Instruments,
+{
     let scan_svc = scan_service(Off);
     let reqs = ScreenRequirements::for_programs(programs);
     let conn = demo_connection("alpha", Off);
