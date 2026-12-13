@@ -1,5 +1,6 @@
 //! Read the projections, prerequisite relations and counts of a prepared screen.
 
+use crate::screen::concepts::exact::types::LocationColumn;
 use ryo_plan::BindingNumber;
 use ryo_programs::TreeNeed;
 use ryo_relations::Relation;
@@ -7,6 +8,12 @@ use ryo_table::Count;
 
 /// Read the projections, prerequisite relations and counts of a prepared screen.
 pub trait ScreenPlan {
+    /// One entry per root in emit order. Preserve gaps so masks stay aligned.
+    fn root_columns(
+        &self,
+        binding: BindingNumber,
+    ) -> impl Iterator<Item = Option<&[LocationColumn]>>;
+
     /// The relations to fill in one provider call before the checks pass runs.
     #[must_use = "Fill these relations ahead of checks when scheduling provider reads."]
     fn asked_first(&self) -> &[Relation];

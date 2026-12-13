@@ -22,6 +22,7 @@ use super::types::{
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::screen::concepts::clause_scratch::interface::ClauseScratch as _;
+use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes;
 use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup;
 use crate::screen::concepts::screen_plan::interface::ScreenPlan;
@@ -506,28 +507,16 @@ impl ScreenResults for ScreenScratch {
 
     fn located<'a>(
         &'a self,
-        screens: &'a Screens,
+        screens: &'a impl ScreenPlan,
         binding: BindingNumber,
     ) -> impl Iterator<Item = LocatedNodes<'a>> {
         let masks = self.exact.get(&binding).map_or(&[][..], Vec::as_slice);
-        let prog_state = &screens.program;
-        let roots = prog_state
-            .by_binding
-            .get(&binding)
-            .map_or(&[][..], |plan| plan.roots.as_ref());
-        roots
-            .iter()
-            .zip(masks.iter())
-            .filter_map(|(root_idx, mask)| {
-                let Ok(cert_pos) = prog_state
-                    .exact
-                    .binary_search_by_key(root_idx, |cert| cert.root)
-                else {
-                    return None;
-                };
-                let cert = prog_state.exact.get(cert_pos)?;
+        screens
+            .root_columns(binding)
+            .zip(masks)
+            .filter_map(|(columns, mask)| {
                 Some(LocatedNodes {
-                    columns: &cert.columns,
+                    columns: columns?,
                     nodes: NodeSet::from_words(&mask.words),
                 })
             })
@@ -576,6 +565,25 @@ impl ScreenCleanup for ScreenScratch {
 }
 
 impl ScreenPlan for Screens {
+    fn root_columns(
+        &self,
+        binding: BindingNumber,
+    ) -> impl Iterator<Item = Option<&[LocationColumn]>> {
+        let roots = self
+            .program
+            .by_binding
+            .get(&binding)
+            .map_or(&[][..], |plan| plan.roots.as_ref());
+        roots.iter().map(|root| {
+            let index = self
+                .program
+                .exact
+                .binary_search_by_key(root, |cert| cert.root)
+                .ok()?;
+            Some(self.program.exact.get(index)?.columns.as_ref())
+        })
+    }
+
     fn asked_first(&self) -> &[Relation] {
         &self.asked_first
     }

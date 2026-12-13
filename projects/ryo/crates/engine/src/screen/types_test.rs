@@ -103,6 +103,7 @@ fn screen_scratch_default_reports_empty_absent_and_zero_deltas() {
 fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
     use super::concepts::evaluate::types::TaggedSlot;
     use super::concepts::screen_cleanup::interface::ScreenCleanup as _;
+    use super::concepts::witness_scratch::interface::WitnessScratch as _;
     use ryo_symbols::{TextCount, TextId};
     use ryo_tree::Presence;
 
@@ -120,9 +121,25 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
         },
     ];
     assert_eq!(scratch.absent(binding), &[Presence::Present]);
+    let capacity = scratch.eval.tag_cache.slots.capacity();
+    let _old_masks = scratch
+        .exact
+        .insert(binding, vec![WitnessBitMask::default()]);
+    scratch.eval.literal_positions.scanned_delta = Count::from(3_usize);
+    scratch.eval.distinct_pairs = Count::from(4_usize);
     scratch.end_file_and_shrink();
+    assert!(!scratch.exact.contains_key(&binding));
+    assert_eq!(scratch.literal_positions(), Count::from(0_usize));
+    // Pair counts are reset at the start of the next evaluation.
+    scratch.eval.reset_file(
+        Count::from(0_usize),
+        Count::from(0_usize),
+        Count::from(0_usize),
+    );
+    assert_eq!(scratch.distinct_pairs(), Count::from(0_usize));
     assert_eq!(scratch.absent(binding), &[]);
     scratch.clear_ephemeral_words(TextCount::from(2_u64));
+    assert_eq!(scratch.eval.tag_cache.slots.capacity(), capacity);
     let subjects: Vec<_> = scratch
         .eval
         .tag_cache

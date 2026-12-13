@@ -4,7 +4,7 @@ use crate::screen::concepts::clauses::types::RawClause;
 
 /// Combine and normalize clause lists while preserving safe prerequisites.
 pub(crate) trait ClauseAlgebra {
-    /// Merges all clauses from `other`, keeping canonical order and capping at [`CLAUSE_CAP`].
+    /// Merges all clauses from `other`, keeping canonical order and capping at `CLAUSE_CAP`.
     fn include(&mut self, other: &Self);
 
     /// Appends one clause and re-normalizes.

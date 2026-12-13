@@ -7,7 +7,7 @@ use crate::screen::types::{ParseRecovery, Verdict};
 pub(crate) enum GuardDecision {
     /// Binding already has a final verdict (`Skip`, `Run`, or `DeferredEmpty`).
     Resolved(Verdict),
-    /// Binding proceeds to witness evaluation with its prepared plan.
+    /// Binding proceeds to witness evaluation.
     Evaluate,
 }
 

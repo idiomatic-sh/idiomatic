@@ -53,8 +53,6 @@ impl ClauseList {
     }
 }
 
-impl FileClauseState {}
-
 /// Builds an offer map from `language.relations` for provenance checks.
 pub(crate) fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
     language

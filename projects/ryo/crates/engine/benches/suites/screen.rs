@@ -13,7 +13,6 @@ use crate::screening::{
 use crate::walk::{ScanWalk, fill_functions, fill_token_links};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_engine::ScreenPlan as _;
 use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
 use ryo_engine::screen::concepts::compile::types::{
     DOMAIN_EMPTY, ExactProjectionSpec, NEED_EMPTY, RootIndex,
@@ -26,6 +25,7 @@ use ryo_engine::{
     ProjectionCoverage, RowsKnown, Screen as _, ScreenFile, ScreenRequirements, ScreenScratch,
     ScreenService, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
 };
+use ryo_engine::{Occupancy, ProvedNodes as _, ScreenPlan as _, ScreenResults as _};
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{
     BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
@@ -483,6 +483,86 @@ where
     ))
 }
 
+/// Exercise the worker's result views on a known three-token file outside the timed pass.
+/// Nodes 0 and 1 precede tokens 2, 3 and 4. Only token 2 spells "target".
+fn verify_screen_views() -> Result<(), ReplayError> {
+    let mut state = build_screen_state("target", vec![synthetic_file(0, "target")], Off)?;
+    let (kinds, fields) = screen_vocab();
+    let lang = bench_screen_language(&kinds, &fields);
+    let bindings = [BindingNumber(Count::from(0)), BindingNumber(Count::from(1))];
+    let screens = state.0.prepare_screens(
+        &state.1,
+        &ScreenRequirements::for_programs(&state.1),
+        &state.2,
+        &[RuleOrdinal::from(0), RuleOrdinal::from(1)],
+        ScreenTarget::Claimed(&lang),
+        &mut state.4,
+    );
+    let columns = [
+        LocationColumn::Node,
+        LocationColumn::File,
+        LocationColumn::Span,
+    ];
+    if screens.requirement_programs() != Count::from(2_usize)
+        || screens.certified_roots() != Count::from(2_usize)
+        || bindings.iter().any(|&binding| {
+            screens.tree_needs(binding) != [ryo_programs::TreeNeed::Words]
+                || !screens.root_columns(binding).eq([Some(columns.as_slice())])
+        })
+    {
+        return Err(ReplayError::new(format!(
+            "unexpected function plans {:?} {:?} {:?} {:?}",
+            screens.requirement_programs(),
+            screens.certified_roots(),
+            bindings.map(|binding| screens.tree_needs(binding)),
+            bindings.map(|binding| screens.root_columns(binding).collect::<Vec<_>>())
+        )));
+    }
+    let file = state
+        .6
+        .first()
+        .ok_or_else(|| ReplayError::new("missing three-token file"))?;
+    let view = CorpusScreenFile(file, &state.3, &state.4, &state.5);
+    let mut scratch = ScreenScratch::default();
+    let mut verdicts = [Verdict::Run; 2];
+    state
+        .0
+        .contents(&screens, &bindings, &view, &mut scratch, &mut verdicts);
+    state
+        .0
+        .checks(&screens, &bindings, &view, &mut scratch, &mut verdicts);
+    if verdicts != [Verdict::ExactCandidate; 2]
+        || scratch.distinct_pairs() != Count::from(2_usize)
+        || scratch.literal_positions() != Count::from(0_usize)
+    {
+        return Err(ReplayError::new(format!(
+            "unexpected witness pass {:?} {:?} {:?}",
+            verdicts,
+            scratch.distinct_pairs(),
+            scratch.literal_positions()
+        )));
+    }
+    for (binding, positions) in bindings.into_iter().zip([&[2_u32, 3, 4][..], &[2_u32][..]]) {
+        let mut locations = scratch.located(&screens, binding);
+        let first = locations
+            .next()
+            .ok_or_else(|| ReplayError::new("missing certified location"))?;
+        if locations.next().is_some()
+            || first.columns != columns
+            || first.nodes.occupancy() != Occupancy::Occupied
+            || !first
+                .nodes
+                .iter()
+                .eq(positions.iter().copied().map(Position::from))
+        {
+            return Err(ReplayError::new(format!(
+                "incorrect locations for {binding:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Executes `prepare_screens` plus per-file `contents` and `checks`, optionally inside `bencher`.
 fn run_screen_pass<I>(
     state: &mut ScreenPrepared<I>,
@@ -583,6 +663,7 @@ where
             <Self as ReplayCase<I>>::OPERATION,
             fixture.files.len(),
         )?;
+        verify_screen_views()?;
         let exp = fixture.expected;
         let mut decisions = Vec::with_capacity(fixture.files.len());
         for (ordinal, file) in fixture.files.iter().enumerate() {
@@ -655,6 +736,7 @@ pub(crate) fn branch_case(
     kit: ryo_replay::ComponentKit,
     branch: Branch,
 ) -> Result<Preparation<ScreenPrepared<ryo_replay::ComponentKit>, ScreenObserved>, ReplayError> {
+    verify_screen_views()?;
     let (word, file) = crate::corpus::select_file(capture, branch)?;
     let (counts, verdicts) = match branch {
         Branch::Match => ([1, 0, 0, 2, 1], [Verdict::ExactCandidate; 2]),

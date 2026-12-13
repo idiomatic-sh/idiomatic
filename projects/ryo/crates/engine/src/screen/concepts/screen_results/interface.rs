@@ -1,6 +1,7 @@
 //! Read the results and counters of the current file.
 
-use crate::screen::types::{LocatedNodes, Screens};
+use crate::screen::concepts::screen_plan::interface::ScreenPlan;
+use crate::screen::types::LocatedNodes;
 use ryo_plan::BindingNumber;
 use ryo_table::Count;
 use ryo_tree::Presence;
@@ -14,7 +15,7 @@ pub trait ScreenResults {
     /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
     fn located<'a>(
         &'a self,
-        screens: &'a Screens,
+        screens: &'a impl ScreenPlan,
         binding: BindingNumber,
     ) -> impl Iterator<Item = LocatedNodes<'a>>;
 
