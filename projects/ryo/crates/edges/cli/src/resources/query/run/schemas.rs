@@ -2,9 +2,8 @@
 //! and the service's end becomes what the command reports.
 
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
-use crate::output::render::types::Document;
 use crate::output::schemas::RowsSchemaError;
-use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunReport, RunRequest};
+use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunRequest};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
 /// Why the arguments were refused, or the queries could not be answered.
@@ -85,16 +84,6 @@ pub(super) fn memory(bytes: u64) -> MemoryBudget {
     })
 }
 
-/// Maps an output stream I/O failure to [`RunSchemaError`].
-#[must_use = "propagate stream write failure as RunSchemaError"]
-pub(super) fn unwritten(error: &std::io::Error) -> RunSchemaError {
-    if error.kind() == std::io::ErrorKind::BrokenPipe {
-        RunSchemaError::OutputClosed
-    } else {
-        RunSchemaError::Output(error.to_string())
-    }
-}
-
 /// Treats a closed downstream pipe (`BrokenPipe`) as a clean end; propagates any other failure.
 ///
 /// # Errors
@@ -107,24 +96,13 @@ pub(super) fn delivered(ended: Result<(), RunSchemaError>) -> Result<(), RunSche
     }
 }
 
-/// Writes `report` to `out` in `document` framing, translating stream errors to [`RunSchemaError`].
-///
-/// # Errors
-///
-/// Returns [`RunSchemaError::OutputClosed`] on `BrokenPipe` or [`RunSchemaError::Output`] on any
-/// other stream error.
-pub(super) fn write_report<W>(
-    report: &RunReport,
-    out: W,
-    document: Document,
-) -> Result<(), RunSchemaError>
-where
-    W: std::io::Write,
-{
-    crate::output::write_rows(out, document, report).map_err(|error| match error {
-        RowsSchemaError::Closed => RunSchemaError::OutputClosed,
-        RowsSchemaError::Failed { reason } => RunSchemaError::Output(reason),
-    })
+impl From<RowsSchemaError> for RunSchemaError {
+    fn from(error: RowsSchemaError) -> Self {
+        match error {
+            RowsSchemaError::Closed => Self::OutputClosed,
+            RowsSchemaError::Failed { reason } => Self::Output(reason),
+        }
+    }
 }
 
 /// What the user does next about a refusal of the arguments or run.

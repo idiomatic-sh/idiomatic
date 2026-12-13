@@ -211,6 +211,13 @@ command_case!(
 );
 
 command_case!(
+    RenderRows,
+    "cli.render.rows",
+    "run",
+    &["--json"],
+    "run.expected"
+);
+command_case!(
     RunCommand,
     "cli.query.run",
     "run",
@@ -234,6 +241,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<MarkdownAnswer>(&capture)?;
     suite.run::<TerminalAnswer>(&capture)?;
     suite.run::<QuietAnswer>(&capture)?;
+    suite.run::<RenderRows>(&capture)?;
     suite.run::<RunCommand>(&capture)?;
     suite.run::<ValidateCommand>(&capture)?;
     suite.finish()

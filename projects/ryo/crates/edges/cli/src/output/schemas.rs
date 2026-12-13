@@ -8,10 +8,10 @@
 mod tests;
 
 use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
-use ryo_relations::{Cells as _, CellsService, Locatedness, UNLOCATED};
+use ryo_relations::{Cells, Locatedness, UNLOCATED};
 use ryo_table::RowCount;
 
-use crate::output::render::types::Document;
+use crate::output::render::types::{Document, RenderPoint};
 
 /// Between the cells of a line of text.
 const TAB: &[u8] = b"\t";
@@ -79,17 +79,16 @@ pub(crate) enum RowsSchemaError {
 /// As JSON: a file, symbol, flag, or node as a string, a number as an integer, a located span as
 /// `{"start":…,"end":…}`, and `Slot::Nothing` or an absent span as `null`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct CellSchema<'a>(pub(super) &'a Slot);
-
-impl<'a> From<&'a Slot> for CellSchema<'a> {
-    fn from(slot: &'a Slot) -> Self {
-        Self(slot)
-    }
+struct CellSchema<'a, C> {
+    /// Slot being encoded.
+    slot: &'a Slot,
+    /// Codec selected by the command's composition root.
+    cells: &'a C,
 }
 
-impl std::fmt::Display for CellSchema<'_> {
+impl<C: Cells> std::fmt::Display for CellSchema<'_, C> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0 {
+        match self.slot {
             Slot::Value(Cell::File(path)) => f.write_str(path.as_ref()),
             Slot::Value(Cell::Symbol(text)) => f.write_str(text.as_ref()),
             Slot::Value(Cell::Number(number)) => write!(f, "{}", number.0),
@@ -98,13 +97,11 @@ impl std::fmt::Display for CellSchema<'_> {
                 NodeFile::Known(path) => {
                     f.write_str(path.as_ref())?;
                     f.write_str(NODE_SEPARATOR)?;
-                    write!(f, "{}", u32::from(CellsService.node_position(node.id)))
+                    write!(f, "{}", u32::from(self.cells.node_position(node.id)))
                 }
                 NodeFile::Unknown => write!(f, "{}", u64::from(node.id)),
             },
-            Slot::Value(Cell::Span(span))
-                if CellsService.location(*span) == Locatedness::Absent =>
-            {
+            Slot::Value(Cell::Span(span)) if self.cells.location(*span) == Locatedness::Absent => {
                 f.write_str(UNLOCATED.into())
             }
             Slot::Value(Cell::Span(span)) => {
@@ -115,21 +112,19 @@ impl std::fmt::Display for CellSchema<'_> {
     }
 }
 
-impl serde::Serialize for CellSchema<'_> {
+impl<C: Cells> serde::Serialize for CellSchema<'_, C> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
         use serde::ser::SerializeStruct as _;
-        match self.0 {
+        match self.slot {
             Slot::Value(Cell::File(path)) => serializer.serialize_str(path.as_ref()),
             Slot::Value(Cell::Symbol(text)) => serializer.serialize_str(text.as_ref()),
             Slot::Value(Cell::Number(number)) => serializer.serialize_i64(number.0),
             Slot::Value(Cell::Flag(flag)) => serializer.serialize_str(&flag.to_string()),
-            Slot::Value(Cell::Node(_)) => serializer.serialize_str(&Self(self.0).to_string()),
-            Slot::Value(Cell::Span(span))
-                if CellsService.location(*span) == Locatedness::Located =>
-            {
+            Slot::Value(Cell::Node(_)) => serializer.serialize_str(&self.to_string()),
+            Slot::Value(Cell::Span(span)) if self.cells.location(*span) == Locatedness::Located => {
                 let mut ends = serializer.serialize_struct("Span", 2_usize)?;
                 ends.serialize_field("start", &u32::from(span.start))?;
                 ends.serialize_field("end", &u32::from(span.end))?;
@@ -142,130 +137,129 @@ impl serde::Serialize for CellSchema<'_> {
 
 /// Writes a finished [`RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
 /// (`Document::Lines`) form.
-pub(super) struct RowsSchema<W> {
-    /// Output stream receiving formatted bytes.
-    out: W,
-    /// Whether to write one JSON document or tab-separated text lines.
+#[derive(Debug)]
+pub(super) struct RowsSchema<C, I> {
+    /// The codec for stored spans and node identities.
+    cells: C,
+    /// Framing selected for this invocation.
     document: Document,
+    /// Recorder selected by the caller.
+    kit: I,
 }
 
-impl<W> std::fmt::Debug for RowsSchema<W> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct(stringify!(RowsSchema))
-            .field("document", &self.document)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<W> RowsSchema<W>
-where
-    W: std::io::Write,
+impl<C: Cells, I: instrumentation::Instruments> crate::output::render::interface::ReportWriter
+    for RowsSchema<C, I>
 {
-    /// Builds a writer targeting `out` with `document` framing.
-    #[must_use = "call write_report on the constructed RowsSchema"]
-    pub(super) const fn new(out: W, document: Document) -> Self {
-        Self { out, document }
+    fn write_report(
+        &self,
+        report: &RunReport,
+        out: Box<dyn std::io::Write + Send>,
+    ) -> Result<(), RowsSchemaError> {
+        self.kit.measure(RenderPoint::Rows.into(), || {
+            super::written(
+                self.document,
+                out,
+                |mut stream| {
+                    let written = match self.document {
+                        Document::Whole => self.write_json(report, &mut stream),
+                        Document::Lines => self.write_text(report, &mut stream),
+                    };
+                    written
+                        .and_then(|()| std::io::Write::flush(&mut stream))
+                        .map_err(|error| map_io_error(&error))
+                },
+                map_io_error,
+            )
+        })
     }
+}
 
-    /// Writes `report` completely to the underlying stream and flushes it.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`RowsSchemaError::Closed`] on `BrokenPipe` or [`RowsSchemaError::Failed`] on any
-    /// other write or flush failure.
-    pub(super) fn write_report(&mut self, report: &RunReport) -> Result<(), RowsSchemaError> {
-        let written = match self.document {
-            Document::Whole => self.write_json(report),
-            Document::Lines => self.write_text(report),
-        };
-        written
-            .and_then(|()| self.out.flush())
-            .map_err(|error| map_io_error(&error))
+impl<C: Cells, I> RowsSchema<C, I> {
+    /// Bind cell interpretation and output framing once for the command.
+    pub(super) const fn new(cells: C, document: Document, kit: I) -> Self {
+        Self {
+            cells,
+            document,
+            kit,
+        }
     }
 
     /// Writes `report` as one compact JSON document.
-    fn write_json(&mut self, report: &RunReport) -> std::io::Result<()> {
+    fn write_json(&self, report: &RunReport, mut out: impl std::io::Write) -> std::io::Result<()> {
         let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
         let unread_lines: Vec<String> = report.unread.iter().map(unread_line).collect();
-        self.out.write_all(OBJECT_OPEN)?;
-        write_key(&mut self.out, JsonKeySchema::Columns)?;
-        serde_json::to_writer(&mut self.out, &names)?;
-        self.out.write_all(COMMA)?;
-        write_key(&mut self.out, JsonKeySchema::Rows)?;
-        self.out.write_all(ROW_OPEN)?;
+        out.write_all(OBJECT_OPEN)?;
+        write_key(&mut out, JsonKeySchema::Columns)?;
+        serde_json::to_writer(&mut out, &names)?;
+        out.write_all(COMMA)?;
+        write_key(&mut out, JsonKeySchema::Rows)?;
+        out.write_all(ROW_OPEN)?;
         for (row_index, row) in report.rows.iter().enumerate() {
             if row_index > 0_usize {
-                self.out.write_all(COMMA)?;
+                out.write_all(COMMA)?;
             }
-            self.out.write_all(ROW_OPEN)?;
+            out.write_all(ROW_OPEN)?;
             for (cell_index, slot) in row.cells.iter().enumerate() {
                 if cell_index > 0_usize {
-                    self.out.write_all(COMMA)?;
+                    out.write_all(COMMA)?;
                 }
-                serde_json::to_writer(&mut self.out, &CellSchema::from(slot))?;
+                serde_json::to_writer(
+                    &mut out,
+                    &CellSchema {
+                        slot,
+                        cells: &self.cells,
+                    },
+                )?;
             }
-            self.out.write_all(CLOSE)?;
+            out.write_all(CLOSE)?;
         }
-        self.out.write_all(CLOSE)?;
-        self.out.write_all(COMMA)?;
-        write_key(&mut self.out, JsonKeySchema::Count)?;
-        self.out
-            .write_all(usize::from(report.total).to_string().as_bytes())?;
-        self.out.write_all(COMMA)?;
-        write_key(&mut self.out, JsonKeySchema::Shown)?;
-        self.out
-            .write_all(usize::from(report.shown).to_string().as_bytes())?;
-        self.out.write_all(COMMA)?;
-        write_key(&mut self.out, JsonKeySchema::Unread)?;
-        serde_json::to_writer(&mut self.out, &unread_lines)?;
-        self.out.write_all(DOCUMENT_CLOSE)
+        out.write_all(CLOSE)?;
+        out.write_all(COMMA)?;
+        write_key(&mut out, JsonKeySchema::Count)?;
+        out.write_all(usize::from(report.total).to_string().as_bytes())?;
+        out.write_all(COMMA)?;
+        write_key(&mut out, JsonKeySchema::Shown)?;
+        out.write_all(usize::from(report.shown).to_string().as_bytes())?;
+        out.write_all(COMMA)?;
+        write_key(&mut out, JsonKeySchema::Unread)?;
+        serde_json::to_writer(&mut out, &unread_lines)?;
+        out.write_all(DOCUMENT_CLOSE)
     }
 
     /// Writes `report` as tab-separated text lines, optional truncation summary, and unread lines.
-    fn write_text(&mut self, report: &RunReport) -> std::io::Result<()> {
+    fn write_text(&self, report: &RunReport, mut out: impl std::io::Write) -> std::io::Result<()> {
         for (place, heading) in report.columns.iter().enumerate() {
             if place > 0_usize {
-                self.out.write_all(TAB)?;
+                out.write_all(TAB)?;
             }
-            self.out.write_all(heading.as_ref().as_bytes())?;
+            out.write_all(heading.as_ref().as_bytes())?;
         }
         for row in &report.rows {
             for (place, slot) in row.cells.iter().enumerate() {
-                self.out
-                    .write_all(if place == 0_usize { NEWLINE } else { TAB })?;
-                write!(self.out, "{}", CellSchema(slot))?;
+                out.write_all(if place == 0_usize { NEWLINE } else { TAB })?;
+                write!(
+                    out,
+                    "{}",
+                    CellSchema {
+                        slot,
+                        cells: &self.cells
+                    }
+                )?;
             }
         }
         if usize::from(report.shown) < usize::from(report.total) {
-            self.out.write_all(NEWLINE)?;
-            self.out.write_all(grouped(report.total).as_bytes())?;
-            self.out.write_all(ROWS_WORD)?;
-            self.out.write_all(grouped(report.shown).as_bytes())?;
-            self.out.write_all(MORE)?;
+            out.write_all(NEWLINE)?;
+            out.write_all(grouped(report.total).as_bytes())?;
+            out.write_all(ROWS_WORD)?;
+            out.write_all(grouped(report.shown).as_bytes())?;
+            out.write_all(MORE)?;
         }
         for file in &report.unread {
-            self.out.write_all(UNREAD_LINE)?;
-            self.out.write_all(unread_line(file).as_bytes())?;
+            out.write_all(UNREAD_LINE)?;
+            out.write_all(unread_line(file).as_bytes())?;
         }
-        self.out.write_all(NEWLINE)
+        out.write_all(NEWLINE)
     }
-}
-
-/// Writes `report` to `out` in `document` framing and flushes it.
-///
-/// # Errors
-///
-/// Returns [`RowsSchemaError::Closed`] on `BrokenPipe` or [`RowsSchemaError::Failed`] on any
-/// other write or flush failure.
-pub(super) fn write_rows<W>(
-    out: W,
-    document: Document,
-    report: &RunReport,
-) -> Result<(), RowsSchemaError>
-where
-    W: std::io::Write,
-{
-    RowsSchema::new(out, document).write_report(report)
 }
 
 /// Maps an I/O write/flush error to [`RowsSchemaError`].

@@ -5,12 +5,13 @@
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
+use crate::output::render::interface::ReportWriter as _;
 use ryo_language::FilePath;
 use ryo_query::{
     Cell, CellNode, CellNumber, CellSymbol, FlagState, Heading, NodeFile, ReadFailure, RunReport,
     Slot, TabularRow, Unread,
 };
-use ryo_relations::NodeId;
+use ryo_relations::{CellsService, NodeId};
 use ryo_table::{ByteSpan, NO_SPAN, Offset, RowCount};
 
 use super::{CellSchema, RowsSchema, RowsSchemaError};
@@ -281,8 +282,12 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let expected = wanted(&input);
     let written = match input {
         Offered::Cell(slot) => {
-            let json = serde_json::to_string(&CellSchema(&slot)).unwrap_or_default();
-            format!("{}\n{json}", CellSchema(&slot))
+            let cell = CellSchema {
+                slot: &slot,
+                cells: &CellsService,
+            };
+            let json = serde_json::to_string(&cell).expect("serialize a typed cell");
+            format!("{cell}\n{json}")
         }
         Offered::Rows(document, reader, total, shown) => {
             let kept = Arc::new(Mutex::new(Vec::new()));
@@ -307,7 +312,8 @@ fn subject(input: Input) -> Result<Value, Failure> {
             }];
             report.total = RowCount::from(total);
             report.shown = RowCount::from(shown);
-            RowsSchema::new(out, document).write_report(&report)?;
+            RowsSchema::new(CellsService, document, instrumentation::Off)
+                .write_report(&report, out)?;
             kept.lock()
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()

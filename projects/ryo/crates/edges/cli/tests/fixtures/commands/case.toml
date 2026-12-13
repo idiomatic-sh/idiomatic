@@ -35,6 +35,7 @@ roles = ["expected"]
 sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
 
 [components]
+"cli.render.rows" = "src/output/schemas.rs"
 "cli.render.json" = "src/output/render/adapters/json/adapter.rs"
 "cli.render.markdown" = "src/output/render/adapters/markdown/adapter.rs"
 "cli.render.terminal" = "src/output/render/adapters/terminal/adapter.rs"
@@ -43,12 +44,19 @@ sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
 "cli.query.run" = "src/resources/query/run/command.rs"
 
 [operations]
+"cli.render.rows" = 1
 "cli.render.json" = 1
 "cli.render.markdown" = 1
 "cli.render.terminal" = 1
 "cli.render.quiet" = 1
 "cli.query.validate" = 1
 "cli.query.run" = 1
+
+[[points]]
+operation = "cli.render.rows"
+point = "cli.render.rows"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "cli.render.json"
@@ -87,6 +95,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"cli.render.rows" = ["exit-and-output"]
 "cli.render.json" = ["exit-and-output"]
 "cli.render.markdown" = ["exit-and-output"]
 "cli.render.terminal" = ["exit-and-output"]

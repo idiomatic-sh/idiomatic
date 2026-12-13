@@ -49,3 +49,17 @@ pub(crate) trait Render: Send + Sync {
     /// Takes the progress line down so an answer or error starts on a clean line.
     fn settle(&self);
 }
+
+/// Encode a completed query using the framing and cell codec selected at composition.
+pub(crate) trait ReportWriter {
+    /// Write and flush the report. A failed JSON encoding must leave no partial document.
+    ///
+    /// # Errors
+    ///
+    /// Distinguishes a closed pipe from other output failures.
+    fn write_report(
+        &self,
+        report: &ryo_query::RunReport,
+        out: Box<dyn std::io::Write + Send>,
+    ) -> Result<(), crate::output::schemas::RowsSchemaError>;
+}

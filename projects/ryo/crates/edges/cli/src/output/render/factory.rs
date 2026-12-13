@@ -32,3 +32,14 @@ where
         Format::Quiet => Box::new(QuietRender::new(kit, slot)),
     }
 }
+
+/// Bind query serialization to this invocation's framing, codec and instruments.
+pub(crate) fn report_writer<I>(
+    document: super::types::Document,
+    kit: I,
+) -> impl super::interface::ReportWriter
+where
+    I: instrumentation::Instruments,
+{
+    crate::output::schemas::RowsSchema::new(ryo_relations::CellsService, document, kit)
+}

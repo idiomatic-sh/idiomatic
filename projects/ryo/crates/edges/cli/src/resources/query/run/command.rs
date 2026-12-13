@@ -24,47 +24,35 @@ pub(crate) struct RunArguments {
     pub(super) limit: u64,
 }
 
-/// Writes a finished `report` to `out` in the framing `render` picks (`Document::Whole` for JSON,
-/// `Document::Lines` for text).
-fn write_finished(
-    report: &RunReport,
-    document: crate::output::render::types::Document,
-    // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary writes to runtime-selected output stream
-    out: Box<dyn std::io::Write + Send>,
-) -> Result<(), RunRefusal> {
-    crate::output::written(
-        document,
-        out,
-        |stream| super::schemas::write_report(report, stream, document),
-        super::schemas::unwritten,
-    )
-}
-
 /// Composed `query run` executor owning its pre-wired [`RowsUseCase`] and selected render adapter.
-pub(crate) struct RunExecutor<'a, U> {
+pub(crate) struct RunExecutor<'a, U, W> {
     /// Pre-wired rows use case constructed once from composition settings and collaborators.
     rows_use_case: U,
+    /// The report encoder bound to this invocation.
+    writer: W,
     /// Render adapter selected for this invocation.
     // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
     render: &'a dyn crate::output::render::interface::Render,
 }
 
-impl<'a, U> RunExecutor<'a, U> {
+impl<'a, U, W> RunExecutor<'a, U, W> {
     /// Constructs a composed `query run` executor from its wired use case and render adapter.
     #[must_use = "invoke execute(), answer(), or deliver() on RunExecutor"]
     pub(crate) fn new(
         rows_use_case: U,
+        writer: W,
         // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary dispatches runtime-selected Render adapter
         render: &'a dyn crate::output::render::interface::Render,
     ) -> Self {
         Self {
             rows_use_case,
+            writer,
             render,
         }
     }
 }
 
-impl<U: RowsUseCase> RunExecutor<'_, U> {
+impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecutor<'_, U, W> {
     /// Executes `request` once through the pre-wired [`RowsUseCase`].
     ///
     /// # Errors
@@ -90,7 +78,9 @@ impl<U: RowsUseCase> RunExecutor<'_, U> {
         out: Box<dyn std::io::Write + Send>,
     ) -> Result<(), RunRefusal> {
         let report = self.execute(request)?;
-        write_finished(&report, self.render.document(), out)
+        self.writer
+            .write_report(&report, out)
+            .map_err(RunRefusal::from)
     }
 
     /// Executes `request` first (while progress draws cleanly without an open pager), and only
@@ -104,7 +94,10 @@ impl<U: RowsUseCase> RunExecutor<'_, U> {
         };
         let mut ended = Ok(());
         let outcome = render.stream(Outcome::Success, |out| {
-            ended = write_finished(&report, render.document(), out);
+            ended = self
+                .writer
+                .write_report(&report, out)
+                .map_err(RunRefusal::from);
         });
         match super::schemas::delivered(ended) {
             Ok(()) => outcome,
@@ -165,7 +158,9 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
                 return render.fail(&RunRefusal::Failed(error), Outcome::Error);
             }
         };
-        RunExecutor::new(rows_use_case, render).deliver(request)
+        let writer =
+            crate::output::render::factory::report_writer(render.document(), self.edge.kit.clone());
+        RunExecutor::new(rows_use_case, writer, render).deliver(request)
     }
 
     /// Validates `arguments`, composes one [`RunExecutor`], and writes the answer to `out`.
@@ -193,6 +188,9 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
         let rows_use_case =
             super::composition::build_rows(&settings, &self.edge.registered, self.edge.kit.clone())
                 .map_err(RunRefusal::Failed)?;
-        RunExecutor::new(rows_use_case, self.edge.render.as_ref()).answer(request, out)
+        let render = self.edge.render.as_ref();
+        let writer =
+            crate::output::render::factory::report_writer(render.document(), self.edge.kit.clone());
+        RunExecutor::new(rows_use_case, writer, render).answer(request, out)
     }
 }

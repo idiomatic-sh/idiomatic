@@ -28,7 +28,7 @@ use crate::edge::Edge;
 use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::render;
+use crate::output::render::factory::{render, report_writer};
 use crate::output::render::types::Format;
 use crate::resources::{CliRunner, CommandLine, command};
 
@@ -831,7 +831,12 @@ fn query_run_crosses_lint_once() {
         crate::output::render::types::Destination::Console,
         Off,
     );
-    let ok_executor = RunExecutor::new(ok_fake, text_render.as_ref());
+    let recorder = instrumentation::recording::Recorder::default();
+    let ok_executor = RunExecutor::new(
+        ok_fake,
+        report_writer(text_render.document(), recorder.clone()),
+        text_render.as_ref(),
+    );
     ok_executor
         .answer(request.clone(), Box::new(Shared(Arc::clone(&bytes))))
         .expect("fixed report prints cleanly");
@@ -846,6 +851,12 @@ fn query_run_crosses_lint_once() {
         "printed report matches fixed table"
     );
 
+    let writes = || {
+        let snapshot = recorder.snapshot().expect("balanced report measurements");
+        snapshot.threads[&std::thread::current().id()].points["cli.render.rows"].calls
+    };
+    assert_eq!(writes(), 1, "one measurement for one report");
+
     let expected_err = RowsError::Query {
         reason: Message::from("boom"),
     };
@@ -855,10 +866,15 @@ fn query_run_crosses_lint_once() {
         calls: Arc::clone(&err_calls),
     };
     let err_bytes = Arc::new(Mutex::new(Vec::new()));
-    let err_executor = RunExecutor::new(err_fake, text_render.as_ref());
+    let err_executor = RunExecutor::new(
+        err_fake,
+        report_writer(text_render.document(), recorder.clone()),
+        text_render.as_ref(),
+    );
     let err = err_executor
         .answer(request, Box::new(Shared(Arc::clone(&err_bytes))))
         .expect_err("error propagates");
+    assert_eq!(writes(), 1, "no report measurement after a refused query");
     assert_eq!(
         err_calls.load(Ordering::SeqCst),
         1_usize,

@@ -75,9 +75,11 @@ impl Destination {
     }
 }
 
-/// Production calls which render a single answer.
+/// Production calls that render a command result.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RenderPoint {
+    /// Encode and deliver the rows of a finished query.
+    Rows,
     /// Write the JSON document and trailing newline.
     Json,
     /// Strip styles and write the text.
@@ -91,6 +93,7 @@ pub(crate) enum RenderPoint {
 impl From<RenderPoint> for instrumentation::PointName {
     fn from(point: RenderPoint) -> Self {
         match point {
+            RenderPoint::Rows => const { instrumentation::point_literal(b"cli.render.rows") },
             RenderPoint::Json => const { instrumentation::point_literal(b"cli.render.json") },
             RenderPoint::Markdown => {
                 const { instrumentation::point_literal(b"cli.render.markdown") }
