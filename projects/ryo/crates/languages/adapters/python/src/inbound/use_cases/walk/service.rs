@@ -41,7 +41,9 @@ use ryo_language::{
     RenderRequest, Rows, SyntaxCompleteness, TextCarriage, WalkError, WalkVocabulary,
 };
 
-impl<'v, I: Instruments, M> From<&'v mut PythonFile<'_, I, M>> for ModelInput<'v, I> {
+impl<'v, I: Instruments, M: BuildModel<Instruments = I>> From<&'v mut PythonFile<'_, I, M>>
+    for ModelInput<'v, I>
+{
     fn from(file: &'v mut PythonFile<'_, I, M>) -> Self {
         Self {
             model: file.model,

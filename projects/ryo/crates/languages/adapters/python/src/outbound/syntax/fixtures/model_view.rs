@@ -12,7 +12,7 @@ use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
 use crate::settings::parser_settings::value::PythonParserSettings;
-use ryo_language::{Count, FileId, FileTree, PropertyText, TreeText as _};
+use ryo_language::{FileId, FileTree, PropertyText, TreeText as _};
 
 /// The buffers a test keeps between files: the node table and the model.
 #[derive(Debug)]
@@ -50,8 +50,6 @@ pub(crate) struct FixtureView<'f> {
     pub(crate) model: &'f mut SemanticModel,
     /// Which parts of the model this file has built.
     pub(crate) built: Built,
-    /// How many times a filler asked for the model.
-    pub(crate) asked: Count,
 }
 
 impl<'v> From<&'v mut FixtureView<'_>> for ModelInput<'v, crate::fixtures::contract::QuietKit> {
@@ -73,7 +71,6 @@ impl FixtureView<'_> {
         &mut self,
         part: ModelPart,
     ) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
-        self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         <PythonSemantics as SemanticProvider<crate::fixtures::contract::QuietKit>>::Builder::built(
             &crate::model_builder(crate::fixtures::contract::QuietKit),
             self.model,
@@ -132,7 +129,6 @@ pub(crate) fn viewed(
                 file,
                 model,
                 built: Built::default(),
-                asked: Count::from(0),
             });
         },
     );

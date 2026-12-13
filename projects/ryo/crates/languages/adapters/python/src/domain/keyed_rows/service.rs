@@ -38,7 +38,9 @@ fn key_text(
 
 /// `KeyedRows` operations selected for the linked worker.
 #[derive(Clone, Debug)]
-pub(crate) struct KeyedRowsService<F, B, N, T, I> {
+pub(crate) struct KeyedRowsService<V, F, B, N, T, I> {
+    /// Access the provider model independently of lexical policy.
+    view: V,
     /// Shared lexical policy.
     lexical: F,
     /// Shared binding and path policy.
@@ -51,13 +53,27 @@ pub(crate) struct KeyedRowsService<F, B, N, T, I> {
     instruments: I,
 }
 
-impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_language::Instruments>
-    KeyedRowsService<F, B, N, T, I>
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    B: BindingFacts,
+    N: FindName,
+    T: NodeIdentity,
+    I: ryo_language::Instruments,
+> KeyedRowsService<V, F, B, N, T, I>
 {
     /// Bind the worker's readers and recording kit at link time.
     #[must_use = "returns the worker selected for this provider"]
-    pub(crate) const fn new(lexical: F, bindings: B, names: N, nodes: T, instruments: I) -> Self {
+    pub(crate) const fn new(
+        view: V,
+        lexical: F,
+        bindings: B,
+        names: N,
+        nodes: T,
+        instruments: I,
+    ) -> Self {
         Self {
+            view,
             lexical,
             bindings,
             names,
@@ -77,8 +93,14 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
         (at < self.lexical.own_count(read)).then_some(at)
     }
 }
-impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_language::Instruments>
-    KeyedRows for KeyedRowsService<F, B, N, T, I>
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    B: BindingFacts,
+    N: FindName,
+    T: NodeIdentity,
+    I: ryo_language::Instruments,
+> KeyedRows for KeyedRowsService<V, F, B, N, T, I>
 {
     fn scope_rows_of<K>(
         &self,
@@ -95,7 +117,7 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
                 stringify!(::),
                 stringify!(KeyedRowsService.scope_rows_of)
             )));
-        let read = self.lexical.read(input, ModelPart::Lexical);
+        let read = self.view.read(input, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key)
             && let Some(row) = self.lexical.scope_row(read, at)
         {
@@ -120,7 +142,7 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
                 stringify!(::),
                 stringify!(KeyedRowsService.reference_rows_of)
             )));
-        let read = self.lexical.read(input, ModelPart::Lexical);
+        let read = self.view.read(input, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
             let mut path = QualifiedPath(std::mem::take(&mut known.path.0));
@@ -148,7 +170,7 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
                 stringify!(::),
                 stringify!(KeyedRowsService.resolves_rows_of)
             )));
-        let read = self.lexical.read(input, ModelPart::Lexical);
+        let read = self.view.read(input, ModelPart::Lexical);
         if let Some(at) = self.own_place(read, key) {
             let mut known = read.model.words.borrow_mut();
             if let Some(row) = self.lexical.resolves_row(read, words, &mut known, at) {
@@ -176,7 +198,7 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
             )));
         if let Some(read) = self
             .bindings
-            .flow_read(self.lexical.read(input, ModelPart::ReadsByName), rows)
+            .flow_read(self.view.read(input, ModelPart::ReadsByName), rows)
             && let Some(text) = key_text(words, key)
             && let Some(name) = self.names.find(&read.model.names, text)
         {
@@ -213,7 +235,7 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
             )));
         if let Some(read) = self
             .bindings
-            .flow_read(self.lexical.read(input, ModelPart::ShadowsByBinding), rows)
+            .flow_read(self.view.read(input, ModelPart::ShadowsByBinding), rows)
             && let Some(binding) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
@@ -244,7 +266,7 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
             )));
         if let Some(read) = self
             .bindings
-            .flow_read(self.lexical.read(input, ModelPart::ReadsByNode), rows)
+            .flow_read(self.view.read(input, ModelPart::ReadsByNode), rows)
             && let Some(reference) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             self.bindings
@@ -270,8 +292,9 @@ macro_rules! whole_rows {
     };
 }
 
-impl<F: LexicalFacts, B, N, T, I> crate::domain::lexical_facts::interface::WriteLexicalFacts
-    for KeyedRowsService<F, B, N, T, I>
+impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, T, I>
+    crate::domain::lexical_facts::interface::WriteLexicalFacts
+    for KeyedRowsService<V, F, B, N, T, I>
 {
     fn scope_rows<K>(&self, input: ModelInput<'_, K>, rows: &mut impl Rows<ScopeRow>)
     where
@@ -289,8 +312,8 @@ impl<F: LexicalFacts, B, N, T, I> crate::domain::lexical_facts::interface::Write
     }
 }
 
-impl<F, B: BindingFacts, N, T, I> crate::domain::binding_facts::interface::WriteBindingFacts
-    for KeyedRowsService<F, B, N, T, I>
+impl<V, F, B: BindingFacts, N, T, I> crate::domain::binding_facts::interface::WriteBindingFacts
+    for KeyedRowsService<V, F, B, N, T, I>
 {
     whole_rows! {
         bindings;

@@ -92,17 +92,6 @@ pub(crate) struct LexicalFactsService<L, N, R, T, C, B, Q, U, M, I> {
     instruments: I,
 }
 
-impl<L, N, R, T, C, B, Q, U, M: ReadModel, I> ReadModel
-    for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
-{
-    fn read<'v, K>(&self, input: ModelInput<'v, K>, part: ModelPart) -> ModelRead<'v, K>
-    where
-        K: ryo_language::Instruments,
-    {
-        self.ports.view.read(input, part)
-    }
-}
-
 impl<
     L: ModelLexical,
     N: ModelNames,
@@ -500,7 +489,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.scope_rows)
             )));
-        let read = self.read(input, ModelPart::Lexical);
+        let read = self.ports.view.read(input, ModelPart::Lexical);
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.scope_row(read, at) {
                 rows.write(row);
@@ -523,7 +512,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.defines_rows)
             )));
-        let read = self.read(input, ModelPart::Lexical);
+        let read = self.ports.view.read(input, ModelPart::Lexical);
         let mut known = read.model.words.borrow_mut();
         for definition in &read.model.definitions.all {
             rows.write(self.defines_row(read, words, &mut known, definition));
@@ -545,7 +534,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.reference_rows)
             )));
-        let read = self.read(input, ModelPart::Lexical);
+        let read = self.ports.view.read(input, ModelPart::Lexical);
         let mut path = read.model.qualified_path.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.reference_row(read, words, &mut path, at) {
@@ -569,7 +558,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.resolves_rows)
             )));
-        let read = self.read(input, ModelPart::Resolution);
+        let read = self.ports.view.read(input, ModelPart::Resolution);
         let mut known = read.model.words.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             let resolution = &self.resolution;
@@ -595,7 +584,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.qualified_name_rows)
             )));
-        let read = self.read(input, ModelPart::Resolution);
+        let read = self.ports.view.read(input, ModelPart::Resolution);
         if read.syntax == ryo_language::SyntaxCompleteness::Incomplete {
             rows.partial(
                 ryo_language::ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
@@ -648,7 +637,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.implicit_symbol_rows)
             )));
-        let read = self.read(input, ModelPart::Nothing);
+        let read = self.ports.view.read(input, ModelPart::Nothing);
         let scope = self.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;
         let builtin = self

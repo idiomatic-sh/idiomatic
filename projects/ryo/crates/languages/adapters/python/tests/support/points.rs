@@ -855,6 +855,7 @@ fn check_semantic_passes(
     let walked = reader.visit(request, &mut tree, &mut symbols, &mut |mut file, _| {
         visits += 1;
         let mut expected = Vec::new();
+        let mut keyed = Vec::new();
         for (relation, stages) in [
             (Relation::SourceLocation, [].as_slice()),
             (Relation::Defines, lexical.as_slice()),
@@ -889,10 +890,13 @@ fn check_semantic_passes(
             assert_eq!(first.columns, second.columns, "repeated {relation:?}");
             if relation == Relation::Reference {
                 assert_eq!(
-                    check_keyed_resolutions(&mut file, &first, log, &expected),
+                    check_keyed_resolutions(&mut file, &first, log, &expected, &mut keyed),
                     Ok(()),
                     "resolved reference keys and columns"
                 );
+            }
+            if relation == Relation::Resolves {
+                assert_eq!(keyed, first.columns, "keyed and whole resolution columns");
             }
         }
     });
@@ -918,6 +922,7 @@ fn check_keyed_resolutions(
     first: &ColumnSink,
     log: &PointLog,
     expected: &[&str],
+    keyed: &mut Vec<Vec<ryo_language::CellWord>>,
 ) -> Result<(), &'static str> {
     use ryo_language::{Catalog as _, CatalogService, Column, ColumnNumber, FillExtent};
     // Use a real occurrence before the whole-file resolution pass. A keyed
@@ -945,6 +950,9 @@ fn check_keyed_resolutions(
         .get(reference)
         .ok_or("missing reference column")?;
     let mut resolved = 0_usize;
+    keyed.resize_with(CatalogService.columns(Relation::Resolves).len(), Vec::new);
+    let scope = "ryo_python::domain::keyed_rows::service::KeyedRowsService.resolves_rows_of";
+    let before = log.scope_count(scope);
     for &key in keys {
         let mut selected = ColumnSink::default();
         let answer = file.facts.fill(
@@ -967,11 +975,29 @@ fn check_keyed_resolutions(
             .columns
             .get(occurrence)
             .ok_or("missing resolved occurrence")?;
+        assert!(
+            matches.len() <= 1,
+            "duplicate resolution for a single occurrence"
+        );
+        assert_eq!(
+            selected.columns.len(),
+            keyed.len(),
+            "all resolution columns"
+        );
+        for (target, cells) in keyed.iter_mut().zip(&selected.columns) {
+            assert_eq!(cells.len(), matches.len(), "unaligned resolution columns");
+            target.extend_from_slice(cells);
+        }
         for &returned in matches {
             assert_eq!(returned, key, "resolution of another occurrence");
             resolved += 1;
         }
     }
+    assert_eq!(
+        log.scope_count(scope),
+        before + keys.len(),
+        "one keyed reader call per occurrence"
+    );
     assert!(resolved > 0, "expected at least one resolved reference");
     Ok(())
 }

@@ -38,7 +38,7 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     /// Passes selected at the provider root for this recording kit.
     type Passes;
     /// Builder stored on the walk and lent to file views.
-    type Builder: crate::domain::model_view::interface::BuildModel<Instruments = I>;
+    type Builder: crate::domain::model_view::interface::ModelView<Instruments = I>;
 }
 
 /// Python provider's linked pass selection.

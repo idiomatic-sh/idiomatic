@@ -234,6 +234,7 @@ fn subject(source: Input) -> usize {
         ));
         let mut sink = KeyedSink::<ScopeRow>(Vec::new());
         crate::semantic_rows(
+            crate::model_builder(QuietKit),
             crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
             ModelNamesService,
             QuietKit,
@@ -262,6 +263,7 @@ fn succeeds() {
             let valid = key(words.intern(TextBytes::from(b"x".as_slice())));
             let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
             let reader = crate::semantic_rows(
+                crate::model_builder(QuietKit),
                 crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
                 ModelNamesService,
                 QuietKit,

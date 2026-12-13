@@ -133,7 +133,7 @@ where
 
 /// Share the lexical policies across whole fills, keyed lookups and annotations.
 fn lexical_facts<I>(
-    view: impl domain::model_view::interface::ModelView<Instruments = I> + Clone + Send + Sync,
+    view: impl domain::model_view::interface::ReadModel + Clone + Send + Sync,
     names: impl ModelNames + Clone + Send + Sync,
     instruments: I,
 ) -> impl LexicalFacts + Clone + Send + Sync
@@ -183,6 +183,7 @@ where
 
 /// Use the same lexical and lookup policies for all flow facts.
 fn binding_facts<I>(
+    view: impl domain::model_view::interface::ReadModel + Clone + Send + Sync,
     facts: impl LexicalFacts + Send + Sync,
     paths: impl LookupPath + Send + Sync,
     names: impl ModelNames + Send + Sync,
@@ -192,6 +193,7 @@ where
     I: Instruments,
 {
     domain::binding_facts::service::BindingFactsService::new(
+        view,
         facts,
         names,
         ModelLexicalService,
@@ -202,6 +204,7 @@ where
 
 /// Bind both demand modes to the same lexical and flow policies.
 fn semantic_rows<I>(
+    view: impl domain::model_view::interface::ReadModel + Clone + Send + Sync,
     lexical: impl LexicalFacts + Clone + Send + Sync,
     names: impl ModelNames + Clone + Send + Sync,
     instruments: I,
@@ -210,8 +213,15 @@ where
     I: Instruments,
 {
     let paths = lookup_paths(lexical.clone(), names.clone(), instruments.clone());
-    let bindings = binding_facts(lexical.clone(), paths, names.clone(), instruments.clone());
+    let bindings = binding_facts(
+        view.clone(),
+        lexical.clone(),
+        paths,
+        names.clone(),
+        instruments.clone(),
+    );
     domain::keyed_rows::service::KeyedRowsService::new(
+        view,
         lexical,
         bindings,
         names,
@@ -255,7 +265,7 @@ where
 {
     let builder = model_builder(instruments.clone());
     let lexical = lexical_facts(builder.clone(), names.clone(), instruments.clone());
-    let readers = semantic_rows(lexical.clone(), names, instruments.clone());
+    let readers = semantic_rows(builder.clone(), lexical.clone(), names, instruments.clone());
     PythonWalk {
         ports: WalkPorts {
             fills: ryo_language::FillService::with_readers(

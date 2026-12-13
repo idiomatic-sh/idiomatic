@@ -58,9 +58,15 @@ fn subject(ask: Input) -> &'static str {
     let facts = crate::lexical_facts(crate::model_builder(kit), names, kit);
     let paths = crate::lookup_paths(facts.clone(), names, kit);
     let text = match ask {
-        Ask::Event(kind) => crate::binding_facts(facts, paths, names, kit).event_word(kind),
+        Ask::Event(kind) => {
+            crate::binding_facts(crate::model_builder(kit), facts, paths, names, kit)
+                .event_word(kind)
+        }
         Ask::Context(context) => paths.context_word(context),
-        Ask::State(state) => crate::binding_facts(facts, paths, names, kit).state_word(state),
+        Ask::State(state) => {
+            crate::binding_facts(crate::model_builder(kit), facts, paths, names, kit)
+                .state_word(state)
+        }
     };
     <&str>::from(text)
 }

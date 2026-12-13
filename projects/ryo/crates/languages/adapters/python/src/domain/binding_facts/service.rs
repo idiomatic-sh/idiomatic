@@ -45,7 +45,9 @@ fn seed_declared_events(flow: &FlowModel, order: &mut ScheduleOrder) {
 
 /// `BindingFacts` operations selected for the linked worker.
 #[derive(Clone, Debug)]
-pub(crate) struct BindingFactsService<F, N, L, P, I> {
+pub(crate) struct BindingFactsService<V, F, N, L, P, I> {
+    /// Access the provider model independently of lexical policy.
+    view: V,
     /// Source locations and lexical rows.
     facts: F,
     /// Name dictionary operations.
@@ -58,13 +60,27 @@ pub(crate) struct BindingFactsService<F, N, L, P, I> {
     instruments: I,
 }
 
-impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_language::Instruments>
-    BindingFactsService<F, N, L, P, I>
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    N: ModelNames,
+    L: ModelLexical,
+    P: LookupPath,
+    I: ryo_language::Instruments,
+> BindingFactsService<V, F, N, L, P, I>
 {
     /// Bind the worker's readers and recording kit at link time.
     #[must_use = "returns the worker selected for this provider"]
-    pub(crate) const fn new(facts: F, names: N, lexical: L, paths: P, instruments: I) -> Self {
+    pub(crate) const fn new(
+        view: V,
+        facts: F,
+        names: N,
+        lexical: L,
+        paths: P,
+        instruments: I,
+    ) -> Self {
         Self {
+            view,
             facts,
             names,
             lexical,
@@ -339,8 +355,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
     }
 }
-impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_language::Instruments>
-    BindingFacts for BindingFactsService<F, N, L, P, I>
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    N: ModelNames,
+    L: ModelLexical,
+    P: LookupPath,
+    I: ryo_language::Instruments,
+> BindingFacts for BindingFactsService<V, F, N, L, P, I>
 {
     fn event_word(&self, kind: FlowEventKind) -> NameText<'static> {
         NameText::from(match kind {
@@ -463,8 +485,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
     }
 }
 
-impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_language::Instruments>
-    super::interface::WriteBindingFacts for BindingFactsService<F, N, L, P, I>
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    N: ModelNames,
+    L: ModelLexical,
+    P: LookupPath,
+    I: ryo_language::Instruments,
+> super::interface::WriteBindingFacts for BindingFactsService<V, F, N, L, P, I>
 {
     fn binding_event_rows<K>(
         &self,
@@ -481,7 +509,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_event_rows)
             )));
-        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.view.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for event in &read.model.flow.events {
                 rows.write(self.event_row(read, words, &mut known, event));
@@ -504,7 +532,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_read_rows)
             )));
-        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.view.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.reads {
                 rows.write(self.read_row(read, words, &mut known, each));
@@ -527,7 +555,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_use_rows)
             )));
-        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.view.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.uses {
                 rows.write(self.use_row(read, words, &mut known, each));
@@ -550,7 +578,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_shadow_rows)
             )));
-        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.view.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.shadows {
                 rows.write(self.shadow_row(read, words, &mut known, each));
@@ -573,7 +601,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.lookup_scope_rows)
             )));
-        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.view.read(input, ModelPart::Flow), rows) {
             self.paths.paths(read, words, rows);
         }
         self.instruments.leave(mark, &[]);
@@ -593,7 +621,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_resolution_rows)
             )));
-        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.view.read(input, ModelPart::Flow), rows) {
             self.write_resolutions(read, words, rows);
         }
         self.instruments.leave(mark, &[]);
