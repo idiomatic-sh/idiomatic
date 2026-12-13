@@ -15,8 +15,8 @@ impl RustFill for CommentItem {
     type Relation = Comment;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<CommentItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<CommentItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method CommentItem => view;

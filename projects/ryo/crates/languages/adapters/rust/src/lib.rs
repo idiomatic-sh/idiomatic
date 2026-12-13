@@ -45,6 +45,46 @@ use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
 };
 
+/// Concrete writers selected for each Rust worker.
+type RustWriters<I, V> = domain::file_view::types::RelationWriters<
+    domain::attribute_paths::service::AttributePathsService<I, V>,
+    domain::imports::service::ImportsService<I, V>,
+    domain::resolutions::service::ResolutionsService<I, V>,
+    domain::string_literals::service::StringLiteralsService<I, V>,
+    domain::visibilities::service::VisibilitiesService<I, V>,
+>;
+
+/// Rust worker with the same file access policy for every relation.
+type RustFiles<I, V> = domain::file_view::service::FileViewService<I, V, RustWriters<I, V>>;
+
+/// Select the file reader and every specialized writer together.
+fn build_files<I, V>(reader: V, instruments: I) -> RustFiles<I, V>
+where
+    I: Instruments,
+    V: domain::file_view::interface::ReadFile + Clone,
+{
+    let writers = domain::file_view::types::RelationWriters {
+        attribute_paths: domain::attribute_paths::service::AttributePathsService::new(
+            reader.clone(),
+            instruments.clone(),
+        ),
+        imports: domain::imports::service::ImportsService::new(reader.clone(), instruments.clone()),
+        resolutions: domain::resolutions::service::ResolutionsService::new(
+            reader.clone(),
+            instruments.clone(),
+        ),
+        string_literals: domain::string_literals::service::StringLiteralsService::new(
+            reader.clone(),
+            instruments.clone(),
+        ),
+        visibilities: domain::visibilities::service::VisibilitiesService::new(
+            reader.clone(),
+            instruments.clone(),
+        ),
+    };
+    domain::file_view::service::FileViewService::new(reader, instruments, writers)
+}
+
 /// Walk collaborators selected by the Rust provider.
 type RustWalkPorts<S, N, I> = WalkPorts<
     S,
@@ -56,7 +96,7 @@ type RustWalkPorts<S, N, I> = WalkPorts<
     ryo_language::BuildersService,
     ryo_language::ExpansionMarksService,
     FieldsService,
-    domain::file_view::service::FileViewService<I, ryo_language::ElementReadsService>,
+    RustFiles<I, ryo_language::ElementReadsService>,
     domain::model::service::ModelService,
     domain::language::service::LanguageService<I>,
     domain::fields::types::FieldClassifier<I>,
@@ -369,10 +409,7 @@ where
             builders: ryo_language::BuildersService,
             expansion_marks: ryo_language::ExpansionMarksService,
             roles: FieldsService,
-            files: domain::file_view::service::FileViewService::new(
-                ryo_language::ElementReadsService,
-                instruments.clone(),
-            ),
+            files: build_files(ryo_language::ElementReadsService, instruments.clone()),
             model: domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
             mentions: mentions(instruments.clone()),

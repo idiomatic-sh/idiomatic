@@ -349,8 +349,8 @@ impl References for ReferencesService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteReferences
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W>
+    crate::domain::file_view::interface::WriteReferences for FileViewService<I, V, W>
 {
     fn reference_rows(
         &self,

@@ -13,8 +13,8 @@ impl RustFill for FunctionItem {
     type Relation = Function;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<FunctionItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<FunctionItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method FunctionItem => view;

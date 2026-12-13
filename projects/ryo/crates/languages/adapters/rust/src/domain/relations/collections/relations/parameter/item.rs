@@ -13,8 +13,8 @@ impl RustFill for ParameterItem {
     type Relation = Parameter;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<ParameterItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<ParameterItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method ParameterItem => view;

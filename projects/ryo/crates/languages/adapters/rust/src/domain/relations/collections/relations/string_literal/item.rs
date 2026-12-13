@@ -5,7 +5,7 @@
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
-use crate::domain::string_literals::interface::StringLiterals as _;
+use crate::domain::string_literals::interface::StringLiterals;
 use ryo_language::{Dictionary, Rows, StringLiteral, StringLiteralRow};
 
 /// The reader implementing the `string_literal` relation's rows.
@@ -15,8 +15,28 @@ impl RustFill for StringLiteralItem {
     type Relation = StringLiteral;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<StringLiteralItem>
-    for FileViewService<I, V>
+impl<
+    I: ryo_language::Instruments,
+    V: ReadFile,
+    Attributes,
+    Imports,
+    Resolutions,
+    Strings,
+    Visibilities,
+> RustFillRows<StringLiteralItem>
+    for FileViewService<
+        I,
+        V,
+        crate::domain::file_view::types::RelationWriters<
+            Attributes,
+            Imports,
+            Resolutions,
+            Strings,
+            Visibilities,
+        >,
+    >
+where
+    Strings: StringLiterals,
 {
     ryo_language::fills! {
         method StringLiteralItem => view;
@@ -25,7 +45,7 @@ impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<StringLiteralItem>
             words: &mut Dictionary<impl ryo_language::Instruments>,
             rows: &mut impl Rows<StringLiteralRow>,
         ) {
-            view.string_literal_rows(view.split(file), words, rows);
+            view.writers.string_literals.string_literal_rows(view.split(file), words, rows);
         }
     }
 }

@@ -1,6 +1,6 @@
 //! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the recovered tree.
 
-use crate::domain::file_view::interface::{ReadFile as _, RustFill, RustFillRows};
+use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
@@ -21,8 +21,8 @@ impl RustFill for SyntaxErrorItem {
     type Relation = SyntaxError;
 }
 
-impl<I: ryo_language::Instruments, V: ryo_language::ElementReads> RustFillRows<SyntaxErrorItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<SyntaxErrorItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method SyntaxErrorItem => view;
@@ -36,7 +36,7 @@ impl<I: ryo_language::Instruments, V: ryo_language::ElementReads> RustFillRows<S
                 if is_root(&tree, at) != Rootness::Root {
                     continue;
                 }
-                for (index, diagnostic) in view.reader.diagnostics(tree.elements).enumerate() {
+                for (index, diagnostic) in view.file_diagnostics(tree.elements).enumerate() {
                     let number = ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX));
                     let phase = SymbolTableService.intern_derived(
                         symbols,

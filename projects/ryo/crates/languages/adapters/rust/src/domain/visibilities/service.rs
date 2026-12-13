@@ -4,7 +4,6 @@ use super::types::Declaring;
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use ryo_language::{ByteSpan, Cells as _, CellsService, VisibilityRow};
 
@@ -63,8 +62,27 @@ fn declares(tree: &Tree<'_>, at: ryo_language::Position) -> Declaring {
     }
 }
 
+/// Write the visibility relation using the reader and recorder chosen for this walk.
+pub(crate) struct VisibilitiesService<I, V> {
+    /// Selected file access.
+    reader: V,
+    /// Recorder shared with the walk.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> VisibilitiesService<I, V> {
+    /// Bind the writer to its worker.
+    #[must_use = "keep the writer with the worker"]
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+        Self {
+            reader,
+            instruments,
+        }
+    }
+}
+
 impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Visibilities
-    for FileViewService<I, V>
+    for VisibilitiesService<I, V>
 {
     fn visibility_rows(
         &self,
@@ -82,8 +100,8 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Visibilities
         let FileParts { tree, symbols, .. } = file;
         let names = NameCompletionService::new(&self.instruments);
         let vis_kind = kind_bits(Kind::Node(Node::Visibility));
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.element_kind(tree.elements, at) != vis_kind {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.reader.element_kind(tree.elements, at) != vis_kind {
                 continue;
             }
             for declaration in self.visible(&tree, at) {
@@ -92,7 +110,7 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Visibilities
                 rows.write(VisibilityRow {
                     occurrence: CellsService.node_id(tree.file, at),
                     declaration: CellsService.node_id(tree.file, declaration),
-                    text: self.cell(text, symbols, tree.source, words),
+                    text: self.reader.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, at),

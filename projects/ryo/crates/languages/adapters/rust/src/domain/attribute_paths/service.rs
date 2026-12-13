@@ -1,7 +1,6 @@
 //! Stream attribute paths in the order in which they are written.
 
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use ryo_language::{AttributePathRow, ByteSpan, Cells as _, CellsService};
 use ryo_language::{Position, Tree};
@@ -157,8 +156,27 @@ fn segmenthood(tree: &Tree<'_>, at: Position) -> Segmenthood {
     }
 }
 
+/// Write the `attribute_path` relation using the reader and recorder chosen for this walk.
+pub(crate) struct AttributePathsService<I, V> {
+    /// Selected file access.
+    reader: V,
+    /// Recorder shared with the walk.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> AttributePathsService<I, V> {
+    /// Bind the writer to its worker.
+    #[must_use = "keep the writer with the worker"]
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+        Self {
+            reader,
+            instruments,
+        }
+    }
+}
+
 impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
-    for FileViewService<I, V>
+    for AttributePathsService<I, V>
 {
     fn attribute_path_rows(
         &self,
@@ -178,15 +196,15 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::AttributePaths
             kind_bits(Kind::Node(Node::Path)),
             kind_bits(Kind::Node(Node::TokenTree)),
         ];
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
             for path in self.written_paths(&tree, at) {
                 let name = self.path_name(&tree, symbols, path);
                 rows.write(AttributePathRow {
                     id: CellsService.node_id(tree.file, path.first),
-                    name: self.cell(name, symbols, tree.source, words),
+                    name: self.reader.cell(name, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, path.first),

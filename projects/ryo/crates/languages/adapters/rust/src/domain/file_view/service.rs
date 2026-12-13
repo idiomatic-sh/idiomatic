@@ -3,9 +3,9 @@
 use super::interface::{FileCell, FileView, ReadFile, RustFill, RustFillRows};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Dictionary, Elements, FileId, Flag,
-    Integer, Intern as _, NO_SYMBOL, NodeId, ParameterKind, Position, RelationsItem, Rows, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Diagnostic, Dictionary, Elements,
+    FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId, ParameterKind, Position, RelationsItem,
+    Rows, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
 };
 
 /// Add Rust-specific file operations to the worker’s element reader.
@@ -27,6 +27,20 @@ impl<E: ryo_language::ElementReads> ReadFile for E {
 
     fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits {
         self.kind_at(elements, at)
+    }
+
+    fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
+        ByteSpan {
+            start: self.start_at(elements, at),
+            end: self.end_at(elements, at),
+        }
+    }
+
+    fn file_diagnostics<'e>(
+        &self,
+        elements: &'e Elements,
+    ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
+        self.diagnostics(elements)
     }
 
     fn child_positions<'e>(
@@ -60,25 +74,28 @@ impl<E: ryo_language::ElementReads> ReadFile for E {
     }
 }
 /// Per-worker dispatcher for the typed Rust relation readers.
-pub(crate) struct FileViewService<I, V> {
+pub(crate) struct FileViewService<I, V, W> {
     /// Recorder selected with the walk.
     pub(crate) instruments: I,
     /// Reader selected at the same composition root.
-    pub(crate) reader: V,
+    reader: V,
+    /// Specialized row writers selected at construction.
+    pub(crate) writers: W,
 }
 
-impl<I: ryo_language::Instruments, V> FileViewService<I, V> {
+impl<I: ryo_language::Instruments, V, W> FileViewService<I, V, W> {
     /// Bind the view and recorder once for this walk.
     #[must_use = "retain the dispatcher on the walk"]
-    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, writers: W) -> Self {
         Self {
             instruments,
             reader,
+            writers,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> ReadFile for FileViewService<I, V> {
+impl<I: ryo_language::Instruments, V: ReadFile, W> ReadFile for FileViewService<I, V, W> {
     fn split<'a>(
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
@@ -88,6 +105,17 @@ impl<I: ryo_language::Instruments, V: ReadFile> ReadFile for FileViewService<I, 
 
     fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits {
         self.reader.element_kind(elements, at)
+    }
+
+    fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
+        self.reader.element_span(elements, at)
+    }
+
+    fn file_diagnostics<'e>(
+        &self,
+        elements: &'e Elements,
+    ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
+        self.reader.file_diagnostics(elements)
     }
 
     fn child_positions<'e>(
@@ -114,7 +142,7 @@ impl<I: ryo_language::Instruments, V: ReadFile> ReadFile for FileViewService<I, 
         self.reader.cell(value, symbols, source, words)
     }
 }
-impl<I: ryo_language::Instruments, V: ReadFile> FileView for FileViewService<I, V> {
+impl<I: ryo_language::Instruments, V: ReadFile, W> FileView for FileViewService<I, V, W> {
     fn fill_relation<F>(
         &self,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,

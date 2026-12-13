@@ -1,11 +1,10 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
 
 use super::types::{FileParts, RustFile, VisitScope};
-use crate::domain::declarations::types::Implementation;
 use ryo_language::{
-    AnnotatesRow, AssignsRow, ByteSlice, CallArgumentRow, CatalogMembership, DecoratesRow,
-    DefinesRow, Dictionary, Elements, FunctionRow, InheritsRow, ParameterRow, Position,
-    ReferenceRow, RelationsItem, Rows, ScopeRow, StaticCallRow, Symbols, Tree,
+    AnnotatesRow, AssignsRow, ByteSlice, ByteSpan, CallArgumentRow, CatalogMembership,
+    DecoratesRow, DefinesRow, Diagnostic, Dictionary, Elements, FunctionRow, InheritsRow,
+    ParameterRow, Position, ReferenceRow, RelationsItem, Rows, ScopeRow, StaticCallRow, Symbols,
 };
 
 /// Value convertible into a cell stored in the per-file dictionary.
@@ -51,6 +50,15 @@ pub(crate) trait ReadFile {
 
     /// Syntax kind stored for the current position.
     fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits;
+
+    /// Byte range occupied by this element in the source.
+    fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan;
+
+    /// Parser diagnostics in insertion order.
+    fn file_diagnostics<'e>(
+        &self,
+        elements: &'e Elements,
+    ) -> impl Iterator<Item = Diagnostic<'e>> + 'e;
 
     /// Direct children in source order.
     fn child_positions<'e>(
@@ -129,15 +137,6 @@ pub(crate) trait WriteBindings {
 
 /// Stream declarations in source order, one relation per request.
 pub(crate) trait WriteDeclarations {
-    /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
-    /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
-    /// reference, a slice) the `impl` itself.
-    fn implementation(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
-        at: Position,
-    ) -> Option<Implementation>;
     /// Declared names with refinements and lexical owners.
     fn defines_rows(
         &self,

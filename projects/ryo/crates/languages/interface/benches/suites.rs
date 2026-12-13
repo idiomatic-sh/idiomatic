@@ -2,6 +2,5 @@
 
 pub(crate) mod author;
 pub(crate) mod connection;
-pub(crate) mod keyed_fill;
 pub(crate) mod project;
 pub(crate) mod walk;

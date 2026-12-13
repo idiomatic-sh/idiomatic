@@ -86,8 +86,8 @@ impl Scopes for ScopesService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteScopes
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> crate::domain::file_view::interface::WriteScopes
+    for FileViewService<I, V, W>
 {
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
         let start_point = self

@@ -1,8 +1,8 @@
 //! Unit tests for the `visibilities` domain service.
 
 use super::interface::Visibilities as _;
+use super::service::VisibilitiesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
 use crate::domain::syntax::types::Kind;
@@ -57,9 +57,12 @@ fn subject(scenario: Input) -> Value {
                 .positions(&elements)
                 .find(|at| kind(&tree, *at) == Kind::Node(Node::Visibility))
                 .and_then(|at| {
-                    FileViewService::new(ElementReadsService, crate::fixtures::contract::QuietKit)
-                        .visible(&tree, at)
-                        .next()
+                    VisibilitiesService::new(
+                        ElementReadsService,
+                        crate::fixtures::contract::QuietKit,
+                    )
+                    .visible(&tree, at)
+                    .next()
                 })
                 .is_some_and(|decl| kind(&tree, decl) == Kind::Node(Node::Fn));
             if found { "fn" } else { "none" }

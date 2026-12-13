@@ -13,8 +13,8 @@ impl RustFill for InheritsItem {
     type Relation = Inherits;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<InheritsItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<InheritsItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method InheritsItem => view;

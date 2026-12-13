@@ -1,6 +1,6 @@
 //! The `imports` service's cases, on trees written by hand: the leaves of a `use`, each by its text.
 
-use crate::domain::file_view::service::FileViewService;
+use super::service::ImportsService;
 use crate::domain::imports::interface::Imports as _;
 use crate::domain::nodes::types::Node;
 use ryo_language::{Position, Tree};
@@ -43,7 +43,7 @@ fn subject(source: Input) -> Result<Value, Failure> {
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
             .find(|at| kind(&tree, *at) == Kind::Node(Node::UseTree))
             .ok_or(())?;
-    let found: Vec<&'static str> = FileViewService::new(
+    let found: Vec<&'static str> = ImportsService::new(
         ryo_language::ElementReadsService,
         crate::fixtures::contract::QuietKit,
     )

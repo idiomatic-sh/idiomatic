@@ -138,7 +138,7 @@ macro_rules! require_fill_rows {
 
 /// Declares how a language fills one catalog relation from its per-file state.
 ///
-/// Declare a view directly with `Item<I> => Relation, file('f, View<'f, I>)`.
+/// For an item generic over its worker, declare a view with `Item<I> => Relation, file('f, View<'f, I>)`.
 /// The `walk(Walk<I>)` shorthand projects the registered walk's file type.
 /// An optional instrument parameter on the item
 /// lets the walk lend a typed, construction-bound reader to its fillers through the file view.

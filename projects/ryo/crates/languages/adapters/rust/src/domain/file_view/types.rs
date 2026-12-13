@@ -50,3 +50,17 @@ pub(crate) enum VisitScope {
     /// The file's own elements followed by adopted macro expansion trees.
     WithExpansions,
 }
+
+/// Independent relation writers selected once at the provider root.
+pub(crate) struct RelationWriters<Attributes, Imports, Resolutions, Strings, Visibilities> {
+    /// Writer for the `attribute_path` relation.
+    pub(crate) attribute_paths: Attributes,
+    /// Writer for the `static_import` relation.
+    pub(crate) imports: Imports,
+    /// Writer for the resolves relation.
+    pub(crate) resolutions: Resolutions,
+    /// Writer for the `string_literal` relation.
+    pub(crate) string_literals: Strings,
+    /// Writer for the visibility relation.
+    pub(crate) visibilities: Visibilities,
+}

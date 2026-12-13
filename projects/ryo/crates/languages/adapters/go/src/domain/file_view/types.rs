@@ -5,9 +5,9 @@ use crate::domain::language::types::GoFileKind;
 use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
 use std::cell::RefCell;
 
-/// Go walk with the ports and relation dispatcher selected during registration.
+/// Go walk whose registered ports include the relation dispatcher.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GoWalk<P = ()> {
+pub(crate) struct GoWalk<P> {
     /// The ports the walk calls.
     pub(crate) ports: P,
 }

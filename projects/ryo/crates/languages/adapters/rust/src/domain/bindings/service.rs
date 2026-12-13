@@ -302,8 +302,8 @@ impl Bindings for BindingsService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteBindings
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W>
+    crate::domain::file_view::interface::WriteBindings for FileViewService<I, V, W>
 {
     fn parameter_rows(
         &self,

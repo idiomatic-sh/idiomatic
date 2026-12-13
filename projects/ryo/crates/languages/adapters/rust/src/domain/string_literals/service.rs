@@ -3,7 +3,6 @@
 use super::interface::StringLiterals;
 use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
@@ -17,7 +16,26 @@ use ryo_language::{
 };
 use ryo_language::{Position, Tree};
 
-impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for FileViewService<I, V> {
+/// Write the `string_literal` relation using the reader and recorder chosen for this walk.
+pub(crate) struct StringLiteralsService<I, V> {
+    /// Selected file access.
+    reader: V,
+    /// Recorder shared with the walk.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> StringLiteralsService<I, V> {
+    /// Bind the writer to its worker.
+    #[must_use = "keep the writer with the worker"]
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+        Self {
+            reader,
+            instruments,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for StringLiteralsService<I, V> {
     fn string_literal_rows(
         &self,
         file: FileParts<'_>,
@@ -36,8 +54,11 @@ impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for FileViewServi
             kind_bits(Kind::Node(Node::Literal)),
             kind_bits(Kind::Token(Token::String)),
         ];
-        for at in self.visited(tree.elements, VisitScope::WithExpansions) {
-            if !wanted.contains(&self.element_kind(tree.elements, at)) {
+        for at in self
+            .reader
+            .visited(tree.elements, VisitScope::WithExpansions)
+        {
+            if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
             let Some(string) = self.string_token(&tree, at) else {
@@ -51,8 +72,8 @@ impl<I: ryo_language::Instruments, V: ReadFile> StringLiterals for FileViewServi
             let owner = ScopesService.owner(&tree, at);
             rows.write(StringLiteralRow {
                 occurrence: CellsService.node_id(tree.file, at),
-                owner: self.cell(owner, symbols, tree.source, words),
-                value: self.cell(value, symbols, tree.source, words),
+                owner: self.reader.cell(owner, symbols, tree.source, words),
+                value: self.reader.cell(value, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
                     start: start(&tree, at),

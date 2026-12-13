@@ -13,8 +13,8 @@ impl RustFill for StaticCallItem {
     type Relation = StaticCall;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<StaticCallItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<StaticCallItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method StaticCallItem => view;

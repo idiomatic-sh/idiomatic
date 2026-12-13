@@ -3,7 +3,6 @@
 use super::constants::{GLOB, ROOT, SELF_SEGMENT, UNDERSCORE};
 use super::types::{Ending, Import, Imported, Rooting};
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
@@ -231,9 +230,26 @@ fn import_of(
     })
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports
-    for FileViewService<I, V>
-{
+/// Write the `static_import` relation using the reader and recorder chosen for this walk.
+pub(crate) struct ImportsService<I, V> {
+    /// Selected file access.
+    reader: V,
+    /// Recorder shared with the walk.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> ImportsService<I, V> {
+    /// Bind the writer to its worker.
+    #[must_use = "keep the writer with the worker"]
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+        Self {
+            reader,
+            instruments,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports for ImportsService<I, V> {
     fn static_import_rows(
         &self,
         file: FileParts<'_>,
@@ -249,8 +265,8 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports
             )));
         let FileParts { tree, symbols, .. } = file;
         let use_kind = kind_bits(Kind::Node(Node::Use));
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.element_kind(tree.elements, at) != use_kind {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.reader.element_kind(tree.elements, at) != use_kind {
                 continue;
             }
             let Some(use_tree) = child(&tree, at, Kind::Node(Node::UseTree)) else {
@@ -263,9 +279,11 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Imports
                 let owner = ScopesService.owner(&tree, at);
                 rows.write(StaticImportRow {
                     occurrence: CellsService.node_id(tree.file, leaf),
-                    owner: self.cell(owner, symbols, tree.source, words),
-                    binding: self.cell(import.binding, symbols, tree.source, words),
-                    target: self.cell(import.target, symbols, tree.source, words),
+                    owner: self.reader.cell(owner, symbols, tree.source, words),
+                    binding: self
+                        .reader
+                        .cell(import.binding, symbols, tree.source, words),
+                    target: self.reader.cell(import.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
                         start: start(&tree, leaf),

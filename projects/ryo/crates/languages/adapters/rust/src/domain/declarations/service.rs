@@ -387,44 +387,9 @@ impl Declarations for DeclarationsService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile>
-    crate::domain::file_view::interface::WriteDeclarations for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W>
+    crate::domain::file_view::interface::WriteDeclarations for FileViewService<I, V, W>
 {
-    /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
-    /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
-    /// reference, a slice) the `impl` itself.
-    fn implementation(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
-    ) -> Option<Implementation> {
-        let written_for = child(tree, at, Kind::Token(Token::ForKw))?;
-        let before = self
-            .child_positions(tree.elements, at)
-            .take_while(|each| *each != written_for)
-            .find(|each| is_type(tree, *each) == Typeness::Type)?;
-        let after = self
-            .child_positions(tree.elements, at)
-            .skip_while(|each| *each != written_for)
-            .find(|each| is_type(tree, *each) == Typeness::Type)?;
-        let target = named(tree, symbols, before)?;
-        let mut only = ryo_language::NO_SYMBOL;
-        if let Some(path) = path_of(tree, after)
-            .filter(|path| ReferencesService.is_single(tree, *path) == Singleness::Single)
-        {
-            ReferencesService.segments(tree, path, &mut |segment| only = segment);
-        }
-        Some(Implementation {
-            contract: before,
-            target,
-            declaration: ImplementationsService
-                .index(&self.instruments)
-                .declared_once(tree, symbols, only)
-                .unwrap_or(at),
-        })
-    }
-
     fn defines_rows(
         &self,
         file: FileParts<'_>,
@@ -545,8 +510,41 @@ impl<I: ryo_language::Instruments, V: ReadFile>
                     });
                 }
             } else {
-                let Some(implemented) = self.implementation(&tree, symbols, at) else {
+                // The trait precedes `for`, the implementing type follows it.
+                let Some(written_for) = child(&tree, at, Kind::Token(Token::ForKw)) else {
                     continue;
+                };
+                let Some(before) = self
+                    .child_positions(tree.elements, at)
+                    .take_while(|each| *each != written_for)
+                    .find(|each| is_type(&tree, *each) == Typeness::Type)
+                else {
+                    continue;
+                };
+                let Some(after) = self
+                    .child_positions(tree.elements, at)
+                    .skip_while(|each| *each != written_for)
+                    .find(|each| is_type(&tree, *each) == Typeness::Type)
+                else {
+                    continue;
+                };
+                let Some(target) = named(&tree, symbols, before) else {
+                    continue;
+                };
+                let mut only = ryo_language::NO_SYMBOL;
+                if let Some(path) = path_of(&tree, after)
+                    .filter(|path| ReferencesService.is_single(&tree, *path) == Singleness::Single)
+                {
+                    ReferencesService.segments(&tree, path, &mut |segment| only = segment);
+                }
+                // Attribute the edge to a uniquely declared type, otherwise to the impl itself.
+                let implemented = Implementation {
+                    contract: before,
+                    target,
+                    declaration: ImplementationsService
+                        .index(&self.instruments)
+                        .declared_once(&tree, symbols, only)
+                        .unwrap_or(at),
                 };
                 rows.write(InheritsRow {
                     occurrence: ryo_language::CellsService.node_id(tree.file, implemented.contract),

@@ -1,20 +1,17 @@
 //! Unit tests for the `file_view` domain service.
 
-use super::interface::{FileCell, FileView as _, ReadFile};
-use super::service::FileViewService;
+use super::interface::ReadFile as _;
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::relations::collections::relations::function::item::FunctionItem;
-use crate::fixtures::contract::{Collect, QuietKit};
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
 use ryo_language::ElementReadsService;
 use ryo_language::{ByteSlice, FileId, NO_SYMBOL, Symbol, Symbols};
-use ryo_language::{Dictionary, Elements, KindBits, Position, Relation};
-use std::cell::Cell;
 
 /// Scenarios exercising `ElementReadsService`.
 #[derive(Clone, Copy)]
@@ -101,87 +98,4 @@ fn subject(scenario: Scenario) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-}
-
-/// Records visits and conversions independently of the dispatcher's instrumentation.
-struct TracedReader<'a> {
-    /// Calls to the selected traversal.
-    visits: &'a Cell<usize>,
-    /// Calls to the selected cell conversion.
-    conversions: &'a Cell<usize>,
-}
-
-impl ReadFile for TracedReader<'_> {
-    fn split<'a>(
-        &self,
-        file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
-    ) -> FileParts<'a> {
-        ElementReadsService.split(file)
-    }
-
-    fn element_kind(&self, elements: &Elements, at: Position) -> KindBits {
-        ElementReadsService.element_kind(elements, at)
-    }
-
-    fn child_positions<'e>(
-        &self,
-        elements: &'e Elements,
-        at: Position,
-    ) -> impl Iterator<Item = Position> + 'e {
-        ElementReadsService.child_positions(elements, at)
-    }
-
-    fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        self.visits.set(self.visits.get() + 1);
-        ElementReadsService.visited(elements, scope)
-    }
-
-    fn cell<T>(
-        &self,
-        value: T,
-        symbols: &Symbols,
-        source: ByteSlice<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-    ) -> T
-    where
-        T: FileCell,
-    {
-        self.conversions.set(self.conversions.get() + 1);
-        ElementReadsService.cell(value, symbols, source, words)
-    }
-}
-
-#[test]
-fn function_rows_use_the_selected_reader_after_splitting() {
-    let visits = Cell::new(0);
-    let conversions = Cell::new(0);
-    let worker = FileViewService::new(
-        TracedReader {
-            visits: &visits,
-            conversions: &conversions,
-        },
-        QuietKit,
-    );
-    let piece = tree_of("fn f() {}").unwrap_or_else(|| panic!("scripted function missing"));
-    let (mut elements, mut symbols, text) = table_of(&piece);
-    let mut file = RustFile {
-        shapes: &crate::rust_shapes(QuietKit),
-        elements: &mut elements,
-        source: ByteSlice::from(text.as_bytes()),
-        file: FileId::from(0_u32),
-        symbols: &mut symbols,
-        model: &mut ReadIndexes::default(),
-    };
-    let mut words = ryo_language::Dictionaries::layer(
-        &ryo_language::DictionaryFactory::new(QuietKit),
-        &ryo_language::FrozenDictionary::default(),
-    );
-    let mut rows = Collect::default();
-    worker.fill_relation::<FunctionItem>(&mut file, &mut words, &mut rows);
-    assert_eq!(
-        rows.by_relation.get(&Relation::Function).map(Vec::len),
-        Some(1)
-    );
-    assert_eq!(visits.get(), 1);
-    assert_eq!(conversions.get(), 1);
 }

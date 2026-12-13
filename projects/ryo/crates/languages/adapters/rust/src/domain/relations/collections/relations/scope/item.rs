@@ -14,7 +14,9 @@ impl RustFill for ScopeItem {
     type Relation = Scope;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<ScopeItem> for FileViewService<I, V> {
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<ScopeItem>
+    for FileViewService<I, V, W>
+{
     ryo_language::fills! {
         method ScopeItem => view;
         fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, _words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<ScopeRow>) {

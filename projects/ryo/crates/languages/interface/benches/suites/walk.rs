@@ -13,7 +13,7 @@ use ryo_language::{
     SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
     WalkRequest, WordRequest,
 };
-use ryo_language::{DictionaryFactory, FillService};
+use ryo_language::{Column, Count, DictionaryFactory, FillDispatch as _, FillService};
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_table::{Shape, StoredRead as _, Tables as _};
@@ -775,5 +775,16 @@ impl crate::walk_requests::ScratchReplay {
                 },
             );
         (result, calls)
+    }
+}
+
+impl crate::walk_requests::KeyReplay {
+    /// Select a declared key on the worker prepared from the capture.
+    pub(crate) fn select(
+        selector: &FillService<ComponentKit, ryo_language::CatalogService>,
+        declared: &[Column],
+        requested: Column,
+    ) -> Count {
+        selector.key_ordinal(declared, requested)
     }
 }

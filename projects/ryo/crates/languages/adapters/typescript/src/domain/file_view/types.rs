@@ -7,9 +7,9 @@ use ryo_language::{
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
 };
 
-/// TypeScript walk with the ports and relation dispatcher selected during registration.
+/// TypeScript walk whose registered ports include the relation dispatcher.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TypeScriptWalk<P = ()> {
+pub(crate) struct TypeScriptWalk<P> {
     /// The ports the walk calls.
     pub ports: P,
 }

@@ -28,8 +28,8 @@ use std::borrow::Cow;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NumericLiteralsService;
 
-impl<I: ryo_language::Instruments, V: ReadFile> crate::domain::file_view::interface::WriteNumbers
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> crate::domain::file_view::interface::WriteNumbers
+    for FileViewService<I, V, W>
 {
     fn numeric_literal_rows(
         &self,

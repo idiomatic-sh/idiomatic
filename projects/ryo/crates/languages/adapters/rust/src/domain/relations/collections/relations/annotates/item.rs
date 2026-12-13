@@ -13,8 +13,8 @@ impl RustFill for AnnotatesItem {
     type Relation = Annotates;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<AnnotatesItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<AnnotatesItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method AnnotatesItem => view;

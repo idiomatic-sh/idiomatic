@@ -63,7 +63,7 @@ macro_rules! rust_relations {
 macro_rules! require_readers {
     ($( $module:ident: $relation:ident => $item:path; )*) => {
         /// Contract used by the Rust walk for relation dispatch.
-        trait RustRelations: crate::domain::file_view::interface::FileView
+        pub(super) trait RustRelations: crate::domain::file_view::interface::FileView
             $(+ crate::domain::file_view::interface::RustFillRows<$item>)* {}
         impl<T> RustRelations for T
         where T:crate::domain::file_view::interface::FileView

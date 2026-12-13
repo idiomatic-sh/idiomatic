@@ -13,8 +13,8 @@ impl RustFill for DefinesItem {
     type Relation = Defines;
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile> RustFillRows<DefinesItem>
-    for FileViewService<I, V>
+impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<DefinesItem>
+    for FileViewService<I, V, W>
 {
     ryo_language::fills! {
         method DefinesItem => view;

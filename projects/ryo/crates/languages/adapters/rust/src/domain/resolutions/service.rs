@@ -3,7 +3,6 @@
 use crate::domain::declarations::interface::Declarations as _;
 use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::file_view::interface::ReadFile;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::References as _;
@@ -121,8 +120,27 @@ fn holder(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
     )
 }
 
+/// Write the resolves relation using the reader and recorder chosen for this walk.
+pub(crate) struct ResolutionsService<I, V> {
+    /// Selected file access.
+    reader: V,
+    /// Recorder shared with the walk.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, V: ReadFile> ResolutionsService<I, V> {
+    /// Bind the writer to its worker.
+    #[must_use = "keep the writer with the worker"]
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
+        Self {
+            reader,
+            instruments,
+        }
+    }
+}
+
 impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Resolutions
-    for FileViewService<I, V>
+    for ResolutionsService<I, V>
 {
     fn resolves_rows(
         &self,
@@ -139,8 +157,8 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Resolutions
             )));
         let FileParts { tree, symbols, .. } = file;
         let path_type_kind = kind_bits(Kind::Node(Node::PathType));
-        for at in self.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.element_kind(tree.elements, at) != path_type_kind {
+        for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.reader.element_kind(tree.elements, at) != path_type_kind {
                 continue;
             }
             let Some(name) = self.plain_type_name(&tree, at) else {
@@ -152,8 +170,8 @@ impl<I: ryo_language::Instruments, V: ReadFile> super::interface::Resolutions
             let owner = self.holder(&tree, at);
             rows.write(ResolvesRow {
                 occurrence: ryo_language::CellsService.node_id(tree.file, at),
-                owner: self.cell(owner, symbols, tree.source, words),
-                name: self.cell(name, symbols, tree.source, words),
+                owner: self.reader.cell(owner, symbols, tree.source, words),
+                name: self.reader.cell(name, symbols, tree.source, words),
                 definition: ryo_language::CellsService.node_id(tree.file, definition),
                 file: tree.file,
                 span: ByteSpan {
