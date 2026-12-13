@@ -679,18 +679,7 @@ impl ScaffoldUseCaseImpl {
         for (path, candidates) in &staged.drafts {
             let mut active: Option<&Draft> = None;
             for draft in candidates {
-                // The placement map picks one entry per path. Its captures are only
-                // authoritative when there is a single candidate.
-                let captures = if candidates.len() == 1 {
-                    placement
-                        .placed
-                        .get(path)
-                        .map_or(&draft.values, |placed| &placed.captures)
-                } else {
-                    &draft.values
-                };
-                let Some(text) =
-                    self.render_candidate(loaded, placement, holds, path, draft, captures)?
+                let Some(text) = self.render_candidate(loaded, placement, holds, path, draft)?
                 else {
                     continue;
                 };
@@ -734,7 +723,6 @@ impl ScaffoldUseCaseImpl {
         holds: &BTreeSet<ConditionAt>,
         path: &RepoPath,
         draft: &Draft,
-        captures: &Captures,
     ) -> Result<Option<FileText>, ScaffoldError> {
         let template = loaded
             .templates
@@ -742,13 +730,20 @@ impl ScaffoldUseCaseImpl {
             .ok_or_else(|| ScaffoldError::NoEntry {
                 entry: draft.entry.template.0.to_string(),
             })?;
-        let owner = placement.scopes.iter().enumerate().find(|(_, scope)| {
-            scope.dir == draft.directory
-                && composition_of(loaded, &scope.composition)
+        let owner = placement
+            .scopes
+            .iter()
+            .enumerate()
+            .find_map(|(index, scope)| {
+                if scope.dir != draft.directory {
+                    return None;
+                }
+                composition_of(loaded, &scope.composition)
                     .templates
                     .iter()
-                    .any(|entry| entry == &draft.entry)
-        });
+                    .position(|entry| entry == &draft.entry)
+                    .map(|entry| (ScopeIndex(index), entry))
+            });
         if let Count::When {
             condition,
             then,
@@ -761,7 +756,7 @@ impl ScaffoldUseCaseImpl {
                 });
             };
             let count = if holds.contains(&ConditionAt {
-                scope: ScopeIndex(index),
+                scope: index,
                 condition: condition.clone(),
             }) {
                 then
@@ -783,13 +778,35 @@ impl ScaffoldUseCaseImpl {
             file: path.0.to_string(),
             param,
         })?;
-        if let Some((index, _)) = owner {
+        if let Some((index, entry)) = owner {
+            // The file map retains just one placement per path. For other
+            // candidates use only the captures named by their own file pattern.
+            let projected;
+            let captures = match placement.placed.get(path) {
+                Some(placed) if placed.scope == index && placed.entry.0 == entry => {
+                    &placed.captures
+                }
+                Some(_) => {
+                    let matching = placement
+                        .matched
+                        .iter()
+                        .find(|m| m.scope == index && m.entry.0 == entry);
+                    projected = matching.map(|m| {
+                        tastemaker_values::domain::captures::service::project(
+                            &draft.values,
+                            &m.names,
+                        )
+                    });
+                    projected.as_ref().unwrap_or(&draft.values)
+                }
+                None => &draft.values,
+            };
             tastemaker_values::domain::contexts::service::surroundings(
                 tastemaker_values::domain::contexts::types::Surroundings {
                     workspace: loaded,
                     scopes: &placement.scopes,
                     matched: &placement.matched,
-                    index: ScopeIndex(index),
+                    index,
                     captures,
                 },
                 &mut context,
