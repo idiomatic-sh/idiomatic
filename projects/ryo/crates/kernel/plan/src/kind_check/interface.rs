@@ -6,7 +6,7 @@ use ryo_operators::OperatorCall;
 use ryo_relations::KindVocabularies;
 
 /// Checks every kind-column word asked by a rule's steps against linked language vocabularies.
-pub trait KindCheck: Send + Sync {
+pub trait KindCheckServicePort: Send + Sync {
     /// Return the first unknown syntax kind word in `steps`, if any.
     fn check(
         &self,

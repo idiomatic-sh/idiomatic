@@ -2,7 +2,7 @@
 
 use crate::cases::single_pack;
 use crate::expansion::concepts::relations::service::producer_select;
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::lower::types::RelationSource;
 use instrumentation::Off;

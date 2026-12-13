@@ -4,7 +4,7 @@ use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::{
     ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
-use crate::{ArgumentsService, BuildTextCall as _, ParsersService, TextOpsService};
+use crate::{ArgumentsService, ParsersService, TextOpsService, TextOpsServicePort as _};
 use ryo_operators::{LiteralText, OperatorCall, OperatorName, PlanConstant, StepNumber};
 
 #[test]

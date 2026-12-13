@@ -1,8 +1,8 @@
-//! Unit tests for typed query checking via `Lower::judge` (`domain/plan/tests.tsv` typing rows).
+//! Unit tests for typed query checking via `LowerServicePort::judge` (`domain/plan/tests.tsv` typing rows).
 
 use crate::cases::{check_query, check_query_with, lower_service, sample_kinds};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use ryo_ryoql::CheckError;
 
 fn assert_refused(source: &str, expected_substring: &str) {
@@ -245,7 +245,7 @@ emit walk subject \"file\" key(\"pos\");";
 
 #[test]
 fn const_typing_service_accepts_a_query_with_select_and_call() {
-    use crate::{Typing as _, TypingService};
+    use crate::{TypingService, TypingServicePort as _};
     use instrumentation::Off;
     use ryo_relations::{CatalogService, DescriptionService, TermsService};
     const SERVICE: TypingService<CatalogService, DescriptionService, TermsService, Off> =

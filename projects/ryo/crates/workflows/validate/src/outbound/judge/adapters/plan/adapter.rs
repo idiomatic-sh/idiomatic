@@ -1,13 +1,13 @@
-//! The `judge` port adapter forwarding to `ryo_plan::Lower::judge`.
+//! The `judge` port adapter forwarding to `ryo_plan::LowerServicePort::judge`.
 
 use crate::outbound::judge::interface::JudgePort;
 use crate::outbound::judge::types::JudgePoint;
 use instrumentation::Instruments;
-use ryo_plan::{JudgedQuery, Lower, PlanError};
+use ryo_plan::{JudgedQuery, LowerServicePort, PlanError};
 use ryo_relations::KindVocabularies;
 use ryo_ryoql::CheckedQuery;
 
-/// Pass-through adapter bridging `ryo_plan::Lower::judge` to [`JudgePort`].
+/// Pass-through adapter bridging `ryo_plan::LowerServicePort::judge` to [`JudgePort`].
 ///
 /// The `validate.validate.judge` measuring point is emitted by `ValidateUseCaseImpl`
 /// so every injected `JudgePort` implementation records it once.
@@ -20,7 +20,7 @@ pub(crate) struct JudgePlanAdapter<L, I> {
 }
 
 impl<L, I> JudgePlanAdapter<L, I> {
-    /// Wraps a plan `Lower` collaborator and its measurement kit.
+    /// Wraps a plan `LowerServicePort` collaborator and its measurement kit.
     #[must_use = "use the constructed judge adapter as a JudgePort"]
     pub(crate) const fn new(lower: L, kit: I) -> Self {
         Self {
@@ -30,7 +30,7 @@ impl<L, I> JudgePlanAdapter<L, I> {
     }
 }
 
-impl<L: Lower, I: Instruments> JudgePort for JudgePlanAdapter<L, I> {
+impl<L: LowerServicePort, I: Instruments> JudgePort for JudgePlanAdapter<L, I> {
     fn judge(
         &self,
         checked: &CheckedQuery,

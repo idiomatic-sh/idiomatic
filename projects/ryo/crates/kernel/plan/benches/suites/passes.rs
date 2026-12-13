@@ -10,12 +10,12 @@ use ryo_operators::{
 use ryo_plan::expansion::service::calls;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::interface::Partition;
+use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
-use ryo_plan::passes::interface::Passes;
+use ryo_plan::passes::interface::PassesServicePort;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService};
+use ryo_plan::{LowerParts, LowerRequest, LowerService, LowerServicePort as _};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -24,13 +24,13 @@ use std::sync::{Arc, Mutex};
 
 /// Real intermediate [`Steps`] captured outside timing for direct pass and partition replay.
 pub(crate) struct CapturedSteps {
-    /// Unmarked pack steps handed to [`Passes::mark`].
+    /// Unmarked pack steps handed to [`PassesServicePort::mark`].
     pub pack: Steps,
-    /// Marked per-rule steps handed to [`Partition::cut`] with rule ordinal and name.
+    /// Marked per-rule steps handed to [`PartitionServicePort::cut`] with rule ordinal and name.
     pub rules: Vec<(RuleOrdinal, String, Steps)>,
 }
 
-/// Capturing [`Passes`] adapter recording unmarked pack steps before running passes.
+/// Capturing [`PassesServicePort`] adapter recording unmarked pack steps before running passes.
 struct CapturePasses {
     /// Captured unmarked pack steps.
     saved: Arc<Mutex<Option<Steps>>>,
@@ -38,7 +38,7 @@ struct CapturePasses {
     inner: PassesService<Off>,
 }
 
-impl Passes for CapturePasses {
+impl PassesServicePort for CapturePasses {
     fn mark(&self, steps: &mut Steps) {
         let mut guard = self
             .saved
@@ -50,7 +50,7 @@ impl Passes for CapturePasses {
     }
 }
 
-/// Capturing [`Partition`] adapter recording each marked rule's steps before cutting.
+/// Capturing [`PartitionServicePort`] adapter recording each marked rule's steps before cutting.
 struct CapturePartition {
     /// Captured `(RuleOrdinal, Steps)` entries in cut order.
     saved: Arc<Mutex<Vec<(RuleOrdinal, Steps)>>>,
@@ -58,7 +58,7 @@ struct CapturePartition {
     inner: PartitionService<Off>,
 }
 
-impl Partition for CapturePartition {
+impl PartitionServicePort for CapturePartition {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let mut guard = self
             .saved

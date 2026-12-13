@@ -5,7 +5,7 @@ use crate::cases::{
 };
 use crate::lower::errors::PlanError;
 use crate::lower::errors::RuleIdSchemaError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
     BaseAlias, BindingNumber, BindingSlice, ContextObservation, ContextValue, EmitSubject,

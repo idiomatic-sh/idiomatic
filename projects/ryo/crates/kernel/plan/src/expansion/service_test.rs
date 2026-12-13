@@ -3,7 +3,7 @@
 use crate::cases::{
     check_query, lower_service, pack_rule, parse_modules, sample_kinds, single_pack,
 };
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
 use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, PlanLoweringError};
 use instrumentation::Instruments as _;
@@ -263,7 +263,7 @@ emit r subject \"a\" key(\"z\");";
 #[test]
 fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
     use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog};
-    use crate::expansion::interface::{Expand as _, ExpandRequest};
+    use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
     use crate::expansion::service::calls;
     use crate::expansion::types::ExpandedFailure;
     use instrumentation::Off;
@@ -344,7 +344,7 @@ struct Observed<T> {
     log: crate::cases::TestEventLog,
 }
 
-impl<T: crate::ReadArguments> crate::ReadArguments for Observed<T> {
+impl<T: crate::ArgumentsServicePort> crate::ArgumentsServicePort for Observed<T> {
     fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError {
         self.inner.arg_err(given, name)
     }
@@ -430,7 +430,7 @@ impl<T: crate::ReadArguments> crate::ReadArguments for Observed<T> {
     }
 }
 
-impl<T: crate::ParseArguments> crate::ParseArguments for Observed<T> {
+impl<T: crate::ParsersServicePort> crate::ParsersServicePort for Observed<T> {
     fn take_direction(&self, given: &mut GivenArgs<'_>) -> Result<Direction, PlanLoweringError> {
         self.inner.take_direction(given)
     }
@@ -475,7 +475,7 @@ impl<T: crate::ParseArguments> crate::ParseArguments for Observed<T> {
     }
 }
 
-impl<T: crate::ParseCaptures> crate::ParseCaptures for Observed<T> {
+impl<T: crate::CapturesServicePort> crate::CapturesServicePort for Observed<T> {
     fn take_capture_texts(
         &self,
         given: &mut GivenArgs<'_>,
@@ -491,8 +491,8 @@ fn expansion_uses_the_selected_capture_parser_for_source_matches() {
     use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::expansion::service::calls;
     use crate::{
-        ArgumentsService, Expand as _, ExpandRequest, ExpansionService, OperatorsService,
-        ParsersService, TextOpsService,
+        ArgumentsService, ExpandRequest, ExpansionService, ExpansionServicePort as _,
+        OperatorsService, ParsersService, TextOpsService,
     };
     use ryo_operators::{OperatorCatalogService, OperatorItems};
     use ryo_relations::CatalogService;
@@ -553,8 +553,8 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
     use crate::cases::{TestEventLog, count_enters, count_leaves};
     use crate::expansion::service::calls;
     use crate::{
-        ArgumentsService, Expand as _, ExpandRequest, ExpandedFailure, ExpansionService,
-        OperatorsService, ParsersService, TextOpsService,
+        ArgumentsService, ExpandRequest, ExpandedFailure, ExpansionService,
+        ExpansionServicePort as _, OperatorsService, ParsersService, TextOpsService,
     };
     use ryo_operators::{OperatorCatalogService, OperatorItems};
     use ryo_relations::CatalogService;

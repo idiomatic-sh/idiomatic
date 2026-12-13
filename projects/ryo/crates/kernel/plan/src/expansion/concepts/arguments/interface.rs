@@ -8,7 +8,7 @@ use ryo_operators::{
 use ryo_table::ColumnName;
 
 /// Read primitive arguments from the remaining named values.
-pub trait ReadArguments: Send + Sync {
+pub trait ArgumentsServicePort: Send + Sync {
     /// Build a [`PlanLoweringError::OperatorArgument`] for `given.operator` and `name`.
     fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError;
     /// Report whether `given` contains an unconsumed argument named `name`.

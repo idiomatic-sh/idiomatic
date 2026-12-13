@@ -12,10 +12,10 @@ use ryo_operators::{
     OperatorLookup, OperatorName, OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
 };
 use ryo_plan::{
-    ArgKey, ArgKeyRef, ArgumentsService, BuildOperatorCall as _, BuildTextCall as _,
-    DeduplicateArguments as _, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
-    OperatorsService, ParseArguments as _, ParseCaptures as _, ParsersService, PlanLoweringError,
-    ReadArguments as _, TextOpsService,
+    ArgKey, ArgKeyRef, ArgumentsService, ArgumentsServicePort as _, CapturesServicePort as _,
+    DeduplicationServicePort as _, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
+    OperatorsService, OperatorsServicePort as _, ParsersService, ParsersServicePort as _,
+    PlanLoweringError, TextOpsService, TextOpsServicePort as _,
 };
 use ryo_replay::RecordingKit;
 use ryo_replay::ReplayError;

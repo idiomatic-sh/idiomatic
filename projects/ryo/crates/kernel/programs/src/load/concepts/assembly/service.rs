@@ -20,8 +20,8 @@ use ryo_operators::{
     OperatorCall, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Crossing, Cut, Lower, LowerRequest, Plan, PlanEmit, PlanError,
-    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes, WorkerRule,
+    BindingNumber, BindingSlice, Crossing, Cut, LowerRequest, LowerServicePort, Plan, PlanEmit,
+    PlanError, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, StepNodes, WorkerRule,
 };
 use ryo_relations::{DeclaredTerm, HostedRelation, KindVocabularies, Terms};
 use ryo_symbols::{Dictionaries, FrozenDictionary, TextBytes, TextId};
@@ -116,7 +116,7 @@ pub(crate) fn compact_plan(plan: Plan) -> CompactCatalog {
 }
 
 /// Reconstruct a temporary [`Plan`] containing only the rules referenced by `workers` so fallback
-/// `Lower::logical` calls run without keeping all rule steps expanded in memory.
+/// `LowerServicePort::logical` calls run without keeping all rule steps expanded in memory.
 pub(crate) fn materialize_plan_for_workers(
     catalog: &CompactCatalog,
     workers: &[WorkerRule],
@@ -289,7 +289,7 @@ pub(crate) struct LoadAssembly<L, P, T, D: Dictionaries> {
     /// Receives the loader's measurements.
     instruments: D::Instruments,
 }
-impl<L: Lower, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
+impl<L: LowerServicePort, P: Prepare, T: Terms, D: Dictionaries> LoadAssembly<L, P, T, D> {
     /// Construct the assembly owner when the application creates a loader.
     pub(crate) fn new(
         lower: L,

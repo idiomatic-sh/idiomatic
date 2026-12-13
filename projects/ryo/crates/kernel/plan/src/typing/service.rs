@@ -8,7 +8,7 @@ use crate::typing::concepts::select::service::{
     SelectTypes, check_fragment_inputs, check_fragment_output,
 };
 use crate::typing::errors::TypingError;
-use crate::typing::interface::Typing;
+use crate::typing::interface::TypingServicePort;
 use crate::typing::types::{
     ClosedWordSet, LocatedFault, NativeEdges, TypedQuery, TypedStep, TypedStepCount, TypingState,
 };
@@ -84,7 +84,7 @@ impl From<LocatedFault> for CheckError {
     }
 }
 
-/// Concrete [`Typing`] service backed by injected collaborators and `Instruments`.
+/// Concrete [`TypingServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub struct TypingService<C, D, T, I> {
     /// Built-in relation catalog.
@@ -258,7 +258,7 @@ where
     }
 }
 
-impl<C, D, T, I> Typing for TypingService<C, D, T, I>
+impl<C, D, T, I> TypingServicePort for TypingService<C, D, T, I>
 where
     C: ResolveCatalog + Send + Sync,
     D: DescribeColumns + Send + Sync,

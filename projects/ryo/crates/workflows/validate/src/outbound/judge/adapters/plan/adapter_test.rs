@@ -8,8 +8,8 @@ use crate::outbound::judge::fixtures::fake::{real_lower_service, sample_checked_
 use crate::outbound::judge::interface::JudgePort as _;
 use ryo_operators::{LogicalProgram, OperatorFault, StepCount, StepNumber};
 use ryo_plan::{
-    JudgedQuery, Lower, LowerRequest, Plan, PlanError, PlanLoweringError, StepNodes, UnknownKind,
-    WorkerRule,
+    JudgedQuery, LowerRequest, LowerServicePort, Plan, PlanError, PlanLoweringError, StepNodes,
+    UnknownKind, WorkerRule,
 };
 use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
 use ryo_ryoql::{
@@ -20,7 +20,7 @@ use ryo_table::ColumnName;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// Local mock of `ryo_plan::Lower` verifying forwarding and refusing `logical`/`lower`.
+/// Local mock of `ryo_plan::LowerServicePort` verifying forwarding and refusing `logical`/`lower`.
 struct MockLower {
     /// Scripted responses returned by `judge`.
     answers: Mutex<VecDeque<Result<JudgedQuery, PlanError>>>,
@@ -28,7 +28,7 @@ struct MockLower {
     observed: Arc<Mutex<Vec<(CheckedQuery, KindVocabularies)>>>,
 }
 
-impl Lower for MockLower {
+impl LowerServicePort for MockLower {
     fn judge(
         &self,
         query: &CheckedQuery,

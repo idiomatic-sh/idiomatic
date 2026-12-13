@@ -5,11 +5,11 @@ use crate::cases::{
 };
 use crate::expansion::service::{calls, emit, emitted, readers, shape};
 use crate::expansion::types::Steps;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
 use crate::partition::service::PartitionService;
-use crate::passes::interface::Passes;
+use crate::passes::interface::PassesServicePort;
 use crate::passes::service::PassesService;
 use instrumentation::Off;
 use ryo_operators::{
@@ -20,10 +20,10 @@ use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_tree::Presence;
 use std::sync::{Arc, Mutex};
 
-/// No-op [`Passes`] fixture verifying `LowerEnv::Passes` swaps cleanly.
+/// No-op [`PassesServicePort`] fixture verifying `LowerEnv::Passes` swaps cleanly.
 struct NoopPasses;
 
-impl Passes for NoopPasses {
+impl PassesServicePort for NoopPasses {
     fn mark(&self, _steps: &mut Steps) {}
 }
 
@@ -48,13 +48,13 @@ struct PassSnapshot {
     readers: usize,
 }
 
-/// Capturing [`Passes`] wrapper that records post-mark invariants on a read emit.
+/// Capturing [`PassesServicePort`] wrapper that records post-mark invariants on a read emit.
 struct InspectingPasses {
     inner: PassesService<TestEventLog>,
     snapshot: Arc<Mutex<Option<PassSnapshot>>>,
 }
 
-impl Passes for InspectingPasses {
+impl PassesServicePort for InspectingPasses {
     fn mark(&self, steps: &mut Steps) {
         self.inner.mark(steps);
         let emit_step = match emit(steps, RuleOrdinal::from(0_u32)) {

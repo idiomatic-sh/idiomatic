@@ -1,12 +1,12 @@
 //! Build typed operator calls and reject unconsumed arguments.
 
-use crate::expansion::concepts::arguments::interface::ReadArguments;
-use crate::expansion::concepts::operators::interface::BuildOperatorCall;
-use crate::expansion::concepts::parsers::interface::ParseArguments;
+use crate::expansion::concepts::arguments::interface::ArgumentsServicePort;
+use crate::expansion::concepts::operators::interface::OperatorsServicePort;
+use crate::expansion::concepts::parsers::interface::ParsersServicePort;
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
 };
-use crate::expansion::concepts::text_ops::interface::BuildTextCall;
+use crate::expansion::concepts::text_ops::interface::TextOpsServicePort;
 use crate::expansion::constants::{
     ARG_AFTER, ARG_BEFORE, ARG_COLUMN, ARG_COLUMNS, ARG_COUNT, ARG_DESTINATION, ARG_DIGEST,
     ARG_DISTINCT, ARG_DOMAIN, ARG_EDGE, ARG_EDGES, ARG_FROM, ARG_KEYS, ARG_LATTICE, ARG_LEFT,
@@ -38,7 +38,7 @@ pub struct OperatorsService<A, P, T, I> {
     instruments: I,
 }
 
-impl<A: ReadArguments, P: ParseArguments, T: BuildTextCall, I: Instruments>
+impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: Instruments>
     OperatorsService<A, P, T, I>
 {
     /// Bind the selected collaborators and recorder for expansion.
@@ -235,8 +235,8 @@ impl<A: ReadArguments, P: ParseArguments, T: BuildTextCall, I: Instruments>
     }
 }
 
-impl<A: ReadArguments, P: ParseArguments, T: BuildTextCall, I: Instruments> BuildOperatorCall
-    for OperatorsService<A, P, T, I>
+impl<A: ArgumentsServicePort, P: ParsersServicePort, T: TextOpsServicePort, I: Instruments>
+    OperatorsServicePort for OperatorsService<A, P, T, I>
 {
     fn build_operator_call(
         &self,

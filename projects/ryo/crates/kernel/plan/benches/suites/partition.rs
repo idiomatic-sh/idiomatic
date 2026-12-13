@@ -13,11 +13,11 @@ use instrumentation::{Instruments, Off};
 use ryo_operators::{CompareService, OperatorCatalogService, RuleOrdinal};
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::interface::Partition;
+use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::service::PassesService;
-use ryo_plan::{Lower as _, LowerParts, LowerRequest, LowerService, Plan};
+use ryo_plan::{LowerParts, LowerRequest, LowerService, LowerServicePort as _, Plan};
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::collections::VecDeque;
@@ -25,7 +25,7 @@ use std::hint::black_box;
 use std::marker::PhantomData;
 use std::sync::Mutex;
 
-/// Stub [`Partition`] returning precomputed [`PartitionedRule`] results during verification.
+/// Stub [`PartitionServicePort`] returning precomputed [`PartitionedRule`] results during verification.
 struct ReplayPartition {
     /// Precomputed partition results drained in rule order.
     queue: Mutex<VecDeque<PartitionedRule>>,
@@ -33,7 +33,7 @@ struct ReplayPartition {
     fallback: PartitionService<Off>,
 }
 
-impl Partition for ReplayPartition {
+impl PartitionServicePort for ReplayPartition {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let next = self
             .queue

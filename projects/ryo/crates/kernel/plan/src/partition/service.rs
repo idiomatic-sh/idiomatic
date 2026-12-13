@@ -15,7 +15,7 @@ use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::RuleCuts;
 use crate::partition::concepts::locality::service::RuleLocality;
 use crate::partition::constants::FILE_SUBJECT;
-use crate::partition::interface::Partition;
+use crate::partition::interface::PartitionServicePort;
 use crate::partition::types::{
     BaseUse, FileSlice, KeyBytes, KeyStorage, PartitionedRule, PartitionedRuleData, RuleCut,
     RuleSlice,
@@ -25,7 +25,7 @@ use ryo_operators::{OperatorCall, RuleOrdinal, StepNumber, StepScope};
 use ryo_relations::Relation;
 use ryo_table::{CellKind, NameText};
 
-/// Concrete [`Partition`] service deciding cuts and slices from expanded [`Steps`].
+/// Concrete [`PartitionServicePort`] service deciding cuts and slices from expanded [`Steps`].
 #[derive(Debug)]
 pub struct PartitionService<I> {
     /// Classify ordinary step locality and convert it to worker scopes.
@@ -73,7 +73,7 @@ impl<'a> From<ryo_symbols::TextBytes<'a>> for KeyBytes {
     }
 }
 
-impl<I: Instruments> Partition for PartitionService<I> {
+impl<I: Instruments> PartitionServicePort for PartitionService<I> {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let start = self.instruments.enter(PlanPoint::Partition.into());
         let answer = self.partition_rule(steps, rule);

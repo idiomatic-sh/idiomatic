@@ -5,7 +5,7 @@ use crate::lower::types::PlanLoweringError;
 use ryo_operators::CapturedText;
 
 /// Parse capture bindings for source matching.
-pub trait ParseCaptures: Send + Sync {
+pub trait CapturesServicePort: Send + Sync {
     /// Take `source-matches`'s optional `capture-texts` map.
     ///
     /// # Errors

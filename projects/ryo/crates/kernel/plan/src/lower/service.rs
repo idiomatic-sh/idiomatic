@@ -1,9 +1,9 @@
 //! Plan lowering, logical program merging, and query judgment service.
 
-use crate::expansion::interface::{Expand, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort};
 use crate::expansion::service::calls;
 use crate::expansion::types::{ExpandedPack, StepsInner};
-use crate::kind_check::interface::KindCheck;
+use crate::kind_check::interface::KindCheckServicePort;
 use crate::kind_check::types::KindVerdict;
 use crate::lower::concepts::bases::service::{assemble_logical_program, borrow_input};
 use crate::lower::concepts::intern::service::{
@@ -20,16 +20,16 @@ use crate::lower::concepts::split::service::{
 use crate::lower::concepts::split::types::SplitRuleSteps;
 use crate::lower::constants::{PlanCount, PlanOutcome, PlanPoint};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower;
+use crate::lower::interface::LowerServicePort;
 use crate::lower::types::{
     BindingNumber, JudgedQuery, LowerRequest, PackPrograms, Plan, PlannedRule, RuleEmit, RuleRole,
     StepNodes, StepNodesData, UnplannedRule, WorkerRule,
 };
 use crate::partition::concepts::pushdown::service::CutFilters;
-use crate::partition::interface::Partition;
+use crate::partition::interface::PartitionServicePort;
 use crate::partition::types::PartitionedRuleData;
-use crate::passes::interface::Passes;
-use crate::typing::interface::Typing;
+use crate::passes::interface::PassesServicePort;
+use crate::typing::interface::TypingServicePort;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_operators::{
@@ -47,15 +47,15 @@ pub trait LowerEnv: Send + Sync {
     /// Operators' catalog used to compute step inputs and output shapes.
     type Operators: OperatorCatalog + Send + Sync;
     /// Pack expansion seam.
-    type Expand: Expand;
+    type Expand: ExpansionServicePort;
     /// Syntax kind check seam.
-    type KindCheck: KindCheck;
+    type KindCheck: KindCheckServicePort;
     /// Typed query checking seam run by `judge`.
-    type Typing: Typing;
+    type Typing: TypingServicePort;
     /// Marking passes run over expanded steps.
-    type Passes: Passes;
+    type Passes: PassesServicePort;
     /// Cut analysis run over each planned rule.
-    type Partition: Partition;
+    type Partition: PartitionServicePort;
     /// Measuring adapter injected from the composition root.
     type Instruments: Instruments;
 }
@@ -96,7 +96,7 @@ struct PackFinishInput<'a> {
     skip_observing: ryo_tree::Presence,
 }
 
-/// Concrete [`Lower`] service holding its eight injected collaborators.
+/// Concrete [`LowerServicePort`] service holding its eight injected collaborators.
 #[derive(Debug)]
 pub struct LowerService<E: LowerEnv> {
     /// Resolve catalog inputs and merge worker bindings.
@@ -304,7 +304,7 @@ impl<E: LowerEnv> LowerService<E> {
     }
 }
 
-impl<E: LowerEnv> Lower for LowerService<E> {
+impl<E: LowerEnv> LowerServicePort for LowerService<E> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         let lower_start = self.instruments.enter(PlanPoint::Lower.into());
         let mut plan = Plan {

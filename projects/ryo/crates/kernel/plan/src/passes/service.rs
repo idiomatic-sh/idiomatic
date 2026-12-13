@@ -6,10 +6,10 @@ use crate::passes::concepts::axis_marks::service::{AxisMarks, pushdown_axis_doma
 use crate::passes::concepts::expressions::service::FilterExpressions;
 use crate::passes::concepts::expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::service::{SelectMarks, flatten_unions, mark_counts};
-use crate::passes::interface::Passes;
+use crate::passes::interface::PassesServicePort;
 use instrumentation::Instruments;
 
-/// Concrete [`Passes`] service running uses, semijoins, counts, and axes passes.
+/// Concrete [`PassesServicePort`] service running uses, semijoins, counts, and axes passes.
 #[derive(Debug)]
 pub struct PassesService<I> {
     /// Measuring adapter injected at construction.
@@ -38,7 +38,7 @@ impl<I> PassesService<I> {
     }
 }
 
-impl<I: Instruments> Passes for PassesService<I> {
+impl<I: Instruments> PassesServicePort for PassesService<I> {
     fn mark(&self, steps: &mut Steps) {
         let uses_start = self.instruments.enter(PlanPoint::PassUses.into());
         let _flattened = flatten_unions(steps);

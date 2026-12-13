@@ -1,7 +1,7 @@
 //! Unit tests for per-operator step locality classification.
 
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::classify::service::{StepClassifier, classify_step};

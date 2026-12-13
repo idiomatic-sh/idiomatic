@@ -1,6 +1,6 @@
 //! Unit tests for relational, graph, and grouping operator call builders.
 
-use crate::BuildOperatorCall as _;
+use crate::OperatorsServicePort as _;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::concepts::state::types::{
     ArgKey, LoweredArg, LoweredArgValue, OperatorSpelling,

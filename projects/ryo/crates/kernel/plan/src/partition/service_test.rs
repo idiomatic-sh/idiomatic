@@ -3,10 +3,10 @@
 use crate::cases::{LogEvent, TestEventLog, lower_service, sample_kinds, single_pack};
 use crate::expansion::service::{bases, calls, emit, emitted, readers};
 use crate::expansion::types::Steps;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::{LowerEnv, LowerParts, LowerService};
 use crate::lower::types::{LowerRequest, RuleEmit};
-use crate::partition::interface::Partition;
+use crate::partition::interface::PartitionServicePort;
 use crate::partition::service::{PartitionService, bytes, partitioned_rule};
 use crate::partition::types::{BaseUse, CrossingBound, PartitionedRule, RuleCut, RuleSlice};
 use crate::passes::service::PassesService;
@@ -20,10 +20,10 @@ use ryo_relations::{
 };
 use ryo_tree::Presence;
 
-/// Test-local [`Partition`] answering `FileLocal` for every rule to prove seam swapping.
+/// Test-local [`PartitionServicePort`] answering `FileLocal` for every rule to prove seam swapping.
 struct AlwaysFileLocal;
 
-impl Partition for AlwaysFileLocal {
+impl PartitionServicePort for AlwaysFileLocal {
     fn cut(&self, steps: &Steps, _rule: RuleOrdinal) -> PartitionedRule {
         let count = calls(steps).len();
         partitioned_rule(
@@ -341,10 +341,10 @@ emit d subject \"source\" key(\"span\");";
     );
 }
 
-/// Partition wrapper verifying expansion read helpers during `Partition::cut`.
+/// Partition wrapper verifying expansion read helpers during `PartitionServicePort::cut`.
 struct ProvenanceCheck;
 
-impl Partition for ProvenanceCheck {
+impl PartitionServicePort for ProvenanceCheck {
     fn cut(&self, steps: &Steps, rule: RuleOrdinal) -> PartitionedRule {
         let emit_info = emit(steps, rule);
         if let RuleEmit::Written(entry) = emit_info {

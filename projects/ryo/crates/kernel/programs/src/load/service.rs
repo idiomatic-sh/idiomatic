@@ -18,7 +18,7 @@ use instrumentation::{
     outcome_literal, point_literal,
 };
 use ryo_operators::{HostedNumber, OperatorCall, Prepare, PreparedProgram, RuleOrdinal};
-use ryo_plan::{BindingSlice, Lower, Plan, PlanEmit, RuleCut, RuleEmit, WorkerRule};
+use ryo_plan::{BindingSlice, LowerServicePort, Plan, PlanEmit, RuleCut, RuleEmit, WorkerRule};
 use ryo_relations::Terms;
 use ryo_ryoql::Parse;
 use ryo_symbols::{FrozenDictionary, TextId};
@@ -31,7 +31,7 @@ pub trait LoadEnv: Send + Sync {
     /// RyoQL's parser: each catalog parsed once, each pack's rules parsed.
     type Parse: Parse;
     /// Plan's lowering, called once per load over every pack.
-    type Lower: Lower;
+    type Lower: LowerServicePort;
     /// Operators' prepare, which prepares each rule's own plan once at load.
     type Prepare: Prepare + Send + Sync;
     /// The declared terms used to seed ordinary public words.

@@ -6,7 +6,7 @@ use crate::cases::{
     recording_lower_service, sample_kinds, single_pack, worker_rule,
 };
 use crate::lower::errors::PlanError;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::{node, step_nodes};
 use crate::lower::types::{
     BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,

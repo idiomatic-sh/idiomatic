@@ -3,7 +3,7 @@
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::concepts::pack::service::{new_expander, rollback};
 use crate::expansion::concepts::state::types::{RelationLen, RollbackMark, StepLen};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use instrumentation::Off;
 use ryo_operators::OperatorCatalogService;

@@ -3,7 +3,7 @@
 use crate::cases::{TestEventLog, count_enters, count_leaves, pack_rule, parse_modules};
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::statements::service::lookup_fragment;
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::lower::types::PackPrograms;
 use instrumentation::Off;

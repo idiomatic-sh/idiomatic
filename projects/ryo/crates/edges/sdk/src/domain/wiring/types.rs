@@ -1,7 +1,9 @@
 //! Shared syntax kit binding and typed handles to query collaborators.
 
 use core::marker::PhantomData;
-use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
+use ryo_plan::{
+    JudgedQuery, LowerRequest, LowerServicePort, Plan, PlanError, StepNodes, WorkerRule,
+};
 use ryo_relations::KindVocabularies;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
@@ -80,7 +82,7 @@ impl<T: Check> Check for SharedCheck<T> {
     }
 }
 
-/// Static zero-erasure `Arc` wrapper sharing one constructed [`Lower`] service across loading,
+/// Static zero-erasure `Arc` wrapper sharing one constructed [`LowerServicePort`] service across loading,
 /// binding, validation, and headings resolution.
 #[derive(Debug)]
 pub(crate) struct SharedLower<T>(pub(crate) Arc<T>);
@@ -91,7 +93,7 @@ impl<T> Clone for SharedLower<T> {
     }
 }
 
-impl<T: Lower> Lower for SharedLower<T> {
+impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         self.0.lower(request)
     }

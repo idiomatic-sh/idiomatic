@@ -6,7 +6,7 @@ pub(crate) mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-/// Public [`crate::Lower`] trait.
+/// Public [`crate::LowerServicePort`] trait.
 pub mod interface;
 /// Concrete [`crate::LowerService`] and `StepNodes` helpers.
 pub mod service;

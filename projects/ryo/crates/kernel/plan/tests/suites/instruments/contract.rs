@@ -4,7 +4,7 @@ use crate::fixtures::{
     alpha_kinds, check_query, first_binding_and_step, first_worker_rule, mixed_pack, plan_service,
 };
 use crate::recorder::{Event, EventLog};
-use ryo_plan::{Lower as _, LowerRequest};
+use ryo_plan::{LowerRequest, LowerServicePort as _};
 use std::collections::BTreeSet;
 
 #[test]

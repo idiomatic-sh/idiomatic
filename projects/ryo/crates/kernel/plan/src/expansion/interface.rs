@@ -19,7 +19,7 @@ pub struct ExpandRequest<'a> {
 }
 
 /// Expands a pack into hash-consed steps and admitted shapes.
-pub trait Expand: Send + Sync {
+pub trait ExpansionServicePort: Send + Sync {
     /// Expand one pack into steps, relation declarations, planned rules, and unplanned rules.
     fn expand(&self, request: ExpandRequest<'_>) -> ExpandedPack;
 }

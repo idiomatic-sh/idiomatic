@@ -4,14 +4,14 @@ use crate::cases::{
     ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, lower_service, pack_rule,
     parse_modules, sample_kinds, single_pack, worker_rule,
 };
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use crate::partition::concepts::pushdown::service::CutFilters;
 use crate::partition::types::{RuleCut, RuleSlice};
-use crate::passes::interface::Passes as _;
+use crate::passes::interface::PassesServicePort as _;
 use crate::passes::service::PassesService;
 use instrumentation::Off;
 use ryo_operators::{

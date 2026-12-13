@@ -9,7 +9,7 @@ use ryo_operators::{
 use ryo_table::ColumnName;
 
 /// Parse relational, graph and ordering arguments.
-pub trait ParseArguments: Send + Sync {
+pub trait ParsersServicePort: Send + Sync {
     /// Take an axis `direction` argument.
     ///
     /// # Errors

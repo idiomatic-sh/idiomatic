@@ -19,8 +19,8 @@ use ryo_operators::{
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    ArgumentsService, BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerEnv, LowerParts,
-    LowerService, OperatorsService, ParsersService, PartitionService, PassesService, Plan,
+    ArgumentsService, BindingNumber, BindingSlice, EmitSubject, LowerEnv, LowerParts, LowerService,
+    LowerServicePort as _, OperatorsService, ParsersService, PartitionService, PassesService, Plan,
     PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice,
     TextOpsService, WorkerRule,
 };

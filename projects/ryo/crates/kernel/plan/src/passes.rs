@@ -3,7 +3,7 @@
 pub(crate) mod concepts;
 /// Column and counter spellings owned by the marking passes.
 pub(crate) mod constants;
-/// Public [`interface::Passes`] seam.
+/// Public [`interface::PassesServicePort`] seam.
 pub mod interface;
 /// Concrete [`service::PassesService`].
 pub mod service;

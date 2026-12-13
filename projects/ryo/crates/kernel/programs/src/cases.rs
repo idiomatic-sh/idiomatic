@@ -17,10 +17,10 @@ use ryo_operators::{
 };
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerParts,
-    LowerRequest, LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
-    RelationSource, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule,
-    WorkerRule, WrittenText,
+    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, LowerParts, LowerRequest,
+    LowerService, LowerServicePort, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation,
+    PlannedRule, RelationSource, RuleCut, RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes,
+    UnplannedRule, WorkerRule, WrittenText,
 };
 use ryo_relations::{
     Catalog as _, CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord,
@@ -261,7 +261,7 @@ pub(crate) fn sample_language() -> LinkedLanguage {
     }
 }
 
-/// Controllable [`Lower`] mock returning a scripted `Plan` and delegating `logical` to [`LowerService`].
+/// Controllable [`LowerServicePort`] mock returning a scripted `Plan` and delegating `logical` to [`LowerService`].
 #[derive(Clone)]
 pub(crate) struct MockLower {
     /// Configured plan returned by `lower`.
@@ -290,7 +290,7 @@ impl MockLower {
     }
 }
 
-impl Lower for MockLower {
+impl LowerServicePort for MockLower {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         lock(&self.lower_calls).push(request.packs.to_vec());
         self.plan.clone()

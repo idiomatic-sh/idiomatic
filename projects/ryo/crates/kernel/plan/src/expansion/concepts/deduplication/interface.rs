@@ -3,7 +3,7 @@
 use ryo_ryoql::Argument;
 
 /// Resolve repeated names before lowering relation or constant arguments.
-pub trait DeduplicateArguments: Send + Sync {
+pub trait DeduplicationServicePort: Send + Sync {
     /// Deduplicate call arguments keeping each name at its first position with its last value.
     fn deduplicate_args<'a>(&self, arguments: &'a [Argument]) -> Vec<&'a Argument>;
 }

@@ -7,8 +7,8 @@ use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    DeclaredShape, Lower as _, LowerParts, LowerRequest, LowerService, PackPrograms, PackRule,
-    Plan, PlanError, RuleContext, RuleId, RuleRole, WrittenText,
+    DeclaredShape, LowerParts, LowerRequest, LowerService, LowerServicePort as _, PackPrograms,
+    PackRule, Plan, PlanError, RuleContext, RuleId, RuleRole, WrittenText,
 };
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,

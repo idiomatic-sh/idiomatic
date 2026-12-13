@@ -11,8 +11,8 @@ use ryo_operators::PlanNodeId;
 use ryo_plan::expansion::{service::calls, types::Steps};
 use ryo_plan::lower::service::step_nodes_map;
 use ryo_plan::{
-    BindingNumber, JudgedQuery, Lower as _, LowerRequest, LowerService, Plan, PlanError, StepNodes,
-    WorkerRule,
+    BindingNumber, JudgedQuery, LowerRequest, LowerService, LowerServicePort as _, Plan, PlanError,
+    StepNodes, WorkerRule,
 };
 use ryo_relations::KindVocabularies;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -757,7 +757,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        use ryo_plan::passes::interface::Passes as _;
+        use ryo_plan::passes::interface::PassesServicePort as _;
         let inputs = crate::suites::kind_check::control_inputs(capture, "controls/direct.ryoql")?;
         let mut before = crate::suites::passes::capture_steps(&inputs)?.pack;
         ryo_plan::passes::service::PassesService::new(Off).mark(&mut before);

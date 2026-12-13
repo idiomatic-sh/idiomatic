@@ -5,7 +5,7 @@ use crate::builder::{relation_rows, verify_scan};
 use crate::suites::kind_check::{CorpusInputs, Environment, expected_lines, load_inputs, service};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
-use ryo_plan::{Lower as _, LowerRequest, LowerService, Plan, RelationSource, RuleEmit};
+use ryo_plan::{LowerRequest, LowerService, LowerServicePort as _, Plan, RelationSource, RuleEmit};
 use ryo_relations::CatalogService;
 use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -204,7 +204,7 @@ fn expand_pack<I>(state: &PackInput<I>) -> ryo_plan::expansion::types::ExpandedP
 where
     I: Instruments,
 {
-    use ryo_plan::expansion::interface::{Expand as _, ExpandRequest};
+    use ryo_plan::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
     state.expander.expand(ExpandRequest {
         pack: &state.inputs.pack,
         hosted: &[],

@@ -5,9 +5,9 @@ use ryo_operators::{
     LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, Lower, LowerRequest,
-    ObservationProducer, Plan, PlanEmit, PlanError, PlannedRule, RuleCut, RuleEmit, RuleId,
-    RuleRole, RuleSlice, StepNodes, UnplannedRule, WorkerRule, WrittenText,
+    BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, LowerRequest,
+    LowerServicePort, ObservationProducer, Plan, PlanEmit, PlanError, PlannedRule, RuleCut,
+    RuleEmit, RuleId, RuleRole, RuleSlice, StepNodes, UnplannedRule, WorkerRule, WrittenText,
 };
 use ryo_programs::bind::service::{BindEnv, BindService};
 use ryo_programs::load::service::{LoadEnv, LoadService, symbols};
@@ -78,11 +78,11 @@ impl Parse for ContractParse {
 /// Minimal lowering double returning one planned rule (`ord0`) and one unplanned rule (`ord1`).
 #[derive(Clone)]
 struct ContractLower {
-    /// Lowered plan returned by `Lower::lower`.
+    /// Lowered plan returned by `LowerServicePort::lower`.
     plan: Plan,
 }
 
-impl Lower for ContractLower {
+impl LowerServicePort for ContractLower {
     fn lower(&self, _request: LowerRequest<'_>) -> Plan {
         self.plan.clone()
     }

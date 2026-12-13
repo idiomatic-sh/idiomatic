@@ -3,7 +3,7 @@
 use crate::expansion::concepts::state::types::{
     ArgKey, ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
-use crate::{ArgumentsService, DeduplicateArguments as _, ReadArguments as _};
+use crate::{ArgumentsService, ArgumentsServicePort as _, DeduplicationServicePort as _};
 use ryo_operators::{LiteralText, PlanConstant, PlanNumber, StepNumber, WholeNumber};
 
 #[test]

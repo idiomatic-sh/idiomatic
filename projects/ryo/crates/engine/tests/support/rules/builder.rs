@@ -10,8 +10,9 @@ use ryo_operators::{
     StepScope, SubjectScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, Lower as _, NodeDemand,
-    Plan, PlanEmit, PlanRelation, PlannedRule, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+    BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, LowerServicePort as _,
+    NodeDemand, Plan, PlanEmit, PlanRelation, PlannedRule, RuleCut, RuleEmit, RuleSlice,
+    WorkerRule,
 };
 use ryo_programs::Programs;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};

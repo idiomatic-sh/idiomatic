@@ -1,7 +1,7 @@
 //! Unit tests for rule cut construction and file-subject scope propagation.
 
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::RuleCuts;

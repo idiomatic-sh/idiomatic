@@ -1,7 +1,7 @@
 //! Syntax kind vocabulary checking over lowered steps.
 
 use crate::kind_check::constants::KIND_COLUMN;
-use crate::kind_check::interface::KindCheck;
+use crate::kind_check::interface::KindCheckServicePort;
 use crate::kind_check::types::{AskedKind, KindTest, KindVerdict};
 use crate::lower::constants::PlanPoint;
 use crate::lower::types::{PlanRelation, RelationSource, UnknownKind};
@@ -31,7 +31,7 @@ enum VocabularyMatch {
     Unmatched,
 }
 
-/// Default [`KindCheck`] implementation backed by injected collaborators and `Instruments`.
+/// Default [`KindCheckServicePort`] implementation backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub struct KindCheckService<C, M, I> {
     /// Catalog lookup for built-in relation tree readings.
@@ -46,6 +46,7 @@ impl<C, M, I> KindCheckService<C, M, I>
 where
     C: Catalog,
     M: Compare,
+    I: Instruments,
 {
     /// Construct the kind check service with its collaborators and measuring adapter.
     #[must_use = "Constructing KindCheckService has no effect unless the service is used."]
@@ -152,7 +153,7 @@ where
     }
 }
 
-impl<C, M, I> KindCheck for KindCheckService<C, M, I>
+impl<C, M, I> KindCheckServicePort for KindCheckService<C, M, I>
 where
     C: Catalog + Send + Sync,
     M: Compare + Send + Sync,

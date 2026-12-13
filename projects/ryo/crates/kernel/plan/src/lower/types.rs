@@ -14,7 +14,7 @@ use ryo_ryoql::{ObservationName, ParsedModules, QuerySourceId, RuleProgram};
 use ryo_table::{ColumnName, ColumnNumber, Count, Shape};
 use std::collections::{BTreeMap, HashMap};
 
-/// What one load hands to [`crate::Lower::lower`].
+/// What one load hands to [`crate::LowerServicePort::lower`].
 #[derive(Clone, Copy, Debug)]
 pub struct LowerRequest<'a> {
     /// One batch per compatible catalog; each lowers once with its producers and observers.
@@ -174,7 +174,7 @@ impl AsRef<RuleIdText> for RuleId {
     }
 }
 
-/// What [`crate::Lower::lower`] returns for one load.
+/// What [`crate::LowerServicePort::lower`] returns for one load.
 #[derive(Clone, Debug)]
 pub struct Plan {
     /// Each relation input, its source, and its schema: input `n` reads `relations[n]`.
@@ -326,7 +326,7 @@ impl AsRef<str> for EmitSubject {
     }
 }
 
-/// A rule that [`crate::Lower::lower`] could not plan.
+/// A rule that [`crate::LowerServicePort::lower`] could not plan.
 #[derive(Clone, Debug)]
 pub struct UnplannedRule {
     /// Original load ordinal.
@@ -335,7 +335,7 @@ pub struct UnplannedRule {
     pub reason: PlanError,
 }
 
-/// Result of [`crate::Lower::judge`] for a valid query.
+/// Result of [`crate::LowerServicePort::judge`] for a valid query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JudgedQuery {
     /// Typed checked step count (with observations) or runnable lowered step count.

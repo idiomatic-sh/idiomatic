@@ -5,7 +5,7 @@ use crate::lower::types::PlanLoweringError;
 use ryo_operators::{OperatorCall, OperatorLookup, StepNumber};
 
 /// Build typed operator calls and reject unconsumed arguments.
-pub trait BuildOperatorCall: Send + Sync {
+pub trait OperatorsServicePort: Send + Sync {
     /// Build the typed [`OperatorCall`] for one operator call, rejecting missing/extra/malformed arguments.
     ///
     /// # Errors

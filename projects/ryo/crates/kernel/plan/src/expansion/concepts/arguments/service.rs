@@ -1,7 +1,7 @@
 //! Resolve repeated arguments and consume typed values by name.
 
-use crate::expansion::concepts::arguments::interface::ReadArguments;
-use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
+use crate::expansion::concepts::arguments::interface::ArgumentsServicePort;
+use crate::expansion::concepts::deduplication::interface::DeduplicationServicePort;
 use crate::expansion::concepts::state::service::arg_key_ref;
 use crate::expansion::concepts::state::types::{
     ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgValue,
@@ -31,7 +31,7 @@ impl<I: Instruments> ArgumentsService<I> {
     }
 }
 
-impl<I: Instruments> DeduplicateArguments for ArgumentsService<I> {
+impl<I: Instruments> DeduplicationServicePort for ArgumentsService<I> {
     fn deduplicate_args<'a>(&self, arguments: &'a [Argument]) -> Vec<&'a Argument> {
         let point = concat!(module_path!(), stringify!(::deduplicate_args)).into();
         self.instruments.measure(point, || {
@@ -52,7 +52,7 @@ impl<I: Instruments> DeduplicateArguments for ArgumentsService<I> {
     }
 }
 
-impl<I: Instruments> ReadArguments for ArgumentsService<I> {
+impl<I: Instruments> ArgumentsServicePort for ArgumentsService<I> {
     fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError {
         PlanLoweringError::OperatorArgument {
             operator: WrittenText::from(given.operator.0.to_owned()),

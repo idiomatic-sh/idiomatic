@@ -23,7 +23,7 @@ use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, Plan, PlanEmit, PlanRelation,
+    BindingNumber, BindingSlice, EmitSubject, LowerServicePort as _, Plan, PlanEmit, PlanRelation,
     PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
 };
 use ryo_programs::{

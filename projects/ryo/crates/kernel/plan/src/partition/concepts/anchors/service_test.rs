@@ -1,7 +1,7 @@
 //! Unit tests for file-anchoring rules and base relation scope checks.
 
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::partition::concepts::anchors::service::{
     ProjectRelations, all_bases_scope_only, anchors, is_wide_base, shape_has_anchor,
 };

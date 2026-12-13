@@ -29,7 +29,7 @@ use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{Lower as _, LowerParts, LowerService};
+use ryo_plan::{LowerParts, LowerService, LowerServicePort as _};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,

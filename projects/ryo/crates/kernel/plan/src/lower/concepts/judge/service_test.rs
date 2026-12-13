@@ -6,7 +6,7 @@ use crate::cases::{
 };
 use crate::lower::concepts::judge::service::QueryPacks;
 use crate::lower::constants::PlanPoint;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::{RuleId, WrittenText};
 use instrumentation::PointName;
 

@@ -3,7 +3,7 @@
 use crate::cases::{
     ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, pack_rule, parse_modules,
 };
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::lower::concepts::split::service::{StepReachability, split_rule_steps};
 use crate::lower::types::{PackPrograms, RuleEmit};

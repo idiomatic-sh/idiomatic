@@ -5,7 +5,7 @@ use crate::lower::types::PlanLoweringError;
 use ryo_operators::{OperatorCall, OperatorName};
 
 /// Build span, text and tree operator calls.
-pub trait BuildTextCall: Send + Sync {
+pub trait TextOpsServicePort: Send + Sync {
     /// Build span, regex, capture, render, prefixes, or subtree-class operator calls.
     ///
     /// # Errors

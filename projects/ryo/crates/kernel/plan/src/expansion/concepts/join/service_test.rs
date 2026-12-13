@@ -3,7 +3,7 @@
 use crate::cases::{TestEventLog, check_query, count_enters, count_leaves, single_pack};
 use crate::expansion::concepts::join::service::JoinSelects;
 use crate::expansion::concepts::state::types::{OperatorSpelling, ProgramScope};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};

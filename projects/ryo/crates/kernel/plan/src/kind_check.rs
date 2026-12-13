@@ -3,7 +3,7 @@
 pub(crate) mod constants;
 /// Kind-check interface.
 pub mod interface;
-/// Concrete [`interface::KindCheck`] service.
+/// Concrete [`interface::KindCheckServicePort`] service.
 pub mod service;
 #[cfg(test)]
 mod service_test;

@@ -13,9 +13,9 @@ use ryo_operators::{
     SharedItems, SourceAlias, StepNumber, StepScope, SubjectScope,
 };
 use ryo_plan::{
-    BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, Lower as _,
-    LowerService, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit,
-    RuleSlice, WorkerRule,
+    BindingNumber, BindingSlice, Crossing, CrossingBound, Cut, EmitSubject, LowerService,
+    LowerServicePort as _, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleCut,
+    RuleEmit, RuleSlice, WorkerRule,
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,

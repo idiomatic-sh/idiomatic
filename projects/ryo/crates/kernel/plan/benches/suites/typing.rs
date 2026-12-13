@@ -4,7 +4,7 @@ use crate::builder::matches_rows;
 use crate::suites::kind_check::{Environment, PrepSyntaxEnv, expected_lines, load_inputs, service};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
-use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};
+use ryo_plan::{JudgedQuery, LowerService, LowerServicePort as _, PlanError};
 use ryo_relations::{CatalogService, KindVocabularies};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
@@ -192,7 +192,7 @@ impl<I: Instruments> ReplayCase<I> for CheckTypingReplay {
     }
 
     fn run((service, queries): &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         queries.iter().map(|query| service.check(query)).collect()
     }
 
@@ -307,7 +307,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SelectTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -338,7 +338,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for CallTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -369,7 +369,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ConditionTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -407,7 +407,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SourceTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -444,7 +444,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for OutputChecksReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -481,7 +481,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ReshapeTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -518,7 +518,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for BoundsTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -549,7 +549,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for AxisTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -580,7 +580,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ReplaceTypesReplay {
         )
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        use ryo_plan::Typing as _;
+        use ryo_plan::TypingServicePort as _;
         state.service.check(&state.query)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

@@ -7,7 +7,7 @@ use crate::cases::{
 use crate::lower::concepts::merge::service::{
     finish_logical_builder, intern_merged_node, new_logical_builder,
 };
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest};
 use ryo_operators::{OperatorCall, RelationInput, StepNumber, StepScope};

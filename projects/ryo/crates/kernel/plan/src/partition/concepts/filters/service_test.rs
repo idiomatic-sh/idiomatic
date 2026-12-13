@@ -1,7 +1,7 @@
 //! Unit tests for crossing column projection and literal-key filter extraction.
 
 use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
 use crate::partition::concepts::filters::service::CrossingFilters;
 use instrumentation::Off;

@@ -4,7 +4,7 @@ use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::cases::{lower_service, pack_rule, parse_modules, sample_kinds, worker_rule};
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::concepts::unfold::service::BaseProjections;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::service::node;
 use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
 use ryo_operators::StepNumber;

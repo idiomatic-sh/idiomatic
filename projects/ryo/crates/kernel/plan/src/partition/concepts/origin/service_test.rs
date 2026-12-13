@@ -3,9 +3,9 @@
 use crate::cases::{
     TestEventLog, count_enters, count_leaves, lower_service, sample_kinds, single_pack,
 };
-use crate::expansion::interface::{Expand as _, ExpandRequest};
+use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use crate::expansion::service::calls;
-use crate::lower::interface::Lower as _;
+use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::service::{

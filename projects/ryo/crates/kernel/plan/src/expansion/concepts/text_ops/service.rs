@@ -1,9 +1,9 @@
 //! Build span, text and tree operator calls.
 
-use crate::expansion::concepts::arguments::interface::ReadArguments;
-use crate::expansion::concepts::captures::interface::ParseCaptures;
+use crate::expansion::concepts::arguments::interface::ArgumentsServicePort;
+use crate::expansion::concepts::captures::interface::CapturesServicePort;
 use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgs};
-use crate::expansion::concepts::text_ops::interface::BuildTextCall;
+use crate::expansion::concepts::text_ops::interface::TextOpsServicePort;
 use crate::expansion::constants::{
     ARG_BASE_LINE, ARG_CAPTURE, ARG_CAPTURE_LINE_OUTPUT, ARG_CAPTURE_OUTPUT,
     ARG_CAPTURE_TEXT_OUTPUT, ARG_CAPTURES, ARG_CHILD, ARG_CONTEXT, ARG_END, ARG_END_OUTPUT,
@@ -31,7 +31,7 @@ pub struct TextOpsService<A, P, I> {
     instruments: I,
 }
 
-impl<A: ReadArguments, P: ParseCaptures, I: Instruments> TextOpsService<A, P, I> {
+impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsService<A, P, I> {
     /// Bind the selected collaborators and recorder for expansion.
     #[must_use = "The selected recorder is only used when the service runs."]
     pub const fn new(arguments: A, parsers: P, instruments: I) -> Self {
@@ -97,7 +97,9 @@ impl<A: ReadArguments, P: ParseCaptures, I: Instruments> TextOpsService<A, P, I>
     }
 }
 
-impl<A: ReadArguments, P: ParseCaptures, I: Instruments> BuildTextCall for TextOpsService<A, P, I> {
+impl<A: ArgumentsServicePort, P: CapturesServicePort, I: Instruments> TextOpsServicePort
+    for TextOpsService<A, P, I>
+{
     fn build_text_and_tree_call(
         &self,
         given: &mut GivenArgs<'_>,

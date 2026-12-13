@@ -1,8 +1,8 @@
 //! Decode structured operator arguments from primitive values.
 
-use crate::expansion::concepts::arguments::interface::ReadArguments;
-use crate::expansion::concepts::captures::interface::ParseCaptures;
-use crate::expansion::concepts::parsers::interface::ParseArguments;
+use crate::expansion::concepts::arguments::interface::ArgumentsServicePort;
+use crate::expansion::concepts::captures::interface::CapturesServicePort;
+use crate::expansion::concepts::parsers::interface::ParsersServicePort;
 use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
 use crate::expansion::constants::{
     ARG_BOUND, ARG_BY, ARG_CAPTURE_TEXTS, ARG_DESTINATION, ARG_DIRECTION, ARG_EDGES, ARG_FROM,
@@ -29,7 +29,7 @@ pub struct ParsersService<A, I> {
     instruments: I,
 }
 
-impl<A: ReadArguments, I: Instruments> ParsersService<A, I> {
+impl<A: ArgumentsServicePort, I: Instruments> ParsersService<A, I> {
     /// Bind the selected collaborators and recorder for expansion.
     #[must_use = "The selected recorder is only used when the service runs."]
     pub const fn new(arguments: A, instruments: I) -> Self {
@@ -40,7 +40,7 @@ impl<A: ReadArguments, I: Instruments> ParsersService<A, I> {
     }
 }
 
-impl<A: ReadArguments, I: Instruments> ParseArguments for ParsersService<A, I> {
+impl<A: ArgumentsServicePort, I: Instruments> ParsersServicePort for ParsersService<A, I> {
     fn take_direction(&self, given: &mut GivenArgs<'_>) -> Result<Direction, PlanLoweringError> {
         let text = self.arguments.take_text(given, ArgKeyRef(ARG_DIRECTION))?;
         Ok(match text.as_ref() {
@@ -237,7 +237,7 @@ impl<A: ReadArguments, I: Instruments> ParseArguments for ParsersService<A, I> {
     }
 }
 
-impl<A: ReadArguments, I: Instruments> ParseCaptures for ParsersService<A, I> {
+impl<A: ArgumentsServicePort, I: Instruments> CapturesServicePort for ParsersService<A, I> {
     fn take_capture_texts(
         &self,
         given: &mut GivenArgs<'_>,

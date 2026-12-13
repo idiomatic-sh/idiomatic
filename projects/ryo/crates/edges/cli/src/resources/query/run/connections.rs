@@ -39,7 +39,8 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
-    BindingNumber, JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule,
+    BindingNumber, JudgedQuery, LowerRequest, LowerServicePort, Plan, PlanError, StepNodes,
+    WorkerRule,
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_query::outbound::corpus::types::OriginatingRoot;
@@ -132,7 +133,7 @@ impl<T: Check> Check for SharedCheck<T> {
     }
 }
 
-/// Zero-erasure `Arc` wrapper sharing one [`Lower`] service across load, bind, validate, and headings.
+/// Zero-erasure `Arc` wrapper sharing one [`LowerServicePort`] service across load, bind, validate, and headings.
 #[derive(Debug)]
 pub(crate) struct SharedLower<T>(pub(crate) Arc<T>);
 
@@ -142,7 +143,7 @@ impl<T> Clone for SharedLower<T> {
     }
 }
 
-impl<T: Lower> Lower for SharedLower<T> {
+impl<T: LowerServicePort> LowerServicePort for SharedLower<T> {
     fn lower(&self, request: LowerRequest<'_>) -> Plan {
         self.0.lower(request)
     }
@@ -553,7 +554,7 @@ impl<C, L> fmt::Debug for CliHeadings<C, L> {
 impl<C, L> QueryHeadingsPort for CliHeadings<C, L>
 where
     C: Check,
-    L: Lower,
+    L: LowerServicePort,
 {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let root_text: &str = query_root(query).into();
