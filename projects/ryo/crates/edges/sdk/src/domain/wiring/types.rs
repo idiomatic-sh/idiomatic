@@ -127,6 +127,10 @@ pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
 pub(crate) struct SdkCheckEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
     type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;

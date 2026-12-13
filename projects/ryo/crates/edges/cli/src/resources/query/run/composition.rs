@@ -166,6 +166,10 @@ impl<I: Instruments> SyntaxEnv for CliSyntax<I> {
 pub(crate) struct CliCheck<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> CheckEnv for CliCheck<I> {
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
     type Syntax = SharedSyntax<SyntaxService<CliSyntax<I>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
@@ -574,6 +578,9 @@ where
         syntax.clone(),
         CatalogService,
         operators.clone(),
+        ryo_ryoql::ConditionSitesService::new(kit.clone()),
+        ryo_ryoql::ObservationInputsService::new(kit.clone()),
+        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
         kit.clone(),
     )));
     QueryTools {

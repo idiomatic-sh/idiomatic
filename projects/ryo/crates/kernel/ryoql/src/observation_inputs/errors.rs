@@ -5,7 +5,7 @@ use ryo_table::ColumnName;
 
 /// Why an input cannot join the query source namespace.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum ObservationInputsError {
+pub enum ObservationInputsError {
     /// An input has no usable name.
     #[error("an observation input name is blank")]
     BlankName,

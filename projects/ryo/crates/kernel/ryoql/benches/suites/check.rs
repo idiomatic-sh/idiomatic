@@ -35,6 +35,10 @@ impl<I: Instruments> CheckEnv for Environment<I> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 /// Construct the real checker over the supplied recorder.
 pub(crate) fn checker<I>(kit: I) -> CheckService<Environment<I>>
@@ -45,6 +49,13 @@ where
         SyntaxService::new(grammar(kit.clone()), kit.clone()),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+        ryo_ryoql::ConditionSitesService::new(kit.clone()),
+        ryo_ryoql::ObservationInputsService::new(kit.clone()),
+        ryo_ryoql::ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+            kit.clone(),
+        ),
         kit,
     )
 }

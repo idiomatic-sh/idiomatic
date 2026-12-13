@@ -6,7 +6,11 @@ use crate::{
     Attribution, NamedRelationSchema, ParameterType, Parse as _, RefusedQuery, RuleText,
     SyntaxService,
 };
+use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
 use instrumentation::{Off, recording::Recorder};
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_relations::CatalogService;
+
 #[test]
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
@@ -451,4 +455,64 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
     };
     assert_eq!(hash_of(&id_first), hash_of(&id_second));
     assert_ne!(hash_of(&id_first), hash_of(&id_different));
+}
+
+struct AlternateCheckEnv;
+struct EmitOriginLocator;
+impl Conditions for EmitOriginLocator {
+    fn located(&self, program: &crate::WrittenProgram, _: crate::QueryView<'_>) -> Attribution {
+        program.emit_origin.clone()
+    }
+}
+impl CheckEnv for AlternateCheckEnv {
+    type Syntax = SyntaxService<Environment<Off>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Conditions = EmitOriginLocator;
+    type ObservationInputs = ObservationInputsService<Recorder>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Recorder>;
+    type Instruments = Off;
+}
+
+#[test]
+fn checker_uses_the_selected_locator_input_and_validation_services() {
+    let recording = Recorder::default();
+    let check = CheckService::<AlternateCheckEnv>::new(
+        SyntaxService::new(crate::cases::grammar(Off), Off),
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        EmitOriginLocator,
+        ObservationInputsService::new(recording.clone()),
+        ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            recording.clone(),
+        ),
+        Off,
+    );
+    let mut input = request(ROOT, &catalog(&[]));
+    input.observations.push(crate::BoundObservationInput {
+        name: "observed".to_owned().into(),
+        columns: Vec::new(),
+        scope: ryo_operators::StepScope::PerFile,
+    });
+    let query = check
+        .check(input)
+        .expect("plain root with an observation input");
+    assert!(matches!(query.linked.emit_origin, Attribution::Located(_)));
+    assert_eq!(
+        check.locate(&query, "missing".into()),
+        query.linked.emit_origin
+    );
+    let snapshot = recording.snapshot().expect("balanced output check");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_ryoql::observation_inputs::service::validate_local_input"].calls,
+        1
+    );
+    assert_eq!(points["ryoql.check.validate"].calls, 1);
+    assert_eq!(
+        points["ryo_ryoql::validation::service::check_program_outputs"].calls,
+        1
+    );
 }

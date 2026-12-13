@@ -1050,6 +1050,9 @@ impl<K: Instruments> RunComposer<K> {
             syntax.clone(),
             CatalogService,
             operators.clone(),
+            ryo_ryoql::ConditionSitesService::new(self.kit.clone()),
+            ryo_ryoql::ObservationInputsService::new(self.kit.clone()),
+            ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), self.kit.clone()),
             self.kit.clone(),
         )));
         KernelServices {

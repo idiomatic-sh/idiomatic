@@ -90,6 +90,10 @@ impl CheckEnv for TestCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Recorded instrumentation event for unit tests.
@@ -386,6 +390,13 @@ pub(crate) fn check_query_with(
         SyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        ryo_ryoql::ConditionSitesService::new(Off),
+        ryo_ryoql::ObservationInputsService::new(Off),
+        ryo_ryoql::ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         Off,
     );
     let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {

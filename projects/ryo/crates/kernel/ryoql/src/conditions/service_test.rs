@@ -1,6 +1,6 @@
 //! A kind is attributable only when exactly one comparison names it.
 use crate::{
-    Attribution, Check as _,
+    Attribution, Check as _, Conditions as _,
     cases::{catalog, checker, request},
 };
 use instrumentation::recording::Recorder;
@@ -8,7 +8,7 @@ use instrumentation::recording::Recorder;
 fn root_locations_require_exactly_one_matching_comparison() {
     let kit = Recorder::default();
     let check = checker(kit.clone());
-    let owner = super::service::ConditionSites::new(&instrumentation::Off);
+    let owner = crate::ConditionSitesService::new(instrumentation::Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
         ("kind=\"other\"", false),
@@ -49,18 +49,23 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
     use instrumentation::Off;
     use ryo_operators::operator_catalog::service::OperatorCatalogService;
     const fn bind(
-        grammar: <Environment<Off> as crate::SyntaxEnv>::Documents,
+        syntax: SyntaxService<Environment<Off>>,
         operators: OperatorCatalogService<Off>,
+        validation_operators: OperatorCatalogService<Off>,
     ) -> CheckService<Environment<Off>> {
         CheckService::new(
-            SyntaxService::new(grammar, Off),
+            syntax,
             ryo_relations::CatalogService,
             operators,
+            crate::ConditionSitesService::new(Off),
+            crate::ObservationInputsService::new(Off),
+            crate::ValidationService::new(ryo_relations::CatalogService, validation_operators, Off),
             Off,
         )
     }
     let check = bind(
-        crate::cases::grammar(Off),
+        crate::cases::parser(),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
     );
     let query = check

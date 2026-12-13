@@ -22,6 +22,10 @@ impl CheckEnv for PrepCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Front-check a single request outside the timed measurement region.
@@ -30,6 +34,13 @@ pub(crate) fn check_one(request: QueryRequest) -> Result<CheckedQuery, ReplayErr
         SyntaxService::new(super::kind_check::grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        ryo_ryoql::ConditionSitesService::new(Off),
+        ryo_ryoql::ObservationInputsService::new(Off),
+        ryo_ryoql::ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         Off,
     );
     checker

@@ -93,6 +93,10 @@ impl CheckEnv for AllocCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<AllocOff>;
     type Instruments = AllocOff;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Lowering environment for allocation scaling checks.
@@ -290,6 +294,13 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
         build_alloc_syntax(),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+        ryo_ryoql::ConditionSitesService::new(AllocOff),
+        ryo_ryoql::ObservationInputsService::new(AllocOff),
+        ryo_ryoql::ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+            AllocOff,
+        ),
         AllocOff,
     );
     let lower_svc = build_alloc_lower();

@@ -15,6 +15,7 @@ use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
@@ -28,9 +29,10 @@ use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
-    CheckEnv, CheckService, NamedRelationSchema, ProgramIdentityService, ProgramLineService,
-    ProgramTextService, QueryModuleCatalog, QueryRequest, QuerySyntaxService, QueryTokensService,
-    QueryView, SyntaxEnv, SyntaxService,
+    CheckEnv, CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
+    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, SyntaxEnv, SyntaxService,
+    ValidationService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -77,27 +79,30 @@ pub(crate) fn matches_rows(
     );
 }
 
-/// Zero-cost syntax environment for inner `CheckService`.
-pub(crate) struct BenchSyntaxEnv;
+/// Uninstrumented parser and checker bindings for the validation replay.
+pub(crate) struct BenchCheckEnv;
 
-/// Expression grammar used by the validation fixture.
-type BenchExpressions = QuerySyntaxService<QueryTokensService<Off>, Off>;
-/// Statement grammar used by the validation fixture.
-type BenchLines = ProgramLineService<BenchExpressions, QueryTokensService<Off>, Off>;
-
-impl SyntaxEnv for BenchSyntaxEnv {
-    type Documents = ProgramTextService<BenchLines, ProgramIdentityService<Off>, Off>;
+impl SyntaxEnv for BenchCheckEnv {
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Off>, Off>,
+            QueryTokensService<Off>,
+            Off,
+        >,
+        ProgramIdentityService<Off>,
+        Off,
+    >;
     type Instruments = Off;
 }
 
-/// Zero-cost check environment for inner `CheckService`.
-pub(crate) struct BenchCheckEnv;
-
 impl CheckEnv for BenchCheckEnv {
-    type Syntax = SyntaxService<BenchSyntaxEnv>;
+    type Syntax = SyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
+    type Conditions = ConditionSitesService<Off>;
+    type ObservationInputs = ObservationInputsService<Off>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Off>;
 }
 
 /// Zero-cost lowering environment for inner `LowerService`.
@@ -107,17 +112,13 @@ impl LowerEnv for BenchLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<Off>,
-        ryo_plan::ArgumentsService<Off>,
-        ryo_plan::OperatorsService<
-            ryo_plan::ArgumentsService<Off>,
-            ryo_plan::ParsersService<ryo_plan::ArgumentsService<Off>, Off>,
-            ryo_plan::TextOpsService<
-                ryo_plan::ArgumentsService<Off>,
-                ryo_plan::ParsersService<ryo_plan::ArgumentsService<Off>, Off>,
-                Off,
-            >,
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<Off>,
+        OperatorsService<
+            ArgumentsService<Off>,
+            ParsersService<ArgumentsService<Off>, Off>,
+            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
             Off,
         >,
         Off,
@@ -131,34 +132,33 @@ impl LowerEnv for BenchLowerEnv {
 
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
     let lines = ProgramLineService::new(expressions, QueryTokensService::new(Off), Off);
     let documents = ProgramTextService::new(lines, ProgramIdentityService::new(Off), Off);
     CheckService::new(
         SyntaxService::new(documents, Off),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators.clone(),
+        ConditionSitesService::new(Off),
+        ObservationInputsService::new(Off),
+        ValidationService::new(CatalogService, operators, Off),
         Off,
     )
 }
 
 /// Build an uninstrumented production [`LowerService`].
 pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators: operators.clone(),
         expand: {
-            let arguments = ryo_plan::ArgumentsService::new(Off);
-            let parsers = ryo_plan::ParsersService::new(arguments.clone(), Off);
-            let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-            let calls = ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ryo_plan::ExpansionService::new(
-                CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-                arguments,
-                calls,
-                Off,
-            )
+            let arguments = ArgumentsService::new(Off);
+            let parsers = ParsersService::new(arguments.clone(), Off);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
+            ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, Off)
         },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,

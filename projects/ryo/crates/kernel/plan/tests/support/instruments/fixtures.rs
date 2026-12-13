@@ -65,6 +65,10 @@ impl CheckEnv for RyoqlCheckEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Construct a recording [`LowerService`] wired with real lower-layer collaborators.
@@ -181,6 +185,13 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
         SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        ryo_ryoql::ConditionSitesService::new(Off),
+        ryo_ryoql::ObservationInputsService::new(Off),
+        ryo_ryoql::ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         Off,
     );
     let modules = query_module_catalog_try_new([]).expect("empty module catalog");

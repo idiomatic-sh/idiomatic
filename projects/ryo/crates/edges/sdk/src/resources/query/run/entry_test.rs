@@ -904,6 +904,9 @@ fn check_headings_spec_parity() -> RunVerdict {
         syntax,
         CatalogService,
         operators.clone(),
+        ryo_ryoql::ConditionSitesService::new(kit),
+        ryo_ryoql::ObservationInputsService::new(kit),
+        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit),
         kit,
     )));
     let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<InstrumentsOff>>::new(

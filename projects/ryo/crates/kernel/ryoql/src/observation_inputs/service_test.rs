@@ -1,11 +1,11 @@
 //! Bound input admission proved with typed declarations and real `CheckService`.
 
 use super::errors::ObservationInputsError;
-use super::service::LocalInputs;
 use crate::cases::{catalog, checker, request};
 use crate::{
     BoundObservationInput, Check as _, CheckError, ObservationBindingName, ObservationColumn,
 };
+use crate::{ObservationInputs as _, ObservationInputsService};
 use instrumentation::Off;
 use ryo_operators::StepScope;
 use ryo_relations::HostedRelation;
@@ -66,7 +66,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::DuplicateColumn => vec![declaration("observed", &["id", "id"])],
     };
     let mut seen = BTreeSet::new();
-    let owner = LocalInputs::new(&Off);
+    let owner = ObservationInputsService::new(Off);
     for entry in &inputs {
         owner.validate_local_input(&mut seen, &[], &hosted, entry)?;
     }

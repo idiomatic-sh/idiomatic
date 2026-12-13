@@ -2,7 +2,7 @@
 use super::check::{Input, checked, restore};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, Check as _, QuerySourceId};
+use ryo_ryoql::{Attribution, Check as _, ConditionSitesService, Conditions as _, QuerySourceId};
 use std::marker::PhantomData;
 /// Prepared input together with the four corpus-specific filter words to locate.
 pub(crate) struct ConditionInput<I: Instruments> {
@@ -83,8 +83,8 @@ impl<I: Instruments> ReplayCase<I> for ConditionsReplay<I> {
 
 /// A single location request over the first linked document in the capture.
 pub(crate) struct LocationInput<I: Instruments> {
-    /// Checker retaining the recorder selected by the replay runner.
-    checker: ryo_ryoql::CheckService<super::check::Environment<I>>,
+    /// Condition locator retaining the recorder selected by the replay runner.
+    locator: ConditionSitesService<I>,
     /// Linking and admission finish before the location clock starts.
     query: ryo_ryoql::CheckedQuery,
     /// The captured comparison spelling.
@@ -102,7 +102,7 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = restore(capture, kit, "locate")?;
+        let data = restore(capture, instrumentation::Off, "locate")?;
         let request = data
             .prepared
             .requests
@@ -118,7 +118,7 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
             .to_owned();
         Ok(Preparation {
             prepared: LocationInput {
-                checker,
+                locator: ConditionSitesService::new(kit),
                 query,
                 word,
             },
@@ -127,8 +127,8 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         state
-            .checker
-            .locate(&state.query, state.word.as_str().into())
+            .locator
+            .located(&state.query.linked, state.word.as_str().into())
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
