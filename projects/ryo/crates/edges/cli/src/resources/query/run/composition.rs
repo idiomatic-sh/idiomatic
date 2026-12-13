@@ -3,7 +3,6 @@
 //! and one shared `SchedulerPort` with zero SDK dependency.
 
 use core::marker::PhantomData;
-use ryo_language::Connected as _;
 use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
