@@ -393,6 +393,9 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     });
 }
 
+use ryo_language::author::concepts::token_words::{
+    interface::TokenWords as _, service::TokenWordsService,
+};
 use ryo_language::{SymbolTable as _, SymbolTableService, SymbolText};
 use ryo_replay::{ComponentKit, RecordingKit};
 
@@ -607,7 +610,32 @@ impl ReplayCase<RecordingKit> for TokenWordsReplay {
     where
         Self::Prepared: 'a,
     {
+        let file = actual.0;
         NumberedReplay::verify(expected, actual, checks);
+
+        // The numbered visit starts from an empty file table. Replay its spelling sequence
+        // against a fresh one after timing to check slot stability and duplicate reuse.
+        let source = ByteSlice::from(file.source.as_slice());
+        let spellings = file
+            .observed
+            .words
+            .iter()
+            .map(|&symbol| SymbolTableService.text_of(&file.symbols, source, symbol));
+        let mut rebuilt = Vec::new();
+        TokenWordsService::new(Off, SymbolTableService).collect_words(
+            &mut Symbols::default(),
+            source,
+            spellings,
+            &mut rebuilt,
+        );
+        checks.check(
+            "stable-word-ids",
+            (rebuilt == file.observed.words)
+                .then_some(())
+                .ok_or_else(|| {
+                    ReplayError::new("re-interned words differ from the numbered visit")
+                }),
+        );
     }
 }
 

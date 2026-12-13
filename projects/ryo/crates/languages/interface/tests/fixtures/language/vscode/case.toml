@@ -71,7 +71,7 @@ sha256 = "8d916bbd32f80a23d884410219476ee03e3b2833bd218f030e3215ae037c4234"
 "language.project.manifest_demand" = "src/connection/concepts/manifest/service.rs"
 "language.project.candidates" = "src/author/concepts/candidate_inventory/service.rs"
 "language.vocabulary.freeze" = "src/author/service.rs"
-"language.token_words" = "src/author/concepts/symbol_table/service.rs"
+"language.token_words" = "src/author/concepts/token_words/service.rs"
 "language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
 "language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
@@ -423,7 +423,7 @@ counts = { entries = 5 }
 "language.project.manifest_demand" = ["distinct-sorted-paths"]
 "language.project.candidates" = ["distinct-sorted-paths"]
 "language.vocabulary.freeze" = ["fact-slots", "named-slots", "private-file-spelling"]
-"language.token_words" = ["visit-completed", "path-notes", "numbered-elements"]
+"language.token_words" = ["visit-completed", "path-notes", "numbered-elements", "stable-word-ids"]
 "language.project.delivery" = ["analyzed-sources", "no-extra-deliveries", "project-answer"]
 "language.columns.submit" = ["fill-extent", "link-columns"]
 "language.project_entries" = ["distinct-sorted-paths"]

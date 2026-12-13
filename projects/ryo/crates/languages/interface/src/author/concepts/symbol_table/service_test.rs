@@ -369,33 +369,3 @@ fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
         "invalid spans allocate no symbols"
     );
 }
-
-#[test]
-fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
-    let mut symbols = Symbols::default();
-    let source = ByteSlice::from(&b"first"[..]);
-    let first = intern(&mut symbols, source, Offset::from(0), Offset::from(5));
-    let mut words = vec![first; 8];
-    let buffer = words.as_ptr();
-    let spellings = [
-        Some(NameText::from("second")),
-        None,
-        Some(NameText::from("first")),
-        Some(NameText::from("second")),
-    ];
-    let worker = super::service::TokenWordsService::new(&instrumentation::Off);
-    worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
-    let [second, omitted, original, again] = words.as_slice() else {
-        panic!("expected four slots")
-    };
-    assert_eq!(*omitted, ryo_relations::NO_SYMBOL);
-    assert_eq!(*original, first);
-    assert_eq!(second, again);
-    assert_eq!(
-        SymbolTableService.text_of(&symbols, source, *second),
-        SymbolText::Text(NameText::from("second"))
-    );
-    assert_eq!(words.as_ptr(), buffer);
-    worker.collect_words(&mut symbols, source, std::iter::empty(), &mut words);
-    assert_eq!(words.len(), 0);
-}

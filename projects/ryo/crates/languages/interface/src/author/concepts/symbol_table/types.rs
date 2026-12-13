@@ -16,12 +16,12 @@ pub enum PlaceLookup {
     NoFilePlace,
 }
 
-/// Outcome of borrowing the UTF-8 text of an interned `Symbol`.
+/// Availability of a spelling read from a token or an interned `Symbol`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SymbolText<'a> {
     /// Valid UTF-8 spelling borrowed from source, derived storage, or closed vocabulary.
     Text(NameText<'a>),
-    /// No byte slice exists for this symbol handle.
+    /// No byte slice is available, including when the element carries no spelling.
     NoBytes,
     /// Underlying bytes exist but are not valid UTF-8.
     NotUtf8,
