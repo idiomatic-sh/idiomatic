@@ -7,6 +7,8 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText, ValueKind};
 use strum::IntoEnumIterator as _;
 
+// Kind codes and their ordered names are generated from the fixed TOML enums.
+// Writers and readers share this encoding across all provider selections.
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
 /// The grammar used for both writing and reading the provider's tree.
@@ -99,13 +101,6 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
 impl<I: ryo_language::Instruments> Vocabulary for SyntaxService<I> {
     fn names(&self) -> ryo_language::WalkKinds {
         kind_names(&self.instruments)
-    }
-    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
-        if matches!(kind_of(kind), Kind::Token(_) | Kind::Extra(_)) {
-            ryo_language::TextCarriage::Carries
-        } else {
-            ryo_language::TextCarriage::Omitted
-        }
     }
     /// A role's name, in kebab case: text that leaves the engine.
     fn field_name(&self, field: Field) -> NameText<'static> {

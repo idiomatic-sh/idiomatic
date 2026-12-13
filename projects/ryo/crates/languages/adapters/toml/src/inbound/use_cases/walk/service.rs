@@ -10,6 +10,8 @@ use crate::domain::relations::collections::relations::{
     string_literal::item::StringLiteralItem, syntax_error::item::SyntaxErrorItem,
 };
 use crate::domain::syntax::interface::{Vocabulary, WalkNames};
+use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
@@ -37,9 +39,15 @@ impl<I: ryo_language::Instruments, G> TomlVocabularyService<I, G> {
 }
 impl<I: ryo_language::Instruments, G: Vocabulary> WalkNames for TomlVocabularyService<I, G> {
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        self.grammar.spells(kind)
+        if matches!(kind_of(kind), Kind::Token(_) | Kind::Extra(_)) {
+            TextCarriage::Carries
+        } else {
+            TextCarriage::Omitted
+        }
     }
     fn vocabulary(&self) -> WalkVocabulary {
+        // The fields.names replay measures the whole vocabulary. The existing kind_names
+        // point remains nested inside it for the independent kind-name replay.
         self.instruments.measure(
             concat!(module_path!(), stringify!(::vocabulary)).into(),
             || WalkVocabulary {

@@ -30,8 +30,6 @@ pub(crate) trait Vocabulary {
     /// Public name of a role.
     #[must_use = "returns the kebab-case name for a TOML field role"]
     fn field_name(&self, field: Field) -> NameText<'static>;
-    /// Whether the kind carries its written text.
-    fn spells(&self, kind: KindBits) -> TextCarriage;
 }
 
 /// The walk's vocabulary and text policy.

@@ -189,7 +189,14 @@ pub(crate) struct ObservedGrammar<R> {
 /// Count the value edges assigned by the numbered tree writer.
 impl<R: Syntax> Syntax for ObservedGrammar<R> {
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.reader.field_bits(field)
+        // Reverse all four codes so even the root reveals use of production defaults.
+        let code = match field {
+            Field::SimpleKey => 0_u16,
+            Field::Val => 1_u16,
+            Field::Key => 2_u16,
+            Field::None => 3_u16,
+        };
+        ryo_language::field_code_from_le_bytes(code.to_le_bytes())
     }
     fn field_between(&self, parent: Kind, element: Kind) -> Field {
         let field = self.reader.field_between(parent, element);
@@ -214,7 +221,7 @@ impl<R: Vocabulary> Vocabulary for ObservedGrammar<R> {
         self.reader.names()
     }
     fn fields(&self) -> impl Iterator<Item = Field> {
-        self.reader.fields()
+        [Field::SimpleKey, Field::Val, Field::Key, Field::None].into_iter()
     }
     fn field_name(&self, field: Field) -> NameText<'static> {
         if field == Field::Val {
@@ -222,8 +229,5 @@ impl<R: Vocabulary> Vocabulary for ObservedGrammar<R> {
         } else {
             self.reader.field_name(field)
         }
-    }
-    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
-        self.reader.spells(kind)
     }
 }

@@ -10,6 +10,7 @@ use crate::domain::file_view::interface::FileView;
 use crate::domain::syntax::interface::Syntax;
 
 /// The TOML parser with its event pass selected by the provider.
+#[must_use = "constructs the toml_parser syntax adapter"]
 pub(crate) fn toml_parser<I>(
     instruments: I,
     writer: impl ParseEvents<I> + Send + Sync + 'static,

@@ -354,6 +354,8 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
     use crate::domain::syntax::interface::WalkNames as _;
     use crate::fixtures::contract::QuietKit;
     use crate::fixtures::contracts::{CountedReader, view};
+    use crate::outbound::syntax::fixtures::contract::tree_of;
+    use ryo_language::{Position, TreeRead as _};
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let documents = CountedReader {
         reader: crate::domain::documents::service::DocumentsService::new(QuietKit, view()),
@@ -384,7 +386,7 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
     let names = vocabulary.vocabulary();
     assert_eq!(
         names.fields.0,
-        ["none", "key", "selected-value", "simple-key"].map(ryo_language::NameText::from)
+        ["simple-key", "selected-value", "key", "none"].map(ryo_language::NameText::from)
     );
     assert_eq!(instance.vocabulary(), names);
     assert_eq!(
@@ -397,14 +399,39 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         Relation::Entry,
         all_columns(Count::from(14_usize)),
     )?;
+    let decoded_values = decoded.load(Ordering::Relaxed);
     assert_eq!(grammar.roles.load(Ordering::Relaxed), 2);
     assert!(grammar.values.load(Ordering::Relaxed) > 0);
+
+    // Verify the stored codes, including the document opened before the first parser event.
+    let tree = tree_of(&instance.ports.syntax, b"k='v'");
+    assert_eq!(usize::from(tree.element_count()), 6);
+    let actual = (0_u32..6)
+        .map(|raw| {
+            let at = Position::from(raw);
+            (
+                crate::domain::syntax::service::kind_of(tree.kind_of(at)),
+                u16::from(tree.field_of(at)),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        [
+            (Kind::Node(Node::Toml), 3),
+            (Kind::Node(Node::Keyval), 3),
+            (Kind::Node(Node::Key), 2),
+            (Kind::Token(Token::UnquotedKey), 0),
+            (Kind::Token(Token::KeyvalSep), 3),
+            (Kind::Token(Token::LiteralString), 1),
+        ]
+    );
     Ok(
         match (
             summary.answer,
             usize::from(summary.rows),
             calls.load(Ordering::Relaxed),
-            decoded.load(Ordering::Relaxed),
+            decoded_values,
         ) {
             (FactAnswer::Answered(FillExtent::Asked), 2, 1, 2) => "asked,2,1,2",
             _ => "unexpected",
