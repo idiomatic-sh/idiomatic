@@ -170,7 +170,7 @@ help = "Inject the dependency through the owner's constructor and read it from t
 
 [given]
 include = ["**/*.rs"]
-params = { dependencies = ["Instruments", "*Settings", "*OutboundPort", "*ServicePort", "*Item", "*UseCase", "*Service", "*Factory", "*Reader", "*Writer", "*Adapter"], dependency-names = ["kit", "instruments", "settings"] }
+params = { dependencies = ["Instruments", "*Settings", "*OutboundPort", "*ServicePort", "?*Item", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Factory", "?*Reader", "?*Writer", "?*Adapter"], dependency-names = ["kit", "instruments", "settings"] }
 
 [[scenarios]]
 id = "healthy"
@@ -336,14 +336,14 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = "walk-dependencies"
-scenario = "A walk receives a request and borrows scratch. Its tree writer, parsed visit behavior and other collaborators belong on the owner."
+id = "role-bounds"
+scenario = "Check configured roles in direct arguments, opaque bounds and generic bounds. Requests and borrowed scratch remain data."
 given.files.'src/interface.rs' = '''
 use crate::ports::ImportedOutboundPort as Source;
-pub trait WalkUseCase {
-    fn walk(&self, request: WalkRequest<'_>);
-    fn write(&self, tree: &mut FileTreeWriter<'_, Self::Instruments>);
-    fn deliver(&self, visit: &mut impl ParsedVisitServicePort<Self>);
+pub trait ExportUseCase {
+    fn export(&self, request: ExportRequest<'_>);
+    fn write(&self, output: &mut ReportWriter<'_, Self::Instruments>);
+    fn deliver(&self, sink: &mut impl DeliveryServicePort<Self>);
     fn work(&self, scratch: &mut Self::Scratch);
     fn load(&self, store: &impl Source);
     fn log(&self, recorder: &impl Instruments);
@@ -476,19 +476,19 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = "walk-arguments"
-scenario = "The writer and visitor on a single walk call are independent findings. Requests and mutable scratch remain data."
+id = "multiple-dependencies"
+scenario = "Report each collaborator in a single call and leave its data arguments alone."
 given.params.dependencies = ["*Writer", "*Port", "Instruments"]
 given.files.'src/interface.rs' = '''
-use ryo_tree::FileTreeWriter;
-pub trait WalkUseCase {
-    fn walk(
+use crate::reports::ReportWriter;
+pub trait ExportUseCase {
+    fn export(
         &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, Self::Instruments>,
+        request: ExportRequest<'_>,
+        output: &mut ReportWriter<'_, Self::Instruments>,
         scratch: &mut Self::Scratch,
-        visit: &mut impl ParsedVisitPort<Self>,
-    ) -> Result<(), WalkError>;
+        sink: &mut impl DeliveryPort<Self>,
+    ) -> Result<(), ExportError>;
 }
 '''
 then.findings = [
@@ -517,4 +517,19 @@ then.findings = [
   { path = "src/interface.rs", line = 6 },
   { path = "src/interface.rs", line = 8 },
   { path = "src/interface.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "role-prefix"
+scenario = "A required prefix distinguishes role names from plain types and iterator projections."
+given.files.'src/interface.rs' = '''
+fn process<I: Iterator>(data: I::Item) {}
+fn consume<I: Iterator>(data: <I as Iterator>::Item) {}
+fn pass(reader: Reader, writer: Writer, item: Item) {}
+fn work(input: &mut impl QueueItem) {}
+fn route(operation: &ExportUseCaseImpl) {}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 4 },
+  { path = "src/interface.rs", line = 5 },
 ]
