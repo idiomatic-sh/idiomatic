@@ -318,3 +318,12 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Local verification | `415aeb72f` reads coverage, vocabulary and token spelling from the selected walk. The same scan found 4,977, removing 13 collaborator parameters and 13 operation dependencies with zero additions. |
 | Regression checks | All 628 library tests across ten crates, 17 contracts, 26 compiler cases and five Python measurement tests passed. Formatting and strict all-target Clippy passed for the 13 affected packages. Opus passed the revised implementation. |
 | Remaining evidence | The Python test verifies recorder nesting. The other eight roots were inspected for worker sharing. Remote checks are pending publication. Generated relation fills and file metadata remain separate work. Profiling stays paused. |
+
+### TypeScript project readers on top of #794
+
+| Evidence | Result |
+|---|---|
+| Published parent | [#794](https://github.com/idiomatic-sh/idiomatic/pull/794) is on stack 781 at `e23e3741e`. I corrected its title after Commitizen rejected it. [The replacement run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49077247670) was in progress at 06:37 UTC. |
+| Local verification | `9f0e622b9` binds project readers, path and catalog policies at provider construction. TypeScript fell from 512 to 460 findings and the full workspace from 4,977 to 4,925. All 52 removals concerned dependency selection or parameter passing. No additions. |
+| Checks | Formatting, strict Clippy on TypeScript and CLI, the full TypeScript suite including 63 library tests, four CLI language tests, six collection contracts and 99 replay checks passed. Opus passed the revised candidate. Substitution tests cover the four manifest adapter families and project lookup. CLI tests check that kind enumeration runs within the registered worker's vocabulary measurement. |
+| Outstanding | Remote CI for this candidate starts on publication. The separate integration branch contains additional unstacked work. Keep profiling paused until the full architecture scan passes. |
