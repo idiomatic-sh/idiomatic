@@ -14,9 +14,18 @@ macro_rules! field_codes {
     };
 }
 
-/// Stateless service implementing `Fields`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldsService;
+/// Worker-bound grammar operations implementing `Fields` and `OrderedFieldNames`.
+#[derive(Clone, Debug)]
+pub(crate) struct FieldsService<I> {
+    /// Provider kit shared by this worker's grammar operations.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments> FieldsService<I> {
+    /// Bind the provider's instruments before walking files.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 /// Const conversion of `field` to its numeric `FieldCode` without `as` casts.
 #[must_use = "returns the numeric field code for this grammar role"]
@@ -107,9 +116,7 @@ const fn field_bits_const(field: Field) -> FieldCode {
     )
 }
 
-impl Fields for FieldsService {
-    type Vocabulary<I: ryo_language::Instruments> = super::types::OrderedFields<I, Self>;
-
+impl<I: ryo_language::Instruments> Fields for FieldsService<I> {
     fn field_bits(&self, field: Field) -> FieldCode {
         field_bits_const(field)
     }
@@ -123,19 +130,7 @@ impl Fields for FieldsService {
     }
 }
 
-impl<I: ryo_language::Instruments, F: Fields> super::interface::OrderedFieldNames
-    for super::types::OrderedFields<I, F>
-{
-    type Kit = I;
-    type Grammar = F;
-
-    fn new(instruments: Self::Kit, fields: Self::Grammar) -> Self {
-        Self {
-            instruments,
-            fields,
-        }
-    }
-
+impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames for FieldsService<I> {
     fn names(&self) -> ryo_language::FieldNames {
         let start = self
             .instruments
@@ -144,12 +139,8 @@ impl<I: ryo_language::Instruments, F: Fields> super::interface::OrderedFieldName
                 stringify!(::),
                 stringify!(OrderedFields.names)
             )));
-        let names = ryo_language::FieldNames(
-            self.fields
-                .fields()
-                .map(|field| self.fields.field_name(field))
-                .collect(),
-        );
+        let names =
+            ryo_language::FieldNames(self.fields().map(|field| self.field_name(field)).collect());
         self.instruments.leave(start, &[]);
         names
     }

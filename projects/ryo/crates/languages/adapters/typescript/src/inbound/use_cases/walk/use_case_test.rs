@@ -689,7 +689,7 @@ where
     let syntax = CountingSyntax {
         inner: oxc_parser(
             QuietKit,
-            crate::domain::fields::service::FieldsService,
+            crate::domain::fields::service::FieldsService::new(QuietKit),
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
             ryo_language::TreesService,
@@ -706,10 +706,7 @@ where
             carriers: crate::domain::patterns::types::CarrierReader {
                 trees: ryo_language::TreesService,
             },
-            fields: crate::domain::fields::types::OrderedFields {
-                instruments: QuietKit,
-                fields: crate::domain::fields::service::FieldsService,
-            },
+            fields: crate::domain::fields::service::FieldsService::new(QuietKit),
             fills: ryo_language::FillService::with_readers(
                 CatalogService,
                 QuietKit,

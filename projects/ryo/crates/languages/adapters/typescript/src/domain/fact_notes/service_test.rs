@@ -114,7 +114,7 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
         );
         let syntax = oxc_parser(
             QuietKit,
-            crate::domain::fields::service::FieldsService,
+            crate::domain::fields::service::FieldsService::new(QuietKit),
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
             ryo_language::TreesService,

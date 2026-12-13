@@ -19,7 +19,7 @@ pub(crate) struct NumberedFieldsService<I, P, H, O> {
     /// Finds the operator token of an expression.
     operators: O,
 }
-impl<I, P, H, O> NumberedFieldsService<I, P, H, O> {
+impl<I: ryo_language::Instruments, P, H, O> NumberedFieldsService<I, P, H, O> {
     /// Bind the field pass once when linking the parser.
     pub(crate) const fn new(instruments: I, placing: P, holding: H, operators: O) -> Self {
         Self {

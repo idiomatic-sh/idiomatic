@@ -24,10 +24,8 @@ use crate::domain::catalogs::{
     types::{CatalogResolver, RequirementReader},
 };
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::field_placing::interface::FindOperators as _;
-use crate::domain::field_placing::{interface::FieldPlacing, service::FieldPlacingService};
-use crate::domain::fields::interface::OrderedFieldNames as _;
-use crate::domain::fields::{interface::Fields, service::FieldsService};
+use crate::domain::field_placing::service::FieldPlacingService;
+use crate::domain::fields::service::FieldsService;
 use crate::domain::file_view::interface::{FileView, WriteDiagnostics as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
@@ -200,10 +198,12 @@ fn numbered_fields<I>(instruments: I) -> impl domain::numbered_fields::interface
 where
     I: Instruments,
 {
-    let placing = FieldPlacingService;
-    let holding =
-        domain::field_holding::service::FieldHoldingService::new(instruments.clone(), placing);
-    let finder = <FieldPlacingService as FieldPlacing>::Finder::<I>::new(instruments.clone());
+    let placing = FieldPlacingService::new(instruments.clone());
+    let holding = domain::field_holding::service::FieldHoldingService::new(
+        instruments.clone(),
+        placing.clone(),
+    );
+    let finder = placing.clone();
     domain::numbered_fields::service::NumberedFieldsService::new(
         instruments,
         placing,
@@ -339,8 +339,7 @@ where
     > as Patterns>::Carriers::<ryo_language::TreesService>::new(
         ryo_language::TreesService
     );
-    let fields =
-        <FieldsService as Fields>::Vocabulary::<I>::new(instruments.clone(), FieldsService);
+    let fields = FieldsService::new(instruments.clone());
     TypeScriptWalk {
         ports: WalkPorts {
             carriers,
@@ -360,7 +359,7 @@ where
             model: ModelService,
             syntax: oxc_parser(
                 instruments.clone(),
-                FieldsService,
+                FieldsService::new(instruments.clone()),
                 numbered_fields(instruments.clone()),
                 ryo_language::DecodedService,
                 lazy_source,

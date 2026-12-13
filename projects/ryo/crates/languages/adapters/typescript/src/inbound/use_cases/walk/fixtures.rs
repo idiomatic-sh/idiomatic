@@ -62,10 +62,7 @@ pub(crate) fn fake_walk()
             carriers: crate::domain::patterns::types::CarrierReader {
                 trees: ryo_language::TreesService,
             },
-            fields: crate::domain::fields::types::OrderedFields {
-                instruments: WalkQuietInstruments,
-                fields: crate::domain::fields::service::FieldsService,
-            },
+            fields: crate::domain::fields::service::FieldsService::new(WalkQuietInstruments),
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 WalkQuietInstruments,

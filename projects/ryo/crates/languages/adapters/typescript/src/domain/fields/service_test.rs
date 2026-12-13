@@ -34,22 +34,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(scenario: Scenario) -> bool {
+    let service = FieldsService::new(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::SequentialCodes => {
-            let names = super::types::OrderedFields {
-                instruments: crate::fixtures::contract::QuietKit,
-                fields: FieldsService,
-            }
-            .names();
-            names.0.len() == FieldsService.fields().count()
-                && FieldsService.fields().enumerate().all(|(idx, field)| {
-                    usize::from(u16::from(FieldsService.field_bits(field))) == idx
-                        && names.0.get(idx) == Some(&FieldsService.field_name(field))
+            let names = service.names();
+            names.0.len() == service.fields().count()
+                && service.fields().enumerate().all(|(idx, field)| {
+                    usize::from(u16::from(service.field_bits(field))) == idx
+                        && names.0.get(idx) == Some(&service.field_name(field))
                 })
         }
         Scenario::NoneField => {
-            u16::from(FieldsService.field_bits(Field::None)) == 0
-                && <&str>::from(FieldsService.field_name(Field::None)) == "none"
+            u16::from(service.field_bits(Field::None)) == 0
+                && <&str>::from(service.field_name(Field::None)) == "none"
         }
     }
 }

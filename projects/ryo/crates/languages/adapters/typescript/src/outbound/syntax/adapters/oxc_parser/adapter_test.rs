@@ -146,7 +146,7 @@ where
 {
     oxc_parser(
         instruments.clone(),
-        crate::domain::fields::service::FieldsService,
+        crate::domain::fields::service::FieldsService::new(instruments.clone()),
         crate::numbered_fields(instruments.clone()),
         ryo_language::DecodedService,
         ryo_language::TreesService,
@@ -478,15 +478,13 @@ fn check_linked_classifier() -> String {
     let seen = Mutex::new(Vec::new());
     let roles = crate::domain::numbered_fields::service::NumberedFieldsService::new(
         QuietKit,
-        crate::domain::field_placing::service::FieldPlacingService,
+        crate::domain::field_placing::service::FieldPlacingService::new(QuietKit),
         RecordingHolder(&seen),
-        crate::domain::field_placing::types::OperatorFinder {
-            instruments: QuietKit,
-        },
+        crate::domain::field_placing::service::FieldPlacingService::new(QuietKit),
     );
     let parser = oxc_parser(
         QuietKit,
-        crate::domain::fields::service::FieldsService,
+        crate::domain::fields::service::FieldsService::new(QuietKit),
         roles,
         ryo_language::DecodedService,
         ryo_language::TreesService,
@@ -510,7 +508,7 @@ fn check_linked_prefix() -> String {
     let log = crate::fixtures::contract::QuietKit;
     let adapter = oxc_parser(
         log,
-        crate::domain::fields::service::FieldsService,
+        crate::domain::fields::service::FieldsService::new(log),
         crate::numbered_fields(log),
         ryo_language::DecodedService,
         ryo_language::SourceTextService::new(&lazy),
@@ -799,7 +797,7 @@ fn check_placement() -> String {
         semantics,
         writer: OxcWriterService::new(
             QuietKit,
-            crate::domain::fields::service::FieldsService,
+            crate::domain::fields::service::FieldsService::new(QuietKit),
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
             arena,

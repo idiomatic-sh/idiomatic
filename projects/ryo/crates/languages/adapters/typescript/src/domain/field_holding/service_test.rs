@@ -15,41 +15,40 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{NameText, Offset};
 
 /// Substitute only positional assignment, preserving the real marker and operator rules.
-struct DefaultPlacement;
+struct DefaultPlacement(FieldPlacingService<crate::fixtures::contract::QuietKit>);
 impl FieldPlacing for DefaultPlacement {
-    type Finder<I: ryo_language::Instruments> = <FieldPlacingService as FieldPlacing>::Finder<I>;
     fn setting(&self, child: Kind) -> Setting {
-        FieldPlacingService.setting(child)
+        self.0.setting(child)
     }
     fn place(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Standing {
-        FieldPlacingService.place(family, at)
+        self.0.place(family, at)
     }
     fn placed_nth(&self, _family: &ChildFamily<'_>, _at: ChildIndex, _roles: &[Field]) -> Field {
         Field::Default
     }
     fn after(&self, family: &ChildFamily<'_>, at: ChildIndex, marker: Marker) -> Precedence {
-        FieldPlacingService.after(family, at, marker)
+        self.0.after(family, at, marker)
     }
     fn count_before(&self, family: &ChildFamily<'_>, at: ChildIndex, marker: Marker) -> Ordinal {
-        FieldPlacingService.count_before(family, at, marker)
+        self.0.count_before(family, at, marker)
     }
     fn sharing(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Sharing {
-        FieldPlacingService.sharing(family, at)
+        self.0.sharing(family, at)
     }
     fn nth(&self, roles: &[Field], ordinal: Ordinal) -> Field {
-        FieldPlacingService.nth(roles, ordinal)
+        self.0.nth(roles, ordinal)
     }
     fn returning(&self, holder: Node) -> Returning {
-        FieldPlacingService.returning(holder)
+        self.0.returning(holder)
     }
     fn kinded(&self, node: Node, field: Field) -> KindRole {
-        FieldPlacingService.kinded(node, field)
+        self.0.kinded(node, field)
     }
     fn marked(&self, marker: Marker, field: Field) -> MarkerRole {
-        FieldPlacingService.marked(marker, field)
+        self.0.marked(marker, field)
     }
     fn by_kind(&self, child: Kind, kinds: &[KindRole], otherwise: Field) -> Field {
-        FieldPlacingService.by_kind(child, kinds, otherwise)
+        self.0.by_kind(child, kinds, otherwise)
     }
     fn by_marker(
         &self,
@@ -58,7 +57,7 @@ impl FieldPlacing for DefaultPlacement {
         markers: &[MarkerRole],
         otherwise: Field,
     ) -> Field {
-        FieldPlacingService.by_marker(family, at, markers, otherwise)
+        self.0.by_marker(family, at, markers, otherwise)
     }
 }
 
@@ -119,6 +118,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(scenario: Scenario) -> Field {
+    let placing = FieldPlacingService::new(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::Parameter(at) => {
             let kinds = [
@@ -137,7 +137,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("T extends V = W"),
             };
-            FieldHoldingService::new(crate::fixtures::contract::QuietKit, FieldPlacingService).held(
+            FieldHoldingService::new(crate::fixtures::contract::QuietKit, placing).held(
                 &family,
                 at,
                 family.holder,
@@ -156,7 +156,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("x"),
             };
-            FieldHoldingService::new(crate::fixtures::contract::QuietKit, FieldPlacingService).held(
+            FieldHoldingService::new(crate::fixtures::contract::QuietKit, placing).held(
                 &family,
                 ChildIndex(0),
                 Node::Program,
@@ -177,11 +177,11 @@ fn subject(scenario: Scenario) -> Field {
             if matches!(scenario, Scenario::Override) {
                 return FieldHoldingService::new(
                     crate::fixtures::contract::QuietKit,
-                    DefaultPlacement,
+                    DefaultPlacement(placing),
                 )
                 .held(&family, ChildIndex(1), Node::BinaryExpression, kinds[1]);
             }
-            FieldHoldingService::new(crate::fixtures::contract::QuietKit, FieldPlacingService).held(
+            FieldHoldingService::new(crate::fixtures::contract::QuietKit, placing).held(
                 &family,
                 ChildIndex(1),
                 Node::BinaryExpression,

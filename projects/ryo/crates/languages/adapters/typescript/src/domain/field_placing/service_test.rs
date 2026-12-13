@@ -54,6 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(scenario: Scenario) -> bool {
+    let service = FieldPlacingService::new(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::Operator => {
             let kinds = [
@@ -73,23 +74,19 @@ fn subject(scenario: Scenario) -> bool {
                 ends: &ends,
                 source: NameText::from("(x)/*c*/+y"),
             };
-            super::types::OperatorFinder {
-                instruments: crate::fixtures::contract::QuietKit,
-            }
-            .operator_of(&family)
-                == Some(ChildIndex(4))
+            service.operator_of(&family) == Some(ChildIndex(4))
         }
 
         Scenario::Settings => {
-            FieldPlacingService.setting(Kind::Node(Node::Decorator)) == Setting::Aside
-                && FieldPlacingService.setting(Kind::Node(Node::Identifier)) == Setting::Placed
+            service.setting(Kind::Node(Node::Decorator)) == Setting::Aside
+                && service.setting(Kind::Node(Node::Identifier)) == Setting::Placed
         }
         Scenario::Returning => {
-            FieldPlacingService.returning(Node::ArrowFunctionExpression) == Returning::Returns
-                && FieldPlacingService.returning(Node::VariableDeclarator) == Returning::Holds
+            service.returning(Node::ArrowFunctionExpression) == Returning::Returns
+                && service.returning(Node::VariableDeclarator) == Returning::Holds
         }
         Scenario::ByKindFallback => {
-            FieldPlacingService.by_kind(Kind::Node(Node::Literal), &[], Field::Body) == Field::Body
+            service.by_kind(Kind::Node(Node::Literal), &[], Field::Body) == Field::Body
         }
     }
 }

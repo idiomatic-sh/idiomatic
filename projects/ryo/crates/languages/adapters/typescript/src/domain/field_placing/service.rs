@@ -11,10 +11,12 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 
-/// Stateless service implementing `FieldPlacing`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FieldPlacingService;
-
+/// Worker-bound grammar operations implementing `FieldPlacing` and `FindOperators`.
+#[derive(Clone, Debug)]
+pub(crate) struct FieldPlacingService<I> {
+    /// Provider kit shared by this worker's grammar operations.
+    instruments: I,
+}
 /// The bytes of sibling `at` as the file spells them.
 fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
     let from = match family.starts.get(at.0).copied() {
@@ -32,7 +34,12 @@ fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
     )
 }
 
-impl FieldPlacingService {
+impl<I: ryo_language::Instruments> FieldPlacingService<I> {
+    /// Bind the provider's instruments before walking files.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+
     /// Iterates indices of placed node children in source order.
     fn placed_children<'a>(
         &'a self,
@@ -65,9 +72,7 @@ fn marker_tokens<'a>(
         .map(|(index, _)| ChildIndex(index))
 }
 
-impl FieldPlacing for FieldPlacingService {
-    type Finder<I: ryo_language::Instruments> = super::types::OperatorFinder<I>;
-
+impl<I: ryo_language::Instruments> FieldPlacing for FieldPlacingService<I> {
     fn setting(&self, child: Kind) -> Setting {
         if matches!(
             child,
@@ -226,15 +231,7 @@ fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildI
         .map(ChildIndex)
 }
 
-impl<I: ryo_language::Instruments> super::interface::FindOperators
-    for super::types::OperatorFinder<I>
-{
-    type Kit = I;
-
-    fn new(instruments: Self::Kit) -> Self {
-        Self { instruments }
-    }
-
+impl<I: ryo_language::Instruments> super::interface::FindOperators for FieldPlacingService<I> {
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
         let operands = if matches!(
             family.holder,

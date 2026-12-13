@@ -17,7 +17,7 @@ pub(crate) struct FieldHoldingService<I, P> {
     /// Places siblings by role and position.
     placing: P,
 }
-impl<I, P> FieldHoldingService<I, P> {
+impl<I: ryo_language::Instruments, P> FieldHoldingService<I, P> {
     /// Bind the field pass once when linking the parser.
     pub(crate) const fn new(instruments: I, placing: P) -> Self {
         Self {
