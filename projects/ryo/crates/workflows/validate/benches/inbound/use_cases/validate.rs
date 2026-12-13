@@ -1,6 +1,5 @@
 //! Replay the `validate` inbound use case across all four corpora and measure paired N/4N growth.
 
-use crate::lowering::{BenchLowerEnv, lower_service};
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
@@ -12,11 +11,15 @@ use ryo_language::{
     SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine,
     WalkError, WalkVocabulary,
 };
-use ryo_operators::OperatorCatalogService;
-use ryo_plan::LowerService;
+use ryo_operators::{CompareService, OperatorCatalogService};
+use ryo_plan::lower::service::LowerEnv;
+use ryo_plan::partition::service::PartitionService;
+use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::{
-    CatalogService, KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
-    RowWriter,
+    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
+    RelationName, RowWriter, TermsService,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -28,8 +31,8 @@ use ryo_ryoql::syntax::service::{
 use ryo_ryoql::{
     CheckEnv, CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
     ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
-    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, RyoQlQuery, SyntaxEnv,
-    SyntaxService, ValidationService,
+    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, SyntaxEnv, SyntaxService,
+    ValidationService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -38,21 +41,8 @@ use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, Valida
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
-use std::hint::black_box;
 use std::marker::PhantomData;
 use std::sync::{Mutex, OnceLock, PoisonError};
-
-/// Distinct syntax kinds populated for paired N/4N growth benchmarks.
-const GROWTH_KINDS: &[&str] = &[
-    "function_item",
-    "struct_item",
-    "enum_item",
-    "trait_item",
-    "impl_item",
-    "call_expression",
-    "field_expression",
-    "let_declaration",
-];
 
 /// Borrow the UTF-8 text of one verified capture file.
 pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, ReplayError> {
@@ -115,6 +105,31 @@ impl CheckEnv for BenchCheckEnv {
     type Validation = ValidationService<Self::Catalog, Self::Operators, Off>;
 }
 
+/// Zero-cost lowering environment for inner `LowerService`.
+pub(crate) struct BenchLowerEnv;
+
+impl LowerEnv for BenchLowerEnv {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<Off>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<Off>,
+        OperatorsService<
+            ArgumentsService<Off>,
+            ParsersService<ArgumentsService<Off>, Off>,
+            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
+            Off,
+        >,
+        Off,
+    >;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
+    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
+    type Passes = PassesService<Off>;
+    type Partition = PartitionService<Off>;
+    type Instruments = Off;
+}
+
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
@@ -130,6 +145,31 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
         ValidationService::new(CatalogService, operators, Off),
         Off,
     )
+}
+
+/// Build an uninstrumented production [`LowerService`].
+pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    LowerService::new(LowerParts {
+        catalog: CatalogService,
+        operators: operators.clone(),
+        expand: {
+            let arguments = ArgumentsService::new(Off);
+            let parsers = ParsersService::new(arguments.clone(), Off);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
+            ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, Off)
+        },
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
+        passes: PassesService::new(Off),
+        partition: PartitionService::new(Off),
+        instruments: Off,
+    })
 }
 
 /// Minimal `NumberedReader` stub for corpus language connections.
@@ -670,54 +710,6 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         }
         matches_rows(checks, "validate-verdicts", &expected.rows, &found);
     }
-}
-
-/// Measure [`ValidateUseCaseImpl::validate`] across `size` distinct queries for paired N/4N growth.
-pub(crate) fn validate_growth(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut template_requests = Vec::with_capacity(usize::from(size));
-    for index in 0..usize::from(size) {
-        let kind = GROWTH_KINDS
-            .get(index % GROWTH_KINDS.len())
-            .copied()
-            .ok_or("GROWTH_KINDS is non-empty")?;
-        let source = format!(
-            "let nodes_{index} = select id, kind from \"syntax-tree\" where kind = \"{kind}\";\nemit nodes_{index} subject id key(id);",
-        );
-        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))?;
-        template_requests.push(ValidateRequest {
-            observations: Vec::new(),
-            text: query,
-            named: Vec::new(),
-            hosted: Vec::new(),
-        });
-    }
-    let kinds = KindVocabularies(vec![KindVocabulary {
-        language: LanguageName::from(String::from("growth")),
-        kinds: GROWTH_KINDS
-            .iter()
-            .map(|word| KindWord::from((*word).to_owned()))
-            .collect(),
-        fields: Vec::new(),
-        fixed: Vec::new(),
-    }]);
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
-        check_adapter(check_service(), Off),
-        judge_adapter(lower_service(), Off),
-        ValidationLanguagesService::new(CorpusLanguage::new(kinds, &[]), Off),
-        Off,
-    );
-    bencher
-        .with_inputs(|| template_requests.clone())
-        .bench_local_values(|requests| {
-            for request in requests {
-                let verdict = validator.validate(black_box(request));
-                drop(black_box(verdict));
-            }
-        });
-    Ok(())
 }
 
 /// Isolate the first complete validation call, retaining the multi-query workflow separately.

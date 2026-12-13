@@ -1,9 +1,9 @@
 //! Replay the `judge` outbound port (`judge`) across all four corpora.
 
 use crate::inbound::use_cases::validate::{
-    RuleAnswers, check_service, expected_lines, load_inputs, matches_rows,
+    BenchLowerEnv, RuleAnswers, check_service, expected_lines, load_inputs, lower_service,
+    matches_rows,
 };
-use crate::lowering::{BenchLowerEnv, lower_service};
 use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, LowerService, PlanError};
 use ryo_relations::KindVocabularies;
