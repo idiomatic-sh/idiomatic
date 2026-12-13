@@ -558,6 +558,7 @@ where
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     M: BuildModel<Instruments = I> + Send + Sync + 'static,
+    // Rendering consumes the associated file of this Fillers implementation.
     PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;

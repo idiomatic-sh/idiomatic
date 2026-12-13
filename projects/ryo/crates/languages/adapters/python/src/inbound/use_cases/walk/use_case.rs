@@ -274,6 +274,7 @@ where
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
+    // WalkUseCase extends Fillers and hands the same associated file to FileVisit.
     PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Scratch = PythonWalkScratch;
@@ -553,7 +554,6 @@ where
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
     M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
-    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
     fn type_hosts(

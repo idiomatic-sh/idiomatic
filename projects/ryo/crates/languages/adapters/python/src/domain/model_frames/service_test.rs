@@ -1,6 +1,6 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
 
-use super::interface::ModelFrames as _;
+use super::interface::{FrameLookup as _, ModelFrames as _};
 use super::service::ModelFramesService;
 use super::types::{FrameModel, NameAbsence};
 use crate::cases::{Case, CaseName, Expect, Word, run};

@@ -1,4 +1,4 @@
-//! Lazily build and read the provider’s selected semantic stages.
+//! Lazily build and read the provider's selected semantic stages.
 
 use super::interface::SemanticsAccess;
 use super::interface::{BuildModel, ModelView};
@@ -47,7 +47,7 @@ impl<
     D: BuildDefinitions,
     R: BuildResolution,
     S: ModelSchedule,
-    F: ModelFlow,
+    F: ModelFlow<Index = crate::domain::model_flow::types::FlowModel>,
     N: ModelNames,
     A: ModelDefinitions,
 > BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>

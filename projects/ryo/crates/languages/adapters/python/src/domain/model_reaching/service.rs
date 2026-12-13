@@ -1,5 +1,5 @@
 //! The `reaching` service of the model: determines which definitions of a name can reach a point of
-//! the schedule, with no IO and no ports. Every definition that can reach is stated; none is preferred.
+//! the schedule using the provider’s scope, name and frame operations. Every definition that can reach is stated; none is preferred.
 
 use super::interface::ModelReaching;
 use super::types::{
@@ -7,7 +7,7 @@ use super::types::{
 };
 use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_definitions::interface::ModelDefinitions;
-use crate::domain::model_frames::interface::ModelFrames;
+use crate::domain::model_frames::interface::FrameLookup;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
 
@@ -43,7 +43,7 @@ impl<
     L: ModelLexical,
     D: ModelDefinitions,
     C: ModelDeclarations,
-    F: ModelFrames,
+    F: FrameLookup,
     N: ModelNames,
 > ModelReachingService<I, L, D, C, F, N>
 {
@@ -147,7 +147,7 @@ impl<
     L: ModelLexical,
     D: ModelDefinitions,
     C: ModelDeclarations,
-    F: ModelFrames,
+    F: FrameLookup,
     N: ModelNames,
 > ModelReaching for ModelReachingService<I, L, D, C, F, N>
 {
@@ -361,7 +361,7 @@ impl<
     L: ModelLexical,
     D: ModelDefinitions,
     C: ModelDeclarations,
-    F: ModelFrames,
+    F: FrameLookup,
     N: ModelNames,
 > super::interface::ListMutations for ModelReachingService<I, L, D, C, F, N>
 {

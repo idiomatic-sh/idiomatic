@@ -4,14 +4,15 @@
 
 use super::interface::ModelFlow;
 use super::types::{
-    FlowContext, FlowEvent, FlowEventKind, FlowEvents, FlowModel, FlowRead, FlowShadow, FlowState,
-    FlowUse, KeyPlace, ShadowForm, UseForm,
+    FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
+    KeyPlace, ShadowForm, UseForm,
 };
 use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_definitions::interface::ModelDefinitions;
-use crate::domain::model_frames::interface::{FrameEvents, ModelFrames};
-use crate::domain::model_frames::types::FrameState;
+use crate::domain::model_frames::interface::{FrameTraversal as _, ModelFrames};
+use crate::domain::model_frames::types::FrameAction;
 use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_names::types::NameCode;
 use crate::domain::model_reaching::interface::ModelReaching;
 
 use crate::domain::model_frames::types::{FrameCode, NameAbsence};
@@ -261,116 +262,6 @@ impl<
         }
     }
 
-    /// Forgets the file, keeping the buffers.
-    fn clear(&self, model: &mut FlowModel) {
-        model.events.clear();
-        model.reads.clear();
-        model.uses.clear();
-        model.shadows.clear();
-        model.state = FlowState::Complete;
-        self.frames.clear(&mut model.control.frames);
-        self.reaching.clear(&mut model.reach);
-        model.control.phase_frames.clear();
-        model.control.branches.clear();
-        model.control.arms.clear();
-    }
-}
-impl<
-    I: ryo_language::Instruments,
-    L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
-    F: ModelFrames,
-    R: ModelReaching,
-> ModelFlow for ModelFlowService<I, L, D, C, F, R>
-{
-    fn list_reads(&self, model: &mut FlowModel) {
-        model.reads_by_name.clear();
-        model
-            .reads_by_name
-            .extend(model.reads.iter().enumerate().map(|(at, read)| KeyPlace {
-                key: read.name,
-                at: Count::from(at),
-            }));
-        model.reads_by_name.sort_unstable();
-    }
-
-    fn list_shadows(&self, model: &mut FlowModel) {
-        model.shadows_by_binding.clear();
-        model
-            .shadows_by_binding
-            .extend(
-                model
-                    .shadows
-                    .iter()
-                    .enumerate()
-                    .map(|(at, shadow)| KeyPlace {
-                        key: shadow.binding,
-                        at: Count::from(at),
-                    }),
-            );
-        model.shadows_by_binding.sort_unstable();
-    }
-
-    fn list_reads_by_node(&self, model: &mut FlowModel) {
-        model.reads_by_node.clear();
-        model
-            .reads_by_node
-            .extend(model.reads.iter().enumerate().map(|(at, read)| KeyPlace {
-                key: read.at,
-                at: Count::from(at),
-            }));
-        model.reads_by_node.sort_unstable();
-    }
-}
-
-impl<
-    I: ryo_language::Instruments,
-    L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
-    F: ModelFrames,
-    R: ModelReaching,
-> super::interface::BuildFlow for ModelFlowService<I, L, D, C, F, R>
-{
-    fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                // Preserve the published replay identity of the previously separate pass.
-                stringify!(FlowBuilder.build)
-            )));
-        self.clear(model);
-        self.reaching.list_mutations(&mut model.reach, source);
-        model.state = FlowState::Incomplete;
-        let mut events = FlowEvents {
-            steps: self,
-            model,
-            source,
-            reading: FlowContext::Value,
-        };
-        if self
-            .frames
-            .interpret(&mut events, source.schedule)
-            .is_some()
-        {
-            model.state = FlowState::Complete;
-        }
-        self.instruments.leave(mark, &[]);
-    }
-}
-
-impl<
-    I: ryo_language::Instruments,
-    L: ModelLexical,
-    D: ModelDefinitions,
-    C: ModelDeclarations,
-    F: ModelFrames,
-    R: ModelReaching,
-> super::interface::FlowActions for ModelFlowService<I, L, D, C, F, R>
-{
     /// Interprets one step that is about a name: records its event, then what it reads or changes.
     fn observe(
         &self,
@@ -466,20 +357,140 @@ impl<
             FlowEventKind::Global | FlowEventKind::Nonlocal => {}
         }
     }
+    /// Forgets the file, keeping the buffers.
+    fn clear(&self, model: &mut FlowModel) {
+        model.events.clear();
+        model.reads.clear();
+        model.uses.clear();
+        model.shadows.clear();
+        model.state = FlowState::Complete;
+        self.frames.clear(&mut model.control.frames);
+        self.reaching.clear(&mut model.reach);
+        model.control.phase_frames.clear();
+        model.control.branches.clear();
+        model.control.arms.clear();
+    }
 }
-impl<T: super::interface::FlowActions> FrameEvents for FlowEvents<'_, '_, '_, '_, T> {
-    fn control(&mut self) -> &mut FrameState {
-        &mut self.model.control
+impl<
+    I: ryo_language::Instruments,
+    L: ModelLexical,
+    D: ModelDefinitions,
+    C: ModelDeclarations,
+    F: ModelFrames,
+    R: ModelReaching,
+> ModelFlow for ModelFlowService<I, L, D, C, F, R>
+{
+    type Index = FlowModel;
+    fn list_reads(&self, model: &mut FlowModel) {
+        model.reads_by_name.clear();
+        model
+            .reads_by_name
+            .extend(model.reads.iter().enumerate().map(|(at, read)| KeyPlace {
+                key: read.name,
+                at: Count::from(at),
+            }));
+        model.reads_by_name.sort_unstable();
     }
-    fn begin_phase(&mut self, kind: BindingPhaseKind) {
-        self.reading = if kind == BindingPhaseKind::Type {
-            FlowContext::Type
-        } else {
-            FlowContext::Value
-        };
+
+    fn list_shadows(&self, model: &mut FlowModel) {
+        model.shadows_by_binding.clear();
+        model
+            .shadows_by_binding
+            .extend(
+                model
+                    .shadows
+                    .iter()
+                    .enumerate()
+                    .map(|(at, shadow)| KeyPlace {
+                        key: shadow.binding,
+                        at: Count::from(at),
+                    }),
+            );
+        model.shadows_by_binding.sort_unstable();
     }
-    fn observe(&mut self, frame: FrameCode, step: BindingStep, ordinal: Integer) {
-        self.steps
-            .observe(self.model, self.source, frame, step, ordinal, self.reading);
+
+    fn list_reads_by_node(&self, model: &mut FlowModel) {
+        model.reads_by_node.clear();
+        model
+            .reads_by_node
+            .extend(model.reads.iter().enumerate().map(|(at, read)| KeyPlace {
+                key: read.at,
+                at: Count::from(at),
+            }));
+        model.reads_by_node.sort_unstable();
+    }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    L: ModelLexical,
+    D: ModelDefinitions,
+    C: ModelDeclarations,
+    F: ModelFrames,
+    R: ModelReaching,
+> super::interface::BuildFlow for ModelFlowService<I, L, D, C, F, R>
+{
+    fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                // Preserve the published replay identity of the previously separate pass.
+                stringify!(FlowBuilder.build)
+            )));
+        self.clear(model);
+        self.reaching.list_mutations(&mut model.reach, source);
+        model.state = FlowState::Incomplete;
+        {
+            let mut traversal = self.frames.interpret(source.schedule);
+            while let Some(action) = traversal.advance(&mut model.control) {
+                match action {
+                    FrameAction::Complete => {
+                        model.state = FlowState::Complete;
+                        break;
+                    }
+                    FrameAction::Name {
+                        frame,
+                        step,
+                        ordinal,
+                        phase,
+                    } => {
+                        let reading = if phase == Some(BindingPhaseKind::Type) {
+                            FlowContext::Type
+                        } else {
+                            FlowContext::Value
+                        };
+                        self.observe(model, source, frame, step, ordinal, reading);
+                    }
+                }
+            }
+        }
+        self.instruments.leave(mark, &[]);
+    }
+}
+
+/// Places of a particular key in one of the sorted flow indexes.
+fn listed<K>(list: &[KeyPlace<K>], key: K) -> impl Iterator<Item = Count>
+where
+    K: Copy + Ord,
+{
+    let from = list.partition_point(|each| each.key < key);
+    list.get(from..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(move |each| each.key == key)
+        .map(|each| each.at)
+}
+
+impl super::interface::FlowIndex for FlowModel {
+    fn reads_of(&self, name: NameCode) -> impl Iterator<Item = Count> {
+        listed(&self.reads_by_name, name)
+    }
+    fn shadows_of(&self, binding: Position) -> impl Iterator<Item = Count> {
+        listed(&self.shadows_by_binding, binding)
+    }
+    fn references_of(&self, reference: Position) -> impl Iterator<Item = Count> {
+        listed(&self.reads_by_node, reference)
     }
 }

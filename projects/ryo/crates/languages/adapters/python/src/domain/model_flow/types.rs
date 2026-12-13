@@ -203,15 +203,3 @@ pub(crate) struct ScheduleOrder {
     /// The rows so far, each with the schedule ordinal of its read.
     pub rows: Vec<OrderedResolutionRow>,
 }
-
-/// The event output for one schedule, with the current phase's reading context.
-pub(crate) struct FlowEvents<'f, 'm, 't, 'a, T> {
-    /// Bound name-event interpreter for this schedule.
-    pub(crate) steps: &'f T,
-    /// File being interpreted.
-    pub(crate) model: &'f mut FlowModel,
-    /// Semantic inputs for a name action.
-    pub(crate) source: crate::domain::model_reaching::types::FlowSource<'m, 't, 'a>,
-    /// Whether this phase evaluates type expressions.
-    pub(crate) reading: FlowContext,
-}

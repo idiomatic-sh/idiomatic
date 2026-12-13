@@ -1,8 +1,8 @@
 //! The frame interpreter maintains sparse environments for the flow pass. A frame holds only the names it wrote over the frame it was opened from; the arms of alternatives
 //! are joined as sets.
 
-use super::interface::{FrameEvents, ModelFrames};
-use super::types::OpenBranch;
+use super::interface::{FrameLookup, FrameTraversal, ModelFrames};
+use super::types::{FrameAction, FrameCursor, FrameState, OpenBranch};
 use crate::domain::model::types::{BindingAction, BindingSchedule};
 use ryo_language::Integer;
 
@@ -38,85 +38,9 @@ impl<I: ryo_language::Instruments> ModelFramesService<I> {
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
-    /// Open, join and retire the environments in the same order as the binding actions.
-    fn run_schedule(
-        &self,
-        events: &mut impl FrameEvents,
-        schedule: &BindingSchedule,
-    ) -> Option<()> {
-        let mut frame: Option<FrameCode> = None;
-        let mut later = 0_usize;
-        for (cursor, step) in schedule.steps.iter().enumerate() {
-            let model = events.control();
-            match step.action {
-                BindingAction::BeginPhase => {
-                    let parent = if cursor == 0 {
-                        None
-                    } else {
-                        let task = schedule.phases.get(later)?;
-                        later = later.saturating_add(1);
-                        let found = model.phase_frames.get(&task.parent).copied()?;
-                        events.begin_phase(task.kind);
-                        Some(found)
-                    };
-                    frame = Some(self.open(&mut events.control().frames, parent));
-                }
-                BindingAction::EndPhase => {
-                    if !model.branches.is_empty() {
-                        return None;
-                    }
-                    if let Some(finished) = frame.take() {
-                        let _: Option<FrameCode> =
-                            model.phase_frames.insert(step.occurrence, finished);
-                    }
-                }
-                BindingAction::BeginAlternatives => {
-                    let current = frame?;
-                    model.branches.push(OpenBranch {
-                        target: current,
-                        arms: Count::from(model.arms.len()),
-                    });
-                    frame = Some(self.open(&mut model.frames, Some(current)));
-                }
-                BindingAction::NextAlternative => {
-                    let (Some(branch), Some(arm)) = (model.branches.last().copied(), frame) else {
-                        return None;
-                    };
-                    model.arms.push(arm);
-                    frame = Some(self.open(&mut model.frames, Some(branch.target)));
-                }
-                BindingAction::EndAlternatives => {
-                    let (Some(branch), Some(arm)) = (model.branches.pop(), frame) else {
-                        return None;
-                    };
-                    model.arms.push(arm);
-                    self.join(
-                        &mut model.frames,
-                        branch.target,
-                        model.arms.get(usize::from(branch.arms)..)?,
-                    );
-                    model.arms.truncate(usize::from(branch.arms));
-                    frame = Some(branch.target);
-                }
-                BindingAction::Read
-                | BindingAction::Bind
-                | BindingAction::Annotation
-                | BindingAction::Delete
-                | BindingAction::Cleanup
-                | BindingAction::Global
-                | BindingAction::Nonlocal => {
-                    let current = frame?;
-                    let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
-                    events.observe(current, *step, ordinal);
-                }
-            }
-        }
-        Some(())
-    }
 }
 impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
-    fn interpret(&self, events: &mut impl FrameEvents, schedule: &BindingSchedule) -> Option<()> {
+    fn interpret<'s>(&'s self, schedule: &'s BindingSchedule) -> impl FrameTraversal + 's {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -125,9 +49,15 @@ impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
                 // Preserve the published replay identity of the previously separate pass.
                 stringify!(FrameInterpreter.interpret)
             )));
-        let result = self.run_schedule(events, schedule);
-        self.instruments.leave(mark, &[]);
-        result
+        FrameCursor {
+            frames: self,
+            instruments: &self.instruments,
+            mark: Some(mark),
+            steps: schedule.steps.iter().enumerate(),
+            phases: schedule.phases.iter(),
+            frame: None,
+            phase: None,
+        }
     }
     fn clear(&self, model: &mut FrameModel) {
         model.active = Count::from(0);
@@ -150,19 +80,6 @@ impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
             });
         }
         code
-    }
-
-    fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching> {
-        let mut current = frame;
-        loop {
-            if let Some(found) = model.slots.get(&SlotKey {
-                frame: current,
-                key,
-            }) {
-                return Some(*found);
-            }
-            current = model.frames.get(usize::from(current))?.parent?;
-        }
     }
 
     fn assign(
@@ -209,22 +126,6 @@ impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
             && !written.hazards.contains(&scope)
         {
             written.hazards.push(scope);
-        }
-    }
-
-    fn wildcard_frame(
-        &self,
-        model: &FrameModel,
-        frame: FrameCode,
-        scope: Position,
-    ) -> Option<FrameCode> {
-        let mut current = frame;
-        loop {
-            let found = model.frames.get(usize::from(current))?;
-            if found.hazards.contains(&scope) {
-                return Some(current);
-            }
-            current = found.parent?;
         }
     }
 
@@ -297,5 +198,121 @@ impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
         }
         model.union = union;
         model.keys = keys;
+    }
+}
+
+impl<F: ModelFrames, I: ryo_language::Instruments> FrameTraversal for FrameCursor<'_, F, I> {
+    fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction> {
+        for (cursor, step) in self.steps.by_ref() {
+            match step.action {
+                BindingAction::BeginPhase => {
+                    let parent = if cursor == 0 {
+                        None
+                    } else {
+                        let task = self.phases.next()?;
+
+                        let found = model.phase_frames.get(&task.parent).copied()?;
+                        self.phase = Some(task.kind);
+                        Some(found)
+                    };
+                    self.frame = Some(self.frames.open(&mut model.frames, parent));
+                }
+                BindingAction::EndPhase => {
+                    if !model.branches.is_empty() {
+                        return None;
+                    }
+                    if let Some(finished) = self.frame.take() {
+                        let _: Option<FrameCode> =
+                            model.phase_frames.insert(step.occurrence, finished);
+                    }
+                }
+                BindingAction::BeginAlternatives => {
+                    let current = self.frame?;
+                    model.branches.push(OpenBranch {
+                        target: current,
+                        arms: Count::from(model.arms.len()),
+                    });
+                    self.frame = Some(self.frames.open(&mut model.frames, Some(current)));
+                }
+                BindingAction::NextAlternative => {
+                    let (Some(branch), Some(arm)) = (model.branches.last().copied(), self.frame)
+                    else {
+                        return None;
+                    };
+                    model.arms.push(arm);
+                    self.frame = Some(self.frames.open(&mut model.frames, Some(branch.target)));
+                }
+                BindingAction::EndAlternatives => {
+                    let (Some(branch), Some(arm)) = (model.branches.pop(), self.frame) else {
+                        return None;
+                    };
+                    model.arms.push(arm);
+                    self.frames.join(
+                        &mut model.frames,
+                        branch.target,
+                        model.arms.get(usize::from(branch.arms)..)?,
+                    );
+                    model.arms.truncate(usize::from(branch.arms));
+                    self.frame = Some(branch.target);
+                }
+                BindingAction::Read
+                | BindingAction::Bind
+                | BindingAction::Annotation
+                | BindingAction::Delete
+                | BindingAction::Cleanup
+                | BindingAction::Global
+                | BindingAction::Nonlocal => {
+                    let current = self.frame?;
+                    let ordinal = Integer::from(i64::try_from(cursor).unwrap_or(i64::MAX));
+                    return Some(FrameAction::Name {
+                        frame: current,
+                        step: *step,
+                        ordinal,
+                        phase: self.phase,
+                    });
+                }
+            }
+        }
+
+        Some(FrameAction::Complete)
+    }
+}
+
+impl<F, I: ryo_language::Instruments> Drop for FrameCursor<'_, F, I> {
+    fn drop(&mut self) {
+        if let Some(mark) = self.mark.take() {
+            self.instruments.leave(mark, &[]);
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments> FrameLookup for ModelFramesService<I> {
+    fn lookup(&self, model: &FrameModel, frame: FrameCode, key: NamespaceKey) -> Option<Reaching> {
+        let mut current = frame;
+        loop {
+            if let Some(found) = model.slots.get(&SlotKey {
+                frame: current,
+                key,
+            }) {
+                return Some(*found);
+            }
+            current = model.frames.get(usize::from(current))?.parent?;
+        }
+    }
+
+    fn wildcard_frame(
+        &self,
+        model: &FrameModel,
+        frame: FrameCode,
+        scope: Position,
+    ) -> Option<FrameCode> {
+        let mut current = frame;
+        loop {
+            let found = model.frames.get(usize::from(current))?;
+            if found.hazards.contains(&scope) {
+                return Some(current);
+            }
+            current = found.parent?;
+        }
     }
 }
