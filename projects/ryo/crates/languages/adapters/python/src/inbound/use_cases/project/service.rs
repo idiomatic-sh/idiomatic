@@ -82,7 +82,7 @@ pub(crate) struct ManifestReadingService<R, G, I> {
     instruments: I,
 }
 
-impl<R, G, I> ManifestReadingService<R, G, I> {
+impl<R, G, I: Instruments> ManifestReadingService<R, G, I> {
     /// Bind readers, merge policy and measurements at provider construction.
     pub(crate) const fn new(readers: R, merging: G, instruments: I) -> Self {
         Self {

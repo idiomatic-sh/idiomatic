@@ -284,13 +284,15 @@ struct SelectedReading;
 
 impl super::service::ManifestReading for SelectedReading {
     fn manifests(&self) -> &'static [ryo_language::ManifestName] {
-        &[ryo_language::ManifestName::literal(b"custom.cfg")]
+        const NAMES: &[ryo_language::ManifestName] =
+            &[ryo_language::ManifestName::literal(b"custom.cfg")];
+        NAMES
     }
 
     fn read_packages(&self, request: &ProjectRequest<'_>) -> super::service::ReadPackages {
         assert_eq!(request.wanted, &[Relation::FilePackage]);
         super::service::ReadPackages {
-            linked: Default::default(),
+            linked: crate::domain::links::types::Linked::default(),
             consulted: vec![ryo_language::ProjectDependency {
                 path: FilePath::from("included.cfg".to_owned()),
                 state: ryo_language::ProjectDependencyState::Missing,
