@@ -15,8 +15,8 @@ use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, Count, Demand, FactAnswer, FieldRequest, FileId,
-    Fillers, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols, VisitRequest,
-    WalkError, WalkRequest, WordRequest,
+    Fillers as _, LanguageNaming, NoteRequest, Recognition, Relation, SourcePath, Symbols,
+    VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
 /// Scenarios exercising the CSS `WalkUseCase` and `Fillers`.

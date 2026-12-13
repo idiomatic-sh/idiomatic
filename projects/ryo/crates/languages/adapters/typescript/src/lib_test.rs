@@ -53,7 +53,7 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
 }
 
 #[test]
-fn both_roots_record_the_walk_vocabulary_inside_the_link_span() {
+fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
     let trace = crate::fixtures::contract::RootTrace::default();
     let _connection = crate::linked(trace.clone()).expect("link TypeScript");
     trace.check_vocabulary().expect("direct link trace");
