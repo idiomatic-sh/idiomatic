@@ -1,13 +1,15 @@
 //! Unit tests for structured operator argument parsers during expansion.
 
-use crate::expansion::concepts::parsers::service::{take_bound, take_direction};
 use crate::expansion::concepts::state::types::{
     ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
+use crate::{ArgumentsService, ParseArguments as _, ParsersService};
 use ryo_operators::{AsOfBound, Direction, LiteralText, PlanConstant};
 
 #[test]
 fn parsers_decode_axis_direction_and_bound() {
+    let kit = instrumentation::Off;
+    let owner = ParsersService::new(ArgumentsService::new(kit), kit);
     let mut args = GivenArgs {
         operator: OperatorSpelling("as-of"),
         arguments: vec![
@@ -27,20 +29,22 @@ fn parsers_decode_axis_direction_and_bound() {
         written_inputs: Vec::new(),
     };
     assert_eq!(
-        take_direction(&mut args).expect("direction"),
+        owner.take_direction(&mut args).expect("direction"),
         Direction::Ancestor
     );
-    assert_eq!(take_bound(&mut args).expect("bound"), AsOfBound::AtOrBefore);
+    assert_eq!(
+        owner.take_bound(&mut args).expect("bound"),
+        AsOfBound::AtOrBefore
+    );
 }
 
 #[test]
 fn malformed_rows_refuse_the_from_argument_before_returning_any_cells() {
     use crate::cases::{TestEventLog, count_enters, count_leaves};
-    use crate::expansion::concepts::parsers::service::ConstantRows;
     use crate::lower::types::PlanLoweringError;
     use ryo_table::ColumnName;
     let log = TestEventLog::default();
-    let owner = ConstantRows::new(log.clone());
+    let owner = ParsersService::new(ArgumentsService::new(log.clone()), log.clone());
     let point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows";
     assert_eq!(count_enters(&log.events(), point), 0);
     let columns = [ColumnName::from("name".to_owned())];

@@ -1010,7 +1010,7 @@ fn check_headings_spec_parity() -> RunVerdict {
         LowerParts {
             catalog: CatalogService,
             operators: operators.clone(),
-            expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit),
+            expand: super::composition::expansion(operators.clone(), kit),
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
                 CompareService::new(ryo_operators::FunctionItems::all(), kit),

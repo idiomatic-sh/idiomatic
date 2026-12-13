@@ -29,7 +29,7 @@ pub(crate) struct PlanEnv;
 impl LowerEnv for PlanEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, EventLog>;
+    type Expand = FixtureExpansion<EventLog>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, EventLog>;
     type Typing =
         ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, EventLog>;
@@ -76,7 +76,7 @@ pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: ryo_plan::ExpansionService::new(
+        expand: expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             log.clone(),
@@ -216,4 +216,48 @@ const fn grammar() -> <RyoqlSyntaxEnv as SyntaxEnv>::Documents {
         ryo_ryoql::ProgramIdentityService::new(Off),
         Off,
     )
+}
+
+/// Structured argument parser selected for these fixtures.
+pub(crate) type FixtureParsers<I> = ryo_plan::ParsersService<ryo_plan::ArgumentsService<I>, I>;
+
+/// Operator builders sharing the fixture's recorder.
+pub(crate) type FixtureCalls<I> = ryo_plan::OperatorsService<
+    ryo_plan::ArgumentsService<I>,
+    FixtureParsers<I>,
+    ryo_plan::TextOpsService<ryo_plan::ArgumentsService<I>, FixtureParsers<I>, I>,
+    I,
+>;
+
+/// Plan expansion selected for these fixtures.
+pub(crate) type FixtureExpansion<I> = ryo_plan::ExpansionService<
+    CatalogService,
+    OperatorCatalogService<Off>,
+    ryo_plan::ArgumentsService<I>,
+    FixtureCalls<I>,
+    I,
+>;
+
+/// Wire the row parser and text builder to the same argument policy.
+fn operator_calls<I>(arguments: ryo_plan::ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+where
+    I: instrumentation::Instruments,
+{
+    let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
+    let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+    ryo_plan::OperatorsService::new(arguments, parsers, text, kit)
+}
+
+/// Build the fixture expander with the selected instruments.
+fn expansion<I>(
+    catalog: CatalogService,
+    operators: OperatorCatalogService<Off>,
+    kit: I,
+) -> FixtureExpansion<I>
+where
+    I: instrumentation::Instruments,
+{
+    let arguments = ryo_plan::ArgumentsService::new(kit.clone());
+    let calls = operator_calls(arguments.clone(), kit.clone());
+    ryo_plan::ExpansionService::new(catalog, operators, arguments, calls, kit)
 }

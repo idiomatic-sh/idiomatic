@@ -21,6 +21,7 @@ use ryo_operators::{
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerParts, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
@@ -460,8 +461,22 @@ struct ReplayLowerEnv;
 impl LowerEnv for ReplayLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<InnerOff>,
+        OperatorsService<
+            ArgumentsService<InnerOff>,
+            ParsersService<ArgumentsService<InnerOff>, InnerOff>,
+            TextOpsService<
+                ArgumentsService<InnerOff>,
+                ParsersService<ArgumentsService<InnerOff>, InnerOff>,
+                InnerOff,
+            >,
+            InnerOff,
+        >,
+        InnerOff,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
     type Typing =
         ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
@@ -509,7 +524,13 @@ fn admit_replay_rules(
     let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ryo_plan::ExpansionService::new(CatalogService, operators, InnerOff),
+        expand: {
+            let arguments = ArgumentsService::new(InnerOff);
+            let parsers = ParsersService::new(arguments.clone(), InnerOff);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
+            ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, InnerOff)
+        },
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), InnerOff),
         typing: ryo_plan::TypingService::new(
             CatalogService,

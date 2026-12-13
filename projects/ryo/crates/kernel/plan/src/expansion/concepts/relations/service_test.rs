@@ -3,7 +3,7 @@
 use crate::cases::single_pack;
 use crate::expansion::concepts::relations::service::producer_select;
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::service::calls;
 use crate::lower::types::RelationSource;
 use instrumentation::Off;
 use ryo_operators::{OperatorCall, OperatorCatalogService, StepNumber};
@@ -23,7 +23,7 @@ fn relation_resolution_records_catalog_base_steps() {
         "let c = select id, file, span from \"comment\";\nemit c subject \"file\" key(\"span\");",
     );
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -52,7 +52,7 @@ fn missing_relation_closes_resolution_without_interning_an_input() {
         "let hits = select id, file, span from \"missing-relation\"; emit hits subject file key(span);",
     );
     let log = TestEventLog::default();
-    let owner = ExpansionService::new(
+    let owner = crate::cases::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),

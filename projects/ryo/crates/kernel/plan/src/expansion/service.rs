@@ -1,11 +1,11 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
 
-use crate::expansion::concepts::arguments::service::CallArguments;
+use crate::expansion::concepts::arguments::interface::DeduplicateArguments;
 use crate::expansion::concepts::filters::service::{
     SelectConditions, lower_constant, lower_selected_columns,
 };
 use crate::expansion::concepts::join::service::JoinSelects;
-use crate::expansion::concepts::operators::service::OperatorCalls;
+use crate::expansion::concepts::operators::interface::BuildOperatorCall;
 use crate::expansion::concepts::pack::service::{PackOutputs, new_expander, record_rule, rollback};
 use crate::expansion::concepts::relations::service::{
     RelationInputs, classify_unbound_step, context_table_call, observation_producer_steps,
@@ -145,7 +145,7 @@ pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: 
 
 /// Concrete [`Expand`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub struct ExpansionService<C, O, I> {
+pub struct ExpansionService<C, O, A, B, I> {
     /// Resolve relation names and build the admitted input shapes.
     relations: RelationInputs<C, I>,
     /// Operator catalog.
@@ -161,26 +161,28 @@ pub struct ExpansionService<C, O, I> {
     /// Bind imported modules and rule parameters.
     scopes: RuleScopes<I>,
     /// Build typed invocations after resolving inputs.
-    calls: OperatorCalls<I>,
+    calls: B,
     /// Select the last value of each named argument.
-    arguments: CallArguments<I>,
+    arguments: A,
     /// Measuring adapter injected at construction.
     instruments: I,
 }
 
-impl<C, O, I> ExpansionService<C, O, I>
+impl<C, O, A, B, I> ExpansionService<C, O, A, B, I>
 where
     C: Catalog,
     O: OperatorCatalog,
+    A: DeduplicateArguments,
+    B: BuildOperatorCall,
     I: Instruments,
 {
     /// Construct the expansion service with its collaborators and measuring adapter.
     #[must_use = "Constructing ExpansionService has no effect unless the service is used."]
-    pub fn new(catalog: C, operators: O, instruments: I) -> Self {
+    pub fn new(catalog: C, operators: O, arguments: A, calls: B, instruments: I) -> Self {
         Self {
             relations: RelationInputs::new(catalog, instruments.clone()),
-            arguments: CallArguments::new(instruments.clone()),
-            calls: OperatorCalls::new(instruments.clone()),
+            arguments,
+            calls,
             scopes: RuleScopes::new(instruments.clone()),
             conditions: SelectConditions::new(instruments.clone()),
             joins: JoinSelects::new(instruments.clone()),
@@ -678,10 +680,12 @@ where
     }
 }
 
-impl<C, O, I> Expand for ExpansionService<C, O, I>
+impl<C, O, A, B, I> Expand for ExpansionService<C, O, A, B, I>
 where
     C: Catalog + Send + Sync,
     O: OperatorCatalog + Send + Sync,
+    A: DeduplicateArguments,
+    B: BuildOperatorCall,
     I: Instruments,
 {
     fn expand(&self, request: ExpandRequest<'_>) -> ExpandedPack {

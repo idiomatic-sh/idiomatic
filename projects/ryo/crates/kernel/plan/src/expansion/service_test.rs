@@ -259,7 +259,7 @@ emit r subject \"a\" key(\"z\");";
 fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
     use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog};
     use crate::expansion::interface::{Expand as _, ExpandRequest};
-    use crate::expansion::service::{ExpansionService, calls};
+    use crate::expansion::service::calls;
     use crate::expansion::types::ExpandedFailure;
     use crate::lower::types::PlanLoweringError;
     use instrumentation::Off;
@@ -273,7 +273,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
         fragments: parse_modules(&[]),
     };
     let log = TestEventLog::default();
-    let service = ExpansionService::new(
+    let service = crate::cases::expansion(
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),
@@ -331,4 +331,80 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
             },
         ]
     );
+}
+
+/// Observe actual capture decoding without changing the parser's result.
+struct RecordingCaptures<P> {
+    parser: P,
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl<P: crate::ParseCaptures> crate::ParseCaptures for RecordingCaptures<P> {
+    fn take_capture_texts(
+        &self,
+        given: &mut crate::GivenArgs<'_>,
+    ) -> Result<Vec<ryo_operators::CapturedText>, crate::PlanLoweringError> {
+        let parsed = self.parser.take_capture_texts(given)?;
+        let _previous = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(parsed)
+    }
+}
+
+#[test]
+fn expansion_uses_the_selected_capture_parser_for_source_matches() {
+    use crate::cases::{TestEventLog, count_enters, count_leaves};
+    use crate::expansion::service::calls;
+    use crate::{
+        ArgumentsService, Expand as _, ExpandRequest, ExpansionService, OperatorsService,
+        ParsersService, TextOpsService,
+    };
+    use ryo_operators::{OperatorCatalogService, OperatorItems};
+    use ryo_relations::CatalogService;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let pack = single_pack(
+        "matches",
+        r#"let a = select id, file, span from "syntax-tree" where kind = "alpha-root";
+let sm = source-matches(from=a, span="span", pattern="(?P<name>todo)", output="hit", capture-texts={name:"matched"});
+emit sm subject "file" key("span");"#,
+    );
+    let log = TestEventLog::default();
+    let observed = Arc::new(AtomicUsize::new(0));
+    let arguments = ArgumentsService::new(log.clone());
+    let parsers = ParsersService::new(arguments.clone(), log.clone());
+    let captures = RecordingCaptures {
+        parser: parsers.clone(),
+        calls: Arc::clone(&observed),
+    };
+    let text = TextOpsService::new(arguments.clone(), captures, log.clone());
+    let builders = OperatorsService::new(arguments.clone(), parsers, text, log.clone());
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
+    let service = ExpansionService::new(CatalogService, catalog, arguments, builders, log.clone());
+    let expanded = service.expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
+    let Some(OperatorCall::SourceMatches(result)) = calls(&expanded.steps).last() else {
+        panic!("expected the source-matches call")
+    };
+    let [capture] = result.capture_texts.as_slice() else {
+        panic!("expected one named capture")
+    };
+    assert_eq!(capture.group.as_ref(), "name");
+    assert_eq!(capture.output.as_ref(), "matched");
+    assert_eq!(observed.load(Ordering::Relaxed), 1);
+    for point in [
+        "ryo_plan::expansion::concepts::arguments::service::deduplicate_args",
+        "ryo_plan::expansion::concepts::operators::service::build_operator_call",
+        "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
+    ] {
+        assert_eq!(count_enters(&log.events(), point), 1, "{point}");
+        assert_eq!(count_leaves(&log.events(), point), 1, "{point}");
+    }
 }

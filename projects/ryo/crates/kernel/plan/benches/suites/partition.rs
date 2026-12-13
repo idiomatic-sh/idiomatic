@@ -50,7 +50,7 @@ struct UnpackEnv;
 impl LowerEnv for UnpackEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = crate::suites::FixtureExpansion<Off>;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -65,7 +65,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
     let runner = LowerService::<UnpackEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ryo_plan::ExpansionService::new(CatalogService, operators, Off),
+        expand: crate::suites::expansion(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),

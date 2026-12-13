@@ -2,8 +2,10 @@
 
 use super::super::constants::PACK_FILE_HEADER;
 use super::super::types::{EncodedPack, PackGroupKey};
-use super::{CompiledPackSchemaError, decode_pack};
+use super::ProgramCodec as _;
+use super::{CompiledPackSchemaError, DecodePack as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::outbound::load::factory::program_codec;
 use crate::outbound::load::types::PackBuildIdentity;
 use instrumentation::Off;
 use ryo_operators::{
@@ -11,6 +13,7 @@ use ryo_operators::{
 };
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
     TypingService, WrittenText,
@@ -49,7 +52,18 @@ impl SyntaxEnv for SchemaTestEnv {
 impl LowerEnv for SchemaTestEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<Off>,
+        OperatorsService<
+            ArgumentsService<Off>,
+            ParsersService<ArgumentsService<Off>, Off>,
+            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
+            Off,
+        >,
+        Off,
+    >;
     type KindCheck = KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -117,7 +131,13 @@ fn sample_programs() -> Programs {
     let lower = LowerService::<SchemaTestEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ExpansionService::new(CatalogService, operators, Off),
+        expand: {
+            let arguments = ArgumentsService::new(Off);
+            let parsers = ParsersService::new(arguments.clone(), Off);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
+            ExpansionService::new(CatalogService, operators, arguments, calls, Off)
+        },
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
@@ -192,7 +212,7 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 /// Builds a valid encoded `.ryopack` frame for `(build, key)` and returns its frame bytes.
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
-    let payload = super::super::concepts::program_codec::service::ProgramEncoder::new(Off)
+    let payload = program_codec(CatalogService, Off)
         .encode_programs_payload(&programs)
         .expect("valid group");
     super::encode_pack(build, key, payload)
@@ -346,10 +366,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs [`decode_pack`] on one case input and projects its summary.
+/// Runs `decode_pack` on one case input and projects its summary.
 fn subject(input: Input) -> Result<Value, Failure> {
     let SchemaCaseInput { bytes, build, key } = input;
-    let programs = decode_pack(EncodedPack(bytes), &build, key)?;
+    let programs =
+        program_codec(CatalogService, Off).decode_pack(EncodedPack(bytes), &build, key)?;
     Ok(DecodedPackSummary {
         symbol_count: u64::from(ryo_programs::symbols(&programs).count()),
         absent_raw: u32::from(ryo_programs::absent_word(&programs)),

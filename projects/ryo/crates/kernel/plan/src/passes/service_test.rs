@@ -33,7 +33,7 @@ struct NoopPassesEnv;
 impl LowerEnv for NoopPassesEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = crate::cases::FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = NoopPasses;
@@ -80,7 +80,7 @@ struct InspectingEnv;
 impl LowerEnv for InspectingEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = crate::cases::FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = InspectingPasses;
@@ -180,7 +180,7 @@ emit j subject \"file\" key(\"span\");";
     let noop_service = LowerService::<NoopPassesEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -234,7 +234,7 @@ emit filtered subject \"file\" key(\"span\");";
     let service = LowerService::<InspectingEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,

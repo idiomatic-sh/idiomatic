@@ -8,6 +8,7 @@ use ryo_operators::{CompareService, OperatorCatalogService, OperatorFault, StepC
 use ryo_plan::lower::service::LowerEnv;
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     JudgedQuery, LowerParts, LowerService, PlanError, PlanLoweringError, UnknownKind, WrittenText,
 };
@@ -35,8 +36,19 @@ impl LowerEnv for ContractLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<NoopInstruments>;
     type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<NoopInstruments>,
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<NoopInstruments>,
+        OperatorsService<
+            ArgumentsService<NoopInstruments>,
+            ParsersService<ArgumentsService<NoopInstruments>, NoopInstruments>,
+            TextOpsService<
+                ArgumentsService<NoopInstruments>,
+                ParsersService<ArgumentsService<NoopInstruments>, NoopInstruments>,
+                NoopInstruments,
+            >,
+            NoopInstruments,
+        >,
         NoopInstruments,
     >;
     type KindCheck = ryo_plan::KindCheckService<
@@ -59,11 +71,19 @@ pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
             ryo_operators::OperatorItems::all(),
             NoopInstruments,
         ),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
-            NoopInstruments,
-        ),
+        expand: {
+            let arguments = ArgumentsService::new(NoopInstruments);
+            let parsers = ParsersService::new(arguments.clone(), NoopInstruments);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), NoopInstruments);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, NoopInstruments);
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
+                arguments,
+                calls,
+                NoopInstruments,
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), NoopInstruments),

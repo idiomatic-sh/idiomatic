@@ -40,7 +40,7 @@ pub(crate) struct TestEnv;
 impl LowerEnv for TestEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -54,8 +54,7 @@ pub(crate) struct RecordingEnv;
 impl LowerEnv for RecordingEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand =
-        crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, TestEventLog>;
+    type Expand = FixtureExpansion<TestEventLog>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, TestEventLog>;
     type Typing =
         crate::TypingService<CatalogService, DescriptionService, TermsService, TestEventLog>;
@@ -176,7 +175,7 @@ pub(crate) fn lower_service() -> LowerService<TestEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -198,7 +197,7 @@ pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<Recordi
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             log.clone(),
@@ -516,4 +515,48 @@ pub(crate) const fn grammar() -> <TestSyntaxEnv as SyntaxEnv>::Documents {
         ryo_ryoql::ProgramIdentityService::new(Off),
         Off,
     )
+}
+
+/// Structured argument parser selected for these fixtures.
+pub(crate) type FixtureParsers<I> = crate::ParsersService<crate::ArgumentsService<I>, I>;
+
+/// Operator builders sharing the fixture's recorder.
+pub(crate) type FixtureCalls<I> = crate::OperatorsService<
+    crate::ArgumentsService<I>,
+    FixtureParsers<I>,
+    crate::TextOpsService<crate::ArgumentsService<I>, FixtureParsers<I>, I>,
+    I,
+>;
+
+/// Plan expansion selected for these fixtures.
+pub(crate) type FixtureExpansion<I> = crate::ExpansionService<
+    CatalogService,
+    OperatorCatalogService<Off>,
+    crate::ArgumentsService<I>,
+    FixtureCalls<I>,
+    I,
+>;
+
+/// Wire the row parser and text builder to the same argument policy.
+pub(crate) fn operator_calls<I>(arguments: crate::ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+where
+    I: Instruments,
+{
+    let parsers = crate::ParsersService::new(arguments.clone(), kit.clone());
+    let text = crate::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+    crate::OperatorsService::new(arguments, parsers, text, kit)
+}
+
+/// Build the fixture expander with the selected instruments.
+pub(crate) fn expansion<I>(
+    catalog: CatalogService,
+    operators: OperatorCatalogService<Off>,
+    kit: I,
+) -> FixtureExpansion<I>
+where
+    I: Instruments,
+{
+    let arguments = crate::ArgumentsService::new(kit.clone());
+    let calls = operator_calls(arguments.clone(), kit.clone());
+    crate::ExpansionService::new(catalog, operators, arguments, calls, kit)
 }

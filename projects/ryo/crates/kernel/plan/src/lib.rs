@@ -16,6 +16,17 @@ pub mod passes;
 /// Typed validation run by `Lower::judge`.
 pub mod typing;
 
+pub use crate::expansion::concepts::arguments::interface::{DeduplicateArguments, ReadArguments};
+pub use crate::expansion::concepts::arguments::service::ArgumentsService;
+pub use crate::expansion::concepts::operators::interface::BuildOperatorCall;
+pub use crate::expansion::concepts::operators::service::OperatorsService;
+pub use crate::expansion::concepts::parsers::interface::{ParseArguments, ParseCaptures};
+pub use crate::expansion::concepts::parsers::service::ParsersService;
+pub use crate::expansion::concepts::state::types::{
+    ArgKey, ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
+};
+pub use crate::expansion::concepts::text_ops::interface::BuildTextCall;
+pub use crate::expansion::concepts::text_ops::service::TextOpsService;
 pub use crate::expansion::interface::{Expand, ExpandRequest};
 pub use crate::expansion::service::ExpansionService;
 pub use crate::expansion::types::{ExpandedFailure, ExpandedPack, ExpandedRule, ExpandedUnplanned};

@@ -46,6 +46,7 @@ use ryo_operators::{
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{BindingNumber, LowerService};
 use ryo_programs::bind::service::BindEnv;
 use ryo_programs::load::service::LoadEnv;
@@ -98,7 +99,18 @@ pub(super) struct SdkLowerEnv<K>(PhantomData<K>);
 impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<K>,
+        OperatorsService<
+            ArgumentsService<K>,
+            ParsersService<ArgumentsService<K>, K>,
+            TextOpsService<ArgumentsService<K>, ParsersService<ArgumentsService<K>, K>, K>,
+            K,
+        >,
+        K,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
     type Typing = ryo_plan::TypingService<
         CatalogReader<CatalogService, K>,
@@ -109,6 +121,21 @@ impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
     type Passes = PassesService<K>;
     type Partition = PartitionService<K>;
     type Instruments = K;
+}
+
+/// Wire the expansion policies used by the runner and its headings parity check.
+pub(super) fn expansion<K>(
+    operators: OperatorCatalogService<K>,
+    kit: K,
+) -> <SdkLowerEnv<K> as LowerEnv>::Expand
+where
+    K: Instruments,
+{
+    let arguments = ArgumentsService::new(kit.clone());
+    let parsers = ParsersService::new(arguments.clone(), kit.clone());
+    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+    let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
+    ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, kit)
 }
 
 impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
@@ -1064,11 +1091,7 @@ impl<K: Instruments> RunComposer<K> {
         let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<K>>::new(LowerParts {
             catalog: CatalogService,
             operators: operators.clone(),
-            expand: ryo_plan::ExpansionService::new(
-                CatalogService,
-                operators.clone(),
-                self.kit.clone(),
-            ),
+            expand: expansion(operators.clone(), self.kit.clone()),
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
                 compare.clone(),

@@ -11,6 +11,7 @@ use ryo_operators::{
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
@@ -39,7 +40,18 @@ where
 {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, I>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<I>,
+        OperatorsService<
+            ArgumentsService<I>,
+            ParsersService<ArgumentsService<I>, I>,
+            TextOpsService<ArgumentsService<I>, ParsersService<ArgumentsService<I>, I>, I>,
+            I,
+        >,
+        I,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, I>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, I>;
     type Passes = PassesService<Off>;
@@ -66,11 +78,20 @@ where
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            instruments.clone(),
-        ),
+        expand: {
+            let arguments = ArgumentsService::new(instruments.clone());
+            let parsers = ParsersService::new(arguments.clone(), instruments.clone());
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), instruments.clone());
+            let calls =
+                OperatorsService::new(arguments.clone(), parsers, text, instruments.clone());
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                arguments,
+                calls,
+                instruments.clone(),
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), Off),

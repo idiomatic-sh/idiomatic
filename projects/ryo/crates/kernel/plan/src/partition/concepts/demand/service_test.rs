@@ -5,7 +5,7 @@ use crate::cases::{
     single_pack,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::service::calls;
 use crate::lower::interface::Lower as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
@@ -23,7 +23,7 @@ use std::collections::BTreeSet;
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -172,7 +172,7 @@ fn axis_from_equal_to_source_is_refused() {
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

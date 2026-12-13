@@ -19,8 +19,8 @@ use ryo_operators::{
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{
-    BindingNumber, BindingSlice, ExpansionService, KindCheckService, LowerParts, LowerService,
-    RuleRole, TypingService, WorkerRule,
+    BindingNumber, BindingSlice, KindCheckService, LowerParts, LowerService, RuleRole,
+    TypingService, WorkerRule,
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
@@ -62,7 +62,7 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     let lower_load = LowerService::<TestEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ExpansionService::new(CatalogService, operators.clone(), Off),
+        expand: crate::cases::expansion(operators.clone(), Off),
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
@@ -72,7 +72,7 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     let lower_bind = LowerService::<TestEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ExpansionService::new(CatalogService, operators, Off),
+        expand: crate::cases::expansion(operators, Off),
         kind_check: KindCheckService::new(CatalogService, compare.clone(), Off),
         typing: TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),

@@ -314,8 +314,7 @@ fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
             ryo_operators::OperatorItems::all(),
             Off,
         ),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
+        expand: crate::cases::expansion(
             ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),

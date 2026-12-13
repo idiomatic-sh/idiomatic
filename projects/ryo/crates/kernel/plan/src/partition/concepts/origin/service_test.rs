@@ -4,7 +4,7 @@ use crate::cases::{
     TestEventLog, count_enters, count_leaves, lower_service, sample_kinds, single_pack,
 };
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::service::calls;
 use crate::lower::interface::Lower as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::columns::types::Locality;
@@ -47,7 +47,7 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
