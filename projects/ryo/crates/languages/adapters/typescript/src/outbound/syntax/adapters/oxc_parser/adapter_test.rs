@@ -37,7 +37,9 @@ enum Ask {
     LinkedClassifier,
     /// The initial parse and the lazy passes use their selected prefix readers.
     LinkedPrefixReader,
-    /// Lazy CFG translation stops at the same first invalid byte as the parser.
+    /// Production prefix calls are nested in their owning passes on the root kit.
+    RootPrefixReader,
+    /// Adding an invalid suffix preserves all positions in the translated graph.
     InvalidTail,
 }
 
@@ -50,6 +52,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_provider_records_each_prefix_within_its_own_pass"),
+        word: Word::Succeeds,
+        input: || Ask::RootPrefixReader,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("invalid_trailing_bytes_do_not_move_flow_positions"),
         word: Word::Succeeds,
@@ -145,6 +153,7 @@ fn subject(ask: Input) -> Value {
     let adapter = parser(crate::fixtures::contract::QuietKit);
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::RootPrefixReader => check_root_prefix().err().unwrap_or_default(),
         Ask::InvalidTail => check_invalid_tail(),
         Ask::LinkedPrefixReader => check_linked_prefix(),
         Ask::LinkedClassifier => check_linked_classifier(),
@@ -489,7 +498,7 @@ fn check_linked_prefix() -> String {
     let eager = OxcPassLog::default();
     let lazy = OxcPassLog::default();
     let log = crate::fixtures::contract::QuietKit;
-    let adapter = SyntaxOxcParserAdapter::new(
+    let adapter = crate::outbound::syntax::factory::oxc_parser(
         log,
         crate::domain::fields::service::FieldsService,
         crate::numbered_fields(log),
@@ -505,7 +514,7 @@ fn check_linked_prefix() -> String {
         Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
     );
     let mut buffers = WalkBuffers::default();
-    let mut scratch = super::types::OxcWalkScratch::default();
+    let mut scratch = Default::default();
     if let Err(error) = adapter.read(
         source,
         dialect,
@@ -592,4 +601,131 @@ fn check_invalid_tail() -> String {
         (Ok(before), Ok(after)) if !before.steps.is_empty() && before == after => String::new(),
         mismatch => format!("invalid suffix changed or erased flow positions: {mismatch:?}"),
     }
+}
+
+/// Both sides of each span are required to distinguish nested calls from adjacent ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    Enter(&'static str),
+    Leave(&'static str),
+}
+
+#[derive(Clone, Default)]
+struct RootTrace(Arc<Mutex<Vec<Event>>>);
+
+impl RootTrace {
+    fn clear(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    fn check(&self, expected: &[Event]) -> Result<(), String> {
+        let mut actual = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if actual.as_slice() != expected {
+            return Err(format!("expected {expected:?}, got {actual:?}"));
+        }
+        actual.clear();
+        Ok(())
+    }
+}
+
+impl Instruments for RootTrace {
+    type Start = &'static str;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        let full = <&str>::from(point);
+        let name = full.rsplit_once("::").map_or(full, |(_, name)| name);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Event::Enter(name));
+        name
+    }
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(Event::Leave(start));
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+/// Exercise the adapter selected by the provider, with no test-specific reader substitution.
+fn check_root_prefix() -> Result<(), String> {
+    use Event::{Enter, Leave};
+    let log = RootTrace::default();
+    let adapter = crate::build_walk(log.clone()).ports.syntax;
+    let source = SyntaxSource(b"const pattern = /ab+/;");
+    let dialect = Dialect::TypeScript;
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+    let mut file_writer = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
+    );
+    let mut buffers = WalkBuffers::default();
+    let mut scratch = Default::default();
+    log.clear();
+    if let Err(error) = adapter.read(
+        source,
+        dialect,
+        &mut file_writer,
+        &mut buffers,
+        &mut scratch,
+    ) {
+        return Err(format!("could not parse source: {error:?}"));
+    }
+    let prefix = "language.source.prefix";
+    let nested = |pass| [Enter(pass), Enter(prefix), Leave(prefix), Leave(pass)];
+    log.check(&[
+        Enter("SyntaxOxcParserAdapter.read"),
+        Enter(prefix),
+        Leave(prefix),
+        Enter("OxcPasses.build_arena"),
+        Leave("OxcPasses.build_arena"),
+        Enter("OxcPasses.attach_leaves"),
+        Leave("OxcPasses.attach_leaves"),
+        Enter("OxcPasses.write_tree"),
+        Leave("OxcPasses.write_tree"),
+        Leave("SyntaxOxcParserAdapter.read"),
+    ])?;
+    let finalized = finished(&mut file_writer);
+    log.clear();
+    adapter.read_semantics(
+        source,
+        dialect,
+        finalized,
+        &mut scratch,
+        &mut buffers.semantics,
+    );
+    log.check(&nested("OxcPasses.semantic_facts"))?;
+    adapter.read_patterns(
+        source,
+        finalized,
+        &buffers.decoded,
+        Some(&buffers.semantics),
+        &mut buffers.patterns,
+    );
+    log.check(&nested("OxcPasses.pattern_facts"))?;
+    adapter.read_flow(
+        FlowInput {
+            text: source,
+            dialect,
+            scope: FlowScope::Full,
+        },
+        finalized,
+        &mut scratch,
+        &mut buffers.flow,
+        None,
+    );
+    log.check(&[
+        Enter("SyntaxOxcParserAdapter.read_flow"),
+        Enter(prefix),
+        Leave(prefix),
+        Enter("OxcPasses.project_graph"),
+        Leave("OxcPasses.project_graph"),
+        Leave("SyntaxOxcParserAdapter.read_flow"),
+    ])?;
+    Ok(())
 }

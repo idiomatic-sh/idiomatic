@@ -210,6 +210,9 @@ fn build_walk<I>(
 where
     I: Instruments,
 {
+    // The provider root selects independent readers, both recording on the linked kit.
+    let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
+    let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
     TypeScriptWalk {
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
@@ -221,8 +224,8 @@ where
                 domain::fields::service::FieldsService,
                 numbered_fields(instruments.clone()),
                 ryo_language::DecodedService,
-                ryo_language::TreesService,
-                ryo_language::SourceTextService::owned(instruments.clone()),
+                lazy_source,
+                eager_source,
             ),
             embedded: TypeScriptEmbeddedReaders {
                 vue: vue(instruments.clone()),
