@@ -160,7 +160,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
         let [repeat, ceiling, during, after]: [usize; 4] =
-            std::str::from_utf8(capture.file("request.txt")?)
+            std::str::from_utf8(capture.file("request.txt.capture")?)
                 .map_err(|err| ReplayError::new(err.to_string()))?
                 .split_whitespace()
                 .map(str::parse::<usize>)
@@ -192,7 +192,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             instruments: kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
-        let expected = std::str::from_utf8(capture.file("report.txt")?)
+        let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?
             .to_owned();
         Ok(Preparation {
