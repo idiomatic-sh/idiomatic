@@ -20,6 +20,8 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 [components]
 "query.load.miss" = "src/outbound/load/adapters/programs/adapter.rs"
 "query.load.hit" = "src/outbound/load/adapters/programs/adapter.rs"
+"query.pack.frame-write" = "src/outbound/load/adapters/programs/concepts/frame_codec/service.rs"
+"query.pack.frame-read" = "src/outbound/load/adapters/programs/concepts/frame_codec/service.rs"
 "query.pack.key" = "src/outbound/load/adapters/programs/concepts/pack_key/service.rs"
 "query.pack.payload" = "src/outbound/load/adapters/programs/concepts/program_codec/service.rs"
 "query.pack.plan" = "src/outbound/load/adapters/programs/concepts/prepared_codec/service.rs"
@@ -36,6 +38,8 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 [operations]
 "query.load.miss" = 1
 "query.load.hit" = 1
+"query.pack.frame-write" = 1
+"query.pack.frame-read" = 1
 "query.pack.key" = 1
 "query.pack.payload" = 1
 "query.pack.plan" = 1
@@ -52,6 +56,8 @@ sha256 = "ac9557038f65cc440426ecfb9923cd378f39297e0ac9c0cfb3ecdd9670e88f5d"
 [entry_clocks]
 "query.load.miss" = "load.groups"
 "query.load.hit" = "load.groups"
+"query.pack.frame-write" = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"
+"query.pack.frame-read" = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"
 "query.pack.key" = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
 "query.pack.payload" = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
 "query.pack.plan" = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
@@ -115,12 +121,14 @@ operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.load.miss"
 point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.load.miss"
@@ -197,6 +205,34 @@ calls = 1
 counts = {}
 
 [[points]]
+operation = "query.load.miss"
+point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.pack.frame-write"
+point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.load.hit"
+point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "query.pack.frame-read"
+point = "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
 operation = "query.pack.key"
 point = "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"
 calls = 1
@@ -207,12 +243,14 @@ operation = "query.pack.payload"
 point = "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.plan"
 point = "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared"
 calls = 1
 counts = {}
+outcomes = { Succeeded = 1 }
 
 [[points]]
 operation = "query.pack.pool"
@@ -271,6 +309,8 @@ counts = {}
 [expected_outputs]
 "query.load.miss" = ["persisted frame and compiler calls", "prepared syntax selection"]
 "query.load.hit" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.frame-write" = ["persisted frame and compiler calls", "prepared syntax selection"]
+"query.pack.frame-read" = ["persisted frame and compiler calls", "prepared syntax selection"]
 "query.pack.key" = ["persisted frame and compiler calls", "prepared syntax selection"]
 "query.pack.payload" = ["persisted frame and compiler calls", "prepared syntax selection"]
 "query.pack.plan" = ["persisted frame and compiler calls", "prepared syntax selection"]

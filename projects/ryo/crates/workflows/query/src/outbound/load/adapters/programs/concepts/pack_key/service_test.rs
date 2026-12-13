@@ -1,18 +1,26 @@
 //! Sensitivity and determinism tests for [`PackKeyService::compute_group_key`].
 
-use super::super::super::adapter::PackKey as _;
 use super::super::super::types::PackFileName;
+use super::super::super::types::{PackVersion, VersionLabel};
+use super::service::PackKey as _;
 use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LinkedLanguage, Parameter, RelationSupply, Supply};
+use ryo_relations::Catalog as _;
 use ryo_relations::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
     KindWord, LanguageName, Relation,
 };
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
 use ryo_ryoql::{QueryModuleCatalog, QueryText, QueryView, RuleText};
+
+/// Published v1 format, pinned independently of the chosen encoder.
+const V1: PackVersion = PackVersion {
+    frame: VersionLabel(*b"RYPK\x01"),
+    payload: VersionLabel(*b"PROG1"),
+};
 
 /// Builds a one-kind `LinkedLanguage` for sensitivity tests.
 fn single_kind_lang(kind: &str) -> [LinkedLanguage; 1] {
@@ -91,14 +99,19 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     };
 
     let kit = instrumentation::recording::Recorder::default();
-    let keys = PackKeyService::new(ryo_relations::CatalogService, kit.clone());
-    let k_base = keys.compute_group_key(&build_a, &base_group);
+    let keys = PackKeyService::new(
+        ryo_relations::CatalogService,
+        ryo_relations::CatalogService.all(),
+        kit.clone(),
+    );
+    let key = |group: &LoadGroup<'_>| keys.compute_group_key(V1, &build_a, group);
+    let k_base = key(&base_group);
     let snapshot = kit.snapshot().expect("closed key computation");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key"];
     assert_eq!(point.calls, 1_u64);
-    assert_eq!(k_base, keys.compute_group_key(&build_a, &base_group));
+    assert_eq!(k_base, key(&base_group));
     assert_eq!(PackFileName::from(k_base).0.len(), 64_usize);
-    assert_ne!(k_base, keys.compute_group_key(&build_b, &base_group));
+    assert_ne!(k_base, keys.compute_group_key(V1, &build_b, &base_group));
 
     let packs_mod_b = [LoadPack {
         modules: &mod_b,
@@ -106,13 +119,10 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     }];
     assert_ne!(
         k_base,
-        keys.compute_group_key(
-            &build_a,
-            &LoadGroup {
-                packs: &packs_mod_b,
-                ..base_group
-            }
-        )
+        key(&LoadGroup {
+            packs: &packs_mod_b,
+            ..base_group
+        })
     );
 
     let rules_text_b = [LoadRule {
@@ -125,13 +135,10 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     }];
     assert_ne!(
         k_base,
-        keys.compute_group_key(
-            &build_a,
-            &LoadGroup {
-                packs: &packs_text_b,
-                ..base_group
-            }
-        )
+        key(&LoadGroup {
+            packs: &packs_text_b,
+            ..base_group
+        })
     );
 
     let rules_param_b = [LoadRule {
@@ -144,13 +151,10 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     }];
     assert_ne!(
         k_base,
-        keys.compute_group_key(
-            &build_a,
-            &LoadGroup {
-                packs: &packs_param_b,
-                ..base_group
-            }
-        )
+        key(&LoadGroup {
+            packs: &packs_param_b,
+            ..base_group
+        })
     );
 }
 
@@ -183,11 +187,16 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
         hosted: &hosted_a,
         languages: &lang_a,
     };
-    let keys = PackKeyService::new(ryo_relations::CatalogService, instrumentation::Off);
-    let k_base = keys.compute_group_key(&build, &base_group);
+    let keys = PackKeyService::new(
+        ryo_relations::CatalogService,
+        ryo_relations::CatalogService.all(),
+        instrumentation::Off,
+    );
+    let k_base = keys.compute_group_key(V1, &build, &base_group);
     assert_ne!(
         k_base,
         keys.compute_group_key(
+            V1,
             &build,
             &LoadGroup {
                 hosted: &hosted_b,
@@ -198,6 +207,7 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
     assert_ne!(
         k_base,
         keys.compute_group_key(
+            V1,
             &build,
             &LoadGroup {
                 languages: &lang_b,

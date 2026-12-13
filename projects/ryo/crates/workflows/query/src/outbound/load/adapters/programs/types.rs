@@ -37,8 +37,8 @@ pub(crate) enum CallPool {
 /// Active on-disk pack cache state resolved once at adapter construction.
 #[derive(Debug)]
 pub(crate) struct PackCacheState<K, E> {
-    /// Encodes a compiled snapshot on cache misses.
-    pub encoder: E,
+    /// Reads cached snapshots and writes them on cache misses.
+    pub codec: E,
     /// Computes addresses for this cache.
     pub keys: K,
     /// Root cache directory whose `packs/` subdirectory stores `.ryopack` files.
@@ -54,4 +54,54 @@ pub(crate) enum PackDecodeFault {
     InvalidPayload,
     /// Deserialized payload failed domain validation (`Relation`, ordinal overflow, etc.).
     InvalidDomain,
+}
+
+/// Why an on-disk `.ryopack` frame was rejected as corrupt, incompatible, or invalid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::outbound::load) enum PackFrameFault {
+    /// One relation ordinal was not representable or did not identify the original relation.
+    InvalidOrdinal,
+    /// A group with refusals cannot be persisted.
+    SnapshotRefused,
+    /// File was shorter than the leading checksum.
+    TooShort,
+    /// Leading `blake3` digest did not match the body bytes.
+    ChecksumMismatch,
+    /// Magic header did not match `PACK_FILE_HEADER`.
+    InvalidHeader,
+    /// Header length prefix, slice, or group key was truncated.
+    Truncated,
+    /// Embedded build identity bytes were not valid UTF-8.
+    InvalidUtf8,
+    /// Embedded build identity did not match the active binary.
+    BuildMismatch,
+    /// Embedded group key did not match the requested `LoadGroup`.
+    KeyMismatch,
+    /// Postcard or binary payload failed to decode or left trailing unconsumed bytes.
+    InvalidPayload,
+    /// Deserialized snapshot failed domain validation (`restore_programs`).
+    InvalidDomain,
+}
+
+/// Primitive wire operations and operator values shared by the three leaf codecs.
+#[derive(Clone, Debug)]
+pub(in crate::outbound::load) struct CodecPrimitives<W, O> {
+    /// Binary representation and checked cursor operations.
+    pub(in crate::outbound::load) wire: W,
+    /// Primitive operator values in the same binary format.
+    pub(in crate::outbound::load) operators: O,
+}
+
+/// One fixed-width version label in a rule-pack cache address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::outbound::load) struct VersionLabel(pub [u8; super::constants::VERSION_BYTES]);
+
+/// Stable version labels shared by compatible roots. A byte-incompatible codec must
+/// choose a distinct label so its files never evict another format at the same key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::outbound::load) struct PackVersion {
+    /// Outer envelope layout. The build identity scopes domain semantics.
+    pub frame: VersionLabel,
+    /// Encoded snapshot layout.
+    pub payload: VersionLabel,
 }

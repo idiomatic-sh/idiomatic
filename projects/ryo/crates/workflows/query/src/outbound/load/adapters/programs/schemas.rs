@@ -3,12 +3,12 @@
 //! Frame layout:
 //! `[32B BLAKE3(body)] [5B b"RYPK\x01"] [u64 LE build_len + UTF-8 build] [32B group_key] [postcard CompiledPackSchema]`.
 
+use super::concepts::pack_wire::types::WireTag;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::concepts::program_codec::service::decode_programs_payload;
 use super::constants::{GROUP_KEY_BYTES, PACK_CHECKSUM_BYTES, PACK_FILE_HEADER, PACK_U64_BYTES};
-use super::types::{EncodedPack, PackDecodeFault, PackGroupKey};
+use super::types::{EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey};
 use crate::outbound::load::types::PackBuildIdentity;
-use ryo_programs::{Programs, ProgramsSnapshot, restore_programs};
+use ryo_programs::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
 use serde::{Deserialize, Serialize};
 
 /// Non-bare byte length wrapper for header framing helpers.
@@ -27,52 +27,18 @@ struct CompiledPackSchema<'a> {
     payload: &'a [u8],
 }
 
-/// Why an on-disk `.ryopack` frame was rejected as corrupt, incompatible, or invalid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum CompiledPackSchemaError {
-    /// File was shorter than the leading checksum.
-    TooShort,
-    /// Leading `blake3` digest did not match the body bytes.
-    ChecksumMismatch,
-    /// Magic header did not match [`PACK_FILE_HEADER`].
-    InvalidHeader,
-    /// Header length prefix, slice, or group key was truncated.
-    Truncated,
-    /// Embedded build identity bytes were not valid UTF-8.
-    InvalidUtf8,
-    /// Embedded build identity did not match the active binary.
-    BuildMismatch,
-    /// Embedded group key did not match the requested `LoadGroup`.
-    KeyMismatch,
-    /// Postcard or binary payload failed to decode or left trailing unconsumed bytes.
-    InvalidPayload,
-    /// Deserialized snapshot failed domain validation (`restore_programs`).
-    InvalidDomain,
-}
-
-/// Maps a binary payload decode fault into [`CompiledPackSchemaError`].
-const fn map_decode_fault(fault: PackDecodeFault) -> CompiledPackSchemaError {
-    match fault {
-        PackDecodeFault::InvalidPayload => CompiledPackSchemaError::InvalidPayload,
-        PackDecodeFault::InvalidDomain => CompiledPackSchemaError::InvalidDomain,
+impl<'a> From<CompiledPackSchema<'a>> for WireBytes<'a> {
+    fn from(schema: CompiledPackSchema<'a>) -> Self {
+        Self(schema.payload)
     }
 }
 
-impl TryFrom<CompiledPackSchema<'_>> for ProgramsSnapshot {
-    type Error = CompiledPackSchemaError;
-
-    fn try_from(schema: CompiledPackSchema<'_>) -> Result<Self, Self::Error> {
-        decode_programs_payload(WireBytes(schema.payload)).map_err(map_decode_fault)
-    }
-}
-
-/// Frame one encoded payload for checksummed atomic persistence.
-#[must_use = "persist or decode the encoded .ryopack bytes"]
-pub(super) fn encode_pack(
+/// Serialize the postcard envelope and cover the complete header and payload with its checksum.
+pub(super) fn frame_payload(
     build: &PackBuildIdentity,
     group_key: PackGroupKey,
     encoded_payload: WireOwnedBytes,
-) -> Option<EncodedPack> {
+) -> Result<EncodedPack, PackFrameFault> {
     let build_bytes = build.as_ref().as_bytes();
     let build_len = u64::try_from(build_bytes.len()).unwrap_or(u64::MAX);
     let estimated_len = PACK_CHECKSUM_BYTES
@@ -93,99 +59,117 @@ pub(super) fn encode_pack(
     let schema = CompiledPackSchema {
         payload: encoded_payload.0.as_slice(),
     };
-    let mut framed = match postcard::to_extend(&schema, framed) {
-        Ok(bytes) => bytes,
-        Err(_err) => return None,
-    };
+    let mut framed =
+        postcard::to_extend(&schema, framed).map_err(|_err| PackFrameFault::InvalidPayload)?;
     drop(encoded_payload);
 
-    let (checksum_slot, body) = framed.split_at_mut_checked(PACK_CHECKSUM_BYTES)?;
+    let (checksum_slot, body) = framed
+        .split_at_mut_checked(PACK_CHECKSUM_BYTES)
+        .ok_or(PackFrameFault::TooShort)?;
     let digest = blake3::hash(body);
     checksum_slot.copy_from_slice(digest.as_bytes());
-    Some(EncodedPack(framed))
+    Ok(EncodedPack(framed))
 }
 
 /// Reads exactly `count` bytes from `cursor`, returning `Truncated` on short input.
 fn take_bytes<'a>(
     cursor: &mut CursorSchema<'a>,
     count: LengthSchema,
-) -> Result<&'a [u8], CompiledPackSchemaError> {
+) -> Result<&'a [u8], PackFrameFault> {
     let Some((head, rest)) = cursor.0.split_at_checked(count.0) else {
-        return Err(CompiledPackSchemaError::Truncated);
+        return Err(PackFrameFault::Truncated);
     };
     cursor.0 = rest;
     Ok(head)
 }
 
 /// Reads an 8-byte little-endian length prefix from `cursor`.
-fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, CompiledPackSchemaError> {
+fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, PackFrameFault> {
     let raw = take_bytes(cursor, LengthSchema(PACK_U64_BYTES))?;
-    let arr: [u8; PACK_U64_BYTES] = raw
-        .try_into()
-        .map_err(|_err| CompiledPackSchemaError::Truncated)?;
-    let len = usize::try_from(u64::from_le_bytes(arr))
-        .map_err(|_err| CompiledPackSchemaError::Truncated)?;
+    let arr: [u8; PACK_U64_BYTES] = raw.try_into().map_err(|_err| PackFrameFault::Truncated)?;
+    let len = usize::try_from(u64::from_le_bytes(arr)).map_err(|_err| PackFrameFault::Truncated)?;
     Ok(LengthSchema(len))
 }
 
-/// Decodes and validates a checksummed `.ryopack` frame into [`Programs`], dropping the raw
-/// frame bytes before domain restoration to bound peak heap usage.
-///
-/// # Errors
-///
-/// Returns [`CompiledPackSchemaError`] on short input, checksum mismatch, header/version mismatch,
-/// build/group-key mismatch, trailing bytes, or invalid domain indices.
-pub(super) fn decode_pack(
-    frame: EncodedPack,
+/// Verify the entire frame before borrowing the embedded bytes.
+pub(super) fn checked_payload<'a>(
+    frame: &'a [u8],
     expected_build: &PackBuildIdentity,
     expected_key: PackGroupKey,
-) -> Result<Programs, CompiledPackSchemaError> {
-    let snapshot = decode_snapshot(frame.0.as_slice(), expected_build, expected_key)?;
-    drop(frame);
-    restore_programs(snapshot).map_err(|_err| CompiledPackSchemaError::InvalidDomain)
-}
-
-/// Validates a checksummed `.ryopack` frame and decodes its [`ProgramsSnapshot`] without copying
-/// the embedded payload bytes.
-fn decode_snapshot(
-    frame: &[u8],
-    expected_build: &PackBuildIdentity,
-    expected_key: PackGroupKey,
-) -> Result<ProgramsSnapshot, CompiledPackSchemaError> {
+) -> Result<WireBytes<'a>, PackFrameFault> {
     let Some((checksum, body)) = frame.split_at_checked(PACK_CHECKSUM_BYTES) else {
-        return Err(CompiledPackSchemaError::TooShort);
+        return Err(PackFrameFault::TooShort);
     };
     if blake3::hash(body).as_bytes().as_slice() != checksum {
-        return Err(CompiledPackSchemaError::ChecksumMismatch);
+        return Err(PackFrameFault::ChecksumMismatch);
     }
     let Some((magic, rest)) = body.split_at_checked(PACK_FILE_HEADER.len()) else {
-        return Err(CompiledPackSchemaError::InvalidHeader);
+        return Err(PackFrameFault::InvalidHeader);
     };
     if magic != PACK_FILE_HEADER.as_slice() {
-        return Err(CompiledPackSchemaError::InvalidHeader);
+        return Err(PackFrameFault::InvalidHeader);
     }
 
     let mut cursor = CursorSchema(rest);
     let build_len = take_len(&mut cursor)?;
     let build_slice = take_bytes(&mut cursor, build_len)?;
-    let build_str =
-        std::str::from_utf8(build_slice).map_err(|_err| CompiledPackSchemaError::InvalidUtf8)?;
+    let build_str = std::str::from_utf8(build_slice).map_err(|_err| PackFrameFault::InvalidUtf8)?;
     if build_str != expected_build.as_ref() {
-        return Err(CompiledPackSchemaError::BuildMismatch);
+        return Err(PackFrameFault::BuildMismatch);
     }
 
     let key_slice = take_bytes(&mut cursor, LengthSchema(GROUP_KEY_BYTES))?;
     if key_slice != expected_key.0.as_slice() {
-        return Err(CompiledPackSchemaError::KeyMismatch);
+        return Err(PackFrameFault::KeyMismatch);
     }
 
     let (schema, trailing): (CompiledPackSchema<'_>, &[u8]) =
-        postcard::take_from_bytes(cursor.0)
-            .map_err(|_err| CompiledPackSchemaError::InvalidPayload)?;
+        postcard::take_from_bytes(cursor.0).map_err(|_err| PackFrameFault::InvalidPayload)?;
     if !trailing.is_empty() {
-        return Err(CompiledPackSchemaError::InvalidPayload);
+        return Err(PackFrameFault::InvalidPayload);
     }
-    ProgramsSnapshot::try_from(schema)
+    Ok(schema.into())
+}
+
+/// Flags for file keying, slicing, inventory and layout in the order used by v1.
+struct AdmissionSchema([WireTag; 4]);
+
+/// Check all four admission flags at the schema boundary.
+pub(super) fn decode_admission(flags: [WireTag; 4]) -> Result<Admission, PackDecodeFault> {
+    Admission::try_from(AdmissionSchema(flags))
+}
+
+impl TryFrom<AdmissionSchema> for Admission {
+    type Error = PackDecodeFault;
+    fn try_from(tags: AdmissionSchema) -> Result<Self, Self::Error> {
+        let [files_tag, slice_tag, inv_tag, layout_tag] = tags.0;
+        let file_cells = match files_tag.0 {
+            0_u8 => HostFiles::Keyed,
+            1_u8 => HostFiles::Unkeyed,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let sliced_host = match slice_tag.0 {
+            0_u8 => HostSlicing::Sliced,
+            1_u8 => HostSlicing::Unsliced,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let file_inventory = match inv_tag.0 {
+            0_u8 => InventoryNeed::Needed,
+            1_u8 => InventoryNeed::Unneeded,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let layout = match layout_tag.0 {
+            0_u8 => LayoutUse::Proved,
+            1_u8 => LayoutUse::Unproved,
+            2..=u8::MAX => return Err(PackDecodeFault::InvalidPayload),
+        };
+        Ok(Admission {
+            file_cells,
+            sliced_host,
+            file_inventory,
+            layout,
+        })
+    }
 }
 
 #[cfg(test)]

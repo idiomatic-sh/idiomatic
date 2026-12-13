@@ -1,15 +1,30 @@
 //! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
 
-use super::super::super::adapter::PackKey;
-use super::super::super::constants::PACK_FILE_HEADER;
-use super::super::super::types::PackGroupKey;
+use super::super::super::constants::{V1_FRAME, V1_PAYLOAD, VERSIONED_KEY_PREFIX};
+use super::super::super::types::{PackGroupKey, PackVersion};
+use super::super::operator_codec::service::PackRelations;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
-use ryo_relations::{Catalog, HostKind, HostedRelation};
+use ryo_relations::{HostKind, HostedRelation, Relation};
 use ryo_ryoql::RuleText;
 use ryo_table::{CellKind, Count, Shape};
+
+/// Derive the address a persisted group must match on both reads and writes.
+pub(in crate::outbound::load) trait PackKey: Send + Sync {
+    /// The same measurement kit type as the load adapter.
+    type Instruments: instrumentation::Instruments;
+
+    /// Hash the build identity and every input affecting compilation of this group.
+    #[must_use = "use the computed key to address and verify the pack"]
+    fn compute_group_key(
+        &self,
+        version: PackVersion,
+        build: &PackBuildIdentity,
+        group: &LoadGroup<'_>,
+    ) -> PackGroupKey;
+}
 
 /// Typed discriminator byte fed into the canonical key hasher.
 #[derive(Clone, Copy)]
@@ -202,16 +217,39 @@ fn hash_hosted(hasher: &mut blake3::Hasher, rel: &HostedRelation) {
 pub(in crate::outbound::load) struct PackKeyService<C, I> {
     /// Relation numbering used by the loader.
     catalog: C,
+    /// Only non-v1 catalogs require an additional address discriminator.
+    numbering: Option<blake3::Hash>,
     /// Shared load instrumentation.
     instruments: I,
 }
 
-impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
+impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
     /// Bind the selected relation catalog and recorder when the cache is configured.
+    /// The v1 order enumerates every variant of the closed `Relation` enum, even for
+    /// groups with no supplies. Extra lookup slots can only alias existing variants.
+    /// The decoder rejects aliases by checking the ordinal in both directions.
     #[must_use = "supply the keys to the cached programs adapter"]
-    pub(in crate::outbound::load) const fn new(catalog: C, instruments: I) -> Self {
+    pub(in crate::outbound::load) fn new(
+        catalog: C,
+        v1_order: &[Relation],
+        instruments: I,
+    ) -> Self {
+        let mut hash = blake3::Hasher::new();
+        let mut original = true;
+        for (index, relation) in v1_order.iter().enumerate() {
+            let ordinal = catalog.ordinal(*relation);
+            original &=
+                usize::from(ordinal) == index && catalog.relation_at(ordinal) == Some(*relation);
+            hash_len(&mut hash, ordinal);
+        }
+        let numbering = if original {
+            None
+        } else {
+            Some(hash.finalize())
+        };
         Self {
             catalog,
+            numbering,
             instruments,
         }
     }
@@ -233,7 +271,7 @@ impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
         }
         hash_len(hasher, Count::from(lang.supplies.len()));
         for supply in &lang.supplies {
-            let rel_num = u64::try_from(usize::from(self.catalog.number_of(supply.relation)))
+            let rel_num = u64::try_from(usize::from(self.catalog.ordinal(supply.relation)))
                 .unwrap_or(u64::MAX);
             let _hasher = hasher.update(&rel_num.to_le_bytes());
             let supply_tag = match supply.supply {
@@ -252,15 +290,37 @@ impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
     }
 }
 
-impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> PackKey for PackKeyService<C, I> {
+impl<C: PackRelations + Send + Sync, I: instrumentation::Instruments> PackKey
+    for PackKeyService<C, I>
+{
     type Instruments = I;
 
-    fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {
+    fn compute_group_key(
+        &self,
+        version: PackVersion,
+        build: &PackBuildIdentity,
+        group: &LoadGroup<'_>,
+    ) -> PackGroupKey {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::compute_group_key)).into(),
             || {
                 let mut hasher = blake3::Hasher::new();
-                let _hasher = hasher.update(&PACK_FILE_HEADER);
+                if version.frame.0 == V1_FRAME
+                    && version.payload.0 == V1_PAYLOAD
+                    && self.numbering.is_none()
+                {
+                    let _header = hasher.update(&V1_FRAME);
+                } else {
+                    let _version = hasher
+                        .update(VERSIONED_KEY_PREFIX)
+                        .update(&version.frame.0)
+                        .update(&version.payload.0);
+                    if let Some(numbering) = self.numbering {
+                        let _catalog = hasher.update(&[1]).update(numbering.as_bytes());
+                    } else {
+                        let _canonical = hasher.update(&[0]);
+                    }
+                }
                 hash_str(&mut hasher, KeyText(build.as_ref()));
                 hash_len(&mut hasher, Count::from(group.packs.len()));
                 for pack in group.packs {

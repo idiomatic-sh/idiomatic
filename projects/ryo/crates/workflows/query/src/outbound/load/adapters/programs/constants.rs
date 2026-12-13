@@ -12,8 +12,20 @@ pub(super) const PACK_TEMP_PREFIX: &str = ".ryopack.";
 /// Temporary filename suffix used when atomically persisting a `.ryopack` file.
 pub(super) const PACK_TEMP_SUFFIX: &str = ".tmp";
 
+/// Fixed length of frame and payload version identifiers.
+pub(super) const VERSION_BYTES: usize = 5;
+
+/// Snapshot payload emitted by the original codec.
+pub(super) const V1_PAYLOAD: [u8; VERSION_BYTES] = *b"PROG1";
+
+/// Domain separation for cache keys outside the original v1 numbering and format.
+pub(super) const VERSIONED_KEY_PREFIX: &[u8] = b"ryopack-versioned";
+
+/// Immutable v1 frame marker used by the legacy key algorithm.
+pub(super) const V1_FRAME: [u8; VERSION_BYTES] = *b"RYPK\x01";
+
 /// Five-byte header identifying the current `.ryopack` framing version (`RYPK\x01`).
-pub(super) const PACK_FILE_HEADER: [u8; 5] = *b"RYPK\x01";
+pub(super) const PACK_FILE_HEADER: [u8; VERSION_BYTES] = V1_FRAME;
 
 /// Byte length of the leading `blake3` checksum covering the framed body.
 pub(super) const PACK_CHECKSUM_BYTES: usize = 32;
