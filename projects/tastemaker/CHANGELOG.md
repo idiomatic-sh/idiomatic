@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.5...idiomatic-sh-tastemaker-v0.1.6) - 2026-12-13
+
+### Bug fixes
+
+- Check failed package listings using native path components ([#811](https://github.com/idiomatic-sh/idiomatic/pull/811)).
+- Restore fresh installs with Serde 1.0.230 and the Ryo 0.2.1 providers ([#813](https://github.com/idiomatic-sh/idiomatic/pull/813)).
+
 ## [0.1.5](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.4...idiomatic-sh-tastemaker-v0.1.5) - 2026-12-13
 
 ### Bug fixes
