@@ -6,7 +6,6 @@ use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, walk_expr, walk
 use ruff_python_ast::{Expr, Mod, PythonVersion, Stmt};
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ryo_language::Connected as _;
-use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Coverage, Demand,
@@ -895,7 +894,7 @@ fn check_parse_memory_budget(language: &LanguageConnection<super::contract::Quie
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
-            language.walk(),
+            language,
             ryo_language::FileTreeFactory::new(super::contract::QuietKit),
             &super::contract::QuietKit,
         )
@@ -921,10 +920,12 @@ const SCRATCH_SHRINK_MAX_RETAINED_BYTES: usize = 512 * 1024;
 fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::contract::QuietKit>) {
     let large_source = rich_python(650);
     let tiny_source = b"def greet(name: str) -> str:\n    return name\n";
-    let routing = language.check_naming_routing(
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-            super::contract::QuietKit,
-        )),
+    let checker = ryo_language::ParseMemoryService::new(
+        language,
+        ryo_language::FileTreeFactory::new(super::contract::QuietKit),
+        &super::contract::QuietKit,
+    );
+    let routing = checker.check_naming_routing(
         SourcePath::from("routing.py"),
         SourcePath::from("routing.unknown"),
         ByteSlice::from(tiny_source.as_slice()),
@@ -935,12 +936,7 @@ fn check_scratch_shrink_and_naming(language: &LanguageConnection<super::contract
     );
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ryo_language::ParseMemoryService::new(
-            language.walk(),
-            ryo_language::FileTreeFactory::new(super::contract::QuietKit),
-            &super::contract::QuietKit,
-        )
-        .check_scratch_high_water_shrink(
+        checker.check_scratch_high_water_shrink(
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.py"),
                 large_source: ByteSlice::from(large_source.as_bytes()),

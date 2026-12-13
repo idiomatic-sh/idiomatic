@@ -5,7 +5,7 @@ use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
-use super::interface::{LanguageChecks, ParseMemory, ParseMemoryMetrics};
+use super::interface::{ParseMemory, ParseMemoryMetrics};
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
     ScratchShrinkSample,
@@ -16,9 +16,9 @@ use crate::author::types::{
     ByteSlice, Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope,
     Repository, RootPath, SourcePath,
 };
-use crate::connection::concepts::language_connection::interface::Connected as _;
+use crate::connection::concepts::language_connection::interface::Connected;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::concepts::manifest::interface::ProjectEngine as _;
 use crate::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport, ProjectRequest,
 };
@@ -37,25 +37,28 @@ use ryo_relations::{FileId, Missing, Relation, ReportText, Rows};
 use ryo_table::{Count, Position};
 use ryo_tree::{FileTree, FileTrees, TreeRead as _};
 
-/// Checks syntax-only parse budgets on the adapter's worker.
+/// Checks the adapter's parse budgets and declared capabilities on the selected worker.
 #[derive(Debug)]
-pub struct ParseMemoryService<'i, I: Instruments, T, W: ?Sized> {
-    /// Walk engine whose reader is exercised by both probes.
-    walk: &'i W,
+pub struct ParseMemoryService<'i, I: Instruments, T, C> {
+    /// Linked provider whose walk and project contracts are exercised.
+    language: &'i C,
     /// Factory for the fresh tree used for each measured visit.
     trees: T,
     /// Worker used for the parse request.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments, T: FileTrees<Instruments = I>, W: WalkEngine<Instruments = I> + ?Sized>
-    ParseMemoryService<'i, I, T, W>
+impl<'i, I: Instruments, T, C> ParseMemoryService<'i, I, T, C>
+where
+    T: FileTrees<Instruments = I>,
+    C: Connected,
+    C::Walk: WalkEngine<Instruments = I>,
 {
     /// Bind the checker to the adapter worker.
     #[must_use = "use the bound checker to verify a parse budget"]
-    pub const fn new(walk: &'i W, trees: T, instruments: &'i I) -> Self {
+    pub const fn new(language: &'i C, trees: T, instruments: &'i I) -> Self {
         Self {
-            walk,
+            language,
             trees,
             instruments,
         }
@@ -114,14 +117,19 @@ where
     Ok(elements)
 }
 
-impl<I: Instruments, T: FileTrees<Instruments = I>, W: WalkEngine<Instruments = I> + ?Sized>
-    ParseMemory for ParseMemoryService<'_, I, T, W>
+impl<I: Instruments, T, C> ParseMemory for ParseMemoryService<'_, I, T, C>
+where
+    T: FileTrees<Instruments = I>,
+    C: Connected,
+    C::Walk: WalkEngine<Instruments = I>,
 {
+    type Report = ParseMemoryReport;
+
     fn check_multiplier<P>(
         &self,
         sample: ParseMemorySample<'_>,
         mut peak_heap_bytes: P,
-    ) -> Result<ParseMemoryReport, ParseMemoryError>
+    ) -> Result<Self::Report, ParseMemoryError>
     where
         P: FnMut() -> HeapBytes,
     {
@@ -141,7 +149,7 @@ impl<I: Instruments, T: FileTrees<Instruments = I>, W: WalkEngine<Instruments = 
                     });
                 }
 
-                let mut reader = self.walk.open();
+                let mut reader = self.language.walk().open();
                 let mut symbols = Symbols::default();
                 let visit = VisitRequest {
                     request: WalkRequest {
@@ -232,7 +240,7 @@ impl<I: Instruments, T: FileTrees<Instruments = I>, W: WalkEngine<Instruments = 
                     return Err(ScratchShrinkError::EmptyTinySample);
                 }
 
-                let mut reader = self.walk.open();
+                let mut reader = self.language.walk().open();
                 let _warmup = run_shrink_visit(
                     reader.as_mut(),
                     self.trees.empty(),
@@ -287,64 +295,21 @@ impl<I: Instruments, T: FileTrees<Instruments = I>, W: WalkEngine<Instruments = 
             },
         )
     }
-}
-
-/// Summary returned by one naming-routing walk check.
-#[derive(Clone, Copy)]
-struct ObservedWalk {
-    /// Number of projected tree elements.
-    elements: Count,
-    /// Completeness reported by the adapter.
-    completeness: FileCompleteness,
-}
-
-/// Counting `RowWriter` verifying zero rows and zero partials are emitted.
-#[derive(Default)]
-struct CountingProjectSink {
-    /// Total rows written across all catalog relations.
-    rows: Count,
-    /// Total partial reports written across all catalog relations.
-    partials: Count,
-}
-
-/// Implements `Rows<R>` for `CountingProjectSink` across every catalog relation.
-macro_rules! count_all_rows {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $(
-            impl Rows<::ryo_relations::$module::$row> for CountingProjectSink {
-                fn write(&mut self, _: ::ryo_relations::$module::$row) {
-                    self.rows = Count::from(usize::from(self.rows).saturating_add(1_usize));
-                }
-                fn partial(&mut self, _: ReportText<'_>, _: Missing) {
-                    self.partials = Count::from(usize::from(self.partials).saturating_add(1_usize));
-                }
-                fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {
-                    self.partials = Count::from(usize::from(self.partials).saturating_add(1_usize));
-                }
-            }
-        )* )*
-    };
-}
-
-ryo_relations::each_relation!(count_all_rows);
-
-impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
-    type Instruments = I;
     fn check_naming_routing(
         &self,
-        mut tree: FileTree<I>,
         recognized_path: SourcePath<'_>,
         unrecognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
     ) -> Result<(), NamingContractError> {
-        if self.walk().recognizes(recognized_path) != Recognition::Reads {
+        if self.language.walk().recognizes(recognized_path) != Recognition::Reads {
             return Err(NamingContractError::RecognizedPathDeclined);
         }
-        if self.walk().recognizes(unrecognized_path) != Recognition::Declines {
+        if self.language.walk().recognizes(unrecognized_path) != Recognition::Declines {
             return Err(NamingContractError::UnrecognizedPathAccepted);
         }
 
-        let mut reader = self.walk().open();
+        let mut tree = self.trees.empty();
+        let mut reader = self.language.walk().open();
         let mut symbols = Symbols::default();
 
         let mut walk_with = |path: SourcePath<'_>,
@@ -420,7 +385,7 @@ impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
         broken_manifest: BrokenManifestProbe<'_>,
         expected_per_file: PerFileSupport,
     ) -> Result<(), ProjectContractError> {
-        let actual = self.project().per_file_support();
+        let actual = self.language.project().per_file_support();
         if actual != expected_per_file {
             return Err(ProjectContractError::PerFileSupportMismatch {
                 expected: expected_per_file,
@@ -461,7 +426,7 @@ impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
 
         let mut symbols = Symbols::default();
         let mut file_rows = ProjectFileRows::new();
-        let outcome = self.project().file_rows(
+        let outcome = self.language.project().file_rows(
             &request,
             FileId::from(0_u32),
             &Bytes::default(),
@@ -490,6 +455,7 @@ impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
             };
             let mut sink = CountingProjectSink::default();
             let resolved = self
+                .language
                 .project()
                 .project(&probe, &mut symbols, &mut sink)
                 .map_err(ProjectContractError::UnrelatedProjectFailed)?;
@@ -507,12 +473,11 @@ impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
 
     fn check_render_capability(
         &self,
-        mut tree: FileTree<I>,
         recognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
         expected_render: RenderSupport,
     ) -> Result<(), RenderContractError> {
-        let actual = self.walk().render_support();
+        let actual = self.language.walk().render_support();
         if actual != expected_render {
             return Err(RenderContractError::RenderSupportMismatch {
                 expected: expected_render,
@@ -520,7 +485,8 @@ impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
             });
         }
 
-        let mut reader = self.walk().open();
+        let mut tree = self.trees.empty();
+        let mut reader = self.language.walk().open();
         let mut symbols = Symbols::default();
         let context = RenderContext::from(String::from(RENDER_PROBE_CONTEXT));
         let mut outcome: Option<Result<RenderOutcome, WalkError>> = None;
@@ -563,3 +529,42 @@ impl<I: Instruments> LanguageChecks for LanguageConnection<I> {
         }
     }
 }
+
+/// Summary returned by one naming-routing walk check.
+#[derive(Clone, Copy)]
+struct ObservedWalk {
+    /// Number of projected tree elements.
+    elements: Count,
+    /// Completeness reported by the adapter.
+    completeness: FileCompleteness,
+}
+
+/// Counting `RowWriter` verifying zero rows and zero partials are emitted.
+#[derive(Default)]
+struct CountingProjectSink {
+    /// Total rows written across all catalog relations.
+    rows: Count,
+    /// Total partial reports written across all catalog relations.
+    partials: Count,
+}
+
+/// Implements `Rows<R>` for `CountingProjectSink` across every catalog relation.
+macro_rules! count_all_rows {
+    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
+        $( $(
+            impl Rows<::ryo_relations::$module::$row> for CountingProjectSink {
+                fn write(&mut self, _: ::ryo_relations::$module::$row) {
+                    self.rows = Count::from(usize::from(self.rows).saturating_add(1_usize));
+                }
+                fn partial(&mut self, _: ReportText<'_>, _: Missing) {
+                    self.partials = Count::from(usize::from(self.partials).saturating_add(1_usize));
+                }
+                fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {
+                    self.partials = Count::from(usize::from(self.partials).saturating_add(1_usize));
+                }
+            }
+        )* )*
+    };
+}
+
+ryo_relations::each_relation!(count_all_rows);

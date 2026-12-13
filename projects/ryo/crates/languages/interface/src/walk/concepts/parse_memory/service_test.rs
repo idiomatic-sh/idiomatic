@@ -6,16 +6,16 @@ use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
-use super::interface::{LanguageChecks as _, ParseMemory as _, ParseMemoryMetrics as _};
+use super::interface::{ParseMemory as _, ParseMemoryMetrics as _};
 use super::service::ParseMemoryService;
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample,
 };
+use crate::FileTreeFactory;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::file_visit::interface::ParsedVisit;
 use crate::connection::concepts::file_visit::types::ParsedFile;
-use crate::connection::concepts::language_connection::interface::Connected as _;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
@@ -33,7 +33,6 @@ use crate::connection::types::{
 use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase};
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkScratch as _, WalkUseCase};
-use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
 use ryo_relations::{AbsenceCause, Expansions, FileId, OptionalCapability, Relation, UnknownName};
@@ -277,7 +276,7 @@ fn rejects_samples_smaller_than_minimum_size() {
         fail_walk: false,
     });
     let tiny = vec![b'a'; 128_usize];
-    let err = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(Off), &Off)
+    let err = ParseMemoryService::new(&linked, FileTreeFactory::new(Off), &Off)
         .check_multiplier(
             ParseMemorySample {
                 path: SourcePath::from("tiny.fake"),
@@ -307,7 +306,7 @@ fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
         fail_walk: false,
     });
     let buf = vec![b'x'; 150_000_usize];
-    let checker = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(kit.clone()), &kit);
+    let checker = ParseMemoryService::new(&linked, FileTreeFactory::new(kit.clone()), &kit);
     for peaks in [
         [450_000_usize, 334_000_usize],
         [334_000_usize, 450_000_usize],
@@ -348,7 +347,7 @@ fn passes_when_peak_heap_is_within_multiplier_ceiling() {
         fail_walk: false,
     });
     let buf = vec![b'x'; 200_000_usize];
-    let report = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(Off), &Off)
+    let report = ParseMemoryService::new(&linked, FileTreeFactory::new(Off), &Off)
         .check_multiplier(
             ParseMemorySample {
                 path: SourcePath::from("ok.fake"),
@@ -374,7 +373,7 @@ fn refuses_when_peak_heap_exceeds_multiplier_ceiling() {
         fail_walk: false,
     });
     let buf = vec![b'x'; 200_000_usize];
-    let err = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(Off), &Off)
+    let err = ParseMemoryService::new(&linked, FileTreeFactory::new(Off), &Off)
         .check_multiplier(
             ParseMemorySample {
                 path: SourcePath::from("bloated.fake"),
@@ -405,14 +404,13 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
     };
 
     let walk_err = ParseMemoryService::new(
-        link_fake(FakeWalk {
+        &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Complete,
             fills: FillCompleteness::Complete,
             emit_element: true,
             fail_walk: true,
-        })
-        .walk(),
+        }),
         FileTreeFactory::new(Off),
         &Off,
     )
@@ -421,14 +419,13 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
     assert!(matches!(walk_err, ParseMemoryError::WalkFailed(_)));
 
     let syntax_err = ParseMemoryService::new(
-        link_fake(FakeWalk {
+        &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Incomplete,
             fills: FillCompleteness::Complete,
             emit_element: true,
             fail_walk: false,
-        })
-        .walk(),
+        }),
         FileTreeFactory::new(Off),
         &Off,
     )
@@ -440,14 +437,13 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
     );
 
     let fills_err = ParseMemoryService::new(
-        link_fake(FakeWalk {
+        &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Complete,
             fills: FillCompleteness::Incomplete,
             emit_element: true,
             fail_walk: false,
-        })
-        .walk(),
+        }),
         FileTreeFactory::new(Off),
         &Off,
     )
@@ -459,14 +455,13 @@ fn rejects_walk_failure_incomplete_syntax_incomplete_fills_and_empty_tree() {
     );
 
     let empty_err = ParseMemoryService::new(
-        link_fake(FakeWalk {
+        &link_fake(FakeWalk {
             instruments: Off,
             syntax: SyntaxCompleteness::Complete,
             fills: FillCompleteness::Complete,
             emit_element: false,
             fail_walk: false,
-        })
-        .walk(),
+        }),
         FileTreeFactory::new(Off),
         &Off,
     )
@@ -497,7 +492,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
     let tiny = b"x";
     let full_sample = shrink_sample(large.as_slice(), &tiny[..]);
 
-    let checker = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(Off), &Off);
+    let checker = ParseMemoryService::new(&linked, FileTreeFactory::new(Off), &Off);
     let report = checker
         .check_scratch_high_water_shrink(full_sample, || HeapBytes::from(1024_usize))
         .expect("bounded retained heap passes");
@@ -552,10 +547,9 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
         emit_element: true,
         fail_walk: true,
     });
-    let walk_failed =
-        ParseMemoryService::new(failing_linked.walk(), FileTreeFactory::new(Off), &Off)
-            .check_scratch_high_water_shrink(full_sample, || HeapBytes::from(0_usize))
-            .expect_err("walk error must propagate");
+    let walk_failed = ParseMemoryService::new(&failing_linked, FileTreeFactory::new(Off), &Off)
+        .check_scratch_high_water_shrink(full_sample, || HeapBytes::from(0_usize))
+        .expect_err("walk error must propagate");
     assert_eq!(
         walk_failed,
         ScratchShrinkError::WalkFailed(WalkError::Library)
@@ -568,7 +562,7 @@ fn scratch_shrink_contract_checks_passing_and_failing_cases() {
         emit_element: false,
         fail_walk: false,
     });
-    let empty_tree = ParseMemoryService::new(empty_linked.walk(), FileTreeFactory::new(Off), &Off)
+    let empty_tree = ParseMemoryService::new(&empty_linked, FileTreeFactory::new(Off), &Off)
         .check_scratch_high_water_shrink(full_sample, || HeapBytes::from(0_usize))
         .expect_err("empty tree must fail");
     assert_eq!(empty_tree, ScratchShrinkError::EmptyTree);
@@ -585,8 +579,7 @@ fn naming_routing_contract_checks_passing_and_failing_cases() {
     });
     let tiny = ByteSlice::from(&b"x"[..]);
     let check = |conn: &LanguageConnection<Off>, good: &str, bad: &str| {
-        conn.check_naming_routing(
-            FileTreeFactory::new(Off).empty(),
+        ParseMemoryService::new(conn, FileTreeFactory::new(Off), &Off).check_naming_routing(
             SourcePath::from(good),
             SourcePath::from(bad),
             tiny,
@@ -662,7 +655,8 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
         emit_element: true,
         fail_walk: false,
     });
-    linked
+    let checker = ParseMemoryService::new(&linked, FileTreeFactory::new(Off), &Off);
+    checker
         .check_project_wanted_gate(
             BrokenManifestProbe::Broken {
                 path: SourcePath::from("bad.toml"),
@@ -672,21 +666,19 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
         )
         .expect("project wanted gate passes on unsupported per-file adapter");
     assert!(matches!(
-        linked.check_project_wanted_gate(BrokenManifestProbe::None, PerFileSupport::Supported,),
+        checker.check_project_wanted_gate(BrokenManifestProbe::None, PerFileSupport::Supported,),
         Err(ProjectContractError::PerFileSupportMismatch { .. })
     ));
 
-    linked
+    checker
         .check_render_capability(
-            FileTreeFactory::new(Off).empty(),
             SourcePath::from("ok.fake"),
             ByteSlice::from(&b"hello"[..]),
             RenderSupport::Unsupported,
         )
         .expect("render capability passes for non-rendering adapter");
     assert!(matches!(
-        linked.check_render_capability(
-            FileTreeFactory::new(Off).empty(),
+        checker.check_render_capability(
             SourcePath::from("ok.fake"),
             ByteSlice::from(&b"hello"[..]),
             RenderSupport::Supported,
@@ -702,12 +694,12 @@ fn project_wanted_gate_and_render_capability_contracts_check_passing_and_failing
         fail_walk: true,
     });
     assert!(matches!(
-        failing_walk.check_render_capability(
-            FileTreeFactory::new(Off).empty(),
-            SourcePath::from("ok.fake"),
-            ByteSlice::from(&b"hello"[..]),
-            RenderSupport::Unsupported,
-        ),
+        ParseMemoryService::new(&failing_walk, FileTreeFactory::new(Off), &Off)
+            .check_render_capability(
+                SourcePath::from("ok.fake"),
+                ByteSlice::from(&b"hello"[..]),
+                RenderSupport::Unsupported,
+            ),
         Err(RenderContractError::WalkFailed(WalkError::Library))
     ));
 

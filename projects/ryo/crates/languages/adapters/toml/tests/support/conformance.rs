@@ -12,7 +12,7 @@ use super::contract::{
 use super::relations::catalog_fixtures;
 use super::tables_fake::ColumnSink;
 use ryo_language::Connected as _;
-use ryo_language::LanguageChecks as _;
+use ryo_language::ParseMemory as _;
 use ryo_language::{
     AbsenceCause, ByteSlice, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FileTree, Integer, LanguageNaming, NO_SYMBOL, NameText, NoteRequest, Position, Relation,
@@ -474,15 +474,19 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     assert!(suite_count > 0, "must walk at least one suite file");
 
     verify_spelled_kind_coverage(&linked, &seen_spelled)?;
-    linked
+    let checker = ryo_language::ParseMemoryService::new(
+        &*linked,
+        ryo_language::FileTreeFactory::new(QuietKit),
+        &QuietKit,
+    );
+    checker
         .check_project_wanted_gate(
             ryo_language::BrokenManifestProbe::None,
             ryo_language::PerFileSupport::Unsupported,
         )
         .map_err(|err| format!("toml project wanted-gate contract failed: {err}"))?;
-    linked
+    checker
         .check_render_capability(
-            linked.tree(),
             SourcePath::from("probe.toml"),
             ByteSlice::from(b"key = \"value\"\n".as_slice()),
             ryo_language::RenderSupport::Unsupported,

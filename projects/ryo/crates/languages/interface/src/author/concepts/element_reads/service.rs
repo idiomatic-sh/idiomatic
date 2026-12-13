@@ -7,7 +7,7 @@ use super::types::{
 };
 #[cfg(test)]
 use super::types::{CompletionEngine, ElementCompletion};
-use crate::author::concepts::diagnostics::interface::RetainedDiagnostics as _;
+use crate::author::concepts::diagnostic_log::interface::RetainedDiagnostics as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::flow::service::clear_flow;
 use ryo_relations::{NO_SYMBOL, Symbol};

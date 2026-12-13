@@ -2,11 +2,11 @@
 use crate::connection_fake::ConnProject;
 use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
 use crate::numbered_fake::BatchWalk;
+use ryo_language::FillService;
 use ryo_language::{
     Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
     ParseMemoryReport, ScratchShrinkError, ScratchShrinkReport, TokenLinkColumn,
 };
-use ryo_language::{FillService, ParseMemoryMetrics as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -183,6 +183,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
         );
         let source = capture.file("line.txt")?.repeat(repeat);
         let file = fixture_file(&source)?;
+        Self::validate_provider(&file)?;
         let kit = kit.at_point(
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
@@ -223,15 +224,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             answer
                 .map_err(|err| ReplayError::new(err.to_string()))
                 .and_then(|report| {
-                    let result = format!(
-                        "{} {} {} {} {} {} {calls}",
-                        usize::from(report.source_bytes),
-                        usize::from(report.peak_heap_bytes),
-                        usize::from(report.element_count),
-                        u32::from(report.max_multiplier),
-                        usize::from(report.budget_bytes()),
-                        usize::from(report.multiplier_hundredths())
-                    );
+                    let result = Self::format_report(&report, calls);
                     (result == *expected).then_some(()).ok_or_else(|| {
                         ReplayError::new(format!("unexpected parse report {result}"))
                     })

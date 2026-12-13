@@ -11,7 +11,6 @@ use super::contract::{QuietKit, all_columns};
 use super::growth::generated_lockfile;
 use super::tables_fake::ColumnSink;
 use ryo_language::Connected as _;
-use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
@@ -633,7 +632,7 @@ fn check_parse_memory_budget() -> Result<(), String> {
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
-            linked.walk(),
+            &linked,
             ryo_language::FileTreeFactory::new(QuietKit),
             &QuietKit,
         )
@@ -663,9 +662,13 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let tiny_source = b"[package]\nname = \"ryo\"\nversion = \"0.1.0\"\n";
     let linked =
         ryo_toml::linked(QuietKit).map_err(|err| format!("ryo_toml::linked failed: {err}"))?;
-    linked
+    let checker = ryo_language::ParseMemoryService::new(
+        &linked,
+        ryo_language::FileTreeFactory::new(QuietKit),
+        &QuietKit,
+    );
+    checker
         .check_naming_routing(
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
             SourcePath::from("routing.toml"),
             SourcePath::from("routing.unknown"),
             ByteSlice::from(tiny_source.as_slice()),
@@ -673,12 +676,7 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
         .map_err(|err| format!("toml naming routing contract failed: {err}"))?;
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ryo_language::ParseMemoryService::new(
-            linked.walk(),
-            ryo_language::FileTreeFactory::new(QuietKit),
-            &QuietKit,
-        )
-        .check_scratch_high_water_shrink(
+        checker.check_scratch_high_water_shrink(
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.toml"),
                 large_source: ByteSlice::from(large_source.as_bytes()),

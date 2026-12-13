@@ -5,18 +5,18 @@ use super::errors::{
     ScratchShrinkError,
 };
 use super::types::{
-    BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
-    ScratchShrinkSample,
+    BrokenManifestProbe, HeapBytes, ParseMemorySample, ScratchShrinkReport, ScratchShrinkSample,
 };
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::concepts::manifest::types::PerFileSupport;
 use crate::connection::types::RenderSupport;
-use instrumentation::Instruments;
 use ryo_table::Count;
-use ryo_tree::FileTree;
 
-/// Checks syntax-only parse budgets and worker scratch retention.
+/// Checks an adapter’s parse budget, worker retention, routing and declared capabilities.
 pub trait ParseMemory {
+    /// Measurements returned for a successful parse.
+    type Report: ParseMemoryMetrics;
+
     /// Runs a syntax-only walk (`words = Unwanted`, `notes = Unwanted`, `fields = Unwanted`)
     /// over a realistic ~200-300 KB source file and enforces `peak_heap_bytes <= max_multiplier * source_bytes`.
     ///
@@ -33,7 +33,7 @@ pub trait ParseMemory {
         &self,
         sample: ParseMemorySample<'_>,
         peak_heap_bytes: P,
-    ) -> Result<ParseMemoryReport, ParseMemoryError>
+    ) -> Result<Self::Report, ParseMemoryError>
     where
         P: FnMut() -> HeapBytes;
 
@@ -56,24 +56,6 @@ pub trait ParseMemory {
     ) -> Result<ScratchShrinkReport, ScratchShrinkError>
     where
         L: FnMut() -> HeapBytes;
-}
-
-/// Derived measurements of a completed parse visit.
-pub trait ParseMemoryMetrics {
-    /// Returns the hard peak-heap byte budget (`source_bytes * max_multiplier`).
-    #[must_use = "discarding the computed byte budget drops the ceiling calculation"]
-    fn budget_bytes(&self) -> HeapBytes;
-
-    /// Returns the observed `peak_heap_bytes / source_bytes` ratio in integer hundredths
-    /// (for example `1425` represents `14.25x`).
-    #[must_use = "discarding the multiplier drops the measured memory amplification"]
-    fn multiplier_hundredths(&self) -> Count;
-}
-
-/// Uniform routing and capability checks on a linked language.
-pub trait LanguageChecks {
-    /// Worker kit of the connection and the caller-owned file trees.
-    type Instruments: Instruments;
     /// Verifies the C2 uniform `LanguageNaming` contract on this connection:
     /// 1. `recognizes(recognized_path) == Reads` and `recognizes(unrecognized_path) == Declines`.
     /// 2. `recognized_path` produces identical element count and completeness under `Detected` and `Named`.
@@ -85,7 +67,6 @@ pub trait LanguageChecks {
     /// Returns [`NamingContractError`] if any routing or parity invariant fails.
     fn check_naming_routing(
         &self,
-        tree: FileTree<Self::Instruments>,
         recognized_path: SourcePath<'_>,
         unrecognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
@@ -109,9 +90,20 @@ pub trait LanguageChecks {
     /// Returns [`RenderContractError`] if any H3 contract invariant is violated.
     fn check_render_capability(
         &self,
-        tree: FileTree<Self::Instruments>,
         recognized_path: SourcePath<'_>,
         source: ByteSlice<'_>,
         expected_render: RenderSupport,
     ) -> Result<(), RenderContractError>;
+}
+
+/// Derived measurements of a completed parse visit.
+pub trait ParseMemoryMetrics {
+    /// Returns the hard peak-heap byte budget (`source_bytes * max_multiplier`).
+    #[must_use = "discarding the computed byte budget drops the ceiling calculation"]
+    fn budget_bytes(&self) -> HeapBytes;
+
+    /// Returns the observed `peak_heap_bytes / source_bytes` ratio in integer hundredths
+    /// (for example `1425` represents `14.25x`).
+    #[must_use = "discarding the multiplier drops the measured memory amplification"]
+    fn multiplier_hundredths(&self) -> Count;
 }

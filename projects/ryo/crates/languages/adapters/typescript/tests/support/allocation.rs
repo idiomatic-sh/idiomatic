@@ -10,7 +10,6 @@ use oxc_parser::config::TokensParserConfig;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_span::SourceType;
 use ryo_language::Connected as _;
-use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
@@ -694,7 +693,7 @@ fn check_parse_memory_budget() -> Result<(), String> {
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
-            linked.walk(),
+            &linked,
             ryo_language::FileTreeFactory::new(QuietKit),
             &QuietKit,
         )
@@ -724,9 +723,13 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let tiny_source = b"export function add(a: number, b: number): number { return a + b; }\n";
     let linked = ryo_typescript::linked(QuietKit)
         .map_err(|err| format!("ryo_typescript::linked failed: {err}"))?;
-    linked
+    let checker = ryo_language::ParseMemoryService::new(
+        &linked,
+        ryo_language::FileTreeFactory::new(QuietKit),
+        &QuietKit,
+    );
+    checker
         .check_naming_routing(
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
             SourcePath::from("routing.ts"),
             SourcePath::from("routing.unknown"),
             ByteSlice::from(tiny_source.as_slice()),
@@ -734,12 +737,7 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
         .map_err(|err| format!("typescript naming routing contract failed: {err}"))?;
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ryo_language::ParseMemoryService::new(
-            linked.walk(),
-            ryo_language::FileTreeFactory::new(QuietKit),
-            &QuietKit,
-        )
-        .check_scratch_high_water_shrink(
+        checker.check_scratch_high_water_shrink(
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.ts"),
                 large_source: ByteSlice::from(large_source.as_bytes()),

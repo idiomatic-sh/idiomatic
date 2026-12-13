@@ -1,6 +1,6 @@
 //! Element table storage, builder state, tree view, and direct-child iterator.
 
-use crate::author::concepts::diagnostics::types::Diagnostics;
+use crate::author::concepts::diagnostic_log::types::Diagnostics;
 use crate::author::concepts::flow::types::FlowGraph;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{ByteSlice, Bytes};

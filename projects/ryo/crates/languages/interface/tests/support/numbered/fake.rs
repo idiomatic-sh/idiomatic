@@ -319,8 +319,13 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Reads
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        // The contract replay contrasts detected and named routing on foreign files.
+        if path.as_ref().ends_with(".foreign") {
+            Recognition::Declines
+        } else {
+            Recognition::Reads
+        }
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {

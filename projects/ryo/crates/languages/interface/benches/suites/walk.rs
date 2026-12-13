@@ -6,7 +6,7 @@ use crate::language_capture::{
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::Connected as _;
+use ryo_language::RegisteredWalk as _;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
     FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
@@ -22,9 +22,6 @@ use std::collections::HashMap;
 use std::hint::black_box;
 
 use crate::numbered_fake::BatchWalk;
-use ryo_language::{
-    HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
-};
 
 /// Verify that this fixture rejects an omitted reset and permits reuse after reset.
 fn check_fixture_reset_guard() -> Result<(), ReplayError> {
@@ -161,7 +158,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
             inputs.push((file.path.clone(), file.source.clone()));
             let _prev = files_map.insert(ordinal, file);
         }
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::from_walk(
             BatchWalk {
                 files: files_map,
                 fills: FillService::new(ryo_language::CatalogService, kit.clone()),
@@ -313,7 +310,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         inputs.push((file.path.clone(), file.source.clone()));
         let _prev = files_map.insert(idx, file);
     }
-    let Ok(walk) = NumberedWalk::new(
+    let Ok(walk) = NumberedWalk::from_walk(
         BatchWalk {
             files: files_map,
             fills: FillService::new(ryo_language::CatalogService, Off),
@@ -562,7 +559,7 @@ impl SingleVisit {
             return Err(ReplayError::new("missing first file elements"));
         }
         let kit = kit.at_point(operation.into());
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::from_walk(
             BatchWalk {
                 files: HashMap::from([(0_u32, record)]),
                 fills: FillService::new(ryo_language::CatalogService, kit.clone()),
@@ -660,7 +657,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         })
     }
     fn run((files, kit, path, source): &mut Self::Prepared) -> Self::Output<'_> {
-        let walk = NumberedWalk::new(
+        let walk = NumberedWalk::from_walk(
             BatchWalk {
                 files: std::mem::take(files),
                 fills: FillService::new(ryo_language::CatalogService, kit.clone()),
@@ -727,53 +724,6 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
 impl ryo_replay::Counterexample<WalkReplay> for WalkObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
         ryo_replay::Counterexample::<WalkReplay>::change(&mut self.token_words)
-    }
-}
-
-impl crate::walk_requests::ParseMemoryReplay {
-    /// Measure one prepared sample through the production walk service.
-    pub(crate) fn measure(
-        (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
-    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
-        let mut calls = 0_usize;
-        let result = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(kit.clone()), kit)
-            .check_multiplier(
-                ParseMemorySample {
-                    path: SourcePath::from("contract.fixture"),
-                    source: ByteSlice::from(source.as_slice()),
-                    max_multiplier: *ceiling,
-                },
-                || {
-                    let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
-                    calls += 1;
-                    HeapBytes::from(bytes)
-                },
-            );
-        (result, calls)
-    }
-}
-
-impl crate::walk_requests::ScratchReplay {
-    /// Measure one prepared sample through the production walk service.
-    pub(crate) fn measure(
-        (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
-    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
-        let mut calls = 0_usize;
-        let result = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(kit.clone()), kit)
-            .check_scratch_high_water_shrink(
-                ScratchShrinkSample {
-                    path: SourcePath::from("contract.fixture"),
-                    large_source: ByteSlice::from(large.as_slice()),
-                    tiny_source: ByteSlice::from(tiny.as_slice()),
-                    max_retained_bytes: *limit,
-                },
-                || {
-                    let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
-                    calls += 1;
-                    HeapBytes::from(bytes)
-                },
-            );
-        (result, calls)
     }
 }
 

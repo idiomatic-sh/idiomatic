@@ -16,7 +16,7 @@ use super::contract::{
 use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
 use ryo_language::Connected as _;
-use ryo_language::LanguageChecks as _;
+use ryo_language::ParseMemory as _;
 use ryo_language::ProjectRows as _;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
@@ -1136,7 +1136,7 @@ fn check_public_api_and_settings() {
 
 /// Runs the conformance suite against `language` and `manifest_dir`.
 pub(crate) fn conformance(
-    language: &crate::support::contract::FixtureLanguage<impl Instruments>,
+    language: &crate::support::contract::FixtureLanguage<super::contract::QuietKit>,
     manifest_dir: &str,
 ) {
     let fixtures = Path::new(manifest_dir).join("tests/fixtures");
@@ -1145,7 +1145,12 @@ pub(crate) fn conformance(
     check_catalog_relation_fixtures(language, &relations_dir);
     check_indent_region_fixture(language, &relations_dir);
     check_manifest_fixtures(language, &fixtures);
-    let wanted_gate = language.check_project_wanted_gate(
+    let checker = ryo_language::ParseMemoryService::new(
+        &**language,
+        ryo_language::FileTreeFactory::new(super::contract::QuietKit),
+        &super::contract::QuietKit,
+    );
+    let wanted_gate = checker.check_project_wanted_gate(
         ryo_language::BrokenManifestProbe::Broken {
             path: SourcePath::from("pyproject.toml"),
             text: ByteSlice::from(b"[project\nbroken".as_slice()),
@@ -1156,8 +1161,7 @@ pub(crate) fn conformance(
         wanted_gate.is_ok(),
         "python project wanted-gate contract failed: {wanted_gate:?}"
     );
-    let render_cap = language.check_render_capability(
-        language.tree(),
+    let render_cap = checker.check_render_capability(
         SourcePath::from("probe.py"),
         ByteSlice::from(b"x = 1\n".as_slice()),
         ryo_language::RenderSupport::Supported,
