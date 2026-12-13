@@ -6,9 +6,8 @@ use crate::screen_fixture::{RecordedScreenEnv, screen_service};
 use crate::subject::{
     BindingLayout, BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, FileLanguage,
     FileRefusal, FileTablesRequest, HostTables, ProjectFileRead, ProjectTables, RequestPlace,
-    RuleAnswer, Scan as _, ScanBinding, ScanEnv, ScanParts, ScanResult, ScanService,
-    ScreeningPassEnv, ScreeningPassService, WholeFileOpeners, WholeFileWorker, WitnessAvailability,
-    WorkerFile,
+    RuleAnswer, ScanBinding, ScanEnv, ScanParts, ScanService, ScreeningPassEnv,
+    ScreeningPassService, WholeFileOpeners, WitnessAvailability,
 };
 use crate::walk_fixture::DemoWalk;
 use instrumentation::{Instruments, Off};
@@ -84,32 +83,20 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
     }
 }
 
-/// Concrete worker driving `NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>::open_typed()` through `Scan::visit_file`.
-pub(crate) struct DemoWorker<'s, I, C = NoCount>
-where
-    I: Instruments + Clone + 'static,
-    C: CrossingCounter + 'static,
-{
-    scan: &'s ScanService<DemoScanEnv<I, C>>,
-    walk: &'s NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
-}
-
-impl<I, C> WholeFileWorker<Store<C>, LocateService<Off>, DemoHost, DemoProjectTables>
-    for DemoWorker<'_, I, C>
-where
-    I: Instruments + Clone + 'static,
-    C: CrossingCounter + 'static,
-{
+/// Test reader opening a fresh demo walk per visit.
+pub(crate) struct DemoWorker<'s, I: Instruments>(
+    pub(crate) &'s NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
+);
+impl<I: Instruments> ryo_language::TypedReader for DemoWorker<'_, I> {
     type Instruments = I;
-    fn scan<O>(
+    fn visit(
         &mut self,
-        file: WorkerFile<'_, '_, Store<C>, LocateService<Off>, DemoHost, DemoProjectTables, O, I>,
-    ) -> ScanResult
-    where
-        O: FileProject,
-    {
-        let mut reader = self.walk.open_typed();
-        self.scan.visit_file(file, &mut reader)
+        visit: ryo_language::VisitRequest<'_>,
+        tree: &mut ryo_tree::FileTree<I>,
+        symbols: &mut ryo_language::Symbols,
+        consume: &mut impl ryo_language::NumberedConsumer<Instruments = I>,
+    ) -> Result<(), ryo_language::WalkError> {
+        self.0.open_typed().visit(visit, tree, symbols, consume)
     }
 }
 
@@ -134,30 +121,15 @@ impl<I: Instruments> DemoOpeners<I> {
     }
 }
 
-impl<I, C>
-    WholeFileOpeners<
-        Store<C>,
-        LocateService<Off>,
-        DemoHost,
-        DemoProjectTables,
-        ScanService<DemoScanEnv<I, C>>,
-    > for DemoOpeners<I>
-where
-    I: Instruments + Clone + 'static,
-    C: CrossingCounter + 'static,
-{
+impl<I: Instruments> WholeFileOpeners for DemoOpeners<I> {
     type Instruments = I;
-    type Worker<'s> = DemoWorker<'s, I, C>;
+    type Reader<'s>
+        = DemoWorker<'s, I>
+    where
+        Self: 's;
 
-    fn open<'s>(
-        &'s self,
-        _language: LanguageNumber,
-        scan: &'s ScanService<DemoScanEnv<I, C>>,
-    ) -> Self::Worker<'s> {
-        DemoWorker {
-            scan,
-            walk: &self.walk,
-        }
+    fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
+        DemoWorker(&self.walk)
     }
 }
 

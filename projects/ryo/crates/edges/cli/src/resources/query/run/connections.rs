@@ -6,16 +6,16 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    MissingContribution, Scan, ScanResult, Screen, ScreenFile, ScreenRequirements, ScreenScratch,
-    ScreenTarget, Screens, Verdict, WholeFileOpeners, WholeFileWorker, WorkerFile,
+    MissingContribution, Screen, ScreenFile, ScreenRequirements, ScreenScratch, ScreenTarget,
+    Screens, Verdict, WholeFileOpeners,
 };
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FilePath,
-    FileProject, FileRows, FillCompleteness, Intern, LanguageConnection, LanguageError,
-    LanguageNumber, LanguagePort, LinkedNames, ManifestReading, NamedRequest, NumberedConsumer,
-    NumberedFile, NumberedReader, ProjectAnswer, ProjectEntries, ProjectToRead, RenderOutcome,
-    RenderRequest, RootPath, Symbols, TableFill, ToolMessage, TypedReader, UnknownReasons,
-    VisitRequest, WalkError,
+    FileRows, FillCompleteness, Intern, LanguageConnection, LanguageError, LanguageNumber,
+    LanguagePort, LinkedNames, ManifestReading, NamedRequest, NumberedConsumer, NumberedFile,
+    NumberedReader, ProjectAnswer, ProjectEntries, ProjectToRead, RenderOutcome, RenderRequest,
+    RootPath, Symbols, TableFill, ToolMessage, TypedReader, UnknownReasons, VisitRequest,
+    WalkError,
 };
 use ryo_operators::RuleOrdinal;
 use ryo_plan::{
@@ -332,7 +332,7 @@ impl<I: Instruments> FactSource for BorrowedFactSource<'_, I> {
 }
 
 /// Retained per-worker language reader bridging [`NumberedReader`] onto [`TypedReader`].
-struct CliWorkerReader<'s, I> {
+pub(crate) struct CliWorkerReader<'s, I> {
     /// Opened per-language reader reused across every file scanned by this worker.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary opened from LanguageConnection::walk
     // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by LanguageConnection::walk
@@ -368,27 +368,6 @@ impl<I: Instruments> TypedReader for CliWorkerReader<'_, I> {
     }
 }
 
-/// Opened per-worker handle retaining one language reader across files.
-pub(crate) struct CliWorker<'s, S: Scan> {
-    /// Borrowed scan service receiving each file visit.
-    scan: &'s S,
-    /// Retained per-worker language reader.
-    reader: CliWorkerReader<'s, S::Instruments>,
-}
-
-impl<S: Scan> WholeFileWorker<S::Store, S::Locate, S::Host, S::Project> for CliWorker<'_, S> {
-    type Instruments = S::Instruments;
-    fn scan<O>(
-        &mut self,
-        file: WorkerFile<'_, '_, S::Store, S::Locate, S::Host, S::Project, O, S::Instruments>,
-    ) -> ScanResult
-    where
-        O: FileProject,
-    {
-        self.scan.visit_file(file, &mut self.reader)
-    }
-}
-
 /// Opener registry indexing the registered language connections by [`LanguageNumber`].
 #[derive(Clone, Debug)]
 pub(crate) struct CliOpeners<L> {
@@ -396,28 +375,21 @@ pub(crate) struct CliOpeners<L> {
     pub(super) registered: Arc<L>,
 }
 
-impl<S, L> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S> for CliOpeners<L>
-where
-    S: Scan,
-    L: LanguagePort<Instruments = S::Instruments>,
-{
-    type Instruments = S::Instruments;
-    type Worker<'s>
-        = CliWorker<'s, S>
+impl<L: LanguagePort> WholeFileOpeners for CliOpeners<L> {
+    type Instruments = L::Instruments;
+    type Reader<'s>
+        = CliWorkerReader<'s, L::Instruments>
     where
-        Self: 's,
-        S: 's;
-
-    fn open<'s>(&'s self, number: LanguageNumber, scan: &'s S) -> Self::Worker<'s> {
+        Self: 's;
+    fn open(&self, number: LanguageNumber) -> Self::Reader<'_> {
         let index = usize::try_from(u32::from(number)).unwrap_or(usize::MAX);
-        let reader = CliWorkerReader {
+        CliWorkerReader {
             inner: self
                 .registered
                 .connections()
                 .get(index)
                 .map(|connection| connection.walk().open()),
-        };
-        CliWorker { scan, reader }
+        }
     }
 }
 

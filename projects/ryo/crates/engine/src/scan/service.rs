@@ -3,7 +3,7 @@
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CutFrontier, SinkEvent};
 use super::concepts::demand::service::FileDemandService;
-use super::concepts::file_lend::interface::{WholeFileOpeners, WholeFileWorker as _};
+use super::concepts::file_lend::interface::WholeFileOpeners;
 use super::concepts::file_lend::service::{FileLendService, forward_sink};
 use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
@@ -38,15 +38,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Line/column locator cloned once per worker during `open`.
     type Locate: Locate + Clone + Send + Sync;
     /// Static per-language reader opener.
-    type Openers: WholeFileOpeners<
-            <Self::Stores as StoreFactory>::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            ScanService<Self>,
-            Instruments = Self::Instruments,
-        > + Send
-        + Sync;
+    type Openers: WholeFileOpeners<Instruments = Self::Instruments> + Send + Sync;
     /// Two-pass file screening driver invoked inside each file visit.
     type ScreeningPass: ScreeningPass<
             <Self::Stores as StoreFactory>::Store,
@@ -258,13 +250,7 @@ where
         <E::Stores as StoreFactory>::Store,
         E::Locate,
         E::Host,
-        <E::Openers as WholeFileOpeners<
-            <E::Stores as StoreFactory>::Store,
-            E::Locate,
-            E::Host,
-            E::Project,
-            Self,
-        >>::Worker<'s>,
+        <E::Openers as WholeFileOpeners>::Reader<'s>,
         E::Instruments,
     >
     where
@@ -299,7 +285,7 @@ where
                 .target_languages
                 .contains(&FileLanguage::Claimed(lang_num));
             if active {
-                workers.push(Some(self.openers.open(lang_num, self)));
+                workers.push(Some(self.openers.open(lang_num)));
             } else {
                 workers.push(None);
             }
@@ -402,7 +388,7 @@ where
                             findings,
                             sink: &mut sink_fn,
                         };
-                        worker.scan(wf)
+                        self.visit_file(wf, worker)
                     }
                     None => self.lend.evaluate_no_lend(
                         &file,

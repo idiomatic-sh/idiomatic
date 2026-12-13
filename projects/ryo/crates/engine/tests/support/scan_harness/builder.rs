@@ -233,47 +233,7 @@ impl crate::subject::HostTables for LargeTextHost {
     }
 }
 
-/// Worker driving `DemoWalk` against `HostScanEnv`.
-pub(crate) struct HostWorker<'s> {
-    scan: &'s ScanService<HostScanEnv>,
-    walk: &'s ryo_language::NumberedWalk<
-        crate::walk_fixture::DemoWalk<instrumentation::Off>,
-        instrumentation::Off,
-        ryo_symbols::DictionaryFactory<instrumentation::Off>,
-    >,
-}
-
-impl
-    crate::subject::WholeFileWorker<
-        Store,
-        ryo_tree::LocateService<instrumentation::Off>,
-        LargeTextHost,
-        DemoProjectTables,
-    > for HostWorker<'_>
-{
-    type Instruments = instrumentation::Off;
-    fn scan<O>(
-        &mut self,
-        file: crate::subject::WorkerFile<
-            '_,
-            '_,
-            Store,
-            ryo_tree::LocateService<instrumentation::Off>,
-            LargeTextHost,
-            DemoProjectTables,
-            O,
-            instrumentation::Off,
-        >,
-    ) -> ScanResult
-    where
-        O: ryo_language::FileProject,
-    {
-        let mut reader = self.walk.open_typed();
-        self.scan.visit_file(file, &mut reader)
-    }
-}
-
-/// Opener spawning `HostWorker` instances for `LargeTextHost` tests.
+/// Opener for large text scans.
 pub(crate) struct HostOpeners {
     walk: std::sync::Arc<
         ryo_language::NumberedWalk<
@@ -284,27 +244,12 @@ pub(crate) struct HostOpeners {
     >,
 }
 
-impl
-    crate::subject::WholeFileOpeners<
-        Store,
-        ryo_tree::LocateService<instrumentation::Off>,
-        LargeTextHost,
-        DemoProjectTables,
-        ScanService<HostScanEnv>,
-    > for HostOpeners
-{
+impl crate::subject::WholeFileOpeners for HostOpeners {
     type Instruments = instrumentation::Off;
-    type Worker<'s> = HostWorker<'s>;
+    type Reader<'s> = crate::scan_builder::DemoWorker<'s, instrumentation::Off>;
 
-    fn open<'s>(
-        &'s self,
-        _language: LanguageNumber,
-        scan: &'s ScanService<HostScanEnv>,
-    ) -> Self::Worker<'s> {
-        HostWorker {
-            scan,
-            walk: &self.walk,
-        }
+    fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
+        crate::scan_builder::DemoWorker(&self.walk)
     }
 }
 
