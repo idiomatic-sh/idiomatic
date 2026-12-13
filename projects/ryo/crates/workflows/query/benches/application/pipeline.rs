@@ -253,7 +253,7 @@ impl<I: Instruments> Scan for ReplayScan<I> {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let _prev = self.calls.fetch_add(1, Ordering::Relaxed);

@@ -143,7 +143,7 @@ impl Scan for AllocScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let len = match file.read {

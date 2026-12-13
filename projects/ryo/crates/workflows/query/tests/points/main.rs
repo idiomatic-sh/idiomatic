@@ -251,7 +251,7 @@ impl Scan for PointsScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let _observed = file.observe.entry(Path::new(<&str>::from(file.path)));

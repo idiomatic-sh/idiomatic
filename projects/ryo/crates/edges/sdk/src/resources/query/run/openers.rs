@@ -70,7 +70,7 @@ impl<T: Scan> Scan for SharedScan<T> {
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         self.0.scan(file, scratch, findings, cross_file)

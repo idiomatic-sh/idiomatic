@@ -142,7 +142,7 @@ impl Scan for RowsFakeScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         for enabled in file.rules.rules {

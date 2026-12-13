@@ -160,7 +160,7 @@ impl Scan for RichScan {
         _cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let _prev = self.scans.fetch_add(1_usize, Ordering::SeqCst);
