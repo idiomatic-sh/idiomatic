@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+Follow behavior in conversion bounds, associated arguments and unknown containers. Resolve passive item records and distinguish imported data from namesake traits and aliases. Keep mutable marker bounds eligible.
+
 Check methods in wiring files while allowing free composition functions and constructors. Recognize inherited behavior, dynamic contracts and mutable or boxed generic implementations even without role suffixes.
 
 Check function pointers, callable bounds and mutable borrows of opaque or dynamic trait implementations as per-call behavior. Follow aliases, supertraits (including where Self bounds) and associated types across files in a source root. Inspect standard collections while keeping nominal data buffers eligible.
