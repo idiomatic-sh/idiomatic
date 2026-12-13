@@ -1,11 +1,29 @@
 description = "Select implementations at composition roots and depend on their contracts in consumer types."
-why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. Recognize standard conversion names, configured constructors and receiverless inherent methods returning Self directly or through owning pointers. Other indirect returns and external constructors require additional evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. Recognize standard conversion names, configured constructors and receiverless inherent and trait methods returning Self directly or through owning pointers. Other indirect returns and external constructors require additional evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
 
 query = '''
 param roles: set<string>;
 param roots: set<string>;
 param constructors: set<string>;
-let tests = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let tests = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
 let nodes = select id, kind, file from "syntax-tree" where text = "";
 let declarations = select id from nodes where kind = "impl";
 let test-impls = axis(from=tests, relation="syntax-child", direction=descendant, domain=declarations);
@@ -68,9 +86,7 @@ let wrapped = select l.path as id from inner-paths as l join "reference" as r on
 let wrapped-builds = select l.impl as impl, l.method as method from returns as l join wrapped as r on l.id = r.id;
 let builds = union(left=direct-builds, right=wrapped-builds);
 let associated = antijoin(left=builds, right=receivers, left-on=["method"], right-on=["method"]);
-let trait-owners = select impl from earlier;
-let builders = antijoin(left=associated, right=trait-owners, left-on=["impl"], right-on=["impl"]);
-let targets = select l.method as method, r.leaf as leaf from builders as l join owners as r on l.impl = r.impl;
+let targets = select l.method as method, r.leaf as leaf from associated as l join owners as r on l.impl = r.impl;
 let factory-names = select l.leaf as leaf, r.name as method from targets as l join "defines" as r on l.method = r.id;
 let renamed-owners = select l.id as id, l.file as file, l.span as span, l.method as method, r.target as target from assoc as l join imports as r on l.file = r.file and l.owner = r.binding;
 let direct-owners = select id, file, span, method, owner as target from assoc;
@@ -393,7 +409,7 @@ id = "conditional-selections"
 scenario = "A required test predicate excludes declarations and calls. Optional test branches remain production."
 given.files.'crates/provider/src/service.rs' = '''
 impl ChannelPort for Beacon {}
-#[cfg(all(not(miri), test))]
+#[cfg(all(not(any(unix, windows)), any(test)))]
 impl ChannelPort for Sample {}
 '''
 given.files.'crates/client/src/service.rs' = '''
@@ -404,3 +420,30 @@ fn read() { Sample::new(); }
 fn live() { Beacon::new(); }
 '''
 then.findings = [{ path = "crates/client/src/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "trait-factories"
+scenario = "A role implementation can expose a constructor through a different trait. Receiver methods and data factories remain available."
+given.files.'crates/provider/src/service.rs' = '''
+impl ChannelPort for Beacon {}
+impl Assemble for Beacon {
+    fn assemble(input: Settings) -> Self { Self(input) }
+    fn share(input: Settings) -> Arc<Self> { todo!() }
+    fn copy(&self) -> Box<Self> { todo!() }
+}
+impl Assemble for Packet { fn assemble(input: Settings) -> Self { Self(input) } }
+'''
+given.files.'crates/client/src/service.rs' = '''
+use provider::Beacon as Signal;
+fn run() {
+    consume(Signal::assemble(settings));
+    consume(provider::Beacon::share(settings));
+    consume(Signal::copy(&channel));
+    consume(Packet::assemble(settings));
+}
+'''
+given.files.'crates/edge/src/composition.rs' = 'fn build() { consume(Beacon::assemble(settings)); }'
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 3 },
+  { path = "crates/client/src/service.rs", line = 4 },
+]
