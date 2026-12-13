@@ -31,6 +31,8 @@ tm scaffold replay-case --at crates/edges/sdk --set case=ports/anchor
 
 The scaffold marks inputs, output provenance, hashes, operation names, production source, point counts and comparisons for completion. The runner checks the actual bytes and recorded behavior. A passing TM scenario establishes a structural obligation. Executed evidence remains necessary.
 
+Each package identifies a capture by its operation and the SHA-256 digest of its manifest. Share fixture data across selectors. Copying an identical manifest to a second directory produces the same identity and fails both readers. The [runner](../../runners/replay/src/suite.rs) reports named counters on each timed point. A measured run must supply every named comparison, operation count, active point, outcome and clock. The [audit](../../../../ci/scripts/checks/replay_audit.py) also requires a rejected wrong answer after the unchanged case passes.
+
 The [PR tools](../../../../projects/ryo/asymptote.toml) run port and collection contracts, individual replays, wrong-answer checks, timings and public API checks. Allocation coverage is currently limited to six engine suites. Complete behavioral coverage for every interface, full-program profiling and reconciliation of discovered roles against executed evidence remain open. See [the tracker](../PLAN.md).
 
 ## Review by role

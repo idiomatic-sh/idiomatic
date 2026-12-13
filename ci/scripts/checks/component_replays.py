@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 from argparse import ArgumentParser
-from collections import Counter, defaultdict
+from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -15,8 +15,10 @@ import tomllib
 
 if __package__:
     from .provider_key_replays import dispatched_key, fill_clock, verify_complete
+    from .replay_evidence import Contract, contract_for, verify_checks
 else:
     from provider_key_replays import dispatched_key, fill_clock, verify_complete
+    from replay_evidence import Contract, contract_for, verify_checks
 
 
 # Increment when the measured clock boundaries or the timing receipt format change.
@@ -24,93 +26,115 @@ TIMING_PROTOCOL = 1
 
 
 def verify_report(
-    operation, expected, stdout, single_points=None, *, required_enclosures=()
+    operation, contracts, stdout, single_points=None, *, required_enclosures=()
 ):
     """Each measured component must enter the claimed production source."""
     _verify_samples(
-        operation, expected, stdout, single_points, required_enclosures, True
+        operation, contracts, stdout, single_points, required_enclosures, True
     )
 
 
-def verify_workflow(operation, expected, stdout):
+def verify_workflow(operation, contracts, stdout):
     """A workflow without a component owner still owes a checked answer for every capture."""
-    _verify_samples(operation, expected, stdout, None, (), False)
+    _verify_samples(operation, contracts, stdout, None, (), False)
 
 
 def _verify_samples(
-    operation, expected, stdout, single_points, required_enclosures, component
+    operation, contracts, stdout, single_points, required_enclosures, component
 ):
     """Require a finished, successful suite and a measured answer for each capture."""
     lines = stdout.splitlines()
-    checks = [line.split("\t") for line in lines if line.startswith("CHECK\t")]
-    for fields in checks:
-        if len(fields) != 5 or fields[1] != "PASS":
-            raise ValueError(f"failed or malformed replay check: {fields}")
-    summaries = [line for line in lines if line.startswith("CHECK-SUMMARY\t")]
-    if (
-        summaries != [f"CHECK-SUMMARY\tpassed={len(checks)}\tfailed=0"]
-        or lines[-1:] != summaries
-    ):
+    passed = sum(line.startswith("CHECK\t") for line in lines)
+    if lines[-1:] != [f"CHECK-SUMMARY\tpassed={passed}\tfailed=0"]:
         raise ValueError("missing or inconsistent final replay summary")
-
-    measured = Counter()
-    digest = None
-    for index, line in enumerate(lines):
-        fields = line.split("\t")
-        if fields[:3] == ["CHECK", "PASS", operation]:
-            stage, detail = fields[3:]
-            if stage == "capture":
-                if digest is not None:
-                    raise ValueError(f"capture {digest} has no completed sample")
-                match = re.fullmatch(
-                    r"case (?:corpus=(\S+) )?digest=([0-9a-f]{64})", detail
-                )
-                if not match:
-                    raise ValueError(f"malformed capture identity: {detail}")
-                corpus, digest = match.groups()
-                context = f"corpus={corpus} sample=1" if corpus else "sample=1"
-                passed = set()
-            elif digest is not None and detail == f"{context} matched":
-                passed.add(stage)
-        if fields[:2] == ["REPLAY", operation]:
-            metrics = dict(field.split("=", 1) for field in fields[2:])
+    rows = [line.split("\t") for line in lines[:-1]]
+    remaining = dict(contracts)
+    index = 0
+    while index < len(rows):
+        capture = rows[index]
+        if len(capture) != 5 or capture[:4] != ["CHECK", "PASS", operation, "capture"]:
+            raise ValueError(f"expected capture, got {capture}")
+        match = re.fullmatch(
+            r"case (?:corpus=(\S+) )?digest=([0-9a-f]{64})", capture[4]
+        )
+        if not match:
+            raise ValueError(f"malformed capture identity: {capture[4]}")
+        corpus, digest = match.groups()
+        contract = remaining.pop(digest, None)
+        if contract is None:
+            raise ValueError(f"unexpected or duplicate capture {digest}")
+        index += 1
+        receipts = []
+        while index < len(rows) and rows[index][0] == "CHECK":
+            row = rows[index]
+            if len(row) != 5 or row[:3] != ["CHECK", "PASS", operation]:
+                raise ValueError(f"failed or malformed replay check: {row}")
+            receipts.append((row[1], row[3], row[4]))
+            index += 1
+        context = (f"corpus={corpus} " if corpus else "") + "sample=1 "
+        try:
+            checks = verify_checks(contract, context, receipts)
+            if component and checks.get("component-entry") != "matched":
+                raise ValueError("missing component entry")
             if (
-                digest is None
-                or metrics.get("capture") != digest
-                or metrics.get("sample") != "1"
-                or metrics.get("corpus") != corpus
+                digest in required_enclosures
+                and checks.get("component-clock") != "matched"
             ):
+                raise ValueError("missing enclosing span")
+            if index >= len(rows) or rows[index] != [
+                "OPERATIONS",
+                operation,
+                f"count={contract.operations}",
+            ]:
+                raise ValueError("missing or incorrect operation count")
+            index += 1
+            if index >= len(rows) or rows[index][:2] != ["REPLAY", operation]:
+                raise ValueError("missing measurement")
+            identity, clocks = _metrics(rows[index])
+            expected = {"sample": "1", "capture": digest}
+            if corpus:
+                expected["corpus"] = corpus
+            if identity != expected:
                 raise ValueError("measured sample does not match the declared capture")
-            if not any(stage.startswith("oracle.") for stage in passed):
-                raise ValueError(f"capture {digest} lacks a verified answer")
-            if component and "component-entry" not in passed:
-                raise ValueError(f"capture {digest} lacks a verified component entry")
-            if digest in required_enclosures and "component-clock" not in passed:
-                raise ValueError(f"capture {digest} did not verify the enclosing span")
-            if single_points and digest in single_points:
-                point = single_points[digest]
-                matches = []
-                for row in lines[index + 1 :]:
-                    fields = row.split("\t")
-                    if fields[0] not in {"POINT", "COUNT", "OUTCOME"}:
-                        break
-                    if fields[:2] == ["POINT", point]:
-                        matches.append(fields)
-                if len(matches) != 1:
-                    raise ValueError(f"capture {digest} lacks its timed point {point}")
-                timing = dict(field.split("=", 1) for field in matches[0][2:])
-                if timing.get("calls") != "1" or any(
-                    not timing.get(clock, "").isdigit()
-                    or timing[clock] != metrics.get(clock)
-                    for clock in ("wall_ns", "thread_cpu_ns")
-                ):
-                    raise ValueError(
-                        f"capture {digest} did not time the production call"
-                    )
-            measured[digest] += 1
-            digest = None
-    if digest is not None or measured != expected:
-        raise ValueError(f"expected {expected}, verified {measured}")
+            index += 1
+            index = _verify_points(
+                rows, index, contract, clocks, (single_points or {}).get(digest)
+            )
+        except ValueError as error:
+            raise ValueError(f"capture {digest}: {error}") from error
+    if remaining or not contracts:
+        raise ValueError(f"expected captures {sorted(remaining)}")
+
+
+def _metrics(row):
+    values = dict(item.split("=", 1) for item in row[2:])
+    if len(values) != len(row) - 2:
+        raise ValueError(f"duplicate measurement field in {row}")
+    clocks = tuple(values.pop(key, "") for key in ("wall_ns", "thread_cpu_ns"))
+    if any(not value.isascii() or not value.isdigit() for value in clocks):
+        raise ValueError(f"invalid clocks in {row}")
+    return values, clocks
+
+
+def _verify_points(rows, index, contract, clocks, single):
+    points = dict(contract.points)
+    outcomes = dict(contract.outcomes)
+    while index < len(rows) and rows[index][0] == "POINT":
+        row = rows[index]
+        values, elapsed = _metrics(row)
+        if values != points.pop(row[1], None):
+            raise ValueError(f"unexpected point measurement {row}")
+        if single == row[1] and (values["calls"] != "1" or elapsed != clocks):
+            raise ValueError("did not time the production call")
+        index += 1
+    while index < len(rows) and rows[index][0] == "OUTCOME":
+        row = rows[index]
+        if len(row) != 4 or outcomes.pop((row[1], row[2]), None) != row[3]:
+            raise ValueError(f"unexpected outcome {row}")
+        index += 1
+    if points or outcomes or (single and single not in contract.points):
+        raise ValueError(f"incomplete point measurements {points} {outcomes}")
+    return index
 
 
 @dataclass(frozen=True)
@@ -121,6 +145,7 @@ class ComponentCapture:
     single_point: str | None
     keyed: bool
     point_calls: tuple
+    contract: Contract
     entry_clock: str | None = None
     stored_workload: str | None = None
 
@@ -178,15 +203,23 @@ def workload_files(manifest, files):
 
 def inventory(directory, selected=None):
     """Separate component captures from workflow answers in one pass over the manifests."""
-    workflows = defaultdict(Counter)
+    workflows = defaultdict(dict)
+    seen = set()
     operations = defaultdict(dict)
     sources = {}
     fixture_dir = directory / "tests/fixtures"
     for manifest, digest, capture in manifests(directory):
         components = capture.get("components", {})
         for operation in capture.get("operations", {}):
-            if operation not in components and (not selected or operation == selected):
-                workflows[operation][digest] += 1
+            if selected and operation != selected:
+                continue
+            if (operation, digest) in seen:
+                raise ValueError(f"{manifest}: duplicate capture for {operation}")
+            seen.add((operation, digest))
+            if operation not in components:
+                workflows[operation][digest] = contract_for(
+                    manifest, capture, operation
+                )
         for operation, source in components.items():
             if selected and operation != selected:
                 continue
@@ -240,6 +273,7 @@ def inventory(directory, selected=None):
                     single,
                     any(p["point"].endswith(".fill_key") for p in points),
                     tuple((p["point"], p["calls"]) for p in points if p["calls"] > 0),
+                    contract_for(manifest, capture, operation),
                     entry,
                     stored_workload,
                 )
@@ -321,7 +355,7 @@ def checked_output(
     enclosed = {f.digest for f in fixtures.values() if f.entry_clock}
     verify(
         operation,
-        Counter(f.digest for f in fixtures.values()),
+        {f.digest: f.contract for f in fixtures.values()},
         result,
         {f.digest: f.single_point for f in fixtures.values() if f.single_point},
         **({"required_enclosures": enclosed} if enclosed else {}),

@@ -4,6 +4,24 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Measured replay verification
+
+| Evidence | Result |
+|---|---|
+| Published base | [#815](https://github.com/idiomatic-sh/idiomatic/pull/815) carries the role checks and two scaffold fixes. Branch CI must confirm the fixes. |
+| Local execution | Asymptote 0.2.4 ran all 920 component and 61 workflow selectors across 24 crates. The independent wrong-answer audit passed all 1,791 operation and manifest pairs. Both gates returned zero new findings. |
+| Regression checks | 114 Python tests passed, including malformed clocks, missing comparisons, duplicate observations, copied manifests and both baseline verifier formats. The reader checks the [runner format](../../runners/replay/src/suite.rs) against the selected revision's manifests. |
+| Still open | Confirm remote CI. A successful challenge shows at least one comparison rejected the edited value. It cannot establish the provenance of an expected answer or the completeness of every service's tests. |
+
+### Migration order after enforcement
+
+Production changes remain on hold. The following work can reuse existing behavior. Counts overlap across groups and include findings with a shared cause.
+
+1. Start with symbols, then table, tree and relations. The nine-file symbols change and store changes through `db33e7880` apply cleanly. Recheck callers and compile before accepting any donor.
+2. Keep #808's operator and reader behavior. Only 140 of 269 pending operator edits have identical preimages. Use the old changes to map contract names. Plan and RyoQL can progress separately from the language interface.
+3. After the shared contracts, start with JSON. Repeat the verified structure across providers. All 290 missing language factory paths have existing parent directories. Preserve the existing ownership of inputs and both use cases.
+4. Rewire full composition only after the contracts stabilize. CLI and SDK query composition account for 584 findings. Reapply the 11 outbound contract renames against the current sources. Keep edits to older snapshots out of the stack.
+
 ### Scaffold verification on [#815](https://github.com/idiomatic-sh/idiomatic/pull/815)
 
 The [first remote run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49176395918) failed two Tastemaker scaffold tests. One used a deleted collection version. One confused constructor visibility with a local contract. The collection replay now resolves the current graph. Both placement rules recognize explicit direct and grouped imports of the sibling interface. An external contract owns its own request, report and error even when an implementation has a private constructor.

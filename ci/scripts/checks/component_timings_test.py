@@ -11,13 +11,15 @@ from ci.scripts.checks.component_replays import (
     dispatched_key,
     verify_report,
 )
-from ci.scripts.checks.component_replays_test import finished, sample
+from ci.scripts.checks.component_replays_test import COMPONENT, finished, sample
 
 FIXTURE = "group/corpus/case.toml"
 KEY = (FIXTURE, "operation", "wall_ns")
 POINT = (FIXTURE, "point.probe", "thread_cpu_ns")
 DIGEST = "d" * 64
-CAPTURE = ComponentCapture(DIGEST, "same", "src/x/service.rs", None, False, ())
+CAPTURE = ComponentCapture(
+    DIGEST, "same", "src/x/service.rs", None, False, (), COMPONENT
+)
 
 
 def test_stable_and_isolated_scheduler_noise():
@@ -94,6 +96,14 @@ roles = ["input", "expected"]
 sha256 = "pinned"
 [components]
 probe = "src/probe/service.rs"
+[expected_outputs]
+probe = ["value"]
+sibling = ["value"]
+[[points]]
+operation = "probe"
+point = "probe"
+calls = 1
+counts = {}
 [operations]
 probe = 1
 """
@@ -119,6 +129,14 @@ roles = ["expected"]
 sha256 = "answer"
 [components]
 probe = "src/probe/service.rs"
+[expected_outputs]
+probe = ["value"]
+sibling = ["value"]
+[[points]]
+operation = "probe"
+point = "probe"
+calls = 2
+counts = {}
 [operations]
 probe = 1
 """
@@ -193,7 +211,7 @@ def test_missing_answer_blocks_timing_even_for_successful_process(
         "subprocess.check_output",
         lambda *a, **k: finished(sample(DIGEST, "corpus", answer=False)),
     )
-    with pytest.raises(ValueError, match="answer"):
+    with pytest.raises(ValueError, match="named output"):
         timings.collect(["binary"], [tmp_path], "probe", [{FIXTURE: CAPTURE}], 0)
 
 
@@ -448,4 +466,21 @@ def test_consecutive_baselines_import_their_own_dispatch_helpers(tmp_path):
     assert second("") == "second"
     assert not any(
         name.startswith("_ryo_reference_checks") for name in set(sys.modules) - before
+    )
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_baseline_receives_its_own_manifest_in_its_own_format(tmp_path, legacy):
+    path = tmp_path / "ci/scripts/checks/component_replays.py"
+    path.parent.mkdir(parents=True)
+    parameter = "expected" if legacy else "contracts"
+    path.write_text(
+        "def dispatched_key(text, *, required=False): pass\n"
+        f"def verify_report(operation, {parameter}, stdout, single_points=None):\n"
+        f"    return {parameter}\n"
+    )
+    verify, _ = timings.reference_verifier(tmp_path)
+    contracts = {DIGEST: COMPONENT}
+    assert verify("probe", contracts, "") == (
+        Counter([DIGEST]) if legacy else contracts
     )

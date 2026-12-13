@@ -7,11 +7,12 @@ from subprocess import CompletedProcess
 import pytest
 
 from ci.scripts.checks import replay_audit as gate
+from ci.scripts.checks.replay_evidence import Contract, recording_contract
 
 DIGEST = "a" * 64
 OTHER = "b" * 64
 OUTPUTS = frozenset({"rows", "count"})
-COMPONENT = gate.Contract(
+COMPONENT = Contract(
     OUTPUTS,
     {
         "point.read-clock.present": "expected=true observed=true",
@@ -22,8 +23,10 @@ COMPONENT = gate.Contract(
         "component-clock": "matched",
         "component-dispatch-count": "matched",
     },
+    points={"read-clock": {"calls": "1", "rows": "3"}},
+    outcomes={("read-clock", "skipped"): "count=0"},
 )
-WORKFLOW = gate.Contract(OUTPUTS, {"points": "no points expected or observed"})
+WORKFLOW = Contract(OUTPUTS, {"points": "no points expected or observed"})
 ONE = {("read", DIGEST): COMPONENT}
 
 
@@ -231,7 +234,7 @@ def test_single_implicit_clock_requires_dispatch_and_legacy_row_counts():
     capture = capture_with_points(
         1, {"point": "clock", "calls": 1, "rows_in": 5, "rows_out": 0}
     )
-    contract = gate.recording_contract(capture, "read", OUTPUTS)
+    contract = recording_contract(capture, "read", OUTPUTS)
     receipts = {
         "point.clock.present": "expected=true observed=true",
         "point.clock.calls": "expected=1 observed=1",
@@ -254,7 +257,7 @@ def test_only_a_single_operation_can_lend_an_implicit_multi_point_clock(operatio
         {"point": "outer", "calls": 1, "counts": {}},
         {"point": "child", "calls": 5, "counts": {}},
     )
-    contract = gate.recording_contract(capture, "read", OUTPUTS)
+    contract = recording_contract(capture, "read", OUTPUTS)
     receipts = {
         "point.outer.present": "expected=true observed=true",
         "point.outer.calls": "expected=1 observed=1",
@@ -273,12 +276,12 @@ def test_explicit_clock_requires_single_call_in_one_component_operation():
     point = {"point": "outer", "calls": 1, "counts": {}}
     duplicate = capture_with_points(1, point, point)
     with pytest.raises(ValueError, match="duplicate point"):
-        gate.recording_contract(duplicate, "read", OUTPUTS)
+        recording_contract(duplicate, "read", OUTPUTS)
     for count, calls in ((1, 2), (2, 1)):
         capture = capture_with_points(count, dict(point, calls=calls))
         capture["entry_clocks"] = {"read": "outer"}
         with pytest.raises(ValueError, match="enclosing clock|single dispatch"):
-            gate.recording_contract(capture, "read", OUTPUTS)
+            recording_contract(capture, "read", OUTPUTS)
 
 
 def test_workflow_requires_explicit_quiet_recording_but_a_component_must_enter():
@@ -289,7 +292,7 @@ def test_workflow_requires_explicit_quiet_recording_but_a_component_must_enter()
     )
     for points in ([], [{"point": "outcome-only", "calls": 0, "counts": {}}]):
         with pytest.raises(ValueError, match="no recorded calls"):
-            gate.recording_contract(capture_with_points(1, *points), "read", OUTPUTS)
+            recording_contract(capture_with_points(1, *points), "read", OUTPUTS)
 
 
 def test_explicit_multi_point_clock_requires_its_dispatch_receipt():
@@ -299,7 +302,7 @@ def test_explicit_multi_point_clock_requires_its_dispatch_receipt():
         {"point": "inner", "calls": 3, "counts": {}},
     )
     capture["entry_clocks"] = {"read": "outer"}
-    contract = gate.recording_contract(capture, "read", OUTPUTS)
+    contract = recording_contract(capture, "read", OUTPUTS)
     required = dict(contract.receipts)
     assert not check_recording(contract, required)
     del required["component-dispatch-count"]

@@ -11,72 +11,14 @@ import subprocess
 import sys
 from argparse import ArgumentParser
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
 
 if __package__:
     from .component_replays import build_binary, manifests, packages
+    from .replay_evidence import contract_for, verify_checks
 else:
     from component_replays import build_binary, manifests, packages
-
-
-@dataclass(frozen=True)
-class Contract:
-    outputs: frozenset[str]
-    receipts: dict[str, str]
-    optional_dispatch: bool = False
-
-
-def recording_contract(capture, operation, outputs):
-    """Mirror the runner's point inventory and statically identifiable dispatches."""
-    receipts = {}
-    calls = {}
-    for point in capture.get("points", []):
-        if point["operation"] != operation:
-            continue
-        name = point["point"]
-        if name in calls:
-            raise ValueError(f"{operation}: duplicate point {name}")
-        calls[name] = point["calls"]
-        quantities = {"present": "true", "calls": calls[name]}
-        counts = point.get("counts")
-        if counts is None:
-            counts = {key: point[key] for key in ("rows_in", "rows_out")}
-        quantities.update((f"count.{key}", value) for key, value in counts.items())
-        quantities.update(
-            (f"outcome.{key}", value)
-            for key, value in point.get("outcomes", {}).items()
-        )
-        for field, value in quantities.items():
-            stage = f"point.{name}.{field}"
-            if stage in receipts:
-                raise ValueError(f"{operation}: ambiguous point check {stage}")
-            receipts[stage] = f"expected={value} observed={value}"
-    if not calls:
-        receipts["points"] = "no points expected or observed"
-
-    component = operation in capture.get("components", {})
-    entry = capture.get("entry_clocks", {}).get(operation)
-    if entry is not None:
-        if not component or calls.get(entry) != 1:
-            raise ValueError(f"{operation}: invalid enclosing clock {entry}")
-        receipts["component-clock"] = "matched"
-    optional_dispatch = False
-    if component:
-        if not any(calls.values()):
-            raise ValueError(f"{operation}: component has no recorded calls")
-        receipts["component-entry"] = "matched"
-        count = capture["operations"][operation]
-        if entry is not None or list(calls.values()) == [1]:
-            if count != 1:
-                raise ValueError(
-                    f"{operation}: a single dispatch requires one operation"
-                )
-            receipts["component-dispatch-count"] = "matched"
-        else:
-            # Only Rust knows whether this multi-point run lent its enclosing clock.
-            optional_dispatch = count == 1 and len(calls) > 1
-    return Contract(frozenset(outputs), receipts, optional_dispatch)
+    from replay_evidence import contract_for, verify_checks
 
 
 def inventory(directory, selected=None):
@@ -89,60 +31,13 @@ def inventory(directory, selected=None):
             identity = operation, digest
             if identity in contracts:
                 raise ValueError(f"{path}: duplicate capture for {operation}")
-            names = capture["expected_outputs"][operation]
-            if (
-                not isinstance(names, list)
-                or not names
-                or any(
-                    not isinstance(n, str) or not n.strip() or "," in n for n in names
-                )
-                or len(names) != len(set(names))
-            ):
-                raise ValueError(f"{path}: invalid output names for {operation}")
-            contracts[identity] = recording_contract(capture, operation, names)
+            contracts[identity] = contract_for(path, capture, operation)
     return contracts
 
 
 def verify_sample(contract, context, rows):
     """Only a completed positive control may precede the challenge verdict."""
-    checks = {}
-    for status, stage, detail in rows:
-        if status != "PASS":
-            raise ValueError(f"{stage} {detail}")
-        if stage in checks or not stage.strip():
-            raise ValueError(f"duplicate or empty check {stage}")
-        if not detail.startswith(context) or not detail[len(context) :].strip():
-            raise ValueError(f"wrong context for {stage}")
-        checks[stage] = detail[len(context) :]
-    for stage in ("prepare", "run"):
-        if checks.get(stage) != "completed":
-            raise ValueError(f"incomplete {stage}")
-    for stage, required in contract.receipts.items():
-        if checks.get(stage) != required:
-            raise ValueError(f"missing or incorrect {stage}")
-    for stage, value in checks.items():
-        if stage in contract.receipts or stage in {
-            "prepare",
-            "run",
-            "audit.wrong-answer",
-        }:
-            continue
-        if stage.startswith(("oracle.", "prepare.")):
-            continue
-        if (
-            contract.optional_dispatch
-            and stage == "component-dispatch-count"
-            and value == "matched"
-        ):
-            continue
-        raise ValueError(f"unexpected check {stage}")
-    outputs = {
-        stage.removeprefix("oracle."): value
-        for stage, value in checks.items()
-        if stage.startswith("oracle.")
-    }
-    if outputs.keys() != contract.outputs or set(outputs.values()) != {"matched"}:
-        raise ValueError("incomplete named output checks")
+    checks = verify_checks(contract, context, rows, audit=True)
     if rows[-1][1] != "audit.wrong-answer":
         raise ValueError("missing final wrong-answer verdict")
     prefix, sep, names = checks["audit.wrong-answer"].partition("=")

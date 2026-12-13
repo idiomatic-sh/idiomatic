@@ -226,7 +226,17 @@ def reference_verifier(reference):
         or "single_points" not in inspect.signature(module.verify_report).parameters
     ):
         return None
-    return module.verify_report, module.dispatched_key
+    if "contracts" in inspect.signature(module.verify_report).parameters:
+        return module.verify_report, module.dispatched_key
+
+    # Older checkouts verify a digest multiset. Keep their clock comparisons
+    # priceable while each checkout verifies its own report format.
+    def verify(operation, contracts, *args, **kwargs):
+        return module.verify_report(
+            operation, Counter(contracts.keys()), *args, **kwargs
+        )
+
+    return verify, module.dispatched_key
 
 
 def collect(
