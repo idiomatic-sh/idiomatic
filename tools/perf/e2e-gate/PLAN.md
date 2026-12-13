@@ -404,3 +404,14 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Verification | Formatting, strict all-target workspace Clippy, 2,489 library tests, 26 compile cases, 17 language contracts, query tests and 1,779 replay captures with wrong-answer controls passed. Claude Opus passed the revised code and the final outcome assertions. |
 | Timing | An earlier concurrent run failed the unchanged planner growth test at 12.58× wall and 6.62× thread CPU against the strict 8× limit. Three isolated reruns passed at 4.01–4.25× wall. The full rerun passed. Scheduling interference is plausible and remains unconfirmed. |
 | Outstanding | GitHub results on this head, the remaining architecture findings, the TypeScript timing alerts and the unidentified timing reports on #800 remain separate from these local results. No end-to-end performance claim. |
+
+### Prepared program persistence · 2026-12-13
+
+| Scope | Evidence on this branch |
+|---|---|
+| Selection | The SDK composition root chooses the prepared graph, prefix and tree pattern readers as well as their instruments. The load adapter uses the supplied program contract for the cache writer and reader. Both public contracts accept replacements. Individual plan internals remain crate-private. |
+| Verification | The hit test supplies two alternative implementations that count calls independently of the recorder. It checks one program and plan extraction on a cold miss and one restore of each on a hit. Separate recorders check steps, prefixes and patterns. A malformed reference must record failure in both the inner decoder and its owner. |
+| Measurement change | Restoring a plan now enters nested measurements. Operator replays run the restore with the selected kit. Program replay verification uses a separate unmeasured reader. No historical timing record was overwritten. Check comparability before interpreting a timing change. |
+| Architecture | At `bf8d7824d`, Tastemaker cleared 29 findings relative to #802 and added none. The remaining 4,602 findings still block profiling. |
+| Local evidence | Formatting, strict workspace Clippy, 2,489 library tests, 26 compile cases, 17 contracts, query tests and 1,779 replay captures with wrong-answer controls passed. The first replay audit rejected four undeclared cache-hit measurements. The fixture now requires one successful restore each for programs, the prepared plan, nodes and prefix. Claude Opus passed the cumulative diff and fixture update. |
+| Outstanding | Remote checks on this PR and the remaining architecture work are tracked separately from the local results. |
