@@ -2,7 +2,7 @@
 //! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::fact_notes::interface::ExtractNote;
+use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
@@ -184,7 +184,7 @@ where
     N: NotesPort + 'static,
     L: Language + Send + Sync + 'static,
     V: OpenFile<I> + Send + Sync + 'static,
-    F: ExtractNote + Send + Sync + 'static,
+    F: FactNotes + Send + Sync + 'static,
     M: Model + Send + Sync + 'static,
     I: Instruments,
 {

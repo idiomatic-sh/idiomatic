@@ -627,7 +627,7 @@ where
     N: NotesPort + 'static,
     L: Send + Sync + 'static,
     V: Send + Sync + 'static,
-    F: crate::domain::fact_notes::interface::ExtractNote + Send + Sync + 'static,
+    F: crate::domain::fact_notes::interface::FactNotes + Send + Sync + 'static,
     M: Send + Sync + 'static,
     I: Instruments,
 {

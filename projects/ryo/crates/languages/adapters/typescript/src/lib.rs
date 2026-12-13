@@ -218,7 +218,7 @@ fn build_walk<I>(
         I,
         impl domain::language::interface::Language,
         impl domain::file_view::interface::OpenFile<I>,
-        impl domain::fact_notes::interface::ExtractNote,
+        impl domain::fact_notes::interface::FactNotes,
         impl domain::model::interface::Model,
         ryo_language::FillService<
             I,

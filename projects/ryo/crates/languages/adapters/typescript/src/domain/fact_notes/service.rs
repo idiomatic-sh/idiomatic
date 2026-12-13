@@ -1,6 +1,6 @@
 //! Extract per-file import notes through the name reader selected at the provider root.
 
-use super::interface::ExtractNote;
+use super::interface::FactNotes;
 use super::types::{ImportNote, ImportSpelling, Note, Specifier};
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts;
@@ -95,7 +95,7 @@ fn spelled(
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl<I: ryo_language::Instruments, N: NameFacts> ExtractNote for FactNotesService<I, N> {
+impl<I: ryo_language::Instruments, N: NameFacts> FactNotes for FactNotesService<I, N> {
     fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note {
         let start = self
             .instruments

@@ -1,11 +1,17 @@
 //! The `fact_notes` service's cases: each module a file imports by a string is noted with the place of what imports it, as the notes the
 //! parse leaves of the file are read back.
 
+use super::interface::FactNotes as _;
+use super::service::FactNotesService;
 use super::types::Note;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
+use crate::domain::model::types::ReadIndexes;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
+use ryo_language::{ByteSlice, FileId, FileTreeFactory, FileTrees as _};
 
 /// What a case starts from: a file, its path and its text: its notes, read back, each import shown as `specifier start..end`.
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +23,12 @@ type Failure = ();
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("empty_file_has_no_imports_before_encoding"),
+        word: Word::Succeeds,
+        input: || Given("empty.ts", ""),
+        expect: Expect::Value(&[]),
+    },
     Case {
         name: CaseName("each_module_imported_by_a_string_is_noted_with_its_place"),
         word: Word::Succeeds,
@@ -79,10 +91,22 @@ fn leaked(lines: Vec<String>) -> Value {
 }
 
 fn subject(Given(path, text): Input) -> Result<Value, Failure> {
+    if text.is_empty() {
+        let reader = FactNotesService::new(crate::name_facts(QuietKit), QuietKit);
+        let file = TypeScriptFile {
+            table: &FileTreeFactory::new(QuietKit).empty(),
+            source: ByteSlice::from(text.as_bytes()),
+            file: FileId::from(0_u32),
+            model: &mut ReadIndexes::default(),
+            semantics: None,
+            flow: None,
+            patterns: None,
+            decoded: &TokenSpellings::default(),
+        };
+        return Ok(leaked(shown(&reader.noted(&file))));
+    }
     let raw = notes_of(path, text);
-    let note = postcard(crate::fixtures::contract::QuietKit)
-        .note_in(raw.as_slice())
-        .map_err(drop)?;
+    let note = postcard(QuietKit).note_in(raw.as_slice()).map_err(drop)?;
     Ok(leaked(shown(&note)))
 }
 

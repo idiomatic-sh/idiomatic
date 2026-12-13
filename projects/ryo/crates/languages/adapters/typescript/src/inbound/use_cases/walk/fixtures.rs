@@ -4,13 +4,22 @@ use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::file_view::types::TypeScriptWalk;
+use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::Stretch;
+use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax_reading::interface::SyntaxReading;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::types::{NameMark, WordSink};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
 use crate::outbound::syntax::fixtures::fake::SyntaxFake;
 use ryo_language::{
     ByteSlice, Instruments, MeasurementCount, OutcomeName, PointName, Recognition, SourcePath,
+};
+use ryo_language::{
+    Dictionary, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
 };
 
 /// Silent `Instruments` implementation for `walk` unit tests.
@@ -72,16 +81,6 @@ pub(crate) fn fake_walk()
         },
     }
 }
-
-use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::model::types::WordBuffer;
-use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::syntax_reading::interface::SyntaxReading;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
-use crate::domain::syntax_reading::types::{NameMark, WordSink};
-use ryo_language::{
-    Dictionary, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
-};
 
 /// Keep token children visible to name decoding while hiding AST child nodes.
 #[derive(Clone, Copy)]

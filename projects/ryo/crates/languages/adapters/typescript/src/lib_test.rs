@@ -64,9 +64,10 @@ impl WorkerTrace {
             point,
             "language.vocabulary"
                 | "OrderedFields.names"
-                | "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows"
-                | "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows"
-                | "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+                | "NoteExtractor.noted"
+                | "NameWriter.parameter_rows"
+                | "NameWriter.annotates_rows"
+                | "NameWriter.inherits_rows"
         ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
@@ -87,11 +88,7 @@ impl Instruments for WorkerTrace {
     type Start = &'static str;
     fn enter(&self, point: PointName) -> Self::Start {
         let full = <&str>::from(point);
-        let name = if full.starts_with("ryo_typescript::domain::name_facts::service::") {
-            full
-        } else {
-            full.rsplit_once("::").map_or(full, |(_, name)| name)
-        };
+        let name = full.rsplit_once("::").map_or(full, |(_, name)| name);
         self.record(name, true);
         name
     }
@@ -116,8 +113,10 @@ fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
 }
 
 #[test]
-fn name_rows_record_on_the_linked_worker() {
+fn notes_and_name_rows_record_on_the_linked_worker() {
     use crate::fixtures::contract::ColumnSink;
+    use crate::outbound::notes::factory::postcard;
+    use crate::outbound::notes::interface::NotesPort as _;
     use ryo_language::{
         ByteSlice, Demand, FactAnswer, FieldRequest, FileId, LanguageNaming, NoteRequest, Relation,
         SourcePath, VisitRequest, WalkRequest, WordRequest,
@@ -136,17 +135,22 @@ fn name_rows_record_on_the_linked_worker() {
             path: SourcePath::from("names.ts"),
             file: FileId::from(0_u32),
             source: ByteSlice::from(
-                b"class Child extends Base {} function id(value: string) {return value;}"
+                b"import {Base} from './base'; class Child extends Base {} function id(value: string) {return value;}"
                     .as_slice(),
             ),
             fields: FieldRequest::Wanted,
         },
         naming: LanguageNaming::Detected,
-        notes: NoteRequest::Unwanted,
+        notes: NoteRequest::Wanted,
         words: WordRequest::Unwanted,
     };
     reader
         .visit(request, &mut tree, &mut symbols, &mut |file, _| {
+            let note = postcard(RootQuietInstruments)
+                .note_in(file.notes.as_slice())
+                .expect("linked project note");
+            assert_eq!(note.imports.len(), 1);
+            assert_eq!(String::from(note.imports[0].specifier.0.clone()), "./base");
             for relation in [Relation::Parameter, Relation::Annotates, Relation::Inherits] {
                 let mut sink = ColumnSink::default();
                 let answer = file
@@ -160,30 +164,14 @@ fn name_rows_record_on_the_linked_worker() {
     assert_eq!(
         recorded,
         [
-            (
-                "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows",
-                true
-            ),
-            (
-                "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows",
-                false
-            ),
-            (
-                "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows",
-                true
-            ),
-            (
-                "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows",
-                false
-            ),
-            (
-                "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows",
-                true
-            ),
-            (
-                "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows",
-                false
-            ),
+            ("NoteExtractor.noted", true),
+            ("NoteExtractor.noted", false),
+            ("NameWriter.parameter_rows", true),
+            ("NameWriter.parameter_rows", false),
+            ("NameWriter.annotates_rows", true),
+            ("NameWriter.annotates_rows", false),
+            ("NameWriter.inherits_rows", true),
+            ("NameWriter.inherits_rows", false),
         ]
     );
 }
