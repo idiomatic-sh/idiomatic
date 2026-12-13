@@ -24,7 +24,6 @@ use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
-use ryo_operators::run::interface::{WorkerFactory, WorkerResults};
 use ryo_operators::{
     AntijoinArguments, BoundObservationPlace, CapturePath, Comparator, CompareService, CountMark,
     Demand, ExpressionColumn, ExpressionPair, FactRows, FieldWords, FileBuffers, FrontierPlace,
@@ -1225,7 +1224,8 @@ fn eval_spans_screen_off(
         Off,
     );
     let factory = Store::default();
-    let mut buffers = WorkerFactory::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers =
+        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,
@@ -1239,7 +1239,8 @@ fn eval_spans_screen_off(
     runner
         .run(plan, emit.node, &mut buffers, &mut inputs, &mut resources)
         .expect("evaluate rule");
-    let NodeRows::Materialized(reader) = WorkerResults::rows(&buffers, emit.node) else {
+    let NodeRows::Materialized(reader) = ryo_operators::run::service::rows(&buffers, emit.node)
+    else {
         return BTreeSet::new();
     };
     let span_col = emit.key.first().copied().expect("span key column");
