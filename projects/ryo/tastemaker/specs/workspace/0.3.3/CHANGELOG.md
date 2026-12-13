@@ -1,3 +1,7 @@
+## 0.3.3
+
+Check dependencies in consumer types as well as construction. Discover implementations in adapter and use case modules even when neither name indicates the role.
+
 ## 0.3.2
 
 Recognize concrete factory, port and use case implementations by role.

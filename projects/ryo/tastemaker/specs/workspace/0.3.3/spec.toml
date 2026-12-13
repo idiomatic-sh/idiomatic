@@ -10,7 +10,7 @@ templates = [
   { alias = "workspace-scripts", template = "idiomatic.arch/unchecked@0.1.0", file = "scripts/{script}.sh", count = { min = 0 }, description = "Workspace operational and benchmark shell scripts." },
 ]
 rules = [
-  { rule = "idiomatic.arch/role-construction-at-root@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], params = { roles = ["*Factory", "*Port", "*UseCase"], roots = ["crates/languages/adapters/*/src/lib.rs", "**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs"], constructors = ["new", "default", "from_parts"] }, description = "Discover concrete factories, ports and use cases from their trait implementations across the workspace." },
+  { rule = "idiomatic.arch/role-construction-at-root@0.2.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], params = { roles = ["*Factory", "*Port", "*UseCase"], roots = ["crates/languages/adapters/*/src/lib.rs", "**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs"], constructors = ["new", "default", "from_parts"] }, description = "Select implementations at composition and keep consumer types independent of concrete collaborators." },
   { alias = "non-provider-library", rule = "idiomatic.arch/component-construction-at-root@0.1.0", include = ["crates/**/src/lib.rs"], exclude = ["crates/languages/adapters/*/src/lib.rs"], params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"], constructors = ["new", "default", "from_parts"] }, description = "Language registration assembles a provider with the caller’s kit. Other library modules expose the product API." },
   { alias = "inherited-provider-kit", rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.0", include = ["crates/**/src/**/factory.rs", "crates/**/src/**/composition.rs", "crates/**/src/**/connections.rs"], exclude = ["crates/edges/**", "**/fixtures/**", "**/*_test/**"], params = { concrete-implementers = ["idiomatic_instrumentation::Off", "instrumentation::Off"] }, description = "Nested builders inherit the process kit even when they create local workers." },
   { alias = "implementation-operations", rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["crates/**/src/**/use_case.rs", "crates/**/src/**/adapter.rs", "crates/**/src/**/collections/**/item.rs"], exclude = ["crates/**/src/**/fixtures/**", "crates/kernel/relations/src/catalog/collections/relations/*/item.rs", "crates/languages/adapters/*/src/domain/refinements/collections/refinements/*/item.rs"], description = "A trait implementation on a role must not sit beside an exposed free-function or inherent bypass." },
@@ -425,3 +425,28 @@ impl<F: StoreFactory> ScanService<F> {
 '''
 then.only = ["idiomatic.arch/no-operation-dependency-params", "idiomatic.arch/role-construction-at-root"]
 then.findings = []
+
+[[scenarios]]
+id = "consumer-dependency-inversion"
+scenario = "An arbitrary adapter implementation and a store factory belong in wiring. Wrapping either one in a consumer type still commits to that choice."
+given.files.'crates/provider/src/outbound/tide/adapters/local/adapter.rs' = 'impl Tide for LocalCurrent {}'
+given.files.'crates/kernel/table/adapters/store/src/tables/concepts/stores/service.rs' = 'impl<P, I> StoreFactory for Stores<P, I> {}'
+given.files.'crates/engine/src/scan/service.rs' = '''
+use provider::LocalCurrent as Source;
+use ryo_store::Stores as Backend;
+struct ScanService<F = Backend<P, K>> {
+    source: Arc<Source>,
+    factory: F,
+}
+impl<F> ScanService<F> {
+    fn new(source: Source, factory: ryo_store::Stores<P, K>) -> Self { todo!() }
+}
+'''
+given.files.'crates/edges/sdk/src/resources/query/run/composition.rs' = 'type Bound = ScanService<ryo_store::Stores<P, K>>;'
+then.only = ["idiomatic.arch/role-construction-at-root"]
+then.findings = [
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 3 },
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 4 },
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 8 },
+  { rule = "idiomatic.arch/role-construction-at-root", path = "crates/engine/src/scan/service.rs", line = 8 },
+]

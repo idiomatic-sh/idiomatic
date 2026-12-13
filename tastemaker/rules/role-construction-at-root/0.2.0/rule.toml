@@ -1,5 +1,5 @@
-description = "Select implementations of injected roles at composition roots."
-why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. Compare written type names and direct import aliases across the placement. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+description = "Select implementations at composition roots and depend on their contracts in consumer types."
+why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -22,7 +22,13 @@ let resolved = union(left=direct, right=renamed);
 let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
 let earlier = select l.impl as impl, l.pos as pos from names as l join names as r on l.impl = r.impl where l.pos < r.pos;
 let owners = antijoin(left=names, right=earlier, left-on=["impl","pos"], right-on=["impl","pos"]);
-let links = select l.impl as impl, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and glob_any(l.leaf, $roles) and not glob_any(r.leaf, "{Arc,Box,Rc}");
+let pairs = select l.impl as impl, l.file as file, l.leaf as trait, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and not glob_any(r.leaf, "{Arc,Box,Rc}");
+let contracts = select impl, leaf from pairs where glob_any(trait, $roles);
+let placed = select impl, file, leaf from pairs where glob_any(file, "{**/adapter.rs,**/use_case.rs}") and not glob_any(trait, "{From,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync}");
+let designated = select file from pairs where glob_any(leaf, "{?*Adapter,?*UseCaseImpl}") or glob_any(trait, $roles);
+let unmarked = antijoin(left=placed, right=designated, left-on=["file"], right-on=["file"]);
+let inferred-roles = select impl, leaf from unmarked;
+let links = union(left=contracts, right=inferred-roles);
 let params = select l.impl as impl, r.child as id from parts as l join "syntax-child" as r on l.child = r.parent;
 let generics = select l.impl as impl, r.id as id from params as l join nodes as r on l.id = r.id where r.kind = "type-param";
 let labels = select l.impl as impl, r.child as id from generics as l join "syntax-child" as r on l.id = r.parent;
@@ -53,12 +59,35 @@ let aliases = select l.id as id, l.file as file, l.span as span, r.target as tar
 let original = antijoin(left=values, right=aliases, left-on=["id"], right-on=["id"]);
 let concrete = union(left=original, right=aliases);
 let leaves = replace(from=concrete, text="target", pattern="^.*::", replacement="", output="leaf");
-let candidates = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
+let constructed = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from leaves as l join selected as r on l.leaf = r.leaf;
+let type-paths = select l.child as id from "syntax-child" as l join nodes as r on l.parent = r.id where r.kind = "path-type" and not glob_any(r.file, $roots);
+let written-types = select l.id as id, r.file as file, r.span as span, r.target as target from type-paths as l join type-refs as r on l.id = r.id;
+let imported-types = select l.id as id, l.file as file, l.span as span, r.target as target from written-types as l join imports as r on l.file = r.file and l.target = r.binding;
+let plain-types = antijoin(left=written-types, right=imported-types, left-on=["id"], right-on=["id"]);
+let resolved-types = union(left=plain-types, right=imported-types);
+let anchors = select l.parent as id from "syntax-child" as l join nodes as r on l.child = r.id where r.kind = "type-anchor";
+let anchored-paths = select l.parent as id from "syntax-child" as l join anchors as r on l.child = r.id;
+let qualified-paths = select l.parent as id from "syntax-child" as l join anchored-paths as r on l.child = r.id;
+let projections = union(left=anchored-paths, right=qualified-paths);
+let ordinary = antijoin(left=resolved-types, right=projections, left-on=["id"], right-on=["id"]);
+let nominal = select id, file, span, target from ordinary where not glob_any(target, "[A-Z]*::*");
+let type-names = replace(from=nominal, text="target", pattern="^.*::", replacement="", output="leaf");
+let named = select id, file, span, leaf from type-names where glob_any(leaf, "{?*Service,?*Adapter,?*UseCaseImpl}");
+let discovered = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from type-names as l join selected as r on l.leaf = r.leaf;
+let dependencies = union(left=named, right=discovered);
+let slots = select id from nodes where glob_any(kind, "{record-field,tuple-field,param,ret-type,type-alias,type-param}");
+let exposed = axis(from=dependencies, relation="syntax-child", direction=ancestor, domain=slots);
+let typed = select l.id as id, l.file as file, l.span as span, l.leaf as leaf from dependencies as l join exposed as r on l.id = r.id;
+let candidates = union(left=constructed, right=typed);
 let testing = axis(from=tests, relation="syntax-child", direction=descendant, domain=candidates);
 let production = antijoin(left=candidates, right=testing, left-on=["id"], right-on=["related"]);
 let contained = axis(from=impls, relation="syntax-child", direction=descendant, domain=production);
 let local = select l.related as id, r.leaf as leaf from contained as l join owners as r on l.id = r.impl;
-let findings = antijoin(left=production, right=local, left-on=["id","leaf"], right-on=["id","leaf"]);
+let definitions = select id, name from "defines" where glob_any(kind, "{struct,enum}");
+let recursive = axis(from=typed, relation="syntax-child", direction=ancestor, domain=definitions);
+let own-types = select l.id as id, r.name as leaf from recursive as l join definitions as r on l.related = r.id;
+let own = union(left=local, right=own-types);
+let findings = antijoin(left=production, right=own, left-on=["id","leaf"], right-on=["id","leaf"]);
 emit findings subject "file" key("span");
 '''
 
@@ -150,5 +179,68 @@ given.files.'crates/consumer/src/service.rs' = '''
 fn use_data() {
     let data = Arc::new(Box::new(Rc::new(T::new())));
 }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "concrete-dependencies"
+scenario = "An unfamiliar role in an adapter module is discoverable without a naming convention. Direct imports, nested wrappers and qualified paths all bind the consumer."
+given.files.'crates/provider/src/adapter.rs' = 'impl Tide for LocalCurrent {}'
+given.files.'crates/client/src/service.rs' = '''
+use provider::LocalCurrent as Current;
+type Fixed = Box<Current>;
+struct Pilot<T = Option<Current>> {
+    tide: Arc<provider::LocalCurrent>,
+    reader: ReaderService,
+    fallback: Option<Box<FileAdapter>>,
+}
+impl Pilot {
+    fn new(tide: &Current) -> Self { todo!() }
+    fn open() -> provider::LocalCurrent { todo!() }
+}
+struct Parts(Current);
+'''
+then.findings = [
+  { path = "crates/client/src/service.rs", line = 2 },
+  { path = "crates/client/src/service.rs", line = 3 },
+  { path = "crates/client/src/service.rs", line = 4 },
+  { path = "crates/client/src/service.rs", line = 5 },
+  { path = "crates/client/src/service.rs", line = 6 },
+  { path = "crates/client/src/service.rs", line = 9 },
+  { path = "crates/client/src/service.rs", line = 10 },
+  { path = "crates/client/src/service.rs", line = 12 },
+]
+
+[[scenarios]]
+id = "inverted-dependencies"
+scenario = "The root can bind a type. Consumers can use contracts, associated types and ordinary data, and a role can name itself."
+given.files.'crates/provider/src/adapter.rs' = '''
+struct LocalCurrent { next: Option<Box<LocalCurrent>> }
+impl Tide for LocalCurrent {}
+impl LocalCurrent { fn new(old: LocalCurrent) -> LocalCurrent { old } }
+impl Default for Chart { fn default() -> Self { Self {} } }
+'''
+given.files.'crates/client/src/service.rs' = '''
+struct PilotService<T: Tide, Data = Chart> { tide: T, data: Data }
+impl<T: Tide> PilotService<T> {
+    fn new(tide: T, data: Chart) -> PilotService<T> { Self { tide, data } }
+    fn repeat(&self, other: &Self) {}
+}
+struct Ports<E: Env> { tide: E::LocalCurrent, store: <E as Env>::LocalCurrent }
+'''
+given.files.'crates/edge/src/composition.rs' = '''
+type Bound = PilotService<LocalCurrent>;
+fn build(input: LocalCurrent) -> Bound { PilotService::new(input, Chart::default()) }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "helper-in-role-module"
+scenario = "A use case can define worker-local scratch data beside the designated role."
+given.files.'crates/client/src/use_case.rs' = '''
+impl WalkUseCase for Walker {}
+impl ScratchSpace for Buffer {}
+struct Worker { current: Buffer }
+impl Worker { fn visit(&self, scratch: &mut Buffer) {} }
 '''
 then.findings = []
