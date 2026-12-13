@@ -7,13 +7,6 @@ use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
 
 /// Operations provided by the `workspaces` domain concept.
 pub(crate) trait Workspaces {
-    /// The batch operation bound to one worker.
-    type Inputs<'i, I: ryo_language::Instruments + 'i>: Inputs;
-    /// Bind the project operation to the requesting worker.
-    fn inputs<'i, I>(&self, instruments: &'i I) -> Self::Inputs<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The manifest at `path`, as it was told; why it cannot be read when it could not be, and a stand-in while it is wanted.
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason>;
 

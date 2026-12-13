@@ -9,6 +9,7 @@ mod types;
 
 pub use types::RustPoint;
 
+use crate::domain::conditions::service::ConditionsService;
 use crate::domain::fact_extraction::interface::FactExtraction as _;
 use crate::domain::fact_extraction::service::FactExtractionService;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
@@ -18,9 +19,8 @@ use crate::domain::module_tree::interface::ModuleTree as _;
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
-use crate::domain::packages::{
-    interface::Packages as _, service::PackagesService, types::PackageReader,
-};
+use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -41,9 +41,52 @@ use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::syntax::factory::ra_ap_syntax;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::OpaqueMacros;
+use ryo_language::ProjectContextService;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
 };
+
+/// Manifest dependency resolution selected by the Rust provider.
+type CargoDeclarations =
+    domain::dependencies::service::DeclarationReader<PathsService, ConditionsService>;
+/// Workspace resolver bound to the project worker.
+type CargoWorkspaces<I> =
+    domain::workspaces::service::WorkspacesService<PathsService, CargoDeclarations, I>;
+/// A complete Cargo package reader selected at the provider root.
+type CargoReader<I> = PackageReader<
+    I,
+    PathsService,
+    CargoWorkspaces<I>,
+    domain::rust_targets::service::TargetDiscovery<PathsService>,
+    CargoDeclarations,
+>;
+
+/// Bind manifest dependency discovery.
+fn declarations() -> CargoDeclarations {
+    domain::dependencies::service::DeclarationReader::new(PathsService, ConditionsService)
+}
+
+/// Bind Cargo workspace membership and input selection.
+fn workspaces<I>(kit: I) -> CargoWorkspaces<I>
+where
+    I: Instruments,
+{
+    domain::workspaces::service::WorkspacesService::new(PathsService, declarations(), kit)
+}
+
+/// Bind the worker and its package discovery collaborators.
+fn package_reader<I>(kit: I) -> CargoReader<I>
+where
+    I: Instruments,
+{
+    PackageReader::new(
+        kit.clone(),
+        PathsService,
+        workspaces(kit),
+        domain::rust_targets::service::TargetDiscovery::new(PathsService),
+        declarations(),
+    )
+}
 
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
@@ -53,7 +96,17 @@ struct RustProjectPorts<M, P, S, C, N, I> {
     /// Decides which project phases the request requires.
     selector: ProjectSelector<I>,
     /// Reads packages once per workspace discovery round.
-    package_reader: PackageReader<I>,
+    package_reader: CargoReader<I>,
+    /// Repository path semantics.
+    paths: PathsService,
+    /// Project link analysis.
+    links: LinksService,
+    /// Package listing and identification.
+    packages: PackagesService,
+    /// Cargo platform batches.
+    platforms: ConditionsService,
+    /// Project receipt construction.
+    context: ProjectContextService,
     /// Serial project link merger.
     merger: LinkMerger<I>,
     /// Cargo manifest parser.
@@ -86,7 +139,7 @@ where
     type Notes = N;
     type Indexer = PackageIndexBuilder<I>;
     type Selector = ProjectSelector<I>;
-    type PackageReader = PackageReader<I>;
+    type PackageReader = CargoReader<I>;
     type Merger = LinkMerger<I>;
     type Kit = I;
 
@@ -118,6 +171,32 @@ where
         &self.selector
     }
 
+    fn manifest_roles(&self) -> impl domain::manifests::interface::Manifests {
+        domain::manifests::service::ManifestsService::new(
+            self.instruments(),
+            ryo_language::FilesService::new(self.instruments()),
+        )
+    }
+    type Paths = PathsService;
+    fn paths(&self) -> &Self::Paths {
+        &self.paths
+    }
+    type Links = LinksService;
+    fn links(&self) -> &Self::Links {
+        &self.links
+    }
+    type Packages = PackagesService;
+    fn packages(&self) -> &Self::Packages {
+        &self.packages
+    }
+    type Platforms = ConditionsService;
+    fn platforms(&self) -> &Self::Platforms {
+        &self.platforms
+    }
+    type ProjectContext = ProjectContextService;
+    fn context(&self) -> &Self::ProjectContext {
+        &self.context
+    }
     fn package_reader(&self) -> &Self::PackageReader {
         &self.package_reader
     }
@@ -164,7 +243,12 @@ where
     ProjectContract::new(RustProjectPorts {
         indexer: PackageIndexService.builder(instruments.clone()),
         selector: PathsService.selector(instruments.clone()),
-        package_reader: PackagesService.reader(instruments.clone()),
+        paths: PathsService,
+        links: LinksService,
+        packages: PackagesService,
+        platforms: ConditionsService,
+        context: ProjectContextService,
+        package_reader: package_reader(instruments.clone()),
         merger: LinksService.merger(
             instruments.clone(),
             domain::module_tree::service::ModuleTreeService.builder(instruments.clone()),

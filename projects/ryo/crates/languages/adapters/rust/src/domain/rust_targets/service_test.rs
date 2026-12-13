@@ -1,10 +1,12 @@
 //! The `targets` service's cases, on repositories held in memory.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
+use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::rust_targets::interface::RustTargets as _;
-use crate::domain::rust_targets::service::RustTargetsService;
+use crate::domain::rust_targets::service::{RustTargetsService, TargetDiscovery};
 use crate::domain::rust_targets::types::Build;
 use crate::domain::rust_targets::types::Discovery;
 use crate::domain::rust_targets::types::LibrarySection;
@@ -145,7 +147,7 @@ fn subject(scenario: Input) -> Value {
             .into_boxed_slice(),
     );
     let found = answering(held, |looking| {
-        RustTargetsService.targets_of(
+        TargetDiscovery::new(PathsService).targets_of(
             &RepoPath(directory.into()),
             &manifest,
             &package,

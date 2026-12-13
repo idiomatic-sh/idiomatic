@@ -2,11 +2,7 @@
 
 use super::constants::INHERITED;
 use super::types::{DeclaredDependency, Shared};
-use crate::domain::conditions::interface::Conditions as _;
-use crate::domain::conditions::service::ConditionsService;
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
 use crate::domain::rust_targets::interface::RustTargets as _;
 use crate::domain::rust_targets::service::RustTargetsService;
 use crate::domain::rust_targets::types::{Library, TargetName};
@@ -23,95 +19,115 @@ use crate::domain::rust_targets::types::Revision;
 use crate::domain::rust_targets::types::Version;
 use ryo_language::{Flag, NameText};
 
-/// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
-/// A dependency that takes the rest from the
-/// workspace names the directory the workspace gives it, from the workspace's own; one that names none names the directory the root
-/// manifest's `[patch]` or `[replace]` puts its package in, for its source.
-///
-/// Not seen: whether the patched package's version meets the requirement, which Cargo checks when it resolves.
-#[must_use = "discarding the returned value drops computed data"]
-fn declared_of(
-    directory: &RepoPath,
-    manifest: &Manifest,
-    shared: Shared<'_>,
-    platforms: &mut Asked<Platform, PlatformCondition>,
-) -> Vec<DeclaredDependency> {
-    let mut found = Vec::new();
-    for each in &manifest.dependencies {
-        let (base, path, package, source, origin, requirement, checkout) =
-            if each.workspace == Inheritance::Workspace {
-                let Some(inherited) = shared
-                    .dependencies
-                    .iter()
-                    .find(|entry| entry.key == each.key)
-                    .map(|entry| (shared.directory, entry))
-                else {
-                    continue;
-                };
-                (
-                    inherited.0,
-                    &inherited.1.path,
-                    &inherited.1.package,
-                    &inherited.1.source,
-                    inherited.1.origin,
-                    &inherited.1.version,
-                    &inherited.1.checkout,
-                )
-            } else {
-                (
-                    directory,
-                    &each.path,
-                    &each.package,
-                    &each.source,
-                    each.origin,
-                    &each.version,
-                    &each.checkout,
-                )
-            };
-        let package = match package {
-            Section::Present(name) => name.clone(),
-            Section::Absent => PackageName(each.key.0.clone()),
-        };
-        let patching = match path {
-            Section::Present(_) => None,
-            Section::Absent => shared
-                .patches
-                .iter()
-                .find(|patch| &patch.source == source && patch.package == package),
-        };
-        let target = match path {
-            Section::Present(path) => PathsService.join(base, &Relative(path.0.clone())),
-            Section::Absent => patching.and_then(|patch| match &patch.replacement {
-                Replacement::Directory(written) => {
-                    PathsService.join(shared.directory, &Relative(written.0.clone()))
-                }
-                Replacement::Repository(_) => None,
-            }),
-        };
-        found.push(DeclaredDependency {
-            target: target
-                .as_ref()
-                .map(|target_dir| PathsService.manifest_in(target_dir)),
-            origin,
-            binding: each.key.clone(),
-            package,
-            kind: each.kind,
-            condition: match &each.platform {
-                Section::Present(platform) => PathsService.told(platforms, platform, || {
-                    PlatformCondition(platform.0.clone())
-                }),
-                Section::Absent => ConditionsService.unconditional(),
-            },
-            optional: each.optional,
-            requirement: requirement.clone(),
-            checkout: checkout.clone(),
-            inheritance: each.workspace,
-            replacement: patching.map_or(Section::Absent, |patch| {
-                Section::Present(patch.replacement.clone())
-            }),
-        });
+/// Dependency discovery bound to the repository's paths and platform conventions.
+#[derive(Debug)]
+pub(crate) struct DeclarationReader<P, C> {
+    /// Resolve relative manifest locations.
+    paths: P,
+    /// Classify unconditional dependencies.
+    conditions: C,
+}
+
+impl<P, C> DeclarationReader<P, C> {
+    /// Bind declaration discovery at registration.
+    pub(crate) const fn new(paths: P, conditions: C) -> Self {
+        Self { paths, conditions }
     }
-    found
+}
+
+impl<P: crate::domain::paths::interface::Paths, C: crate::domain::conditions::interface::Conditions>
+    super::interface::ReadDeclarations for DeclarationReader<P, C>
+{
+    /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
+    /// A dependency that takes the rest from the
+    /// workspace names the directory the workspace gives it, from the workspace's own; one that names none names the directory the root
+    /// manifest's `[patch]` or `[replace]` puts its package in, for its source.
+    ///
+    /// Not seen: whether the patched package's version meets the requirement, which Cargo checks when it resolves.
+    fn declared_of(
+        &self,
+        directory: &RepoPath,
+        manifest: &Manifest,
+        shared: Shared<'_>,
+        platforms: &mut Asked<Platform, PlatformCondition>,
+    ) -> Vec<DeclaredDependency> {
+        let mut found = Vec::new();
+        for each in &manifest.dependencies {
+            let (base, path, package, source, origin, requirement, checkout) =
+                if each.workspace == Inheritance::Workspace {
+                    let Some(inherited) = shared
+                        .dependencies
+                        .iter()
+                        .find(|entry| entry.key == each.key)
+                        .map(|entry| (shared.directory, entry))
+                    else {
+                        continue;
+                    };
+                    (
+                        inherited.0,
+                        &inherited.1.path,
+                        &inherited.1.package,
+                        &inherited.1.source,
+                        inherited.1.origin,
+                        &inherited.1.version,
+                        &inherited.1.checkout,
+                    )
+                } else {
+                    (
+                        directory,
+                        &each.path,
+                        &each.package,
+                        &each.source,
+                        each.origin,
+                        &each.version,
+                        &each.checkout,
+                    )
+                };
+            let package = match package {
+                Section::Present(name) => name.clone(),
+                Section::Absent => PackageName(each.key.0.clone()),
+            };
+            let patching = match path {
+                Section::Present(_) => None,
+                Section::Absent => shared
+                    .patches
+                    .iter()
+                    .find(|patch| &patch.source == source && patch.package == package),
+            };
+            let target = match path {
+                Section::Present(path) => self.paths.join(base, &Relative(path.0.clone())),
+                Section::Absent => patching.and_then(|patch| match &patch.replacement {
+                    Replacement::Directory(written) => self
+                        .paths
+                        .join(shared.directory, &Relative(written.0.clone())),
+                    Replacement::Repository(_) => None,
+                }),
+            };
+            found.push(DeclaredDependency {
+                target: target
+                    .as_ref()
+                    .map(|target_dir| self.paths.manifest_in(target_dir)),
+                origin,
+                binding: each.key.clone(),
+                package,
+                kind: each.kind,
+                condition: match &each.platform {
+                    Section::Present(platform) => self.paths.told(platforms, platform, || {
+                        PlatformCondition(platform.0.clone())
+                    }),
+                    Section::Absent => self.conditions.unconditional(),
+                },
+                optional: each.optional,
+                requirement: requirement.clone(),
+                checkout: checkout.clone(),
+                inheritance: each.workspace,
+                replacement: patching.map_or(Section::Absent, |patch| {
+                    Section::Present(patch.replacement.clone())
+                }),
+            });
+        }
+        found
+    }
 }
 
 /// The version requirement as the manifest writes it, empty when it writes none.
@@ -185,16 +201,6 @@ impl super::interface::Dependencies for DependenciesService {
         I: ryo_language::Instruments,
     {
         super::types::DependencyBatch { instruments }
-    }
-
-    fn declared_of(
-        &self,
-        directory: &RepoPath,
-        manifest: &Manifest,
-        shared: Shared<'_>,
-        platforms: &mut Asked<Platform, PlatformCondition>,
-    ) -> Vec<DeclaredDependency> {
-        declared_of(directory, manifest, shared, platforms)
     }
 
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a> {

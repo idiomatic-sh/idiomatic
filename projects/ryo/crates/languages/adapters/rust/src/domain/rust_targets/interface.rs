@@ -14,6 +14,24 @@ pub(crate) trait RustTargets {
     where
         I: ryo_language::Instruments;
 
+    /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
+    /// Cargo passes it to the compiler.
+    fn crate_name(&self, name: &PackageName) -> TargetName;
+}
+
+/// Visit target roots across a retained project.
+pub(crate) trait Batch {
+    /// Visit each manifest directory and its present target roots, including the caller's extent updates.
+    fn visit_roots(
+        &self,
+        files: &BTreeSet<RepoPath>,
+        roots: &std::collections::BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+        emit: impl FnMut(RepoPath, Vec<RepoPath>),
+    );
+}
+
+/// Discover Cargo package targets using repository path semantics.
+pub(crate) trait DiscoverTargets {
     /// The root file of the library of a package, when it has one: where `[lib]` puts it, or `src/lib.rs` when Cargo finds it there.
     fn library_of(
         &self,
@@ -27,10 +45,6 @@ pub(crate) trait RustTargets {
     /// name with each `-` as `_`.
     fn library_name(&self, manifest: &Manifest, package: &PackageSection) -> TargetName;
 
-    /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
-    /// Cargo passes it to the compiler.
-    fn crate_name(&self, name: &PackageName) -> TargetName;
-
     /// The source file of every target of the package in `directory`.
     fn targets_of(
         &self,
@@ -39,15 +53,4 @@ pub(crate) trait RustTargets {
         package: &PackageSection,
         entries: &mut Asked<RepoPath, Vec<Entry>>,
     ) -> BTreeSet<RepoPath>;
-}
-
-/// Visit target roots across a retained project.
-pub(crate) trait Batch {
-    /// Visit each manifest directory and its present target roots, including the caller's extent updates.
-    fn visit_roots(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        roots: &std::collections::BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-        emit: impl FnMut(RepoPath, Vec<RepoPath>),
-    );
 }

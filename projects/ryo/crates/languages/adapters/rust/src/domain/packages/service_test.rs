@@ -3,7 +3,6 @@
 use crate::domain::packages::interface::{Packages as _, ReadPackages as _};
 use crate::domain::packages::service::PackagesService;
 use crate::domain::workspaces::interface::Workspaces as _;
-use crate::domain::workspaces::service::WorkspacesService;
 use ryo_language::Optionality;
 use std::collections::BTreeMap;
 
@@ -136,13 +135,16 @@ fn subject(asked: Input) -> Result<Value, Failure> {
     if let Some(candidate) = candidate {
         let path = RepoPath(candidate.into());
         let root = answering(input, |looking| {
-            let held = WorkspacesService.load(looking, &path).unwrap_or_default();
-            PackagesService.root_for(looking, &path, &held)
+            let held = crate::workspaces(crate::fixtures::contract::QuietKit)
+                .load(looking, &path)
+                .unwrap_or_default();
+            crate::package_reader(crate::fixtures::contract::QuietKit)
+                .root_for(looking, &path, &held)
         })?;
         return Ok(Box::leak(root.0));
     }
     let manifests = manifests_of(input);
-    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let reader = crate::package_reader(crate::fixtures::contract::QuietKit);
     let packages = answering(input, |looking| reader.read(&manifests, looking));
     // The answer is leaked: a case compares it with text that lives for the whole run.
     Ok(Box::leak(shown(&packages).into_boxed_str()))
@@ -160,7 +162,7 @@ fn manifests_of(input: Files) -> Vec<RepoPath> {
 /// The number each manifest the manifests name has when the run lists `listed`, in the order of the numbers, one line for each.
 fn numbers(input: Files, listed: &[&str]) -> Value {
     let manifests = manifests_of(input);
-    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let reader = crate::package_reader(crate::fixtures::contract::QuietKit);
     let packages = answering(input, |looking| reader.read(&manifests, looking));
     let files: Vec<ryo_language::FilePath> = listed
         .iter()
@@ -183,7 +185,7 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
 /// Each manifest refused with its file among the manifests, the stage and what the reader said, one line for each.
 fn diagnoses(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let reader = crate::package_reader(crate::fixtures::contract::QuietKit);
     let packages = answering(input, |looking| reader.read(&manifests, looking));
     let mut files: Vec<ryo_language::FilePath> = manifests
         .iter()
@@ -209,7 +211,7 @@ fn diagnoses(input: Files) -> Value {
 /// Each manifest refused and whether which workspace holds it was read, one line for each.
 fn memberships(input: Files) -> Value {
     let manifests = manifests_of(input);
-    let reader = PackagesService.reader(crate::fixtures::contract::QuietKit);
+    let reader = crate::package_reader(crate::fixtures::contract::QuietKit);
     let packages = answering(input, |looking| reader.read(&manifests, looking));
     let lines: Vec<String> = packages
         .refused
@@ -457,7 +459,7 @@ impl ryo_language::Instruments for Completed {
 
 fn discovery() -> Value {
     let log = Completed::default();
-    let reader = PackagesService.reader(log.clone());
+    let reader = crate::package_reader(log.clone());
     let manifests = manifests_of(GLOB_MEMBERS);
     let packages = answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
     let count = log.0.load(std::sync::atomic::Ordering::Relaxed);

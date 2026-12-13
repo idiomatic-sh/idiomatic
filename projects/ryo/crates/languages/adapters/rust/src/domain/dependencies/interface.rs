@@ -18,15 +18,6 @@ pub(crate) trait Dependencies {
     where
         I: ryo_language::Instruments;
 
-    /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
-    fn declared_of(
-        &self,
-        directory: &RepoPath,
-        manifest: &Manifest,
-        shared: Shared<'_>,
-        platforms: &mut Asked<Platform, PlatformCondition>,
-    ) -> Vec<DeclaredDependency>;
-
     /// The version requirement as the manifest writes it, empty when it writes none.
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a>;
 
@@ -54,4 +45,16 @@ pub(crate) trait Batch {
         libraries: &std::collections::BTreeMap<RepoPath, Library>,
         emit: impl FnMut(&super::types::Dependency, &RepoPath, &Library, TargetName),
     );
+}
+
+/// Resolve manifest declarations against repository paths and platform conditions.
+pub(crate) trait ReadDeclarations {
+    /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
+    fn declared_of(
+        &self,
+        directory: &RepoPath,
+        manifest: &Manifest,
+        shared: Shared<'_>,
+        platforms: &mut Asked<Platform, PlatformCondition>,
+    ) -> Vec<DeclaredDependency>;
 }

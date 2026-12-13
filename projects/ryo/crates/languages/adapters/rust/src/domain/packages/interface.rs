@@ -13,22 +13,6 @@ use crate::domain::workspaces::types::Looking;
 
 /// Operations provided by the `packages` domain concept.
 pub(crate) trait Packages {
-    /// The manifest of the workspace the package at `candidate` is in.
-    #[cfg(test)]
-    fn root_for(
-        &self,
-        looking: &mut Looking,
-        candidate: &RepoPath,
-        manifest: &Manifest,
-    ) -> Result<RepoPath, PackagesError>;
-
-    /// Reader for one pass over the available repository answers.
-    type Reader<I: ryo_language::Instruments>: ReadPackages;
-    /// Bind a kit to package discovery.
-    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
-    where
-        I: ryo_language::Instruments;
-
     /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
     fn named(
         &self,
@@ -73,6 +57,21 @@ pub(crate) trait Packages {
 
 /// Perform one pass over the supplied paths and the repository answers available so far.
 pub(crate) trait ReadPackages {
+    /// The manifest of the workspace the package at `candidate` is in.
+    #[cfg(test)]
+    fn root_for(
+        &self,
+        looking: &mut Looking,
+        candidate: &RepoPath,
+        manifest: &Manifest,
+    ) -> Result<RepoPath, PackagesError>;
+
+    /// Select supplied Cargo manifests in the caller's order.
+    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
+
+    /// Whether discovery can finish without further repository reads.
+    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement;
+
     /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
     fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
 }

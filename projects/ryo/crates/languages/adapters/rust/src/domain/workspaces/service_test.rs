@@ -3,7 +3,6 @@
 use super::errors::WorkspacesError;
 use super::fixtures::{Files, answering};
 use crate::domain::workspaces::interface::{Inputs as _, Workspaces as _};
-use crate::domain::workspaces::service::WorkspacesService;
 
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::RepoPath;
@@ -65,7 +64,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     let path = |text: &str| RepoPath(text.into());
     let members = |manifest: &str| {
         answering(FILES, |looking| {
-            WorkspacesService.members_of(looking, &path(manifest))
+            crate::workspaces(crate::fixtures::contract::QuietKit)
+                .members_of(looking, &path(manifest))
         })
         .map(|found| {
             shown(
@@ -90,9 +90,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 path: ryo_language::FilePath::from(name.to_owned()),
                 text: ryo_language::ManifestText::from(String::new()),
             });
-            let candidates = WorkspacesService
-                .inputs(&crate::fixtures::contract::QuietKit)
-                .candidates(&inputs);
+            let candidates =
+                crate::workspaces(crate::fixtures::contract::QuietKit).candidates(&inputs);
             Ok(
                 if candidates == [path("b/Cargo.toml"), path("a/Cargo.toml")] {
                     "ordered"
@@ -103,19 +102,22 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         }
         Scenario::RootOfMember => Ok(shown(
             answering(FILES, |looking| {
-                WorkspacesService.root_of(looking, &path("crates/a/Cargo.toml"))
+                crate::workspaces(crate::fixtures::contract::QuietKit)
+                    .root_of(looking, &path("crates/a/Cargo.toml"))
             })
             .map_or_else(Box::default, |root| root.0),
         )),
         Scenario::RootOfNamed => Ok(shown(
             answering(FILES, |looking| {
-                WorkspacesService.root_of(looking, &path("elsewhere/Cargo.toml"))
+                crate::workspaces(crate::fixtures::contract::QuietKit)
+                    .root_of(looking, &path("elsewhere/Cargo.toml"))
             })
             .map_or_else(Box::default, |root| root.0),
         )),
         Scenario::RootOfNone => Ok(shown(
             answering(FILES, |looking| {
-                WorkspacesService.root_of(looking, &path("crates/old/Cargo.toml"))
+                crate::workspaces(crate::fixtures::contract::QuietKit)
+                    .root_of(looking, &path("crates/old/Cargo.toml"))
             })
             .map_or_else(|| "none".into(), |root| root.0),
         )),
@@ -125,12 +127,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::InvalidPattern => members("badglob/Cargo.toml"),
         Scenario::ExcludedButNamed => {
             let root = answering(FILES, |looking| {
-                WorkspacesService.load(looking, &path("lonely/Cargo.toml"))
+                crate::workspaces(crate::fixtures::contract::QuietKit)
+                    .load(looking, &path("lonely/Cargo.toml"))
             })
             .unwrap_or_default();
             Ok(match root.workspace {
                 Section::Present(workspace)
-                    if WorkspacesService.excluded(
+                    if crate::workspaces(crate::fixtures::contract::QuietKit).excluded(
                         &workspace,
                         &path("lonely"),
                         &path("lonely/gone"),
@@ -222,7 +225,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     let discovered = answering(FILES, |looking| {
-        WorkspacesService.members_of(looking, &RepoPath("Cargo.toml".into()))
+        crate::workspaces(crate::fixtures::contract::QuietKit)
+            .members_of(looking, &RepoPath("Cargo.toml".into()))
     })
     .expect("readable workspace");
     assert!(
