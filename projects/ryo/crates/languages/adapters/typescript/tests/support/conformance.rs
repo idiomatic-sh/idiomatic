@@ -1021,6 +1021,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| format!("non-utf8 input name: {}", input_path.display()))?;
+            // A byte-exact capture keeps the language-facing source extension.
+            let file_name = file_name.strip_suffix(".capture").unwrap_or(file_name);
             let shown = format!("{folder}/{file_name}");
             let bytes = std::fs::read(&input_path)
                 .map_err(|err| format!("read {}: {err}", input_path.display()))?;

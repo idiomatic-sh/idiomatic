@@ -24,11 +24,11 @@ calls = 1
 counts = {}
 
 [[files]]
-path = "kind.txt"
+path = "kind.txt.capture"
 roles = ["input"]
 sha256 = "d255dadbc7b11822a92837c10a320123935ba8a70bccc6f2181c3ed8b8e30f12"
 
 [[files]]
-path = "word.txt"
+path = "word.txt.capture"
 roles = ["expected"]
 sha256 = "33fb10fd6ea9a1d7e1e56f508ec9e1410b4e4fd878d5cef4bddea4ea8ce0cfbf"

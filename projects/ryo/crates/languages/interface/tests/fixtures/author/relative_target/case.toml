@@ -24,16 +24,16 @@ calls = 1
 counts = {}
 
 [[files]]
-path = "source.txt"
+path = "source.txt.capture"
 roles = ["input"]
 sha256 = "a9f09e5fd39208124b216a0cac772b60ab660bf177b9ecd1ab87f18006cecdbc"
 
 [[files]]
-path = "target.txt"
+path = "target.txt.capture"
 roles = ["input"]
 sha256 = "21c878ae88d304ec2433d54787b56be243bcdab1ba76e6c8467aebc6bd37ad24"
 
 [[files]]
-path = "resolved.txt"
+path = "resolved.txt.capture"
 roles = ["expected"]
 sha256 = "b505957c5cb20f861fd90ca7b356847e61f454c2fd88235432aa36f3a22948a8"

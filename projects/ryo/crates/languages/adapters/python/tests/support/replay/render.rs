@@ -27,7 +27,7 @@ impl ReplayCase<RecordingKit> for Receiver {
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(Preparation {
             prepared: (language, capture.file("input.txt")?.to_vec()),
-            expected: String::from_utf8(capture.file("expected.txt")?.to_vec())
+            expected: String::from_utf8(capture.file("expected.txt.capture")?.to_vec())
                 .map_err(|error| ReplayError::new(error.to_string()))?,
         })
     }

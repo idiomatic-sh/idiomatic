@@ -28,8 +28,12 @@ impl ReplayCase<RecordingKit> for TargetReplay {
         };
         let kit = kit.at_point("ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target");
         Ok(Preparation {
-            prepared: (text("source.txt")?, text("target.txt")?, kit),
-            expected: capture.file("resolved.txt")?.to_vec(),
+            prepared: (
+                text("source.txt.capture")?,
+                text("target.txt.capture")?,
+                kit,
+            ),
+            expected: capture.file("resolved.txt.capture")?.to_vec(),
         })
     }
 
@@ -189,7 +193,7 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
         let mut elements = Elements::default();
         let mut symbols = Symbols::default();
         let old = capture
-            .file("old.txt")?
+            .file("old.txt.capture")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("old token request {error}")))?;
         let mut previous = authored_host(&mut elements, &mut symbols, old);
@@ -208,7 +212,7 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
             ));
         }
         let source = capture
-            .file("source.txt")?
+            .file("source.txt.capture")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("new token request {error}")))?;
         let expected = capture
@@ -220,7 +224,7 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
         );
         Ok(Preparation {
             prepared: (elements, symbols, source, kit),
-            expected: (expected, capture.file("token.txt")?.to_vec()),
+            expected: (expected, capture.file("token.txt.capture")?.to_vec()),
         })
     }
 
@@ -294,13 +298,16 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
         let mut symbols = Symbols::default();
-        let source: [u8; 5] = capture.file("source.txt")?.try_into().map_err(|error| {
-            ReplayError::new(format!(
-                "expected two two-byte pieces and separator {error}"
-            ))
-        })?;
+        let source: [u8; 5] = capture
+            .file("source.txt.capture")?
+            .try_into()
+            .map_err(|error| {
+                ReplayError::new(format!(
+                    "expected two two-byte pieces and separator {error}"
+                ))
+            })?;
         let bytes = ByteSlice::from(source.as_slice());
-        for member in ["prefix.txt", "existing.txt"] {
+        for member in ["prefix.txt.capture", "existing.txt.capture"] {
             let word = std::str::from_utf8(capture.file(member)?)
                 .map_err(|error| ReplayError::new(error.to_string()))?;
             let _prior =
@@ -331,8 +338,8 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
             prepared: (symbols, source, from, kit),
             expected: (
                 state,
-                capture.file("spelling.txt")?.to_vec(),
-                capture.file("retained.txt")?.to_vec(),
+                capture.file("spelling.txt.capture")?.to_vec(),
+                capture.file("retained.txt.capture")?.to_vec(),
             ),
         })
     }
@@ -391,7 +398,7 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
         let source = capture
-            .file("source.txt")?
+            .file("source.txt.capture")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("expected three tokens {error}")))?;
         let expected = capture.file("child.bin")?.try_into().map_err(|error| {
@@ -458,7 +465,7 @@ impl ReplayCase<RecordingKit> for TokenReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
         let source = capture
-            .file("source.txt")?
+            .file("source.txt.capture")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("expected three tokens {error}")))?;
         let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
@@ -466,7 +473,7 @@ impl ReplayCase<RecordingKit> for TokenReplay {
         let kit = kit.at_point("ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text");
         Ok(Preparation {
             prepared: (elements, symbols, source, kit),
-            expected: capture.file("token.txt")?.to_vec(),
+            expected: capture.file("token.txt.capture")?.to_vec(),
         })
     }
 
@@ -519,7 +526,7 @@ macro_rules! flow_case {
                 kit: RecordingKit,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
                 check_operation_count(capture, Self::OPERATION, 1)?;
-                if capture.file("kind.txt")? != stringify!($variant).as_bytes() {
+                if capture.file("kind.txt.capture")? != stringify!($variant).as_bytes() {
                     return Err(ReplayError::new(concat!(
                         "expected a ",
                         stringify!($variant),
@@ -528,7 +535,7 @@ macro_rules! flow_case {
                 }
                 Ok(Preparation {
                     prepared: ($kind::$variant, kit.at_point($point)),
-                    expected: capture.file("word.txt")?.to_vec(),
+                    expected: capture.file("word.txt.capture")?.to_vec(),
                 })
             }
             fn run((kind, kit): &mut Self::Prepared) -> Self::Output<'_> {
@@ -597,7 +604,7 @@ impl ReplayCase<RecordingKit> for Binary64Replay {
         );
         Ok(Preparation {
             prepared: (FloatBits::from_le_bytes(bits), FloatBuffer::default(), kit),
-            expected: capture.file("spelling.txt")?.to_vec(),
+            expected: capture.file("spelling.txt.capture")?.to_vec(),
         })
     }
     fn run((bits, buffer, kit): &mut Self::Prepared) -> Self::Output<'_> {
