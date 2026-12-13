@@ -75,6 +75,17 @@ At `b06bff66c`, Python selects the schedule, frame traversal and reaching-defini
 | Opus | Revision requested. The early-exit recorder check and ordering documentation are in place. The generated fill API still constrains the model builder. Independent index lookup and additional phase and lexical substitutions remain open. |
 | Remote | Run the PR workflow against #791 and record its result separately. |
 
+### Python lexical and resolution passes
+
+The provider composes lexical, declaration, definition and resolution builders. Tests replace import interning, scope selection and name resolution independently. The lookup used during nonlocal routing remains a separate implementation.
+
+| Evidence | Result |
+|---|---|
+| Full TM against #792 | 5,087 to 5,003, with 84 removed and zero added. The tested `dcd46014f` and stacked `902e783f7` differ only in the parent’s plan update. |
+| Local verification | Formatting, strict Python Clippy, 105 unit tests, integration tests, doctest and all 2,640 replay checks passed. |
+| Opus review | Revision requested. The production caller constructs each alias origin from the same node. Invalid inputs from an alternate caller still rely on a debug assertion. Direct substitution of the lexical visitor and separate nonlocal routing need further checks. Retain the definition rule interface to satisfy the shared service shape rule. |
+| Remote | Track this PR against #792 in addition to the local checks. |
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
