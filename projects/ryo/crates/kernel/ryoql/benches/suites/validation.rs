@@ -142,7 +142,7 @@ pub(crate) struct LinkedInput {
     linked: ryo_ryoql::WrittenProgram,
 }
 
-/// Only admitted roots have linked input. ValidationReplay and EmitReplay
+/// Only admitted roots have linked input. `ValidationReplay` and `EmitReplay`
 /// exercise refusals through the checker, including the diagnostic location.
 fn linked_expected(capture: &Capture, id: &str) -> Result<(String, usize), ReplayError> {
     use super::syntax::expected;
@@ -170,7 +170,7 @@ fn linked_expected(capture: &Capture, id: &str) -> Result<(String, usize), Repla
     }
     let count = parameters
         .parse::<usize>()
-        .map_err(|_| ReplayError::new("invalid archived parameter count"))?;
+        .map_err(|error| ReplayError::new(format!("invalid archived parameter count {error}")))?;
     Ok(((*status).to_owned(), count))
 }
 
