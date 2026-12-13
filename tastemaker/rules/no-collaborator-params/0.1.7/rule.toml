@@ -670,13 +670,22 @@ let shorthand-slots = select l."ty" as "ty", r."sid" as "slot" from short-self a
 let returned-aliases = union(left=shorthand-slots, right=qualified-slots);
 let returned-params = select l."ty" as "ty", r."slot" as "slot" from returned-paths as l join parameter-slots as r on l."owner" = r."owner" and l."target" = r."name";
 let return-slots = union(left=returned-aliases, right=returned-params);
-let nominal-fields = select l."arg" as "id", r."tp" as "slot" from nominal-parents as l join field-struct-slots as r on l."ptype" = r."ptype";
+let object-aliases = select l.sid as sid from alias-value-edges as l join tree-nodes as r on l.child = r.id where r.kind = "dyn-trait-type";
+let object-parameters = select l.sid as sid, l.tp as tp from extra-tps as l join object-aliases as r on l.sid = r.sid;
+let object-uses = select l.owner as tp, l.ptype as ptype from variant-uses as l join object-parameters as r on l.owner = r.tp;
+let unresolved-uses = antijoin(left=object-uses, right=known-associated, left-on=["ptype"], right-on=["ptype"]);
+let bound-uses = antijoin(left=object-uses, right=unresolved-uses, left-on=["tp"], right-on=["tp"]);
+let object-edges = select l.tp as "from", r.slot as "to" from bound-uses as l join known-associated as r on l.ptype = r.ptype;
+let object-slots = select l.ptype as ptype, l.tp as tp from helper-matches as l join bound-uses as r on l.tp = r.tp;
+let return-holders = union(left=field-struct-slots, right=object-slots);
+let nominal-fields = select l."arg" as "id", r."tp" as "slot" from nominal-parents as l join return-holders as r on l."ptype" = r."ptype";
 let nominal-content = axis(from=nominal-fields, relation="syntax-child", direction=descendant, domain=path-types);
 let returned-arguments = select r."related" as "ptype", l."slot" as "slot" from nominal-fields as l join nominal-content as r on l."id" = r."id";
 let forwarded-arguments = union(left=known-associated, right=returned-arguments);
 let direct-returns = antijoin(left=return-slots, right=forwarded-arguments, left-on=["ty"], right-on=["ptype"]);
 let return-edges = select l."slot" as "from", r."slot" as "to" from return-slots as l join forwarded-arguments as r on l."ty" = r."ptype";
-let field-links = union(left=public-delegations, right=alias-edges);
+let alias-links = union(left=alias-edges, right=object-edges);
+let field-links = union(left=public-delegations, right=alias-links);
 let exposure-edges = union(left=field-links, right=return-edges);
 let exposure-reach = closure(edges=exposure-edges, source="from", destination="to");
 let direct-accessors = select l."slot" as "tp" from direct-returns as l;
@@ -2818,4 +2827,35 @@ then.findings = [
   { path = 'consumer/src/child.rs', line = 3 },
   { path = 'consumer/src/model/service.rs', line = 1 },
   { path = 'consumer/src/model/service.rs', line = 2 },
+]
+
+[[scenarios]]
+id = 'returned-object-alias'
+scenario = 'A trait object alias binds its parameters to associated slots. Only slots exposed by the selected object can supply collaborators. Unknown aliases and independent accessors still count.'
+given.files.'src/work/service.rs' = '''
+use crate::instruments::interface::Instruments;
+trait Sample { type Input; type Output; fn feed(&self, value: Self::Input); fn read(&self) -> Self::Output; }
+type Channel<A, B> = dyn Sample<Input = B, Output = A>;
+trait Open { type Meter; fn open(&self) -> &Channel<u8, Self::Meter>; }
+trait Read { type Meter; fn open(&self) -> &Channel<Self::Meter, u8>; }
+trait Reveal { type Meter; fn open(&self) -> &Channel<u8, Self::Meter>; fn reveal(&self) -> Self::Meter; }
+type External<D> = dyn foreign::Collect<Data = D>;
+trait Outside { type Meter; fn open(&self) -> &External<Self::Meter>; }
+fn consume<I: Instruments>(_: &impl Open<Meter = I>) {}
+fn read<I: Instruments>(_: &impl Read<Meter = I>) {}
+fn reveal<I: Instruments>(_: &impl Reveal<Meter = I>) {}
+fn unknown<I: Instruments>(_: &impl Outside<Meter = I>) {}
+type Mixed<T> = dyn Sample<Input = T, Output = T>;
+trait Both { type Meter; fn open(&self) -> &Mixed<Self::Meter>; }
+fn both<I: Instruments>(_: &impl Both<Meter = I>) {}
+type Wrapped<T> = dyn Sample<Input = T, Output = Vec<T>>;
+trait Many { type Meter; fn open(&self) -> &Wrapped<Self::Meter>; }
+fn many<I: Instruments>(_: &impl Many<Meter = I>) {}
+'''
+then.findings = [
+  { path = 'src/work/service.rs', line = 10 },
+  { path = 'src/work/service.rs', line = 11 },
+  { path = 'src/work/service.rs', line = 12 },
+  { path = 'src/work/service.rs', line = 15 },
+  { path = 'src/work/service.rs', line = 18 },
 ]

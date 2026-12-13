@@ -1,5 +1,9 @@
 # no-collaborator-params
 
+## 0.1.7
+
+Follow a returned trait object alias through its associated type bindings. A parameter used only for resolved bindings exposes a collaborator when an accessor or callback exposes a bound slot. Keep reporting unresolved uses, mixed uses with an exposed slot, and independent accessors.
+
 ## 0.1.6
 
 Resolve bare and `self::` parameter types against data structs in the same Rust module as the function, trait or implementation. A collaborator trait in another crate can share the name. Require an unconditional declaration as evidence. Conditional derives preserve the declaration. Treat imported names, conditional declarations, block-local functions, enums and aliases conservatively. Keep explicit trait paths, bounds, collaborator-holding structs and unresolved names subject to the check.
