@@ -1,7 +1,6 @@
 //! Per-file data lent during a walk, before and after binding the fact source.
 
 use crate::author::types::{ByteSlice, SourcePath};
-use crate::connection::interface::FactSource;
 use core::fmt;
 use ryo_relations::FileId;
 use ryo_tree::FileTree;
@@ -30,11 +29,7 @@ impl<W: crate::connection::interface::Fillers + ?Sized> fmt::Debug for ParsedFil
 }
 
 /// A file with a fact source bound to its reader's walk and instruments.
-// ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-pub struct FileFacts<'f, I, F = dyn FactSource<Instruments = I> + 'f>
-where
-    F: FactSource<Instruments = I> + ?Sized,
-{
+pub struct FileFacts<'f, I, F: ?Sized> {
     /// Finished file tree written by the walk.
     pub tree: &'f FileTree<I>,
     /// Raw source bytes of the file.
@@ -47,10 +42,7 @@ where
     pub facts: &'f mut F,
 }
 
-impl<I, F> fmt::Debug for FileFacts<'_, I, F>
-where
-    F: FactSource<Instruments = I> + ?Sized,
-{
+impl<I, F: ?Sized> fmt::Debug for FileFacts<'_, I, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FileFacts))
             .field(stringify!(file), &self.file)

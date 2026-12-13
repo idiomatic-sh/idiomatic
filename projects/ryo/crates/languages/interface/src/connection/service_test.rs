@@ -9,7 +9,7 @@ use super::{
     concepts::vocabulary::types::WalkVocabulary,
     constants::UNRENDERED_LANGUAGE_REASON,
     errors::WalkError,
-    interface::{Connection as _, FactSource as _, Fillers, NoSyntaxRenderer, SyntaxRenderer},
+    interface::{Connection as _, Fillers, NoSyntaxRenderer, SyntaxRenderer},
     service::ConnectionService,
     types::{
         Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
@@ -21,7 +21,7 @@ use crate::author::{
     types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage},
 };
 use crate::{Dictionaries as _, DictionaryFactory};
-use crate::{FileSources as _, WalkFiles};
+use crate::{FactSource as _, FileSources as _, WalkFiles};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
 use ryo_operators::{

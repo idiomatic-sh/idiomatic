@@ -1,8 +1,8 @@
 //! Lent `NumberedFile` payload handed from `NumberedWalk` to a worker consumer.
 
 use crate::author::types::Bytes;
+use crate::connection::concepts::file_visit::interface::FactSource;
 use crate::connection::concepts::vocabulary::types::FieldNames;
-use crate::connection::interface::FactSource;
 use crate::connection::types::FileCompleteness;
 use core::fmt;
 use ryo_relations::Symbol;

@@ -129,9 +129,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -331,9 +332,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -536,9 +538,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -728,9 +731,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -1040,9 +1044,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -1238,9 +1243,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,

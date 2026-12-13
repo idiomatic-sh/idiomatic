@@ -68,7 +68,9 @@ pub use author::types::{
 
 pub use connection::concepts::declared::types as declared;
 pub use connection::concepts::file_project::interface::FileProject;
-pub use connection::concepts::file_visit::interface::{FileSources, FileVisit, ParsedVisit};
+pub use connection::concepts::file_visit::interface::{
+    FactSource, FileSources, FileVisit, ParsedVisit,
+};
 pub use connection::concepts::file_visit::types::{FileFacts, ParsedFile};
 pub use connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 pub use connection::concepts::language_connection::types::LanguageConnection;
@@ -97,7 +99,7 @@ pub use connection::concepts::vocabulary::types::{
 pub use connection::constants::UNRENDERED_LANGUAGE_REASON;
 pub use connection::errors::{ProjectError, WalkError};
 pub use connection::interface::{
-    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills, NamedWriter,
+    Connection, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills, NamedWriter,
     NoSyntaxRenderer, ParsedNoteWriter, SourceNoteWriter, SyntaxRenderer,
 };
 pub use connection::service::{ConnectionService, WalkFiles};

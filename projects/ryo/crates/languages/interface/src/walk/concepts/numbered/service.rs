@@ -9,6 +9,7 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
+use crate::connection::concepts::file_visit::interface::FactSource;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::interface::{FileSources, ParsedVisit};
 use crate::connection::concepts::file_visit::types::FileFacts;
@@ -24,8 +25,8 @@ use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::errors::WalkError;
-use crate::connection::interface::{FactSource, SyntaxRenderer as _};
-use crate::connection::service::{BoundVisit, FileSource};
+use crate::connection::interface::SyntaxRenderer as _;
+use crate::connection::service::{BoundVisit, WalkFactSource};
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
@@ -60,20 +61,13 @@ where
     where
         'f: 'a,
     {
-        FileSource::<W, I> {
-            walk: &self.walk,
-            instruments: &self.instruments,
-            file,
-        }
+        WalkFactSource::<W, I>::new(&self.walk, &self.instruments, file)
     }
     fn bind<'v>(
         &'v self,
         consumer: &'v mut impl FileVisit<Instruments = I>,
     ) -> impl ParsedVisit<W> + 'v {
-        BoundVisit {
-            sources: self,
-            consumer,
-        }
+        BoundVisit::new(self, consumer)
     }
 }
 

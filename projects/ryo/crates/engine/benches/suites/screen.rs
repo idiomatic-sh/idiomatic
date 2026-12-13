@@ -254,7 +254,7 @@ where
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
 fn build_screen_state<I>(
     present: &str,
-    raw: &[FixtureFile],
+    raw: Vec<FixtureFile>,
     kit: I,
 ) -> Result<ScreenPrepared<I>, ReplayError>
 where
@@ -285,7 +285,9 @@ where
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let fn_shape = store.prepare(&relation_shape(Relation::Function));
     let link_shape = store.prepare(&relation_shape(Relation::TokenLink));
-    let walk = ScanWalk(std::sync::Arc::default(), Off);
+    let count = u32::try_from(raw.len())
+        .map_err(|_| ReplayError::new("screen fixture contains too many files"))?;
+    let walk = ScanWalk(std::sync::Arc::new((0..count).zip(raw).collect()), Off);
     let sources = ryo_language::WalkFiles::new(&walk, &Off);
     let empty_table = fill_token_links(
         &sources,
@@ -295,13 +297,15 @@ where
         &link_shape,
         &mut dict,
     )?;
-    let files = raw
-        .iter()
-        .enumerate()
-        .map(|(idx, file)| {
+    let files = (0..count)
+        .map(|idx| {
+            let file = walk
+                .0
+                .get(&idx)
+                .ok_or_else(|| ReplayError::new("missing screen fixture file"))?;
             prepare_file(
                 &sources,
-                u32::try_from(idx).unwrap_or(u32::MAX),
+                idx,
                 file,
                 &mut store,
                 &fn_shape,
@@ -439,7 +443,7 @@ where
             });
         }
         Ok(Preparation {
-            prepared: build_screen_state(&fixture.present_word, &fixture.files, kit)?,
+            prepared: build_screen_state(&fixture.present_word, fixture.files, kit)?,
             expected: ScreenObserved(
                 [exp[0], exp[1], exp[2], exp[3], exp[4]],
                 decisions,
@@ -482,7 +486,7 @@ pub(crate) fn contents_and_checks(bencher: Bencher<'_, '_>, count: u32) {
     let raw: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
-    if let Ok(mut state) = build_screen_state("target", &raw, Off) {
+    if let Ok(mut state) = build_screen_state("target", raw, Off) {
         let _ignored = run_screen_pass(&mut state, Some(bencher));
     }
 }
@@ -500,7 +504,7 @@ pub(crate) fn branch_case(
         Branch::Recovered => ([1, 2, 0, 0, 1], [Verdict::Run; 2]),
     };
     Ok(Preparation {
-        prepared: build_screen_state(&word, &[file], kit)?,
+        prepared: build_screen_state(&word, vec![file], kit)?,
         expected: ScreenObserved(counts, vec![verdicts], vec![Relation::Function]),
     })
 }

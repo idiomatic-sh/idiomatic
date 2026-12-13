@@ -3,9 +3,9 @@
 use super::types::NumberedFile;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes};
+use crate::connection::concepts::file_visit::interface::FactSource;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::errors::WalkError;
-use crate::connection::interface::FactSource;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };

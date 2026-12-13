@@ -1427,9 +1427,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -16741,9 +16742,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -17314,7 +17316,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 104 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 105 },
 ]
 
 [[scenarios]]
@@ -17664,9 +17666,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -18238,7 +18241,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 107 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 108 },
 ]
 
 [[scenarios]]
@@ -19597,9 +19600,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -20518,9 +20522,10 @@ where
         _scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        self.ports
-            .syntax
-            .read(SyntaxSource(request.source.into()), tree);
+        self.ports.instruments.measure(
+            ryo_language::PointName::from(concat!(module_path!(), "::walk_syntax")),
+            || self.ports.syntax.read(SyntaxSource(request.source.into()), tree),
+        );
         let table = ryo_language::finished(tree);
         let mut file = DemoFile {
             table,
@@ -21091,7 +21096,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 105 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 106 },
 ]
 
 [[scenarios]]

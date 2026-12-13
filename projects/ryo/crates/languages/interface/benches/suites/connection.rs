@@ -10,13 +10,10 @@ use ryo_language::{
     FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _,
     LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText, NameText,
     NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead,
-    Relation, RenderContext, RenderOutcome, RenderRequest, Repository, RootPath, Rows, Symbols,
-    link,
+    Relation, RenderContext, Repository, RootPath, Rows, Symbols, link,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
-use ryo_language::{
-    FileFacts, FileSources as _, FileVisit, ParsedFile, ParsedVisit as _, WalkFiles,
-};
+use ryo_language::{FileSources as _, ParsedFile, ParsedVisit as _, WalkFiles};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{StoredRead as _, Tables as _};
@@ -387,7 +384,7 @@ where
                 observed.named_rows = observed.named_rows.saturating_add(rows);
             }
         }
-        let mut render = RenderVisit {
+        let mut render = crate::connection_fake::RenderVisit {
             context: &context,
             words: &mut words,
             rendered: &mut observed.rendered,
@@ -404,37 +401,6 @@ where
     (observed.linked_count, observed.declarations_match) =
         run_linked_port_dispatch(fixture, kit, &mut symbols, &mut observed.project_rows);
     observed
-}
-
-/// Render the captured nodes through the same bound visitor used by the reader.
-struct RenderVisit<'a, I> {
-    /// Render request context.
-    context: &'a RenderContext,
-    /// Per-file dictionary.
-    words: &'a mut Dictionary<I>,
-    /// Verified render count.
-    rendered: &'a mut u64,
-}
-
-impl<I: Instruments> FileVisit for RenderVisit<'_, I> {
-    type Instruments = I;
-    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
-    where
-        F: ryo_language::FactSource<Instruments = I>,
-    {
-        for node_idx in 0_u32..2_u32 {
-            let render_req = RenderRequest {
-                node: Position::from(node_idx),
-                context: self.context,
-            };
-            if matches!(
-                file.facts.render(render_req, self.words),
-                Ok(RenderOutcome::Rendered(_))
-            ) {
-                *self.rendered = self.rendered.saturating_add(1_u64);
-            }
-        }
-    }
 }
 
 /// Exercises `link!` and `LanguagePortService` (`LanguagePort`) over the corpus manifest inventory.

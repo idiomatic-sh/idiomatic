@@ -3,8 +3,8 @@
 use super::types::FileFacts;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes, SourcePath};
+use crate::connection::concepts::file_visit::interface::FactSource;
 use crate::connection::errors::WalkError;
-use crate::connection::interface::FactSource;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };

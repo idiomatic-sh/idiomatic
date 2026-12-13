@@ -1,7 +1,7 @@
-//! `ConnectionService`, `FileSource`, and `link!`.
+//! `ConnectionService`, `WalkFactSource`, and `link!`.
 
 use super::concepts::file_visit::{
-    interface::{FileSources, FileVisit, ParsedVisit},
+    interface::{FactSource, FileSources, FileVisit, ParsedVisit},
     types::{FileFacts, ParsedFile},
 };
 use super::concepts::filler_writer::types::FillResult;
@@ -9,8 +9,8 @@ use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoi
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
-    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills,
-    NoSyntaxRenderer, SyntaxRenderer,
+    Connection, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills, NoSyntaxRenderer,
+    SyntaxRenderer,
 };
 use super::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -150,30 +150,30 @@ impl<W: Fillers> FileSources<W> for WalkFiles<'_, W> {
     where
         'f: 'a,
     {
-        FileSource::<W, _> {
-            walk: self.walk,
-            file,
-            instruments: self.instruments,
-        }
+        WalkFactSource::<W, _>::new(self.walk, self.instruments, file)
     }
 
     fn bind<'v>(
         &'v self,
         consumer: &'v mut impl FileVisit<Instruments = W::Instruments>,
     ) -> impl ParsedVisit<W> + 'v {
-        BoundVisit {
-            sources: self,
-            consumer,
-        }
+        BoundVisit::new(self, consumer)
     }
 }
 
 /// Short-lived output borrow for a single call to the provider.
 pub(crate) struct BoundVisit<'v, S, V> {
     /// Worker-scoped sources.
-    pub(crate) sources: &'v S,
+    sources: &'v S,
     /// Recipient of the bound file.
-    pub(crate) consumer: &'v mut V,
+    consumer: &'v mut V,
+}
+
+impl<'v, S, V> BoundVisit<'v, S, V> {
+    /// Borrow the selected source and the destination for one visit.
+    pub(crate) const fn new(sources: &'v S, consumer: &'v mut V) -> Self {
+        Self { sources, consumer }
+    }
 }
 
 impl<W: Fillers, S: FileSources<W>, V: FileVisit<Instruments = W::Instruments>> ParsedVisit<W>
@@ -192,17 +192,28 @@ impl<W: Fillers, S: FileSources<W>, V: FileVisit<Instruments = W::Instruments>> 
 }
 
 /// Concrete `FactSource` lent by `FileSources::file_source`.
-pub(crate) struct FileSource<'a, 'f, W, I>
+pub(crate) struct WalkFactSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
 {
     /// Walk that owns the provider's fill behavior.
-    pub(crate) walk: &'a W,
+    walk: &'a W,
     /// Language's per-file state lent for the visit.
-    pub(crate) file: &'a mut W::File<'f>,
+    file: &'a mut W::File<'f>,
     /// Measuring kit held by the language walk.
-    pub(crate) instruments: &'a I,
+    instruments: &'a I,
+}
+
+impl<'a, 'f: 'a, W: Fillers<Instruments = I>, I> WalkFactSource<'a, 'f, W, I> {
+    /// Keep the file borrow local to the active parse.
+    pub(crate) const fn new(walk: &'a W, instruments: &'a I, file: &'a mut W::File<'f>) -> Self {
+        Self {
+            walk,
+            file,
+            instruments,
+        }
+    }
 }
 
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
@@ -254,7 +265,7 @@ macro_rules! fill_arm {
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        impl<W, I> FileSource<'_, '_, W, I>
+        impl<W, I> WalkFactSource<'_, '_, W, I>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
@@ -277,7 +288,7 @@ macro_rules! file_source_answers {
             }
         }
 
-        impl<W, I> FactSource for FileSource<'_, '_, W, I>
+        impl<W, I> FactSource for WalkFactSource<'_, '_, W, I>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,

@@ -218,7 +218,7 @@ impl<I: Instruments> FillItem for TokenLinkFill<I> {
     }
 }
 
-/// Fills one pooled local fake `token-link` table via `WalkFiles`.
+/// Fills one pooled local fake `token-link` table via `FileSources`.
 pub(crate) fn fill_token_links(
     sources: &impl FileSources<ScanWalk<Off>>,
     file: FileId,
@@ -238,7 +238,7 @@ pub(crate) fn fill_token_links(
         .map_err(|err| ReplayError::new(err.to_string()))
 }
 
-/// Fills one pooled local fake `function` table from `tree` and `source` via `WalkFiles`.
+/// Fills one pooled local fake `function` table from `tree` and `source` via `FileSources`.
 pub(crate) fn fill_functions(
     sources: &impl FileSources<ScanWalk<Off>>,
     file: FileId,

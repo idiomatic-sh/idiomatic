@@ -1,6 +1,5 @@
 //! Captured connection adapter for language interface replays.
 
-use ryo_language::DictionaryFactory;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
@@ -13,6 +12,7 @@ use ryo_language::{
     Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath, SourceWords,
     Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError, WalkRequest, absent,
 };
+use ryo_language::{DictionaryFactory, FileFacts, FileVisit, RenderContext};
 use ryo_language::{Expansions, Symbol};
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_symbols::{Dictionary, Intern as _, TextBytes};
@@ -654,4 +654,35 @@ pub(crate) fn verify_registration(
         .eq(expected.lines())
         .then_some(())
         .ok_or_else(|| ReplayError::new(format!("registration differs: {lines:?}")))
+}
+
+/// Render the captured nodes through the same bound visitor used by the reader.
+pub(crate) struct RenderVisit<'a, I> {
+    /// Render request context.
+    pub(crate) context: &'a RenderContext,
+    /// Per-file dictionary.
+    pub(crate) words: &'a mut Dictionary<I>,
+    /// Verified render count.
+    pub(crate) rendered: &'a mut u64,
+}
+
+impl<I: instrumentation::Instruments> FileVisit for RenderVisit<'_, I> {
+    type Instruments = I;
+    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
+    where
+        F: ryo_language::FactSource<Instruments = I>,
+    {
+        for node_idx in 0_u32..2_u32 {
+            let render_req = RenderRequest {
+                node: Position::from(node_idx),
+                context: self.context,
+            };
+            if matches!(
+                file.facts.render(render_req, self.words),
+                Ok(RenderOutcome::Rendered(_))
+            ) {
+                *self.rendered = self.rendered.saturating_add(1_u64);
+            }
+        }
+    }
 }
