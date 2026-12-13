@@ -73,7 +73,12 @@ fn subject((token_kind, raw): Input) -> Value {
     let kit = crate::fixtures::contract::QuietKit;
     let view =
         crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
-    let values = WalkedValuesService::new(view, ryo_language::DecodedService, kit);
+    let values = WalkedValuesService::new(
+        view,
+        ryo_language::DecodedService,
+        kit,
+        crate::SyntaxService::new(kit),
+    );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));

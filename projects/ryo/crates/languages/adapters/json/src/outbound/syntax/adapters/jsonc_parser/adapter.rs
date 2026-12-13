@@ -25,7 +25,9 @@ use ryo_language::{ByteSlice, Count, FileTreeWriter, Trees};
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxJsoncParserAdapter<I, V, T> {
+pub(crate) struct SyntaxJsoncParserAdapter<I, V, T, G> {
+    /// Interprets value kinds and assigns field codes.
+    pub(crate) grammar: G,
     /// Records decoded strings in the selected file view.
     pub(crate) view: V,
     /// Supplies the readable source prefix.
@@ -54,7 +56,8 @@ impl<
     I: ryo_language::Instruments,
     V: crate::domain::file_view::interface::FileView + Send + Sync,
     T: Trees + Send + Sync,
-> SyntaxPort<I> for SyntaxJsoncParserAdapter<I, V, T>
+    G: crate::domain::syntax::interface::Syntax + Send + Sync,
+> SyntaxPort<I> for SyntaxJsoncParserAdapter<I, V, T, G>
 {
     fn read(
         &self,
@@ -76,6 +79,7 @@ impl<
         let outcome = parsed(content);
         let mut writer = JsonTokenWriter::new(
             &self.view,
+            &self.grammar,
             builder,
             decodings,
             open,

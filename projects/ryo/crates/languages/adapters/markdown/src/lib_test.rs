@@ -278,7 +278,7 @@ fn defines_dispatch_uses_the_bound_html_label_reader() -> Result<(), ryo_languag
         &demand,
     )?;
     let custom = fill_with(
-        &crate::bind_walk(QuietKit, DataLabels),
+        &crate::bind_walk(QuietKit, DataLabels, crate::SyntaxService::new(QuietKit)),
         SourcePath::from("page.md"),
         SyntaxSource(source),
         Relation::Defines,
@@ -333,5 +333,81 @@ fn project_resolution_uses_the_bound_receipt_reader() -> Result<(), ryo_language
     })?;
     assert!(receipts.0.load(std::sync::atomic::Ordering::Relaxed));
     assert_eq!(resolved.observed_entries, expected);
+    Ok(())
+}
+
+use crate::domain::syntax::interface::Syntax;
+use crate::domain::syntax::types::{Field, Kind};
+
+/// Marks the selected field vocabulary and counts classifications on a real walk.
+#[derive(Clone)]
+struct GrammarProbe {
+    /// Grammar for the language's unchanged numeric codes and kinds.
+    grammar: crate::SyntaxService<QuietKit>,
+    /// Shared across the vocabulary and parser bindings.
+    visits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Syntax for GrammarProbe {
+    fn names(&self) -> ryo_language::WalkKinds {
+        self.grammar.names()
+    }
+    fn fields(&self) -> impl Iterator<Item = Field> {
+        self.grammar.fields()
+    }
+    fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
+        if field == Field::Value {
+            ryo_language::NameText::from("selected-value")
+        } else {
+            self.grammar.field_name(field)
+        }
+    }
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        self.grammar.field_bits(field)
+    }
+
+    fn field_between(&self, parent: Kind, element: Kind) -> Field {
+        if element == Kind::Node(crate::domain::nodes::types::Node::Heading) {
+            let _previous = self
+                .visits
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.grammar.field_between(parent, element)
+    }
+}
+
+#[test]
+fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language::WalkError> {
+    use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::Fillers as _;
+    use ryo_language::{Count, Defines, RelationsItem as _, SourcePath};
+
+    let visits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let grammar = GrammarProbe {
+        grammar: crate::SyntaxService::new(QuietKit),
+        visits: std::sync::Arc::clone(&visits),
+    };
+    let walk = crate::bind_walk(QuietKit, crate::LabelsService::new(QuietKit), grammar);
+    let names = walk.vocabulary();
+    assert_eq!(
+        names.fields.0.get(2).copied(),
+        Some(ryo_language::NameText::from("selected-value")),
+        "the walk must use the selected field spelling"
+    );
+    assert_eq!(names.fixed.0.len(), 0, "no fixed names");
+    let result = fill_with(
+        &walk,
+        SourcePath::from("page.md"),
+        SyntaxSource(b"# Heading"),
+        Defines::relation(),
+        &all_columns(Count::from(Defines::columns().len())),
+    )?;
+    assert_eq!(usize::from(result.rows), 1, "one populated relation row");
+    assert_eq!(
+        visits.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "the parser assigns one heading role"
+    );
     Ok(())
 }

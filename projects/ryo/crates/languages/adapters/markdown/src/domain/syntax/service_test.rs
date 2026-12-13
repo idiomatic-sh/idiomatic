@@ -1,7 +1,8 @@
 //! The `syntax` service's cases.
 
-use super::service::{field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds};
+use super::service::{kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::interface::Syntax as _;
 use std::borrow::Cow;
 
 /// What a row asks of the service.
@@ -38,6 +39,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one syntax vocabulary query.
 fn subject(question: Input) -> Value {
+    let grammar =
+        crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit);
     let answer = match question {
         Question::Every => {
             let round = kinds().all(|kind| {
@@ -45,12 +48,13 @@ fn subject(question: Input) -> Value {
             });
             format!("{round} {}", kinds().count())
         }
-        Question::Roles => fields()
+        Question::Roles => grammar
+            .fields()
             .map(|field| {
                 format!(
                     "{}:{}",
-                    u16::from(field_bits(field)),
-                    <&str>::from(field_name(field))
+                    u16::from(grammar.field_bits(field)),
+                    <&str>::from(grammar.field_name(field))
                 )
             })
             .collect::<Vec<_>>()

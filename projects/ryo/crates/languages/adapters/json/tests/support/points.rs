@@ -10,7 +10,7 @@ use ryo_language::{
 use std::sync::{Arc, Mutex};
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -99,6 +99,7 @@ fn assert_all_points_lifo_balanced(events: &[Event]) {
 
 /// Runs the `JsonPoint` instrumentation check across valid, JSONC, syntax-error, and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_vocabulary()?;
     let log = PointLog::default();
     let linked =
         ryo_json::linked(log.clone()).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
@@ -170,5 +171,26 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         "declined path must not read a prefix"
     );
     assert_all_points_lifo_balanced(&after_error);
+    Ok(())
+}
+
+/// The selected grammar records inside vocabulary assembly on the same kit.
+fn check_vocabulary() -> Result<(), String> {
+    const VOCABULARY: &str = "ryo_json::inbound::use_cases::walk::service::vocabulary";
+    const KINDS: &str = "ryo_json::domain::syntax::service::kind_names";
+    let log = PointLog::default();
+    let linked = ryo_json::linked(log.clone()).map_err(|err| err.to_string())?;
+    let before = log.snapshot()?.len();
+    let _names = linked.walk().vocabulary();
+    assert_eq!(
+        log.snapshot()?.into_iter().skip(before).collect::<Vec<_>>(),
+        [
+            Event::Enter(VOCABULARY),
+            Event::Enter(KINDS),
+            Event::Leave(KINDS, 0),
+            Event::Leave(VOCABULARY, 0),
+        ],
+        "the full vocabulary encloses exactly one ordered grammar read"
+    );
     Ok(())
 }

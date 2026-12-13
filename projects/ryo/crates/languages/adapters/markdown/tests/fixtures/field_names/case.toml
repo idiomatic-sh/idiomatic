@@ -1,0 +1,31 @@
+corpus_revision = "177a371982649bdbff0038c38fcda0a59c189253"
+engine_revision = "177a371982649bdbff0038c38fcda0a59c189253"
+producer = "Markdown grammar field codes transcribed in numeric order from the independent syntax contract cases."
+
+[[files]]
+path = "language.txt"
+roles = ["input"]
+sha256 = "200c6cf31eb5f115e81f5b82a9e2cbc57b0379f26f13f98889baff338b0e9729"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "c152e583735edb87564060bc796945205774308e37d9c1867e6944263954bd6e"
+
+[components]
+"fields.names" = "src/inbound/use_cases/walk/service.rs"
+
+[operations]
+"fields.names" = 1
+
+[entry_clocks]
+"fields.names" = "ryo_markdown::inbound::use_cases::walk::service::vocabulary"
+
+[expected_outputs]
+"fields.names" = ["ordered-fields"]
+
+[[points]]
+operation = "fields.names"
+point = "ryo_markdown::inbound::use_cases::walk::service::vocabulary"
+calls = 1
+counts = {}

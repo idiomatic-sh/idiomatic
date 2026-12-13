@@ -24,9 +24,11 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, L, O, M> {
+pub(crate) struct WalkPorts<S, L, O, M, K> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
+    /// Vocabulary composed from the same grammar as the parser.
+    pub(crate) vocabulary: K,
     /// Per-file model reset.
     pub(crate) model: M,
     /// Syntax parser adapter.
@@ -76,8 +78,8 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, L: Language, O: FileView<Instruments = I>, M: Model, I, D> WalkUseCase
-    for JsonWalk<WalkPorts<S, L, O, M>, I, D>
+impl<S, L: Language, O: FileView<Instruments = I>, M: Model, I, D, K> WalkUseCase
+    for JsonWalk<WalkPorts<S, L, O, M, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

@@ -15,7 +15,7 @@ const MARKDOWN_POINTS: [&str; 3] = [
 ];
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -103,6 +103,7 @@ fn assert_lifo_and_paired(events: &[Event], expected_files: usize) {
 
 /// Runs the Markdown instrumentation point check across valid and declined files.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_vocabulary()?;
     check_writer_rounds()?;
     let log = PointLog::default();
     let linked = ryo_markdown::linked(log.clone())
@@ -287,4 +288,25 @@ fn assert_writer_order(
         scopes,
     ];
     assert_eq!(actual, ordered, "one writer per request for {source}");
+}
+
+/// The selected grammar records inside vocabulary assembly on the same kit.
+fn check_vocabulary() -> Result<(), String> {
+    const VOCABULARY: &str = "ryo_markdown::inbound::use_cases::walk::service::vocabulary";
+    const KINDS: &str = "ryo_markdown::domain::syntax::service::kind_names";
+    let log = PointLog::default();
+    let linked = ryo_markdown::linked(log.clone()).map_err(|err| err.to_string())?;
+    let before = log.snapshot()?.len();
+    let _names = linked.walk().vocabulary();
+    assert_eq!(
+        log.snapshot()?.into_iter().skip(before).collect::<Vec<_>>(),
+        [
+            Event::Enter(VOCABULARY),
+            Event::Enter(KINDS),
+            Event::Leave(KINDS, 0),
+            Event::Leave(VOCABULARY, 0),
+        ],
+        "the full vocabulary encloses exactly one ordered grammar read"
+    );
+    Ok(())
 }

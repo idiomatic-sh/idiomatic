@@ -5,8 +5,8 @@ use super::super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{interface::Syntax as _, service::kind_bits};
 use crate::fixtures::contracts::view;
 use ryo_language::{
     ByteSlice, Count, FileId, FileTree, NameText, Offset, Position, SourcePath, TreeWrite as _,
@@ -78,6 +78,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a synthetic heading tree and reads its written text and heading level.
 fn check_heading_level() -> Value {
+    let grammar = crate::SyntaxService::new(crate::fixtures::contract::QuietKit);
     let source = b"## hi\n";
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
@@ -87,17 +88,17 @@ fn check_heading_level() -> Value {
         let mut builder = writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),
-            field_bits(Field::None),
+            grammar.field_bits(Field::None),
             Offset::from(0_u32),
         );
         builder.enter_node(
             kind_bits(Kind::Node(Node::Heading)),
-            field_bits(Field::Children),
+            grammar.field_bits(Field::Children),
             Offset::from(0_u32),
         );
         builder.token(
             kind_bits(Kind::Extra(Extra::Markup)),
-            field_bits(Field::None),
+            grammar.field_bits(Field::None),
             Offset::from(0_u32),
             Offset::from(3_u32),
         );
@@ -109,7 +110,7 @@ fn check_heading_level() -> Value {
         );
         builder.token(
             kind_bits(Kind::Node(Node::Text)),
-            field_bits(Field::Children),
+            grammar.field_bits(Field::Children),
             Offset::from(3_u32),
             Offset::from(5_u32),
         );
@@ -132,6 +133,7 @@ fn check_heading_level() -> Value {
 
 /// Builds a synthetic inline-code tree and reads its recorded decoded text.
 fn check_decoded_span() -> Value {
+    let grammar = crate::SyntaxService::new(crate::fixtures::contract::QuietKit);
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
@@ -140,12 +142,12 @@ fn check_decoded_span() -> Value {
         let mut builder = writer(&mut tree, Count::from(64_usize));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),
-            field_bits(Field::None),
+            grammar.field_bits(Field::None),
             Offset::from(0_u32),
         );
         builder.token(
             kind_bits(Kind::Node(Node::InlineCode)),
-            field_bits(Field::Children),
+            grammar.field_bits(Field::Children),
             Offset::from(0_u32),
             Offset::from(5_u32),
         );
@@ -266,6 +268,7 @@ fn recorded_token() -> Value {
         QuietKit,
         MarkedTokens(reader.clone()),
         ryo_language::SourceTextService::owned(QuietKit),
+        crate::SyntaxService::new(QuietKit),
     );
     let source = b"` code `";
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));

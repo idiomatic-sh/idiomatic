@@ -8,15 +8,17 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::RecordDecoded;
 use crate::domain::file_view::types::{Decodings, PendingCarry, WalkBuffers};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::{interface::Syntax, service::kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
 
 /// Writes a lossless Markdown syntax tree into `FileTreeWriter` using reused scratch buffers.
-pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, R> {
+pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, R, G> {
     /// Records token text for the relation readers.
     decoded: &'d R,
+    /// Field rules shared by all writers of this provider.
+    grammar: &'d G,
     /// Target file tree writer.
     pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// Source file bytes for gap whitespace/markup classification.
@@ -33,15 +35,17 @@ pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, R> {
 
 /// Binds the recorder once, lending it to each file's writer.
 #[derive(Debug)]
-pub(super) struct NumberedWriters<R> {
+pub(super) struct NumberedWriters<R, G> {
     /// Token text recorder chosen at provider composition.
     decoded: R,
+    /// The same grammar assigns the root code and all descendant codes.
+    pub(super) grammar: G,
 }
 
-impl<R: RecordDecoded> NumberedWriters<R> {
+impl<R: RecordDecoded, G: Syntax> NumberedWriters<R, G> {
     /// Select the recorder for all files.
-    pub(super) const fn new(decoded: R) -> Self {
-        Self { decoded }
+    pub(super) const fn new(decoded: R, grammar: G) -> Self {
+        Self { decoded, grammar }
     }
 
     /// Opens a numbered writer whose document root node is already entered on `builder`.
@@ -51,7 +55,7 @@ impl<R: RecordDecoded> NumberedWriters<R> {
         source: ByteSlice<'s>,
         decodings: &'d mut Decodings,
         walk: &'d mut WalkBuffers,
-    ) -> NumberedWriter<'b, 'w, 'd, 's, I, R>
+    ) -> NumberedWriter<'b, 'w, 'd, 's, I, R, G>
     where
         I: ryo_language::Instruments,
     {
@@ -60,6 +64,7 @@ impl<R: RecordDecoded> NumberedWriters<R> {
         NumberedWriter {
             builder,
             decoded: &self.decoded,
+            grammar: &self.grammar,
             source,
             decodings,
             walk,
@@ -69,15 +74,19 @@ impl<R: RecordDecoded> NumberedWriters<R> {
     }
 }
 
-impl<I: ryo_language::Instruments, R: RecordDecoded> NumberedWriter<'_, '_, '_, '_, I, R> {
+impl<I: ryo_language::Instruments, R: RecordDecoded, G: Syntax>
+    NumberedWriter<'_, '_, '_, '_, I, R, G>
+{
     /// Computes the field code for `kind` under the currently open parent node.
     fn field(&self, kind: Kind) -> FieldCode {
         let role = self
             .walk
             .numbered_open
             .last()
-            .map_or(Field::None, |parent| field_between(*parent, kind));
-        field_bits(role)
+            .map_or(Field::None, |parent| {
+                self.grammar.field_between(*parent, kind)
+            });
+        self.grammar.field_bits(role)
     }
 
     /// Emits a plain token of `kind` over `from..to`.

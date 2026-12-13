@@ -24,9 +24,11 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the Markdown walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, L, V> {
+pub(crate) struct WalkPorts<S, L, V, K> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: L,
+    /// Vocabulary composed from the same grammar as the parser.
+    pub(crate) vocabulary: K,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
     /// Opens the completed file for relation dispatch.
@@ -91,8 +93,8 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, L: Language, V: FileView<Instruments = I>, I, D> WalkUseCase
-    for MarkdownWalk<WalkPorts<S, L, V>, I, D>
+impl<S, L: Language, V: FileView<Instruments = I>, I, D, K> WalkUseCase
+    for MarkdownWalk<WalkPorts<S, L, V, K>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

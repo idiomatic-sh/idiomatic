@@ -9,7 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, DECIMAL, LINE_COMMENT_OPEN,
 };
-use crate::domain::syntax::service::is_value;
+use crate::domain::syntax::interface::Syntax;
 use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -19,21 +19,26 @@ use ryo_language::{
 
 /// Computes relation cells and lazy container ordinals for the linked walk.
 #[derive(Debug)]
-pub(crate) struct WalkedValuesService<V, D, I> {
+pub(crate) struct WalkedValuesService<V, D, I, G> {
     /// File operations chosen by the walk.
     view: V,
     /// Number formatting.
     decode: D,
+    /// Same grammar that assigns value fields when writing.
+    grammar: G,
     /// Measures the first request for container ordinals.
     instruments: I,
 }
 
-impl<V: FileView, D: Decoded, I: ryo_language::Instruments> WalkedValuesService<V, D, I> {
+impl<V: FileView, D: Decoded, I: ryo_language::Instruments, G: Syntax>
+    WalkedValuesService<V, D, I, G>
+{
     /// Bind the selected readers before any files are opened.
-    pub(crate) const fn new(view: V, decode: D, instruments: I) -> Self {
+    pub(crate) const fn new(view: V, decode: D, instruments: I, grammar: G) -> Self {
         Self {
             view,
             decode,
+            grammar,
             instruments,
         }
     }
@@ -53,8 +58,8 @@ impl<V: FileView, D: Decoded, I: ryo_language::Instruments> WalkedValuesService<
     }
 }
 
-impl<V: FileView, D: Decoded, I: ryo_language::Instruments> WalkedValues
-    for WalkedValuesService<V, D, I>
+impl<V: FileView, D: Decoded, I: ryo_language::Instruments, G: Syntax> WalkedValues
+    for WalkedValuesService<V, D, I, G>
 {
     fn modelled<'a, K>(&self, file: &'a mut JsonFile<'_, K>) -> ModelledFile<'a, K>
     where
@@ -127,7 +132,9 @@ impl<V: FileView, D: Decoded, I: ryo_language::Instruments> WalkedValues
             .children(syntax, member)
             .iter()
             .copied()
-            .rfind(|child| is_value(self.view.kind(syntax, *child)) == Valueness::Value)
+            .rfind(|child| {
+                self.grammar.is_value(self.view.kind(syntax, *child)) == Valueness::Value
+            })
     }
 
     fn holder(
@@ -332,7 +339,9 @@ impl<V: FileView, D: Decoded, I: ryo_language::Instruments> WalkedValues
             for &child in self.view.children(syntax, container) {
                 let counts = match counting {
                     Counted::Members => self.view.kind(syntax, child) == Kind::Node(Node::Member),
-                    Counted::Values => is_value(self.view.kind(syntax, child)) == Valueness::Value,
+                    Counted::Values => {
+                        self.grammar.is_value(self.view.kind(syntax, child)) == Valueness::Value
+                    }
                 };
                 if counts
                     && let Some(slot) = model

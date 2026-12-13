@@ -9,9 +9,10 @@ pub(crate) fn pulldown_cmark<I>(
     instruments: I,
     decoded: impl crate::domain::file_view::interface::RecordDecoded + Send + Sync,
     source: impl ryo_language::Trees + Send + Sync,
+    grammar: impl crate::domain::syntax::interface::Syntax + Send + Sync,
 ) -> impl SyntaxPort<I>
 where
     I: ryo_language::Instruments,
 {
-    SyntaxPulldownCmarkAdapter::new(instruments, decoded, source)
+    SyntaxPulldownCmarkAdapter::new(instruments, decoded, source, grammar)
 }

@@ -17,8 +17,8 @@ use crate::domain::file_view::types::{
     Decodings, DefinitionRecord, OpenSection, PendingCarry, TextSlice, WalkBuffers,
 };
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind, Level};
+use crate::domain::syntax::{interface::Syntax, service::kind_bits};
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use pulldown_cmark::{Event, Parser, Tag, TagEnd};
@@ -28,21 +28,23 @@ use ryo_language::{
 
 /// The `pulldown_cmark` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxPulldownCmarkAdapter<I, R, T> {
+pub(crate) struct SyntaxPulldownCmarkAdapter<I, R, T, G> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Token text recorder shared by all numbered writers.
-    writers: NumberedWriters<R>,
+    writers: NumberedWriters<R, G>,
     /// Reads the valid UTF-8 source prefix.
     source: T,
 }
 
-impl<I: ryo_language::Instruments, R: RecordDecoded, T: Trees> SyntaxPulldownCmarkAdapter<I, R, T> {
+impl<I: ryo_language::Instruments, R: RecordDecoded, T: Trees, G: Syntax>
+    SyntaxPulldownCmarkAdapter<I, R, T, G>
+{
     /// Bind parser dependencies once per provider.
-    pub(crate) const fn new(instruments: I, decoded: R, source: T) -> Self {
+    pub(crate) const fn new(instruments: I, decoded: R, source: T, grammar: G) -> Self {
         Self {
             instruments,
-            writers: NumberedWriters::new(decoded),
+            writers: NumberedWriters::new(decoded, grammar),
             source,
         }
     }
@@ -55,7 +57,15 @@ fn offset(index: Count) -> Offset {
 
 /// Closes open sections according to `closing`, leaving each section node where its last block ended.
 fn close_sections(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl ryo_language::Instruments,
+        impl RecordDecoded,
+        impl Syntax,
+    >,
     closing: Closing,
 ) {
     while let Some(open) = writer.walk.sections.last().copied() {
@@ -80,7 +90,15 @@ fn close_sections(
 
 /// Opens the section of a heading `level` deep at `stretch.start`, closing shallower/equal sibling sections first.
 fn open_section(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl ryo_language::Instruments,
+        impl RecordDecoded,
+        impl Syntax,
+    >,
     level: Level,
     stretch: Stretch,
 ) {
@@ -92,7 +110,15 @@ fn open_section(
 
 /// Opens a construct node of `kind` at `stretch.start`.
 fn enter_construct(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl ryo_language::Instruments,
+        impl RecordDecoded,
+        impl Syntax,
+    >,
     kind: Kind,
     stretch: Stretch,
 ) {
@@ -102,7 +128,15 @@ fn enter_construct(
 
 /// Closes the innermost open construct and any sections inside it.
 fn leave_construct(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl ryo_language::Instruments,
+        impl RecordDecoded,
+        impl Syntax,
+    >,
     stretch: Stretch,
 ) {
     let depth = Count::from(writer.walk.open.len());
@@ -116,7 +150,15 @@ fn leave_construct(
 
 /// Emits a leaf event token with optional decoded text.
 fn emit_event(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl ryo_language::Instruments,
+        impl RecordDecoded,
+        impl Syntax,
+    >,
     event: &Event<'_>,
     within: Within,
     stretch: Stretch,
@@ -134,7 +176,15 @@ fn emit_event(
 
 /// Dispatches one parser event into `writer`, updating `within` state.
 fn handle_event(
-    writer: &mut NumberedWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl RecordDecoded>,
+    writer: &mut NumberedWriter<
+        '_,
+        '_,
+        '_,
+        '_,
+        impl ryo_language::Instruments,
+        impl RecordDecoded,
+        impl Syntax,
+    >,
     within: &mut Within,
     event: &Event<'_>,
     stretch: Stretch,
@@ -209,8 +259,12 @@ fn handle_event(
     }
 }
 
-impl<I: ryo_language::Instruments, R: RecordDecoded + Send + Sync, T: Trees + Send + Sync>
-    SyntaxPort<I> for SyntaxPulldownCmarkAdapter<I, R, T>
+impl<
+    I: ryo_language::Instruments,
+    R: RecordDecoded + Send + Sync,
+    T: Trees + Send + Sync,
+    G: Syntax + Send + Sync,
+> SyntaxPort<I> for SyntaxPulldownCmarkAdapter<I, R, T, G>
 {
     fn read(
         &self,
@@ -231,7 +285,7 @@ impl<I: ryo_language::Instruments, R: RecordDecoded + Send + Sync, T: Trees + Se
         ));
         builder.enter_node(
             kind_bits(Kind::Node(Node::Root)),
-            field_bits(Field::None),
+            self.writers.grammar.field_bits(Field::None),
             Offset::from(0_u32),
         );
         let parser = Parser::new_ext(content.0, OPTIONS);

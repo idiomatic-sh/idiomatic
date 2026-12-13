@@ -40,5 +40,6 @@ pub(crate) fn parser() -> impl crate::outbound::syntax::interface::SyntaxPort<Qu
         QuietKit,
         view(),
         ryo_language::SourceTextService::owned(QuietKit),
+        crate::SyntaxService::new(QuietKit),
     )
 }

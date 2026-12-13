@@ -4,8 +4,8 @@ use super::super::interface::SyntaxPort;
 use super::super::types::SyntaxSource;
 use crate::domain::file_view::types::{Decodings, WalkBuffers};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, kind_bits};
-use crate::domain::syntax::types::{Field, Kind};
+use crate::domain::syntax::service::kind_bits;
+use crate::domain::syntax::types::Kind;
 use ryo_language::{FileTreeWriter, Offset, TreeWrite as _};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a document holding one paragraph of text.
@@ -22,7 +22,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
     ) {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let none = field_bits(Field::None);
+        let none = ryo_language::FieldCode::from(0_u16);
         builder.enter_node(kind_bits(Kind::Node(Node::Root)), none, start);
         builder.enter_node(kind_bits(Kind::Node(Node::Paragraph)), none, start);
         builder.token(kind_bits(Kind::Node(Node::Text)), none, start, end);

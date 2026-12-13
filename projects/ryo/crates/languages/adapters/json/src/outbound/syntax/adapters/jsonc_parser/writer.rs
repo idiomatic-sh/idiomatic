@@ -10,8 +10,8 @@ use super::types::{DiagnosticCount, JsoncText, Piece, Reporting, TokenCursor};
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{DecodedString, Decodings, MemberNaming, OpenConstruct};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{field_bits, is_value, kind_bits};
 use crate::domain::syntax::types::{Dialect, Field, Kind, Valueness};
+use crate::domain::syntax::{interface::Syntax, service::kind_bits};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::ast::Value;
 use jsonc_parser::common::Range;
@@ -61,9 +61,11 @@ pub(super) trait Sink {
 }
 
 /// The tree written into the builder of a file's tree, and where its last token ends.
-pub(super) struct JsonTokenWriter<'b, 'w, 't, 'd, 'o, I, V> {
+pub(super) struct JsonTokenWriter<'b, 'w, 't, 'd, 'o, I, V, G> {
     /// Records the parser's decoded strings.
     view: &'b V,
+    /// Grammar selected by the provider.
+    grammar: &'b G,
     /// What the tree is written through.
     builder: &'b mut FileTreeWriter<'w, I>,
     /// Where the last token written ends.
@@ -80,12 +82,13 @@ pub(super) struct JsonTokenWriter<'b, 'w, 't, 'd, 'o, I, V> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
-    JsonTokenWriter<'b, 'w, 't, 'd, 'o, I, V>
+impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView, G: Syntax>
+    JsonTokenWriter<'b, 'w, 't, 'd, 'o, I, V, G>
 {
     /// Open the file node and bind the scratch buffers for this parse.
     pub(super) fn new(
         view: &'b V,
+        grammar: &'b G,
         builder: &'b mut FileTreeWriter<'w, I>,
         decodings: &'d mut Decodings,
         open: &'o mut Vec<OpenConstruct>,
@@ -94,7 +97,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
     ) -> Self {
         builder.enter_node(
             kind_bits(piece_kind(Piece::File)),
-            field_bits(Field::None),
+            grammar.field_bits(Field::None),
             Offset::from(0_u32),
         );
         open.clear();
@@ -104,6 +107,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
         });
         Self {
             view,
+            grammar,
             builder,
             end: Offset::from(0_u32),
             open,
@@ -122,7 +126,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
                 if kind == Kind::Token(Token::String) && parent.named == MemberNaming::Unnamed {
                     parent.named = MemberNaming::Named;
                     Field::Name
-                } else if is_value(kind) == Valueness::Value {
+                } else if self.grammar.is_value(kind) == Valueness::Value {
                     Field::Value
                 } else {
                     Field::None
@@ -130,13 +134,13 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
             }
             Some(parent)
                 if matches!(parent.kind, Kind::Node(Node::Array | Node::JsonText))
-                    && is_value(kind) == Valueness::Value =>
+                    && self.grammar.is_value(kind) == Valueness::Value =>
             {
                 Field::Value
             }
             Some(_) | None => Field::None,
         };
-        field_bits(field)
+        self.grammar.field_bits(field)
     }
 
     /// Writes the bytes between two tokens: white space, then, if anything is left, text the parser
@@ -378,7 +382,9 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView> Sink for JsonTokenWriter<'_, '_, '_, '_, '_, I, V> {
+impl<I: ryo_language::Instruments, V: FileView, G: Syntax> Sink
+    for JsonTokenWriter<'_, '_, '_, '_, '_, I, V, G>
+{
     fn write(
         &mut self,
         outcome: &Result<ParseResult<'_>, ParseError>,

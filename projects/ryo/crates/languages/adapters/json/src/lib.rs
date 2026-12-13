@@ -13,8 +13,10 @@ use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::JsonWalk;
 use crate::domain::relations::interface::ReadFile;
+use crate::domain::syntax::{interface::Syntax, service::SyntaxService};
 use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::walk::service::JsonVocabularyService;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::jsonc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
@@ -52,12 +54,13 @@ impl<V: FileView, W: WalkedValues, D: ryo_language::DiagnosticRows> ReadFile
 /// File access selected at the provider root.
 type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
 /// Bound walk used by registration, linking and contract tests.
-type ProviderWalk<S, I, D> = JsonWalk<
+type ProviderWalk<S, I, D, G> = JsonWalk<
     WalkPorts<
         S,
         domain::language::service::LanguageService<I>,
         ProviderView<I>,
         domain::model::service::ModelService<I>,
+        JsonVocabularyService<I, G>,
     >,
     I,
     ryo_language::FillService<
@@ -65,7 +68,7 @@ type ProviderWalk<S, I, D> = JsonWalk<
         ryo_language::CatalogService,
         FileReaders<
             ProviderView<I>,
-            WalkedValuesService<ProviderView<I>, D, I>,
+            WalkedValuesService<ProviderView<I>, D, I, G>,
             ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
         >,
     >,
@@ -74,23 +77,37 @@ type ProviderWalk<S, I, D> = JsonWalk<
 /// Wire the walk once for each provider, including parser and relation readers.
 fn build_walk<I>(
     instruments: I,
-) -> ProviderWalk<impl SyntaxPort<I>, I, ryo_language::DecodedService>
+) -> ProviderWalk<impl SyntaxPort<I>, I, ryo_language::DecodedService, SyntaxService<I>>
 where
     I: Instruments,
 {
-    walk_with(instruments, ryo_language::DecodedService)
+    walk_with(
+        instruments.clone(),
+        ryo_language::DecodedService,
+        SyntaxService::new(instruments),
+    )
 }
 
 /// Bind the selected decoder for object members and array elements.
-fn walk_with<I, D>(instruments: I, decode: D) -> ProviderWalk<impl SyntaxPort<I>, I, D>
+fn walk_with<I, D, G>(
+    instruments: I,
+    decode: D,
+    grammar: G,
+) -> ProviderWalk<impl SyntaxPort<I>, I, D, G>
 where
     I: Instruments,
     D: ryo_language::Decoded,
+    G: Syntax + Clone + Send + Sync + 'static,
 {
     let view = FileViewService::new(ryo_language::CellsService, instruments.clone());
     let readers = FileReaders {
         view: view.clone(),
-        values: WalkedValuesService::new(view.clone(), decode, instruments.clone()),
+        values: WalkedValuesService::new(
+            view.clone(),
+            decode,
+            instruments.clone(),
+            grammar.clone(),
+        ),
         diagnostics: ryo_language::DiagnosticRowsService::new(
             ryo_language::CellsService,
             instruments.clone(),
@@ -103,12 +120,14 @@ where
             readers,
         ),
         ports: WalkPorts {
+            vocabulary: JsonVocabularyService::new(instruments.clone(), grammar.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             model: domain::model::service::ModelService::new(instruments.clone()),
             syntax: jsonc_parser(
                 instruments.clone(),
                 view.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
+                grammar,
             ),
             opener: view,
         },

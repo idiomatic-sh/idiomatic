@@ -2,6 +2,7 @@
 //! Markdown fills it from a walked file (its `fills!` item), or why it is absent; and the
 //! vocabulary Markdown states for the whole run (its kinds and fields).
 
+use super::use_case::WalkPorts;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{MarkdownFile, MarkdownWalk};
 use crate::domain::nodes::types::Node;
@@ -11,7 +12,8 @@ use crate::domain::relations::collections::relations::{
     source_location::item::SourceLocationItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::syntax::service::{field_name, fields, kind_names, kind_of};
+use crate::domain::syntax::interface::{Syntax, WalkNames};
+use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -80,10 +82,50 @@ macro_rules! absent {
     };
 }
 
-impl<P, I, D> Fillers for MarkdownWalk<P, I, D>
+/// Assemble the provider's names once per vocabulary request.
+#[derive(Debug)]
+pub(crate) struct MarkdownVocabularyService<I, G> {
+    /// Measures the complete assembly, including the ordered kinds.
+    instruments: I,
+    /// Same grammar as the syntax writer.
+    grammar: G,
+}
+
+impl<I: ryo_language::Instruments, G: Syntax> MarkdownVocabularyService<I, G> {
+    /// Bind both the grammar and its caller's instruments.
+    pub(crate) const fn new(instruments: I, grammar: G) -> Self {
+        Self {
+            instruments,
+            grammar,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, G: Syntax> WalkNames for MarkdownVocabularyService<I, G> {
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::vocabulary)).into(),
+            || WalkVocabulary {
+                kinds: self.grammar.names(),
+                fields: FieldNames(
+                    self.grammar
+                        .fields()
+                        .map(|field| self.grammar.field_name(field))
+                        .collect(),
+                ),
+                fixed: FixedNames(Vec::new()),
+            },
+        )
+    }
+}
+
+impl<S, L, V, K, I, D> Fillers for MarkdownWalk<WalkPorts<S, L, V, K>, I, D>
 where
     D: ProviderRelations<I> + Send + Sync + 'static,
-    P: Send + Sync + 'static,
+    S: Send + Sync + 'static,
+    L: Send + Sync + 'static,
+    V: Send + Sync + 'static,
+    K: WalkNames + Send + Sync + 'static,
     I: ryo_language::Instruments,
 {
     type Instruments = I;
@@ -321,10 +363,6 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: kind_names(&self.instruments),
-            fields: FieldNames(fields().map(field_name).collect()),
-            fixed: FixedNames(Vec::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }
