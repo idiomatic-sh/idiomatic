@@ -1,6 +1,7 @@
 description = "Composite spec for the Ryo CLI crate: combines zero-mirror `rust-crate`, required `build.rs`, and `idiomatic.arch/cli@0.15.1`."
 why = "Bundles the crate manifest/layout, required language-linking build script, and CLI architectural invariants into a single spec entry for `crates/edges/cli`."
 specs = [
+  { spec = "idiomatic.ryo/injected-components@0.1.0", include = ["."], description = "Require service contracts and constructor injection throughout the crate." },
   { spec = "idiomatic.arch/rust-crate@0.1.1", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
   { spec = "idiomatic.arch/cli@0.15.1", include = ["."], params = { library = "ryo_cli", markdown = "offered", product = "ryo", writes = [], probe = "`query run` of a comment query over one `smoke.rs`", languages = "linked" }, description = "Ryo CLI command tree, outcome, output, and smoke/contract tests." },
 ]
@@ -75,4 +76,14 @@ pub fn wire() {}
 then.only = ['idiomatic.arch/cli/no-root-composition']
 then.findings = [
   { rule = 'idiomatic.arch/cli/no-root-composition', path = 'cli/src/composition.rs' },
+]
+
+[[scenarios]]
+id = "nested-service-ownership"
+scenario = "Adding a nested service immediately requires a concrete implementation and trait operations."
+given.files.'cli/src/example/concepts/child/service.rs' = 'pub fn run() {}'
+then.only = ["idiomatic.arch/concrete-service-implementation", "idiomatic.arch/service-operations-on-traits"]
+then.findings = [
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "cli/src/example/concepts/child/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "cli/src/example/concepts/child/service.rs", line = 1 },
 ]

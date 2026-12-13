@@ -1,3 +1,7 @@
+# 0.3.0
+
+Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
+
 # 0.2.3
 
 Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.

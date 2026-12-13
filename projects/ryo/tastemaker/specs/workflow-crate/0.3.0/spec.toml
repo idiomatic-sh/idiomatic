@@ -1,6 +1,7 @@
 description = "Composite spec for a Ryo hexagonal workflow crate (`query`, `validate`): combines zero-mirror `rust-crate`, structural `nu-hex@0.6.0`, `hex-replays`, and `service-takes-instruments`."
 why = "Every workflow crate in Ryo shares the same four architectural layers (crate manifest/layout, nu-hex hexagonal boundary, component replay coverage, and instrument injection on use cases). Composing them once lets `projects/ryo/tastemaker.toml` declare workflow crates in one line."
 specs = [
+  { spec = "idiomatic.ryo/injected-components@0.1.0", include = ["."], description = "Require service contracts and constructor injection throughout the crate." },
   { spec = "idiomatic.arch/rust-crate@0.1.1", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
   { spec = "idiomatic.arch/nu-hex@0.6.1", include = ["."], params = { adapter-packages = { param = "adapter-packages" }, domain-libraries = { param = "domain-libraries" } }, description = "Hexagonal inbound/application/domain/outbound architecture." },
   { spec = "idiomatic.ryo/hex-replays@0.1.0", include = ["."], description = "Component replay coverage for concrete services and adapters." },
@@ -96,4 +97,14 @@ workspace = true
 then.only = ['idiomatic.arch/no-adapter-dependencies']
 then.findings = [
   { rule = 'idiomatic.arch/no-adapter-dependencies', path = 'flow/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = "nested-service-ownership"
+scenario = "Adding a nested service immediately requires a concrete implementation and trait operations."
+given.files.'flow/src/example/concepts/child/service.rs' = 'pub fn run() {}'
+then.only = ["idiomatic.arch/concrete-service-implementation", "idiomatic.arch/service-operations-on-traits"]
+then.findings = [
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "flow/src/example/concepts/child/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "flow/src/example/concepts/child/service.rs", line = 1 },
 ]

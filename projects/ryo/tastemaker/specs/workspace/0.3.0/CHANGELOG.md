@@ -1,3 +1,7 @@
+## 0.3.0
+
+Use the shared collaborator policy for generic defaults. Apply constructor checks through every crate spec. Check use cases, adapters and executable items for role-specific implementations and public bypasses. Keep provider registration and SDK builders at their composition boundaries. Nested factories inherit the recorder.
+
 ## 0.2.5
 
 Use the Rust spec that distinguishes local data structs from unrelated collaborator traits.

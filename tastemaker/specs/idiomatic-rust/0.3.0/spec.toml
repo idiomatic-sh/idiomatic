@@ -1,7 +1,7 @@
 description = "The Rust policy rules every product that writes Rust places once: how code is written, whatever its shape."
 why = "One set of rules for every product that writes Rust, placed by one entry over the product's code, so two products cannot drift apart. It has no template, so it owns nothing: its rules reach every file beneath its place, the files of the parts placed inside it too."
 closed = false
-params = { domain-packages = { type = "set<string>", description = "The package names of the product's domain crates whose interfaces are never `dyn` (`static-domain-interfaces`); [] declares none." }, vocabulary-constructors = { type = "set<string>", description = "Vocabulary literal constructor names enforced by `closed-vocabulary-mapping`; [] declares none." }, vocabulary-targets = { type = "set<string>", description = "Target vocabulary type names whose `From<...>` impls may invoke `vocabulary-constructors`; [] declares none." }, concrete-collaborators = { type = "set<string>", description = "Concrete adapter or no-op collaborator implementer paths/globs forbidden in core code by `no-concrete-collaborator-in-core`; [] declares none." }, apart = { type = "string", description = "The directory (relative to the placement, `crates/languages/adapters` in Ryo) whose subdirectories place their own `client-at-adapter`, or a name no directory has." }, cli = { type = "string", description = "The command line crate's directory, relative to the placement (`crates/edges/cli` in Ryo), or a name no directory has." }, libraries = { type = "set<string>", description = "The client and store libraries (`name::*`) that only an adapter, a factory or a composition names." } }
+params = { domain-packages = { type = "set<string>", description = "The package names of the product's domain crates whose interfaces are never `dyn` (`static-domain-interfaces`); [] declares none." }, vocabulary-constructors = { type = "set<string>", description = "Vocabulary literal constructor names enforced by `closed-vocabulary-mapping`; [] declares none." }, vocabulary-targets = { type = "set<string>", description = "Target vocabulary type names whose `From<...>` impls may invoke `vocabulary-constructors`; [] declares none." }, dependency-types = { type = "set<string>", description = "Type names or globs for dependencies that ordinary operation signatures cannot take." }, dependency-names = { type = "set<string>", description = "Parameter names indicating an otherwise unbound dependency." }, entry-root = { type = "string", description = "Resource entry directory where public builders accept dependencies, or an absent directory when there is none." }, concrete-collaborators = { type = "set<string>", description = "Concrete adapter or no-op collaborator implementer paths/globs forbidden in core code by `no-concrete-collaborator-in-core`; [] declares none." }, apart = { type = "string", description = "The directory (relative to the placement, `crates/languages/adapters` in Ryo) whose subdirectories place their own `client-at-adapter` and accept dependencies at their provider registration point (`src/lib.rs`), or a name no directory has." }, cli = { type = "string", description = "The command line crate's directory, relative to the placement (`crates/edges/cli` in Ryo), or a name no directory has." }, libraries = { type = "set<string>", description = "The client and store libraries (`name::*`) that only an adapter, a factory or a composition names." } }
 rules = [
   { rule = "idiomatic.arch/executable-written-in-process@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "No file but an `executable.rs` child writer sets an executable mode: a file this multi-threaded process writes and then launches can fail with `Text file busy` (ETXTBSY)." },
   { rule = "idiomatic.arch/no-path-attribute@0.3.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "No `#[path]` reaches another target or names a sibling module: only the sanctioned template conventions (a downward unit-test pair, a `bdd-runner` acceptance include, a bench workload, a replay fixture, a worker request test) use one." },
@@ -116,8 +116,9 @@ rules = [
   { rule = "idiomatic.arch/cases-not-empty@0.1.0", include = ["**/*_test.rs", "**/tests/**/*.rs", "**/benches/**/*.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures.rs", "**/fixtures/**/*.rs"], exclude = ["**/tests/fixtures/corpus/**"], description = "A test never turns a fixture directory it cannot read into no cases." },
   { rule = "idiomatic.arch/no-unwrap-or-on-lookup@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "A lookup in an internal table by its own index fails loudly when it misses, never answers a default." },
   { rule = "idiomatic.arch/no-collaborator-params@0.1.4", include = ["**/*.rs"], exclude = ["**/factory.rs", "**/composition.rs", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs"], description = "No non-constructor function takes an injected collaborator trait as a parameter or generic/where bound: inject collaborators through a constructed service struct and read them from `&self`." },
+  { rule = "idiomatic.arch/no-operation-dependency-params@0.1.0", include = ["**/src/**/*.rs"], exclude = ["{apart}/*/src/lib.rs", "{entry-root}/**/entry.rs", "**/main.rs", "**/connections.rs", "**/factory.rs", "**/composition.rs", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/fixtures/**", "**/fixtures.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs"], params = { dependencies = { param = "dependency-types" }, dependency-names = { param = "dependency-names" } }, description = "Service operations and their helpers receive call data. Inject settings and instrumentation at construction." },
   { rule = "idiomatic.arch/closed-vocabulary-mapping@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], params = { constructors = { param = "vocabulary-constructors" }, target-types = { param = "vocabulary-targets" } }, description = "Calls to listed vocabulary literal constructors occur only inside a closed `From<...>` trait implementation for a listed target type." },
-  { rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs", "**/adapters/**", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], params = { concrete-implementers = { param = "concrete-collaborators" } }, description = "Core, domain, engine, and workflow code accepts collaborator traits via constructor DI rather than naming concrete implementers directly." },
+  { rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.0", include = ["**/src/**/*.rs"], exclude = ["**/composition.rs", "**/connections.rs", "**/factory.rs", "**/main.rs", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], params = { concrete-implementers = { param = "concrete-collaborators" } }, description = "Core, domain, engine, and workflow code accepts collaborator traits via constructor DI rather than naming concrete implementers directly." },
   { rule = "idiomatic.arch/no-dyn-trait@0.1.0", include = ["**/src/**/*.rs"], exclude = ["{cli}/src/output.rs", "{cli}/src/output/**", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Production Rust code prefers static dispatch via generics or `*Env` associated types rather than `dyn` trait objects." },
   { rule = "idiomatic.arch/no-pointer-identity@0.1.0", include = ["**/src/**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/cases.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/acceptance.rs", "**/fixtures/**", "**/fixtures.rs"], description = "Production Rust code never casts raw pointers to integers or uses pointer addresses for identity, hashing, or ordering." },
   { rule = "idiomatic.arch/no-automatically-derived@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "`#[automatically_derived]` is reserved for derive-macro expansion and silently disables Clippy and dead-code checks; never write it on hand-written `impl` blocks." },
@@ -158,7 +159,7 @@ files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 files.'demo/src/lib.rs' = '''
@@ -293,7 +294,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -366,7 +367,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -437,7 +438,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -507,7 +508,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -580,7 +581,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -652,7 +653,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -726,7 +727,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -800,7 +801,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -874,7 +875,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { adapter-packages = [], exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -947,7 +948,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'demo/src/lib.rs' = '''
@@ -1013,7 +1014,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "cli", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "cli", libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'demo/src/lib.rs' = '''
@@ -1050,7 +1051,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'Cargo.toml' = '''
@@ -1752,7 +1753,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = ["label_literal"], vocabulary-targets = ["MetricLabel"], concrete-collaborators = ["metrics::Off"], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { domain-packages = [], vocabulary-constructors = ["label_literal"], vocabulary-targets = ["MetricLabel"], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = ["metrics::Off"], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'demo/src/lib.rs' = '''
@@ -1806,7 +1807,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { domain-packages = [], vocabulary-constructors = [], vocabulary-targets = [], dependency-types = [], dependency-names = [], entry-root = "nodirectory", concrete-collaborators = [], apart = "nodirectory", cli = "nodirectory", libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'Cargo.toml' = '''

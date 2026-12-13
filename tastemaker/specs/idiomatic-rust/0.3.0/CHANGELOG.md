@@ -1,3 +1,7 @@
+## 0.3.0
+
+Forbid implicit concrete collaborator defaults in production code. Include provider crates and nested adapters in the concrete collaborator check. Require each workspace to configure dependency types, argument names and the resource entry directory. Apply the operation parameter check outside construction sites.
+
 ## 0.2.3
 
 Use the module-aware collaborator parameter check.
