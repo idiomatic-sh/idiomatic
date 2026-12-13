@@ -10,8 +10,8 @@ use super::concepts::compile::types::{
 use super::concepts::cost::interface::Price;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
-use super::concepts::evaluate::service::run_checks_pass_unmeasured;
 use super::concepts::evaluate::types::BitWord;
+use super::concepts::exact::service::ExactService;
 use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
     AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
@@ -21,6 +21,7 @@ use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
+use crate::screen::concepts::evaluate::interface::WitnessScratch as _;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{Compare, OperatorCatalog, RuleOrdinal};
@@ -80,9 +81,12 @@ pub struct ScreenParts<E: ScreenEnv> {
 /// Compiler bound to the screen service's own collaborators.
 type ScreenCompiler<E> = WitnessCompiler<
     <E as ScreenEnv>::Compare,
-    <E as ScreenEnv>::Catalog,
+    ExactService<
+        <E as ScreenEnv>::Catalog,
+        <E as ScreenEnv>::Operators,
+        <E as ScreenEnv>::Instruments,
+    >,
     <E as ScreenEnv>::Description,
-    <E as ScreenEnv>::Operators,
     <E as ScreenEnv>::Instruments,
 >;
 
@@ -149,9 +153,8 @@ impl<E: ScreenEnv> ScreenService<E> {
             witness_run,
             compiler: WitnessCompiler::new(
                 compare,
-                catalog,
+                ExactService::new(catalog, operators, instruments.clone()),
                 description,
-                operators,
                 instruments.clone(),
             ),
             certificates: ExactCertificates::new(instruments.clone()),
@@ -649,18 +652,5 @@ impl Screens {
         F: ScreenFile,
     {
         run_contents_pass_unmeasured(self, bindings, file, scratch, verdicts);
-    }
-
-    /// Runs the built-in checks pass directly so external `WitnessRun` strategies can delegate to it.
-    pub fn checks<F>(
-        &self,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
-        run_checks_pass_unmeasured(self, bindings, file, scratch, verdicts);
     }
 }

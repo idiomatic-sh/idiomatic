@@ -1,6 +1,9 @@
 //! Tests for exact-certificate derivation.
 
-use super::service::{ExactAnalyzer, build_certificate, field_from_kind};
+use super::interface::{
+    CertifyRoot as _, ClassifyField as _, ExactRows as _, RuleClauses as _, WordClauses as _,
+};
+use super::service::ExactService;
 use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
@@ -22,22 +25,22 @@ use ryo_tree::KindBits;
 #[test]
 fn field_from_kind_maps_location_columns_and_rejects_scalars() {
     assert_eq!(
-        field_from_kind(CellKind::File),
+        CellKind::File.field_from_kind(),
         ExactField::Location(LocationColumn::File),
         "File kind maps to LocationColumn::File"
     );
     assert_eq!(
-        field_from_kind(CellKind::Node),
+        CellKind::Node.field_from_kind(),
         ExactField::Location(LocationColumn::Node),
         "Node kind maps to LocationColumn::Node"
     );
     assert_eq!(
-        field_from_kind(CellKind::Span),
+        CellKind::Span.field_from_kind(),
         ExactField::Location(LocationColumn::Span),
         "Span kind maps to LocationColumn::Span"
     );
     assert_eq!(
-        field_from_kind(CellKind::Symbol),
+        CellKind::Symbol.field_from_kind(),
         ExactField::Other,
         "Symbol kind is not a location column"
     );
@@ -68,7 +71,9 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         derivation: RowDerivation::Pure,
     };
     assert!(
-        build_certificate(&program, RootIndex(0_usize), &uncertified_any).is_none(),
+        program
+            .build_certificate(RootIndex(0_usize), &uncertified_any)
+            .is_none(),
         "DOMAIN_ANY must not certify an exact output"
     );
 
@@ -93,7 +98,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         .into(),
         derivation: RowDerivation::Pure,
     };
-    let cert = build_certificate(&program, RootIndex(0_usize), &certified);
+    let cert = program.build_certificate(RootIndex(0_usize), &certified);
     assert!(
         cert.is_some(),
         "pure depth-zero File/Node/Span row over a constrained domain must certify"
@@ -279,7 +284,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         derivation: RowDerivation::HasDerived,
     };
 
-    let analyzer = ExactAnalyzer::new(
+    let analyzer = ExactService::new(
         CatalogService,
         crate::scan::service_test::test_catalog(),
         Off,
@@ -471,13 +476,13 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     use ryo_language::SourceWords;
 
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactAnalyzer::new(
+    let analyzer = ExactService::new(
         CatalogService,
         crate::scan::service_test::test_catalog(),
         Off,
     );
     let offers = FxHashMap::default();
-    let ctx = super::service::ClauseCollectionInput {
+    let ctx = super::types::ClauseCollectionInput {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
@@ -538,7 +543,8 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let colon = SegmentSeparator::COLON;
 
     assert_eq!(
-        super::service::plain_spelled_clause(&[pat_star_dot], &frozen, Spelling::LastSegment(dot))
+        frozen
+            .plain_spelled_clause(&[pat_star_dot], Spelling::LastSegment(dot))
             .map(|clause| {
                 clause
                     .0
@@ -549,56 +555,51 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["system".to_owned()])
     );
     assert_eq!(
-        super::service::plain_spelled_clause(
-            &[pat_star_colon],
-            &frozen,
-            Spelling::LastSegment(colon)
-        )
-        .map(|clause| {
-            clause
-                .0
-                .iter()
-                .map(|word| word.0.to_string())
-                .collect::<Vec<_>>()
-        }),
+        frozen
+            .plain_spelled_clause(&[pat_star_colon], Spelling::LastSegment(colon))
+            .map(|clause| {
+                clause
+                    .0
+                    .iter()
+                    .map(|word| word.0.to_string())
+                    .collect::<Vec<_>>()
+            }),
         Some(vec!["unwrap".to_owned()])
     );
     assert!(
-        super::service::plain_spelled_clause(
-            &[pat_wildcard_last],
-            &frozen,
-            Spelling::LastSegment(dot)
-        )
-        .is_none(),
+        frozen
+            .plain_spelled_clause(&[pat_wildcard_last], Spelling::LastSegment(dot))
+            .is_none(),
         "wildcard in final segment must not produce a word clause"
     );
     assert!(
-        super::service::plain_spelled_clause(&[pat_braces], &frozen, Spelling::LastSegment(dot))
+        frozen
+            .plain_spelled_clause(&[pat_braces], Spelling::LastSegment(dot))
             .is_none(),
         "brace alternation in prefix must not produce a word clause"
     );
     assert_eq!(
-        super::service::ends_with_last_segment_clause(&[pat_ends_dot], &frozen, dot).map(
-            |clause| {
+        frozen
+            .ends_with_last_segment_clause(&[pat_ends_dot], dot)
+            .map(|clause| {
                 clause
                     .0
                     .iter()
                     .map(|word| word.0.to_string())
                     .collect::<Vec<_>>()
-            }
-        ),
+            }),
         Some(vec!["popen".to_owned()])
     );
     assert_eq!(
-        super::service::ends_with_last_segment_clause(&[pat_ends_colon], &frozen, colon).map(
-            |clause| {
+        frozen
+            .ends_with_last_segment_clause(&[pat_ends_colon], colon)
+            .map(|clause| {
                 clause
                     .0
                     .iter()
                     .map(|word| word.0.to_string())
                     .collect::<Vec<_>>()
-            }
-        ),
+            }),
         Some(vec!["expect".to_owned()])
     );
 }

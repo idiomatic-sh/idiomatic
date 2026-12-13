@@ -8,7 +8,9 @@ use super::concepts::compile::types::{
     BindingWitnessPlan, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
 use super::concepts::cost::service::PriceService;
-use super::concepts::evaluate::service::WitnessRunService;
+use super::concepts::evaluate::interface::WitnessRun as _;
+use super::concepts::evaluate::service::{WitnessEvaluator, WitnessRunService};
+use super::concepts::fact_words::service::DirectFactWords;
 use super::interface::{Screen as _, ScreenFile};
 use super::service::{ScreenEnv, ScreenParts, ScreenService};
 use super::types::{
@@ -322,7 +324,13 @@ fn empty_screens_direct_helpers_leave_bindings_run() {
     let binding = BindingNumber(Count::from(0_usize));
     let mut verdicts = [Verdict::Run];
     Screens::empty().contents(&[binding], &file, &mut scratch, &mut verdicts);
-    Screens::empty().checks(&[binding], &file, &mut scratch, &mut verdicts);
+    WitnessEvaluator::new(DirectFactWords).checks(
+        &Screens::empty(),
+        &[binding],
+        &file,
+        &mut scratch,
+        &mut verdicts,
+    );
     assert_eq!(
         verdicts,
         [Verdict::Run],

@@ -10,6 +10,10 @@ use crate::screen::concepts::compile::types::{
     ScreenNeed, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::evaluate::interface::{
+    DistinctWords as _, EvaluateNeed as _, LiteralPositions as _, PositionSet as _,
+    WitnessScratch as _,
+};
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::patterns::types::PatternText;
 use crate::screen::interface::ScreenFile;

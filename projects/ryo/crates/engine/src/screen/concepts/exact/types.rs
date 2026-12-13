@@ -1,7 +1,15 @@
 //! Exact-certificate column types, provenance classifications, and proof descriptors.
 
+use crate::screen::concepts::clauses::types::{ClauseList, WordClauseOrigin};
+use crate::screen::concepts::compile::types::{
+    DomainId, ExactRowState, FactSlot, NeedId, TargetOffer,
+};
+use rustc_hash::FxHashMap;
+use ryo_language::SourceWords;
+use ryo_operators::{InputNumber, PlanNodeId, PreparedProgram};
 use ryo_relations::Relation;
-use ryo_table::ColumnNumber;
+use ryo_symbols::FrozenDictionary;
+use ryo_table::{CellKind, ColumnNumber};
 
 /// A location column of a certified exact answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -75,4 +83,55 @@ pub(crate) enum DomainColumnAlignment {
     EdgeParent,
     /// Tracked `domain_column` is absent, comes from a different join branch, or tracks another node.
     Different,
+}
+
+/// Borrowed immutable inputs for bottom-up rule clause collection.
+#[derive(Clone, Copy)]
+pub(crate) struct ClauseCollectionInput<'a> {
+    /// Prepared rule plan being walked.
+    pub plan: &'a PreparedProgram,
+    /// Dictionary resolving symbol `TextId`s.
+    pub symbols: &'a FrozenDictionary,
+    /// Target relation offers controlling own-tree coverage.
+    pub offers: &'a FxHashMap<Relation, TargetOffer>,
+    /// Language-declared source-word columns.
+    pub source_words: SourceWords,
+}
+
+/// Combined unbound shape and word clauses collected bottom-up for one prepared node.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CollectedClauses {
+    /// Kind (`k:<kind>`) and field (`f:<field>`) prerequisite clauses.
+    pub shape: ClauseList,
+    /// Candidate source-word prerequisite clauses prior to identifier filtering.
+    pub words: ClauseList,
+    /// Provenance of `words` (`FactColumn` if any contributing clause came from a declared fact column).
+    pub word_origin: WordClauseOrigin,
+}
+
+/// Resolved logical column ordinal and cell kind for one input source column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SourceColumnInfo {
+    /// Logical column ordinal in the input source.
+    pub column: ColumnNumber,
+    /// Declared cell kind of that column.
+    pub kind: CellKind,
+}
+
+/// Parameters for projecting an input's [`ExactRowState`] across a `Select` or guarded `Antijoin`.
+pub(crate) struct ExactProjectionSpec<'a> {
+    /// Plan node performing the projection.
+    pub node: PlanNodeId,
+    /// Surviving input ordinal supplying projected columns.
+    pub kept_input: InputNumber,
+    /// Upstream exact row state of `kept_input`.
+    pub parent_row: &'a ExactRowState,
+    /// Output node domain proving exact anchor positions.
+    pub out_domain: DomainId,
+    /// Guard need that must evaluate empty for the certificate to hold.
+    pub guard: NeedId,
+    /// Additional catalog fact slots required complete for guarded certification.
+    pub extra_facts: Box<[FactSlot]>,
+    /// Whether output columns must contain a depth-0 node identity column (`LocationColumn::Node`).
+    pub require_node_id: ryo_tree::Presence,
 }

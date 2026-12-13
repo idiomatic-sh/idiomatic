@@ -3,6 +3,7 @@
 use super::interface::MatchFactWords;
 use crate::screen::concepts::compile::types::{FactSlot, PatternSlot, Polarity, WitnessProgram};
 use crate::screen::concepts::evaluate::constants::{BITS_PER_WORD, MAX_FACT_WORD_BITSET_ID};
+use crate::screen::concepts::evaluate::interface::TagProbe as _;
 use crate::screen::concepts::evaluate::types::{
     BitWord, FactColumnKey, FactColumnWords, NeedMemoAnswer, TagSlotTable, WitnessEvalState,
 };
@@ -435,7 +436,7 @@ impl<I: instrumentation::Instruments> FactWordProbe<I> {
     }
 }
 
-/// Direct matching for the public, unmeasured `Screens::checks` delegation.
+/// Direct matching for the unmeasured witness pass.
 pub(crate) struct DirectFactWords;
 
 impl MatchFactWords for DirectFactWords {

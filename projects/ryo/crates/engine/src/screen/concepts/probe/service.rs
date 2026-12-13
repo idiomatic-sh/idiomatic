@@ -8,6 +8,9 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::evaluate::constants::{
     BITS_PER_WORD, LITERAL_LIST_END, MAX_FACT_BITMASK_KEY,
 };
+use crate::screen::concepts::evaluate::interface::{
+    DistinctWords as _, PositionSet as _, TagProbe as _,
+};
 use crate::screen::concepts::evaluate::types::{
     DomainMemoAnswer, FactColumnIndex, FactColumnKey, FactSlotStatus, IndexedWord, NeedMemoAnswer,
     PosLink, PreparedTagProbe, SlotVerdict, TagSlotTable, WitnessBitMask, WitnessEvalState,

@@ -8,6 +8,7 @@ use super::types::{
 };
 use crate::screen::concepts::cost::service::default_family_cost;
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::exact::service::ExactService;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_operators::{
@@ -381,9 +382,12 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        CatalogService,
+        ExactService::new(
+            CatalogService,
+            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(1_u64));
@@ -513,9 +517,12 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        CatalogService,
+        ExactService::new(
+            CatalogService,
+            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(2_u64));
@@ -709,9 +716,12 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        CatalogService,
+        ExactService::new(
+            CatalogService,
+            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(3_u64));
@@ -956,9 +966,12 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
     };
     let compiler = WitnessCompiler::new(
         CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        CatalogService,
+        ExactService::new(
+            CatalogService,
+            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(7_u64));

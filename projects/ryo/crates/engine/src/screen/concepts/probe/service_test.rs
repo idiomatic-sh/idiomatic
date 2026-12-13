@@ -6,6 +6,7 @@ use crate::screen::concepts::compile::types::{
     ScreenDomain, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
+use crate::screen::concepts::evaluate::interface::{PositionSet as _, WitnessScratch as _};
 use crate::screen::concepts::evaluate::types::{
     DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
 };

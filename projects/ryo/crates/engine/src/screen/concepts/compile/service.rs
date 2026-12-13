@@ -12,9 +12,11 @@ use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements
 use crate::screen::concepts::compact::service::compact_and_optimize;
 use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::service::{
-    ExactAnalyzer, ExactProjectionSpec, build_certificate,
+use crate::screen::concepts::exact::interface::{
+    BindingRequirements, CertifyRoot as _, ColumnAnalysis, ExactRows, ProjectExact as _,
+    SourceMetadata,
 };
+use crate::screen::concepts::exact::types::ExactProjectionSpec;
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, ExactField, LocationColumn, RowDerivation, TreeDepth,
 };
@@ -29,14 +31,14 @@ use ryo_operators::prepare::service::select_arguments;
 use ryo_operators::prepare::types::SelectCall;
 use ryo_operators::{
     BoundSource, ColumnOrigin, Comparator, Compare, ExpressionColumn, Function, Gate, InputNumber,
-    LiteralText, OperatorCatalog, OperatorName, PlanConstant, PlanExpression, PlanNodeId,
-    PlanNumber, ProbeMark, RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias,
-    StepScope, StepSummary, StepTest, TreeForm, WholeNumber,
+    LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber, ProbeMark,
+    RowCondition, RowFailure, SelectArguments, SelectedColumns, SourceAlias, StepScope,
+    StepSummary, StepTest, TreeForm, WholeNumber,
 };
 use ryo_plan::{CrossingBound, Cut, RuleCut};
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
-    Catalog, Class, Description, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage,
+    Class, Description, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage,
     TreeReading,
 };
 use ryo_symbols::{FrozenDictionary, Lookup as _};
@@ -662,38 +664,31 @@ struct SplitBindingInput<'a> {
     has_late_reads: Presence,
 }
 
-/// Constructed preparation sub-service owning `PatternCompiler`, `ExactAnalyzer`, and `Description`.
+/// Constructed preparation sub-service owning `PatternCompiler`, exact analysis, and `Description`.
 #[derive(Debug)]
-pub(crate) struct WitnessCompiler<C, Cat, Desc, Op, I> {
+pub(crate) struct WitnessCompiler<C, A, Desc, I> {
     /// Owned pattern compiler and shared pattern memo.
     patterns: PatternCompiler<C, I>,
     /// Owned catalog-backed provenance analyzer.
-    exact: ExactAnalyzer<Cat, Op, I>,
+    exact: A,
     /// Owned relation description lookup.
     description: Desc,
     /// Records only the actual compilation pass.
     instruments: I,
 }
 
-impl<C, Cat, Desc, Op, I: Instruments> WitnessCompiler<C, Cat, Desc, Op, I>
+impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
 where
     C: Compare,
-    Cat: Catalog,
+    A: SourceMetadata + ColumnAnalysis + ExactRows + BindingRequirements,
     Desc: Description,
-    Op: OperatorCatalog,
 {
     /// Constructs a witness compiler owning its injected preparation collaborators.
     #[must_use = "Store WitnessCompiler inside ScreenService to prepare witness programs and clauses."]
-    pub(crate) fn new(
-        compare: C,
-        catalog: Cat,
-        description: Desc,
-        operators: Op,
-        instruments: I,
-    ) -> Self {
+    pub(crate) fn new(compare: C, exact: A, description: Desc, instruments: I) -> Self {
         Self {
             patterns: PatternCompiler::new(compare, instruments.clone()),
-            exact: ExactAnalyzer::new(catalog, operators, instruments.clone()),
+            exact,
             description,
             instruments,
         }
@@ -1641,18 +1636,15 @@ where
             let out_domain = *input_domains.get(idx)?;
             (out_domain != DOMAIN_ANY)
                 .then(|| {
-                    ExactAnalyzer::<Cat, Op, I>::project_exact_from_input(
-                        input.plan,
-                        ExactProjectionSpec {
-                            node: cx.node,
-                            kept_input,
-                            parent_row,
-                            out_domain,
-                            guard: combined_guard,
-                            extra_facts: facts,
-                            require_node_id: Presence::Present,
-                        },
-                    )
+                    input.plan.project_exact_from_input(ExactProjectionSpec {
+                        node: cx.node,
+                        kept_input,
+                        parent_row,
+                        out_domain,
+                        guard: combined_guard,
+                        extra_facts: facts,
+                        require_node_id: Presence::Present,
+                    })
                 })
                 .flatten()
         };
@@ -1674,8 +1666,7 @@ where
                 {
                     return None;
                 }
-                ExactAnalyzer::<Cat, Op, I>::project_exact_same_node(
-                    input.plan,
+                input.plan.project_exact_same_node(
                     cx.node,
                     [e0, e1],
                     out_domain,
@@ -1722,18 +1713,15 @@ where
             if dom_state.domain == DOMAIN_ANY {
                 return None;
             }
-            return ExactAnalyzer::<Cat, Op, I>::project_exact_from_input(
-                input.plan,
-                ExactProjectionSpec {
-                    node: cx.node,
-                    kept_input: InputNumber::from(0_usize),
-                    parent_row: parent_exact,
-                    out_domain: dom_state.domain,
-                    guard: parent_exact.guard,
-                    extra_facts: parent_exact.extra_facts.clone(),
-                    require_node_id,
-                },
-            );
+            return input.plan.project_exact_from_input(ExactProjectionSpec {
+                node: cx.node,
+                kept_input: InputNumber::from(0_usize),
+                parent_row: parent_exact,
+                out_domain: dom_state.domain,
+                guard: parent_exact.guard,
+                extra_facts: parent_exact.extra_facts.clone(),
+                require_node_id,
+            });
         }
         if cx.sources.len() != 2_usize || usize::from(capture.join_count) != 1_usize {
             return None;
@@ -2274,18 +2262,15 @@ where
                 },
             );
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
-            ExactAnalyzer::<Cat, Op, I>::project_exact_from_input(
-                input.plan,
-                ExactProjectionSpec {
-                    node,
-                    kept_input: InputNumber::from(0_usize),
-                    parent_row: left_exact,
-                    out_domain: dom_state.domain,
-                    guard: combined_guard,
-                    extra_facts,
-                    require_node_id: Presence::Present,
-                },
-            )
+            input.plan.project_exact_from_input(ExactProjectionSpec {
+                node,
+                kept_input: InputNumber::from(0_usize),
+                parent_row: left_exact,
+                out_domain: dom_state.domain,
+                guard: combined_guard,
+                extra_facts,
+                require_node_id: Presence::Present,
+            })
         } else {
             None
         };
@@ -2634,7 +2619,7 @@ where
                 state.program.roots.push(witness.need);
                 if let Some(exact_row) = &witness.exact
                     && exact_emit_key_valid(exact_row, &emit.key) == Presence::Present
-                    && let Some(cert) = build_certificate(&state.program, root_idx, exact_row)
+                    && let Some(cert) = state.program.build_certificate(root_idx, exact_row)
                 {
                     state.program.exact.push(cert);
                 }

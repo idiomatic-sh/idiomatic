@@ -1,5 +1,7 @@
 //! Requirement extraction, clause atom binding, and per-file contents-pass evaluation service.
 
+use crate::screen::concepts::evaluate::interface::{DistinctWords as _, FileCache as _};
+
 use super::constants::{CLAUSE_CAP, FIELD_PREFIX, KIND_PREFIX};
 use super::interface::Clauses;
 use super::types::{
