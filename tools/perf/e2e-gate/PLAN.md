@@ -12,7 +12,21 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 2. After that gate passes, finish whole-program profiling and replay verification. Confirm root-selected instruments reach nested components. Verify timing, heap attribution, observer overhead and output equivalence.
 3. Only then run the performance trials below. Keep existing behavior gates active and resume the broader interface test rollout after those trials.
 
-### Current full scan
+### Language and worker integration
+
+| Revision or PR | Verified locally | Still open |
+|---|---|---|
+| [#789](https://github.com/idiomatic-sh/idiomatic/pull/789) | Common provider root checks passed for all nine adapters. The full branch still has 5,587 findings. | Track the PR run separately from local integration. |
+| [#790](https://github.com/idiomatic-sh/idiomatic/pull/790) | Python module and embedded annotation projection selection reduced the full scan from 5,587 to 5,441 with no additions. Opus passed. 105 unit tests, seven integration tests, one doctest and 192 replay checks passed. | The rest of the language work is on the checkpoint branch. |
+| Rust issue branch at `0ed5a5bc6` | 5,441 to 5,237, no additions. | Opus requested review of the remaining target batch kit, direct path calls, substitution tests and obsolete comments. No PR yet. |
+| `a79fce8a5` | Coverage, spelling and vocabulary take the selected walk instance. 4,953 to 4,924, no additions. 234 SDK unit tests, 17 contracts and the compile-time suite passed. | File-dependent metadata and generated fills still need work. |
+| `0563976e9` | The TypeScript root selects package, link and catalog behavior. 4,924 to 4,915 with no additions. Opus passed the TypeScript change. The walk regression also verifies capability filtering, fixed names and spelling during a visit. | The adapter numbers below predate the receiver rules. |
+| Language checks through `cc05bf3b2` | 1,770 saved replays and wrong-answer controls passed on the language batch. The CLI registry test verifies one nested kind enumeration per linked walk on the supplied recorder. A separate TypeScript test checks nested field enumeration at both entry points. | The verification of the language batch excludes subsequent operator and reader changes. |
+| `046458dc0` | Typed reader opening cleared five findings. Four TypeScript test imports and a missing direct replay for the obsolete scan callback added five, leaving 4,915. | The trace is now local to the root tests. The engine now calls its existing lender directly. Check the follow-up full scan and prove one typed reader is reused across files. |
+| `f0db5f9a7` | Strict workspace Clippy passed during integration. Isolated checks for the operator update passed 1,424 library tests across nine packages. | Opus found that preparation and execution could select different operators. Share that selection, test scalar substitutions on kernel and stop paths, and verify compile-fail coverage. |
+| RyoQL at `3262388a9` | Integrated the checker bindings with the operator constructors. The isolated change passed 118 unit tests and 3,792 replay checks. | Verify the combined branch after resolving composition changes. |
+
+### Receiver baseline before migration
 
 At [`cbb067df0`](https://github.com/idiomatic-sh/idiomatic/commit/cbb067df0), the pre-migration full check found **4,953 findings across 23 crates**. All 4,910 earlier findings remain. Two new rules add exactly 43. The shared trait check covers handwritten operations. The provider check covers declarations that expand into operations. All 347 Ryo definitions validated and the repository root passed. Opus reviewed the rules. Aliases, indirect bounds and arbitrary macro expansions still require compiler and behavioral checks.
 
@@ -53,6 +67,8 @@ At [`cbb067df0`](https://github.com/idiomatic-sh/idiomatic/commit/cbb067df0), th
 | Worker wiring | [#787](https://github.com/idiomatic-sh/idiomatic/pull/787) includes the panic recovery regression and restores scans inside the timed pass. Opus reviewed both changes. At `d15d8afa6`, 2,469 library tests, 1,769 replays and all 1,549 parent comparisons passed. The integration branch adds Go’s `fields.walk` replay. | Track remote CI. Add a separate oversized-file unwind control. The current test covers reuse of a small-file arena. |
 
 ### Published checks
+
+At 05:10 UTC on December 13, stack 781 held 56 PRs through #790. The PR-event snapshot showed 33 successful checks, 18 failures, two in progress and three missing (#782, #787, #788). At 05:16 UTC the root jobs on #789 and #790 and the two manual runs for #787 and #788 passed. Their Ryo jobs were still in progress. #785 and #786 both failed architecture checks. #785 also reported timing regressions, including the Rust and TypeScript manifest cases. Keep those failures open until verified against the parent.
 
 At 05:00 UTC, [#789](https://github.com/idiomatic-sh/idiomatic/pull/789) extended stack 781 to 55. It covers the common language entry points. The five affected adapters passed 171 tests and 277 replay checks locally. The PR alone leaves 5,587 workspace findings. The lower integration counts include unpublished migrations. #787 and #788 were updated after a test dependency and a fixture path violated workspace boundaries. Manual checks 49069370718 and 49069373063 supplement missing PR runs. Verify the exact head and event before counting a pass.
 
