@@ -257,12 +257,16 @@ where
             FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
         };
         let notes = effective_notes(&file, core.shared.state().bindings);
-        let (fields, words) = projection_requests(demand);
+        let words = if demand.needs_words == Presence::Present {
+            WordRequest::Wanted
+        } else {
+            WordRequest::Unwanted
+        };
         let request = WalkRequest {
             path: file.path,
             file: file.file,
             source: ByteSlice::from(source_bytes),
-            fields,
+            fields: field_request(demand.needs_fields),
         };
         let Some(mut tree) = core.visit_tree.take() else {
             self.instruments.leave(read_start, &[]);
@@ -361,17 +365,10 @@ where
     }
 }
 
-/// Translate rule demand into the projections requested from the language reader.
-fn projection_requests(demand: &FileDemand) -> (FieldRequest, WordRequest) {
-    let fields = if demand.needs_fields == Presence::Present {
-        FieldRequest::Wanted
-    } else {
-        FieldRequest::Unwanted
-    };
-    let words = if demand.needs_words == Presence::Present {
-        WordRequest::Wanted
-    } else {
-        WordRequest::Unwanted
-    };
-    (fields, words)
+/// Request grammar fields only for files with an active field projection.
+fn field_request(needs_fields: Presence) -> FieldRequest {
+    match needs_fields {
+        Presence::Present => FieldRequest::Wanted,
+        Presence::Absent => FieldRequest::Unwanted,
+    }
 }

@@ -114,7 +114,7 @@ pub trait CrossFileSink<S: Tables> {
 }
 
 /// File lent to a scan with its worker's associated types.
-pub type ScanWorkerFile<'a, 's, C, O> = WorkerFile<
+type ScanWorkerFile<'a, 's, C, O> = WorkerFile<
     'a,
     's,
     <C as ScanWorkers>::Store,
