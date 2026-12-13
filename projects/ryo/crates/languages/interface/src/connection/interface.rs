@@ -14,25 +14,6 @@ use ryo_symbols::{Dictionary, TextId};
 use ryo_table::{CellWord, TableFill};
 use ryo_tree::{FileTree, KindBits};
 
-/// Fact sources bound to a single worker's walk and instrumentation.
-pub trait FileSources<W: Fillers> {
-    /// Exposes lazy facts over a borrowed parse.
-    fn file_source<'a, 'f>(
-        &'a self,
-        file: &'a mut W::File<'f>,
-    ) -> impl FactSource<Instruments = W::Instruments> + 'a
-    where
-        'f: 'a;
-
-    /// Binds the consumer for this visit without transferring ownership of the parse.
-    fn bind<'v>(
-        &'v self,
-        consumer: &'v mut impl super::concepts::file_visit::interface::FileVisit<
-            Instruments = W::Instruments,
-        >,
-    ) -> impl super::concepts::file_visit::interface::ParsedVisit<W> + 'v;
-}
-
 /// Helper operations called by language crates and macro expansions.
 pub trait Connection {
     /// Returns the `TextId` of a language's fixed word (its place after the empty text).

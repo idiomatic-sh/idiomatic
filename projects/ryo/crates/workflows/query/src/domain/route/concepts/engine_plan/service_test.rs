@@ -739,8 +739,12 @@ impl FullOpeners {
 
 impl WholeFileOpeners for FullOpeners {
     type Instruments = Off;
-    type Reader<'s> =
-        ryo_language::TypedWalkReader<'s, ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>;
+    type Reader<'s> = ryo_language::TypedWalkReader<
+        's,
+        ExtWalk,
+        Off,
+        NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>,
+    >;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         self.walk.open_typed()

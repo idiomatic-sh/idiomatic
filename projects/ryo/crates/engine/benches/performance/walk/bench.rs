@@ -9,6 +9,7 @@ use ryo_engine::{
     HostTables, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile,
     SelectionNumber, WitnessAvailability,
 };
+use ryo_language::FileSources;
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
 };
@@ -25,7 +26,6 @@ use ryo_language::{
     Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TokenLink, TokenLinkRow,
     TreeRead as _, UnknownName, WalkError, WalkRequest, WalkVocabulary,
 };
-use ryo_language::{FileSources as _, WalkFiles};
 use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
 use ryo_relations::{FileId, RowWriter};
 use ryo_replay::ReplayError;
@@ -220,6 +220,7 @@ impl<I: Instruments> FillItem for TokenLinkFill<I> {
 
 /// Fills one pooled local fake `token-link` table via `WalkFiles`.
 pub(crate) fn fill_token_links(
+    sources: &impl FileSources<ScanWalk<Off>>,
     file: FileId,
     links: &[(u32, u32)],
     store: &mut Store,
@@ -227,7 +228,6 @@ pub(crate) fn fill_token_links(
     dict: &mut Dictionary<Off>,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
-    let sources = WalkFiles::new(&*SCAN_WALK, &Off);
     let mut source = sources.file_source(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
@@ -240,6 +240,7 @@ pub(crate) fn fill_token_links(
 
 /// Fills one pooled local fake `function` table from `tree` and `source` via `WalkFiles`.
 pub(crate) fn fill_functions(
+    sources: &impl FileSources<ScanWalk<Off>>,
     file: FileId,
     tree: Option<&FileTree<Off>>,
     source_bytes: &[u8],
@@ -248,7 +249,6 @@ pub(crate) fn fill_functions(
     dict: &mut Dictionary<Off>,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
-    let sources = WalkFiles::new(&*SCAN_WALK, &Off);
     let mut source = sources.file_source(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([
         ColumnNumber::from(0),
@@ -275,9 +275,6 @@ pub(crate) fn fill_functions(
 /// Corpus-backed [`WalkUseCase`] replaying file trees, `function`, and `token-link` rows.
 #[derive(Clone)]
 pub(crate) struct ScanWalk<I>(pub Arc<HashMap<u32, FixtureFile>>, pub I);
-/// Shared walk for fills over already parsed fixture state.
-static SCAN_WALK: std::sync::LazyLock<ScanWalk<Off>> =
-    std::sync::LazyLock::new(|| ScanWalk(Arc::default(), Off));
 impl<I: Instruments> Fillers for ScanWalk<I> {
     type Instruments = I;
     type File<'f> = WalkFile<'f, I>;

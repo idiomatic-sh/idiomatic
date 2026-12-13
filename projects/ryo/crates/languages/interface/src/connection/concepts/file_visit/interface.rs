@@ -1,10 +1,27 @@
 //! Walked file handoff trait received by `WalkUseCase::walk`.
 
 use super::types::FileFacts;
-use crate::connection::interface::FactSource;
+use crate::connection::interface::{FactSource, Fillers};
+
+/// Fact sources bound to a single worker's walk and instrumentation.
+pub trait FileSources<W: Fillers> {
+    /// Exposes lazy facts over a borrowed parse.
+    fn file_source<'a, 'f>(
+        &'a self,
+        file: &'a mut W::File<'f>,
+    ) -> impl FactSource<Instruments = W::Instruments> + 'a
+    where
+        'f: 'a;
+
+    /// Binds the consumer for this visit without transferring ownership of the parse.
+    fn bind<'v>(
+        &'v self,
+        consumer: &'v mut impl FileVisit<Instruments = W::Instruments>,
+    ) -> impl ParsedVisit<W> + 'v;
+}
 
 /// Receives a language's parsed file while its state lives.
-pub trait ParsedVisit<W: crate::connection::interface::Fillers + ?Sized> {
+pub trait ParsedVisit<W: Fillers + ?Sized> {
     /// Lends the provider state to the reader.
     fn visit(&mut self, parsed: super::types::ParsedFile<'_, '_, W>);
 }

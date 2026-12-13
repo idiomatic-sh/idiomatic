@@ -14,7 +14,9 @@ use ryo_language::{
     link,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
-use ryo_language::{FileSources as _, WalkFiles};
+use ryo_language::{
+    FileFacts, FileSources as _, FileVisit, ParsedFile, ParsedVisit as _, WalkFiles,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, FrozenDictionary};
 use ryo_table::{StoredRead as _, Tables as _};
@@ -332,73 +334,107 @@ where
             named_rows: file.links.len(),
         };
         let sources = WalkFiles::new(&ConnWalk(std::marker::PhantomData), kit);
-        let mut source = sources.file_source(&mut state);
-
-        let mut sink = store.write_filled(&link_shape);
-        let answer = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
-        if matches!(answer, FactAnswer::Answered(_))
-            && let Ok(slot) = store.filled(sink)
         {
-            let table = store.bound(&slot);
-            let rows = u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
-            observed.filled_rows = observed.filled_rows.saturating_add(rows);
-        }
+            let mut source = sources.file_source(&mut state);
 
-        if let Some(&(first_src, _)) = file.links.first() {
-            let mut keyed_sink = store.write_filled(&link_shape);
-            let key_demand = Demand::Key {
-                column: ColumnNumber::from(0_u32),
-                key: CellWord::from(u64::from(
-                    CellsService.node_id(file_id, Position::from(first_src)),
-                )),
-            };
-            let keyed_answer = source.fill(
-                Relation::TokenLink,
-                &key_demand,
-                &mut words,
-                &mut keyed_sink,
-            );
-            if matches!(keyed_answer, FactAnswer::Answered(_))
-                && let Ok(slot) = store.filled(keyed_sink)
+            let mut sink = store.write_filled(&link_shape);
+            let answer = source.fill(Relation::TokenLink, &subset, &mut words, &mut sink);
+            if matches!(answer, FactAnswer::Answered(_))
+                && let Ok(slot) = store.filled(sink)
             {
                 let table = store.bound(&slot);
                 let rows =
                     u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
-                observed.keyed_rows = observed.keyed_rows.saturating_add(rows);
+                observed.filled_rows = observed.filled_rows.saturating_add(rows);
             }
-        }
 
-        let mut named_sink = store.write_filled(&named_prepared);
-        let named_req = NamedRequest {
-            relations: &[&NAMED_SCHEMA],
-            words: &mut named_words,
-        };
-        let replies = source.named(named_req, &mut [&mut named_sink]);
-        if replies.first() == Some(&Ok(FileRows::Complete))
-            && let Ok(slot) = store.filled(named_sink)
-        {
-            let table = store.bound(&slot);
-            let rows = u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
-            observed.named_rows = observed.named_rows.saturating_add(rows);
-        }
+            if let Some(&(first_src, _)) = file.links.first() {
+                let mut keyed_sink = store.write_filled(&link_shape);
+                let key_demand = Demand::Key {
+                    column: ColumnNumber::from(0_u32),
+                    key: CellWord::from(u64::from(
+                        CellsService.node_id(file_id, Position::from(first_src)),
+                    )),
+                };
+                let keyed_answer = source.fill(
+                    Relation::TokenLink,
+                    &key_demand,
+                    &mut words,
+                    &mut keyed_sink,
+                );
+                if matches!(keyed_answer, FactAnswer::Answered(_))
+                    && let Ok(slot) = store.filled(keyed_sink)
+                {
+                    let table = store.bound(&slot);
+                    let rows =
+                        u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
+                    observed.keyed_rows = observed.keyed_rows.saturating_add(rows);
+                }
+            }
 
-        for node_idx in 0_u32..2_u32 {
-            let render_req = RenderRequest {
-                node: Position::from(node_idx),
-                context: &context,
+            let mut named_sink = store.write_filled(&named_prepared);
+            let named_req = NamedRequest {
+                relations: &[&NAMED_SCHEMA],
+                words: &mut named_words,
             };
-            if matches!(
-                source.render(render_req, &mut words),
-                Ok(RenderOutcome::Rendered(_))
-            ) {
-                observed.rendered = observed.rendered.saturating_add(1_u64);
+            let replies = source.named(named_req, &mut [&mut named_sink]);
+            if replies.first() == Some(&Ok(FileRows::Complete))
+                && let Ok(slot) = store.filled(named_sink)
+            {
+                let table = store.bound(&slot);
+                let rows =
+                    u64::try_from(usize::from(store.read(&table).rows())).unwrap_or(u64::MAX);
+                observed.named_rows = observed.named_rows.saturating_add(rows);
             }
         }
+        let mut render = RenderVisit {
+            context: &context,
+            words: &mut words,
+            rendered: &mut observed.rendered,
+        };
+        sources.bind(&mut render).visit(ParsedFile {
+            file: file_id,
+            source: ryo_language::ByteSlice::from(file.source.as_slice()),
+            tree: &tree,
+            path: ryo_language::SourcePath::from(file.path.as_str()),
+            state: &mut state,
+        });
     }
     observed.syntax_errors = diag_counter.count;
     (observed.linked_count, observed.declarations_match) =
         run_linked_port_dispatch(fixture, kit, &mut symbols, &mut observed.project_rows);
     observed
+}
+
+/// Render the captured nodes through the same bound visitor used by the reader.
+struct RenderVisit<'a, I> {
+    /// Render request context.
+    context: &'a RenderContext,
+    /// Per-file dictionary.
+    words: &'a mut Dictionary<I>,
+    /// Verified render count.
+    rendered: &'a mut u64,
+}
+
+impl<I: Instruments> FileVisit for RenderVisit<'_, I> {
+    type Instruments = I;
+    fn visit<F>(&mut self, file: FileFacts<'_, I, F>)
+    where
+        F: ryo_language::FactSource<Instruments = I>,
+    {
+        for node_idx in 0_u32..2_u32 {
+            let render_req = RenderRequest {
+                node: Position::from(node_idx),
+                context: self.context,
+            };
+            if matches!(
+                file.facts.render(render_req, self.words),
+                Ok(RenderOutcome::Rendered(_))
+            ) {
+                *self.rendered = self.rendered.saturating_add(1_u64);
+            }
+        }
+    }
 }
 
 /// Exercises `link!` and `LanguagePortService` (`LanguagePort`) over the corpus manifest inventory.

@@ -107,7 +107,12 @@ impl<I: Instruments> DemoOpeners<I> {
 impl<I: Instruments> WholeFileOpeners for DemoOpeners<I> {
     type Instruments = I;
     type Reader<'s>
-        = ryo_language::TypedWalkReader<'s, DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>
+        = ryo_language::TypedWalkReader<
+        's,
+        DemoWalk<I>,
+        I,
+        NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
+    >
     where
         Self: 's;
 

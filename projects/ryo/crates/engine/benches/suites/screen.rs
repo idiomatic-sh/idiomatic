@@ -10,7 +10,7 @@ use crate::screening::{
     BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
     build_screen_service, screen_vocab,
 };
-use crate::walk::{fill_functions, fill_token_links};
+use crate::walk::{ScanWalk, fill_functions, fill_token_links};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
@@ -152,6 +152,7 @@ impl ScreenFile for CorpusScreenFile<'_> {
 
 /// Builds one [`PreparedFile`] from a decoded [`FixtureFile`].
 fn prepare_file(
+    sources: &impl ryo_language::FileSources<ScanWalk<Off>>,
     idx: u32,
     file: &FixtureFile,
     store: &mut BenchStore,
@@ -190,6 +191,7 @@ fn prepare_file(
         words.push(word);
     }
     let funcs = fill_functions(
+        sources,
         FileId::from(idx),
         Some(&tree),
         &file.source,
@@ -197,7 +199,14 @@ fn prepare_file(
         fn_shape,
         dict,
     )?;
-    let links = fill_token_links(FileId::from(idx), &file.links, store, link_shape, dict)?;
+    let links = fill_token_links(
+        sources,
+        FileId::from(idx),
+        &file.links,
+        store,
+        link_shape,
+        dict,
+    )?;
     Ok(PreparedFile(
         file.path.clone(),
         file.source.clone(),
@@ -276,12 +285,22 @@ where
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let fn_shape = store.prepare(&relation_shape(Relation::Function));
     let link_shape = store.prepare(&relation_shape(Relation::TokenLink));
-    let empty_table = fill_token_links(FileId::from(0), &[], &mut store, &link_shape, &mut dict)?;
+    let walk = ScanWalk(std::sync::Arc::default(), Off);
+    let sources = ryo_language::WalkFiles::new(&walk, &Off);
+    let empty_table = fill_token_links(
+        &sources,
+        FileId::from(0),
+        &[],
+        &mut store,
+        &link_shape,
+        &mut dict,
+    )?;
     let files = raw
         .iter()
         .enumerate()
         .map(|(idx, file)| {
             prepare_file(
+                &sources,
                 u32::try_from(idx).unwrap_or(u32::MAX),
                 file,
                 &mut store,

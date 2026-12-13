@@ -1,7 +1,7 @@
 //! `ConnectionService`, `FileSource`, and `link!`.
 
 use super::concepts::file_visit::{
-    interface::{FileVisit, ParsedVisit},
+    interface::{FileSources, FileVisit, ParsedVisit},
     types::{FileFacts, ParsedFile},
 };
 use super::concepts::filler_writer::types::FillResult;
@@ -9,7 +9,7 @@ use super::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoi
 use super::constants::UNRENDERED_LANGUAGE_REASON;
 use super::errors::WalkError;
 use super::interface::{
-    Connection, FactSource, FileNotes, FileSources, FillItem, Fillers, KeyedFillItem, NamedFills,
+    Connection, FactSource, FileNotes, FillItem, Fillers, KeyedFillItem, NamedFills,
     NoSyntaxRenderer, SyntaxRenderer,
 };
 use super::types::{
@@ -169,15 +169,15 @@ impl<W: Fillers> FileSources<W> for WalkFiles<'_, W> {
 }
 
 /// Short-lived output borrow for a single call to the provider.
-struct BoundVisit<'v, 'w, W: Fillers, V> {
+pub(crate) struct BoundVisit<'v, S, V> {
     /// Worker-scoped sources.
-    sources: &'v WalkFiles<'w, W>,
+    pub(crate) sources: &'v S,
     /// Recipient of the bound file.
-    consumer: &'v mut V,
+    pub(crate) consumer: &'v mut V,
 }
 
-impl<W: Fillers, V: FileVisit<Instruments = W::Instruments>> ParsedVisit<W>
-    for BoundVisit<'_, '_, W, V>
+impl<W: Fillers, S: FileSources<W>, V: FileVisit<Instruments = W::Instruments>> ParsedVisit<W>
+    for BoundVisit<'_, S, V>
 {
     fn visit(&mut self, parsed: ParsedFile<'_, '_, W>) {
         let mut facts = self.sources.file_source(parsed.state);
@@ -192,17 +192,17 @@ impl<W: Fillers, V: FileVisit<Instruments = W::Instruments>> ParsedVisit<W>
 }
 
 /// Concrete `FactSource` lent by `FileSources::file_source`.
-struct FileSource<'a, 'f, W, I>
+pub(crate) struct FileSource<'a, 'f, W, I>
 where
     W: Fillers<Instruments = I>,
     'f: 'a,
 {
     /// Walk that owns the provider's fill behavior.
-    walk: &'a W,
+    pub(crate) walk: &'a W,
     /// Language's per-file state lent for the visit.
-    file: &'a mut W::File<'f>,
+    pub(crate) file: &'a mut W::File<'f>,
     /// Measuring kit held by the language walk.
-    instruments: &'a I,
+    pub(crate) instruments: &'a I,
 }
 
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.

@@ -10,6 +10,7 @@ use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisit;
+use crate::connection::concepts::file_visit::interface::{FileSources, ParsedVisit};
 use crate::connection::concepts::file_visit::types::FileFacts;
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::service::ConnectionBuilder;
@@ -24,11 +25,11 @@ use crate::connection::concepts::vocabulary::types::{
 };
 use crate::connection::errors::WalkError;
 use crate::connection::interface::{FactSource, SyntaxRenderer as _};
+use crate::connection::service::{BoundVisit, FileSource};
 use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
 };
-use crate::connection::{interface::FileSources as _, service::WalkFiles};
 use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
@@ -46,6 +47,35 @@ use ryo_relations::{
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
+
+impl<W, I, D> FileSources<W> for NumberedWalk<W, I, D>
+where
+    W: WalkUseCase<Instruments = I>,
+    I: Instruments,
+{
+    fn file_source<'a, 'f>(
+        &'a self,
+        file: &'a mut W::File<'f>,
+    ) -> impl FactSource<Instruments = I> + 'a
+    where
+        'f: 'a,
+    {
+        FileSource::<W, I> {
+            walk: &self.walk,
+            instruments: &self.instruments,
+            file,
+        }
+    }
+    fn bind<'v>(
+        &'v self,
+        consumer: &'v mut impl FileVisit<Instruments = I>,
+    ) -> impl ParsedVisit<W> + 'v {
+        BoundVisit {
+            sources: self,
+            consumer,
+        }
+    }
+}
 
 impl<W, I, D> NumberedWalk<W, I, D>
 where
@@ -97,7 +127,7 @@ where
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
     #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D> {
+    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, Self> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
@@ -106,8 +136,10 @@ where
         instruments.leave(layer_start, &[]);
         instruments.leave(open_start, &[]);
         TypedWalkReader {
-            walk: self,
-            files: WalkFiles::new(&self.walk, &self.instruments),
+            walk: &self.walk,
+            instruments: &self.instruments,
+            fields: &self.fields,
+            files: self,
             scratch: W::Scratch::default(),
             words: Vec::new(),
             fact_words,
@@ -190,10 +222,9 @@ where
     }
 }
 
-impl<W, I, D, C> FileVisit for Lend<'_, W, I, D, C>
+impl<W, I, C> FileVisit for Lend<'_, W, I, C>
 where
     W: WalkUseCase<Instruments = I>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments,
     C: NumberedConsumer<Instruments = I>,
 {
@@ -214,14 +245,14 @@ where
             facts,
             ..
         } = file;
-        let instruments = &self.walk.instruments;
+        let instruments = self.instruments;
         let completeness = facts.completeness();
         let count = usize::from(tree.element_count());
         self.elements = CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX));
         if self.words_request == WordRequest::Wanted {
             let spellings = (0..count).map(|index| {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                token_spelling(tree, source, at, self.walk.walk.spells(tree.kind_of(at)))
+                token_spelling(tree, source, at, self.walk.spells(tree.kind_of(at)))
             });
             TokenWordsService::new(instruments).collect_words(
                 self.symbols,
@@ -251,7 +282,7 @@ where
                 words: self.words,
                 fact_words: self.fact_words,
                 named_words: self.named_words,
-                fields: &self.walk.fields,
+                fields: self.fields,
                 completeness,
                 notes: self.notes,
                 facts,
@@ -262,10 +293,10 @@ where
     }
 }
 
-impl<W, I, D> TypedReader for TypedWalkReader<'_, W, I, D>
+impl<W, I, S> TypedReader for TypedWalkReader<'_, W, I, S>
 where
     W: WalkUseCase<Instruments = I>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    S: FileSources<W>,
     I: Instruments,
 {
     type Instruments = I;
@@ -282,12 +313,12 @@ where
             notes,
             words,
         } = visit;
-        let instruments = &self.walk.instruments;
+        let instruments = self.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
 
         if naming == LanguageNaming::Detected
-            && self.walk.walk.recognizes(request.path) != Recognition::Reads
+            && self.walk.recognizes(request.path) != Recognition::Reads
         {
             instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Unsupported));
             instruments.leave(walk_start, &[]);
@@ -306,6 +337,8 @@ where
         let (outcome, elements, visits) = {
             let mut lend = Lend {
                 walk: self.walk,
+                fields: self.fields,
+                instruments: self.instruments,
                 notes_request: notes,
                 words_request: words,
                 words: &mut self.words,
@@ -317,7 +350,7 @@ where
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let walk = &self.walk.walk;
+            let walk = self.walk;
             let outcome = walk.walk(
                 request,
                 &mut writer,
@@ -361,13 +394,16 @@ where
     }
 }
 
-impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
+impl<I: Instruments, C> NumberedConsumer for ClosureConsumer<'_, I, C>
+where
+    C: FnMut(NumberedFile<'_, I>, &mut Symbols) + ?Sized,
+{
     type Instruments = I;
     fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
     where
         F: FactSource<Instruments = I>,
     {
-        (self.0)(
+        (self.consume)(
             NumberedFile {
                 tree: file.tree,
                 words: file.words,
@@ -383,10 +419,10 @@ impl<I: Instruments> NumberedConsumer for ClosureConsumer<'_, I> {
     }
 }
 
-impl<W, I, D> NumberedReader for TypedWalkReader<'_, W, I, D>
+impl<W, I, S> NumberedReader for TypedWalkReader<'_, W, I, S>
 where
     W: WalkUseCase<Instruments = I>,
-    D: ryo_symbols::Dictionaries<Instruments = I>,
+    S: FileSources<W>,
     I: Instruments,
 {
     type Instruments = I;
@@ -398,7 +434,10 @@ where
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary
         consume: &mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols),
     ) -> Result<(), WalkError> {
-        let mut adapter = ClosureConsumer(consume);
+        let mut adapter = ClosureConsumer {
+            consume,
+            worker: core::marker::PhantomData::<I>,
+        };
         TypedReader::visit(self, visit, tree, symbols, &mut adapter)
     }
 }

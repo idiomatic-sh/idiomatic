@@ -250,7 +250,11 @@ impl crate::subject::WholeFileOpeners for HostOpeners {
         's,
         crate::walk_fixture::DemoWalk<instrumentation::Off>,
         instrumentation::Off,
-        ryo_symbols::DictionaryFactory<instrumentation::Off>,
+        ryo_language::NumberedWalk<
+            crate::walk_fixture::DemoWalk<instrumentation::Off>,
+            instrumentation::Off,
+            ryo_symbols::DictionaryFactory<instrumentation::Off>,
+        >,
     >;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {

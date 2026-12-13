@@ -2,7 +2,6 @@
 
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::Bytes;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::types::{NoteRequest, WordRequest};
 use crate::walk::interface::WalkUseCase;
@@ -42,15 +41,19 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub struct TypedWalkReader<'a, W, I, D>
+pub struct TypedWalkReader<'a, W, I, S>
 where
     W: WalkUseCase<Instruments = I>,
     I: Instruments,
 {
-    /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
-    pub(super) walk: &'a NumberedWalk<W, I, D>,
-    /// Binds each parse to the reader's chosen walk and kit.
-    pub(super) files: crate::connection::service::WalkFiles<'a, W>,
+    /// Provider selected at registration.
+    pub(super) walk: &'a W,
+    /// Grammar fields from the checked vocabulary.
+    pub(super) fields: &'a FieldNames,
+    /// Root-selected recording kit.
+    pub(super) instruments: &'a I,
+    /// Service binding each parse to the registered worker.
+    pub(super) files: &'a S,
     /// Reusable language scratch allocated once per worker.
     pub(super) scratch: W::Scratch,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
@@ -63,7 +66,7 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D> fmt::Debug for TypedWalkReader<'_, W, I, D>
+impl<W, I, S> fmt::Debug for TypedWalkReader<'_, W, I, S>
 where
     W: WalkUseCase<Instruments = I>,
     I: Instruments,
@@ -75,13 +78,17 @@ where
 }
 
 /// Bridges the worker-bound `FileVisit::visit` to `NumberedConsumer::consume`.
-pub(super) struct Lend<'a, W, I, D, C>
+pub(super) struct Lend<'a, W, I, C>
 where
     W: WalkUseCase<Instruments = I>,
     I: Instruments,
 {
-    /// Owning numbered walk carrying field names and instruments.
-    pub walk: &'a NumberedWalk<W, I, D>,
+    /// Language policy selected at registration.
+    pub walk: &'a W,
+    /// Field names frozen at registration.
+    pub fields: &'a FieldNames,
+    /// Recording kit chosen by the root.
+    pub instruments: &'a I,
     /// Whether per-file project notes are requested for this visit.
     pub notes_request: NoteRequest,
     /// Whether per-element token words are requested for this visit.
@@ -104,6 +111,10 @@ where
     pub visits: Count,
 }
 
-/// Adapts an erased `FnMut` callback into a `NumberedConsumer` for `NumberedReader::visit`.
-// ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
-pub(super) struct ClosureConsumer<'c, I>(pub &'c mut dyn FnMut(NumberedFile<'_, I>, &mut Symbols));
+/// Adapts the reader's callback to the typed consumer interface.
+pub(super) struct ClosureConsumer<'c, I, C: ?Sized> {
+    /// Caller-owned recipient.
+    pub consume: &'c mut C,
+    /// Worker type required by the consumer contract.
+    pub worker: core::marker::PhantomData<I>,
+}

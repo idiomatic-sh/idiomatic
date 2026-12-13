@@ -314,7 +314,11 @@ impl Fillers for GatedWalk {
     ryo_relations::each_relation!(crate::no_fillers);
     fn completeness(&self, (): &()) -> FileCompleteness {
         FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
+            syntax: if self.reads_words {
+                SyntaxCompleteness::Complete
+            } else {
+                SyntaxCompleteness::Incomplete
+            },
             lexical: SyntaxCompleteness::Complete,
         }
     }
@@ -336,10 +340,20 @@ impl Fillers for GatedWalk {
     where
         Sink: crate::TableFill + ?Sized,
     {
-        crate::NamedFills::Unsupported
+        if self.reads_words {
+            crate::NamedFills::Provider(|(), request, _| {
+                vec![Ok(crate::FileRows::Complete); request.relations.len()]
+            })
+        } else {
+            crate::NamedFills::Unsupported
+        }
     }
     fn notes(&self) -> crate::FileNotes<Self> {
-        crate::FileNotes::Absent
+        if self.reads_words {
+            crate::FileNotes::FromFile(|(), out| out.as_mut_vec().push(1))
+        } else {
+            crate::FileNotes::Absent
+        }
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
         if self.reads_words {
@@ -489,11 +503,39 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         let mut reader = walk.open();
         let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
         visit.words = WordRequest::Wanted;
+        visit.notes = NoteRequest::Wanted;
         let mut tree = FileTreeFactory::new(Recorder::default()).empty();
         let mut visited = false;
         reader
             .visit(visit, &mut tree, &mut Symbols::default(), &mut |file, _| {
                 visited = true;
+                assert_eq!(
+                    file.completeness.syntax == SyntaxCompleteness::Complete,
+                    carries
+                );
+                assert_eq!(
+                    <&[u8]>::from(file.notes.as_slice()),
+                    if carries { &[1_u8][..] } else { &[][..] }
+                );
+                let schema = FileRelation {
+                    name: ryo_relations::catalog::service::name_ref_literal(b"probe"),
+                    columns: &[],
+                };
+                let result = file.facts.named(
+                    crate::NamedRequest {
+                        relations: &[&schema],
+                        words: file.named_words,
+                    },
+                    &mut [],
+                );
+                assert_eq!(
+                    result,
+                    if carries {
+                        vec![Ok(crate::FileRows::Complete)]
+                    } else {
+                        vec![Err(WalkError::Unsupported)]
+                    }
+                );
                 assert_eq!(
                     file.facts.fills_are_complete(),
                     if carries {
@@ -512,6 +554,10 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
             })
             .expect("visit configured walk");
         assert!(visited);
+        let log = walk.instruments.snapshot().expect("visit closed");
+        let points = &log.threads[&std::thread::current().id()].points;
+        assert_eq!(points["language.named"].calls, 1);
+        assert_eq!(points["language.walk"].calls, 1);
     }
 }
 
