@@ -6,7 +6,27 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
-**Finish replay verification and whole-program profiling before performance trials.** Confirm root-selected instruments reach nested components. Check time, memory and observer overhead before trying two #194 hypotheses. Keep existing behavior gates active. Resume the broader interface test rollout after those trials.
+**Active work is the full Ryo Tastemaker cleanup. Profiling and optimization are paused.**
+
+1. Fix DI and dependency inversion findings across every crate. Preserve existing test, replay and CI checks. The coordinator must record the integrated commit and a successful full `tm --root projects/ryo --json check` with **zero findings** here before resuming profiler work. A clean delta, passing rule definitions and a clean individual crate are intermediate checks only.
+2. After that gate passes, finish whole-program profiling and replay verification. Confirm root-selected instruments reach nested components. Verify timing, heap attribution, observer overhead and output equivalence.
+3. Only then run the performance trials below. Keep existing behavior gates active and resume the broader interface test rollout after those trials.
+
+### Current full scan
+
+The local scan corresponding to [`09ba51231`](https://github.com/idiomatic-sh/idiomatic/commit/09ba51231) found **5,587 findings in 23 crates**. The gate is closed. Record each new total against the same scope. Never reduce coverage to reach zero.
+
+| Tastemaker rule | Findings |
+|---|---:|
+| `component-construction-at-root` | 2,423 |
+| `service-operations-on-traits` | 1,973 |
+| `no-collaborator-params` | 255 |
+| `concrete-service-implementation` | 254 |
+| `no-operation-dependency-params` | 215 |
+| `role-construction-at-root` | 207 |
+| `service-constructor-kit` | 188 |
+| `no-ignored-port-params` | 63 |
+| `no-unwrap-or-default` | 9 |
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
@@ -14,7 +34,7 @@ At each integrated batch the coordinator records the revision for each result, v
 
 | Workstream | Evidence | Next action and exit condition |
 |---|---|---|
-| Replay and profiling | #753 closed the last four declarations. #759 verified 1,766 captures locally. Production propagation and heap attribution remain open. | Prove that the root receives worker observations. Retain the same answers with profiling off. |
+| Replay and profiling | At `38b034832`, all 1,769 replays and wrong-answer checks passed locally alongside 2,468 library tests and strict Clippy. The separate timing and heap prototypes are parked on remote checkpoint branches. | Maintain replay checks during migration. Resume profiling only after the full TM gate above passes. |
 | Shared behavior tests | #240 covers 143 provider relation items. The compiled gates verified 51 adapters across 37 outbound ports and 78 collection members. The latter include 34 operators, 14 scalar functions, three Rust link readers, four CLI renderers and 23 manifest readers. | Keep the denominators separate. Complete the remaining family audit below and exercise omitted tests and wrong answers independently. |
 | Unit regressions | #226 covers a dropped recorder, #298 checks reachable plan steps and #340 checks query projection. #354 tests Python note framing, truncation and trailing data on the real adapter. | Reconcile each defect with a failing test at its owner and prove the fix. Track missing tests independently from missing replays. |
 | Expected outputs | #332 and #333 require pinned expected artifacts and complete named comparisons. #338 checks for lost comparisons against the PR base. | Audit the substance of each reference. Challenge values, errors and ordering with counts unchanged. A matching name alone proves no value comparison. |
@@ -26,9 +46,9 @@ At each integrated batch the coordinator records the revision for each result, v
 | CI follow-up | [#784](https://github.com/idiomatic-sh/idiomatic/pull/784) passed remote root, Tastemaker and Asymptote checks. GitHub still referenced the initial #782 commit in its PR run after the CLI fixture correction. [Manual Ryo run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49061567693) targets exactly `7498bfb47`. | Verify the Ryo job and gate separately. The manual workflow does not exercise the full PR comparison. Keep #783, the Asymptote release pin, off the Ryo stack. |
 | Earlier worker evidence | At `8b331ae28` all 2,468 library tests and 1,768 replay checks passed. A focused test reproduced a lost symbol buffer on a missing tree. Worker recovery now also exercises a retry through the same language worker. | See the combined results below for the current replay inventory. |
 | Integrated worker checkpoint | [0b675d3fc](https://github.com/idiomatic-sh/idiomatic/commit/0b675d3fc) passed EditorConfig, Rust formatting, strict all-target Clippy, 2,468 library tests and five standalone runner tests. All 1,769 replays passed with wrong-answer controls. The output inventory preserves all 1,768 contracts from #784 and adds the retained scratch case. A worker recovers after an abort and retries the same claimed file. | These are local checks. The retained scratch input uses fixed heap readings. Whole-program heap and CPU attribution remain open. |
-| Integrated TM scan | At `0b675d3fc`, 5,623 findings remained. Against `476b94254`, 15 disappeared and 36 appeared, including 23 collaborator parameters, eight imports outside crate roots and five population-factory findings. No new missing interface replay findings. | Validate the typed population selection and public imports on all consumers. Check the 23 reports against actual exposed behavior using the complete workspace. A raw rule count alone is insufficient. |
-| Population wiring | At [`d05274d9b`](https://github.com/idiomatic-sh/idiomatic/commit/d05274d9b), CLI and SDK roots select the builder through the typed population factory. The production changes passed strict workspace Clippy, 436 library tests and 355 replay checks across engine, query, SDK and CLI. | Confirm test imports and factory ownership with TM. Opus requested a direct substitution test for the generic factory. |
-| Collaborator parameters | The generic checks cover fields, associated types, wrappers, aliases, callbacks and inherited access. The raw comparison preserved 216 reports. The integrated scan exposed 23 additional cases on imported types that the raw comparison missed. | Verify imports using the actual Rust library names from dependency manifests. Require positive and negative examples before accepting a reduction. |
+| Integrated TM scan | The latest full scan resolved 15 findings relative to `476b94254` with no additions. All 344 project and 287 repository definition versions validated. | Clear the remaining findings. Report the full count and the delta separately. |
+| Population wiring | The CLI and SDK roots select the builder through the typed population factory. A production factory test verifies substitution of the recording builder. The new factory and test import findings cleared. | Keep the substitution test in the library suite. |
+| Collaborator parameters | The full scan checks exposed collaborators across fields, aliases, imports, reexports, readers and trait implementations. It reports 255 findings under this rule. | Resolve the reported dependencies and check new forms of exposure with negative controls. |
 | Historical CI | Earlier failures include #234, #278, #319, #356, #418, #466, #511, #561 and #615. On #466, #511, #561 and #615 the base comparison rejected changed replay input sets. Matching operation names alone would hide this. | Keep exact input checks. The current branch retains the previous contracts. Diagnose earlier revisions separately. |
 | Remote CI and review | [#373](https://github.com/idiomatic-sh/idiomatic/pull/373) brings the stack through main #181. Asymptote 0.2.3 runs the combined PR group with GitHub annotations and JUnit. Root CI tests, workflow audit and root TM passed locally. A deliberate lint and JUnit failure produced both errors. | Verify each PR head remotely, record the failure and its fixing PR, and close Claude review findings. Check that allocation, timing, replay and compiled contracts remain selected. |
 | Benchmark correctness | Use the matrix below for local verification. The four saved replay corpora cover a different workload. | Reduce each mismatch to a regression at the owning layer. Require matching inputs, finding identities and spans. Keep corpus selection and native comparisons in benchmark tooling. |
