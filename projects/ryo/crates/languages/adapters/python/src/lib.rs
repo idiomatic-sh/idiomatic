@@ -95,7 +95,7 @@ impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
     }
 }
 
-/// Compose the same field projections for the normal walk and the replay walk.
+/// Compose field projections shared by the module and embedded annotation walkers.
 fn node_fields<I>(instruments: I) -> impl domain::node_fields::interface::NodeFields + Send + Sync
 where
     I: Instruments,
@@ -106,32 +106,16 @@ where
     )
 }
 
-/// Links Python with default (`Latest`) parser settings and the caller's measuring kit.
-///
-/// # Errors
-///
-/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
-where
-    I: Instruments,
-{
-    linked_with_settings(PythonParserSettings::default(), instruments)
-}
-
-/// Links Python with explicit parser settings and the caller's measuring kit.
-///
-/// # Errors
-///
-/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
-pub fn linked_with_settings<I>(
+/// Bind the syntax worker and its semantic passes for both entry points.
+fn build_walk<I>(
     settings: PythonParserSettings,
     instruments: I,
-) -> Result<LanguageConnection<I>, FixedNamesError>
+) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
 where
     I: Instruments,
 {
     let builder = model_builder(instruments.clone());
-    let walk = PythonWalk {
+    PythonWalk {
         ports: WalkPorts {
             bindings: domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
@@ -172,10 +156,24 @@ where
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(instruments.clone()),
             format_syntax: ruff_literal_cformat(instruments.clone()),
-            literal_expression: ruff_string_annotation(instruments.clone()),
+            literal_expression: ruff_string_annotation(instruments),
         },
-    };
-    let project = ProjectContract::new(ProjectPorts {
+    }
+}
+
+/// Bind project discovery, manifest readers and note decoding for both entry points.
+fn build_project<I>(
+    instruments: I,
+) -> ProjectContract<
+    impl ReaderFactory,
+    impl outbound::module_context::interface::ModuleContextPort,
+    impl outbound::notes::interface::NotesPort,
+    I,
+>
+where
+    I: Instruments,
+{
+    ProjectContract::new(ProjectPorts {
         manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
         links: LinksService.resolver(instruments.clone()),
         namespace: domain::project_namespace::service::ProjectNamespaceService::new(
@@ -188,8 +186,36 @@ where
         },
         module_context: filesystem(instruments.clone()),
         notes: postcard(instruments.clone()),
-        instruments: instruments.clone(),
-    });
+        instruments,
+    })
+}
+
+/// Links Python with default (`Latest`) parser settings and the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked<I>(instruments: I) -> Result<LanguageConnection<I>, FixedNamesError>
+where
+    I: Instruments,
+{
+    linked_with_settings(PythonParserSettings::default(), instruments)
+}
+
+/// Links Python with explicit parser settings and the caller's measuring kit.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if Python's fixed vocabulary contains an empty or duplicate entry.
+pub fn linked_with_settings<I>(
+    settings: PythonParserSettings,
+    instruments: I,
+) -> Result<LanguageConnection<I>, FixedNamesError>
+where
+    I: Instruments,
+{
+    let walk = build_walk(settings, instruments.clone());
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -237,66 +263,8 @@ where
     I: Instruments,
     R: LanguageRegistration<I>,
 {
-    let builder = model_builder(instruments.clone());
-    let walk = PythonWalk {
-        ports: WalkPorts {
-            bindings: domain::binding_facts::service::BindingFactsService
-                .writer(instruments.clone()),
-            keyed: domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),
-            lexical: domain::lexical_facts::service::LexicalFactsService
-                .writer(instruments.clone()),
-            evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
-                instruments.clone(),
-            ),
-            terminals: domain::terminal_facts::service::TerminalFactsService::new(
-                instruments.clone(),
-            ),
-            shapes: domain::shape_facts::service::ShapeFactsService::new(instruments.clone()),
-            keys: domain::key_facts::service::KeyFactsService::new(instruments.clone()),
-            renderer: domain::rendering::service::RenderingService::new(instruments.clone()),
-            types: domain::type_facts::service::TypeFactsService::new(instruments.clone()),
-            layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
-            indentation: domain::indent_region::service::IndentRegionService::new(
-                domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
-                instruments.clone(),
-            ),
-            annotations: domain::string_annotations::service::StringAnnotationsService::new(
-                builder.clone(),
-                instruments.clone(),
-            ),
-            builder,
-            language: domain::language::service::LanguageService::new(instruments.clone()),
-            settings,
-            syntax: ruff_python_parser(
-                settings,
-                instruments.clone(),
-                node_fields(instruments.clone()),
-            ),
-            notes: WalkNotes {
-                facts: FactNotesService::new(instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments: instruments.clone(),
-            brace_format: ruff_literal_braceformat(instruments.clone()),
-            format_syntax: ruff_literal_cformat(instruments.clone()),
-            literal_expression: ruff_string_annotation(instruments.clone()),
-        },
-    };
-    let project = ProjectContract::new(ProjectPorts {
-        manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
-        links: LinksService.resolver(instruments.clone()),
-        namespace: domain::project_namespace::service::ProjectNamespaceService::new(
-            instruments.clone(),
-        ),
-        merging: domain::merging::service::MergingService::new(instruments.clone()),
-        language: domain::language::service::LanguageService::new(instruments.clone()),
-        readers: PythonReaderFactory {
-            instruments: instruments.clone(),
-        },
-        module_context: filesystem(instruments.clone()),
-        notes: postcard(instruments.clone()),
-        instruments: instruments.clone(),
-    });
+    let walk = build_walk(settings, instruments.clone());
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,

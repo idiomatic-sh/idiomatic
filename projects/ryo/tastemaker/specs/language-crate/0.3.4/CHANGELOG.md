@@ -1,3 +1,7 @@
+# 0.3.4
+
+Require common walk and project builders for both language entry points.
+
 # 0.3.3
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.

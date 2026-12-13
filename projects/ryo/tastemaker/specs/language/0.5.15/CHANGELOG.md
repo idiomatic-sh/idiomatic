@@ -1,3 +1,7 @@
+# 0.5.15
+
+Scaffold both use cases through common builders for linking and registration.
+
 # 0.5.14
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
