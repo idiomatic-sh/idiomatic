@@ -1,5 +1,9 @@
 # injected-components
 
+## 0.1.3
+
+Check services throughout production source, retaining the concrete struct requirement for each service.rs.
+
 ## 0.1.2
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
