@@ -53,6 +53,20 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
 }
 
 #[test]
+fn both_roots_record_the_walk_vocabulary_inside_the_link_span() {
+    let trace = crate::fixtures::contract::RootTrace::default();
+    let _connection = crate::linked(trace.clone()).expect("link TypeScript");
+    trace.check_vocabulary().expect("direct link trace");
+    let _name = crate::register(
+        trace.clone(),
+        ryo_language::DictionaryFactory::new(trace.clone()),
+        &mut RootCapturingRegistrar::default(),
+    )
+    .expect("register TypeScript");
+    trace.check_vocabulary().expect("registration trace");
+}
+
+#[test]
 fn linked_succeeds() {
     let connection = crate::linked(RootQuietInstruments).expect("linked() must succeed");
     assert_eq!(connection.name().as_ref(), "typescript");
