@@ -30,7 +30,7 @@ pub(super) fn static_clauses_and_unicode_fill_are_recognized() -> String {
     ] {
         observed.push(format!(
             "{:?}",
-            crate::composition::format_spec(
+            crate::format_spec(
                 crate::model_names(&crate::fixtures::contract::QuietKit),
                 crate::fixtures::contract::QuietKit
             )
@@ -54,7 +54,7 @@ pub(super) fn unsupported_type_is_distinct_from_other_structural_error() -> Stri
     ] {
         observed.push(format!(
             "{:?}",
-            crate::composition::format_spec(
+            crate::format_spec(
                 crate::model_names(&crate::fixtures::contract::QuietKit),
                 crate::fixtures::contract::QuietKit
             )
@@ -68,7 +68,7 @@ pub(super) fn dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separat
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        crate::composition::format_spec(
+        crate::format_spec(
             crate::model_names(&crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit
         )
@@ -76,7 +76,7 @@ pub(super) fn dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separat
     ));
     observed.push(format!(
         "{:?}",
-        crate::composition::format_spec(
+        crate::format_spec(
             crate::model_names(&crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit
         )
@@ -89,7 +89,7 @@ pub(super) fn zero_coercion_is_version_bound() -> String {
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        crate::composition::format_spec(
+        crate::format_spec(
             crate::model_names(&crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit
         )
@@ -97,7 +97,7 @@ pub(super) fn zero_coercion_is_version_bound() -> String {
     ));
     observed.push(format!(
         "{:?}",
-        crate::composition::format_spec(
+        crate::format_spec(
             crate::model_names(&crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit
         )
