@@ -33,7 +33,7 @@ impl<I: ryo_language::Instruments, G: ParsePercent + Send + Sync + 'static> Form
     for FormatSyntaxRuffLiteralCformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {
-        self.instruments.measure(
+        self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

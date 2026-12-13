@@ -31,7 +31,7 @@ impl<I: ryo_language::Instruments, G: ParseBraces + Send + Sync + 'static> Brace
     for BraceFormatRuffLiteralBraceformatAdapter<I, G>
 {
     fn parse(&self, input: FormatInput<'_>) -> BraceFormatResult {
-        self.instruments.measure(
+        self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

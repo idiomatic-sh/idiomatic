@@ -172,8 +172,10 @@ enum Event {
     Enter,
     /// The recorder closed a span.
     Leave,
-    /// A fine-grained operation completed under its enclosing span.
-    Leaf,
+    /// The observer opted into a fine-grained operation.
+    LeafEnter,
+    /// The opted-in operation completed.
+    LeafLeave,
 }
 
 /// Events observed on the recorder selected when linking the provider.
@@ -193,8 +195,15 @@ impl Instruments for RecordingKit {
     }
 
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.0
+            .lock()
+            .expect("points")
+            .push((Event::LeafEnter, point));
         let answer = operation();
-        self.0.lock().expect("points").push((Event::Leaf, point));
+        self.0
+            .lock()
+            .expect("points")
+            .push((Event::LeafLeave, point));
         answer
     }
 
@@ -294,10 +303,10 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
         assert!(result.rows > 0, "empty {relation:?}");
         let points = kit.0.lock().expect("points");
         assert!(
-            points
-                .iter()
-                .any(|(event, point)| matches!(event, Event::Leave | Event::Leaf)
-                    && *point == PointName::from(expected)),
+            points.iter().any(
+                |(event, point)| matches!(event, Event::Leave | Event::LeafLeave)
+                    && *point == PointName::from(expected)
+            ),
             "{relation:?} missing {expected} in {points:?}"
         );
     }
@@ -326,13 +335,15 @@ fn linked_formats_finish_the_selected_grammar_before_the_adapter() {
         ),
     ] {
         let leaf = PointName::from(grammar);
-        let span = PointName::from(adapter);
+        let outer = PointName::from(adapter);
+        // Both operations stay opt-in. Ordinary observers should not time every decoded string.
         let expected = [
-            (Event::Enter, span),
-            (Event::Leaf, leaf),
-            (Event::Leave, span),
+            (Event::LeafEnter, outer),
+            (Event::LeafEnter, leaf),
+            (Event::LeafLeave, leaf),
+            (Event::LeafLeave, outer),
         ];
-        let belongs = |(_, point): &(Event, PointName)| *point == leaf || *point == span;
+        let belongs = |(_, point): &(Event, PointName)| *point == leaf || *point == outer;
         for source in sources {
             kit.0.lock().expect("provider points").clear();
             let caller = RecordingKit::default();
