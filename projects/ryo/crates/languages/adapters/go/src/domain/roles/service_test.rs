@@ -31,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(field: Input) -> Value {
-    let code = u16::from(RolesService.field_bits(field));
+    let code = u16::from(ryo_language::FieldCode::from(field));
     let name = <&'static str>::from(RolesService.field_name(field));
     (code, name)
 }

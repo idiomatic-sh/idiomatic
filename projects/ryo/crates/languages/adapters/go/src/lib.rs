@@ -98,7 +98,11 @@ where
     I: Instruments,
 {
     let siblings = SiblingsService::new(instruments.clone());
-    FieldClassificationService::new(instruments, siblings, RolesService)
+    let writer: <RolesService as domain::roles::interface::Roles>::Writer<I> =
+        domain::roles::types::RoleClassifier {
+            instruments: instruments.clone(),
+        };
+    FieldClassificationService::new(instruments, siblings, writer)
 }
 
 /// Walk implementation selected by the Go composition root.

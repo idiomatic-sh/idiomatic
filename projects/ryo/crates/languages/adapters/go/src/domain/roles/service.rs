@@ -13,23 +13,8 @@ use strum::IntoEnumIterator as _;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RolesService;
 
-impl Roles for RolesService {
-    fn write_fields<K>(
-        &self,
-        tree: &mut ryo_language::FileTreeWriter<'_, K>,
-        role: impl Fn(&ryo_language::FileTree<K>, Position) -> AstField,
-    ) -> ryo_language::Count
-    where
-        K: ryo_language::Instruments,
-    {
-        let count = std::cell::Cell::new(0_usize);
-        ryo_language::classify_written_fields(tree, |table, at| {
-            count.set(count.get().saturating_add(1));
-            self.field_bits(role(table, at))
-        });
-        ryo_language::Count::from(count.get())
-    }
-    fn field_bits(&self, field: AstField) -> FieldCode {
+impl From<AstField> for FieldCode {
+    fn from(field: AstField) -> Self {
         let ordinal: u16 = match field {
             AstField::None => 0,
             AstField::Args => 1,
@@ -109,7 +94,9 @@ impl Roles for RolesService {
         };
         field_code_from_le_bytes(ordinal.to_le_bytes())
     }
-
+}
+impl Roles for RolesService {
+    type Writer<I: ryo_language::Instruments> = super::types::RoleClassifier<I>;
     fn field_name(&self, field: AstField) -> NameText<'static> {
         NameText::from(<&'static str>::from(field))
     }
@@ -145,5 +132,34 @@ impl Roles for RolesService {
         nodes(tree, field)
             .take_while(move |each| Some(*each) != declared)
             .filter(|each| kind(tree, *each) == Kind::Node(Node::Ident))
+    }
+}
+
+impl<I> super::interface::WriteFields for super::types::RoleClassifier<I>
+where
+    I: ryo_language::Instruments,
+{
+    fn write_fields<K>(
+        &self,
+        tree: &mut ryo_language::FileTreeWriter<'_, K>,
+        role: impl Fn(&ryo_language::FileTree<K>, Position) -> AstField,
+    ) -> ryo_language::Count
+    where
+        K: ryo_language::Instruments,
+    {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RoleClassifier.classify)
+            )));
+        let count = std::cell::Cell::new(0_usize);
+        ryo_language::classify_written_fields(tree, |table, at| {
+            count.set(count.get().saturating_add(1));
+            FieldCode::from(role(table, at))
+        });
+        self.instruments.leave(start, &[]);
+        ryo_language::Count::from(count.get())
     }
 }

@@ -44,16 +44,21 @@ const fn index_of(link: NodeLink) -> Index {
     Index(link.0.get() - 1_u32)
 }
 
+/// Read the stored record without retaining the worker in the sibling iterators.
+fn record_at(tree: &Concrete<'_>, at: Index) -> Raw {
+    let place = usize::try_from(at.0).unwrap_or(usize::MAX);
+    tree.nodes
+        .get(place)
+        .copied()
+        .unwrap_or_else(|| tree.nodes.first().copied().unwrap_or(EMPTY))
+}
+
 impl<I> Grammar for GrammarService<I>
 where
     I: ryo_language::Instruments,
 {
     fn raw(&self, tree: &Concrete<'_>, at: Index) -> Raw {
-        let place = usize::try_from(at.0).unwrap_or(usize::MAX);
-        tree.nodes
-            .get(place)
-            .copied()
-            .unwrap_or_else(|| tree.nodes.first().copied().unwrap_or(EMPTY))
+        record_at(tree, at)
     }
 
     fn form(&self, tree: &Concrete<'_>, at: Index) -> GrammarForm {
@@ -74,28 +79,24 @@ where
             .map(|each| self.form(tree, index_of(each)))
     }
 
-    fn children<'a>(
-        &'a self,
-        tree: &'a Concrete<'_>,
-        at: Index,
-    ) -> impl Iterator<Item = Index> + 'a {
+    fn children<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
         let mut next = self.raw(tree, at).first.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = self.raw(tree, current).next.map(index_of);
+            next = record_at(tree, current).next.map(index_of);
             Some(current)
         })
     }
 
     fn children_back<'a>(
-        &'a self,
+        &self,
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
         let mut next = self.raw(tree, at).last.map(index_of);
         std::iter::from_fn(move || {
             let current = next?;
-            next = self.raw(tree, current).previous.map(index_of);
+            next = record_at(tree, current).previous.map(index_of);
             Some(current)
         })
     }
@@ -107,26 +108,26 @@ where
     fn named_count(&self, tree: &Concrete<'_>, at: Index) -> Count {
         Count::from(
             self.children(tree, at)
-                .filter(|each| self.raw(tree, *each).naming == Naming::Named)
+                .filter(|each| record_at(tree, *each).naming == Naming::Named)
                 .count(),
         )
     }
 
-    fn named<'a>(&'a self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
+    fn named<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a {
         self.children(tree, at).filter(move |each| {
-            let node = self.raw(tree, *each);
+            let node = record_at(tree, *each);
             node.naming == Naming::Named && node.form != GrammarForm::Comment
         })
     }
 
     fn field(&self, tree: &Concrete<'_>, at: Index, role: Role) -> Option<Index> {
         self.children(tree, at)
-            .find(|each| self.raw(tree, *each).role == Some(role))
+            .find(|each| record_at(tree, *each).role == Some(role))
     }
 
     fn spelled(&self, tree: &Concrete<'_>, at: Index, token: Token) -> Option<Index> {
         self.children(tree, at).find(|each| {
-            let node = self.raw(tree, *each);
+            let node = record_at(tree, *each);
             node.naming == Naming::Anonymous && node.form == GrammarForm::Spelled(token)
         })
     }
@@ -138,10 +139,10 @@ where
     fn next_token(&self, tree: &Concrete<'_>, at: Index) -> ByteIndex {
         let mut current = at;
         loop {
-            match self.raw(tree, current).next.map(index_of) {
+            match record_at(tree, current).next.map(index_of) {
                 Some(next) if self.form(tree, next) == GrammarForm::Comment => current = next,
                 Some(next) => return self.start(tree, next),
-                None => match self.raw(tree, current).parent.map(index_of) {
+                None => match record_at(tree, current).parent.map(index_of) {
                     Some(up) => current = up,
                     None => return self.stop(tree, at),
                 },

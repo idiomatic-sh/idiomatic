@@ -56,7 +56,3 @@ pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[
         text: ryo_language::reason_name_literal(b"ambiguous-key"),
     },
 ];
-
-/// Stable field-classification measurement used by relation replays.
-pub(crate) const POINT_FIELD_CLASSIFICATION: &str =
-    "ryo_go::domain::roles::service::RoleClassifier.classify";

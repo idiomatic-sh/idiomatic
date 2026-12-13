@@ -17,14 +17,10 @@ pub(crate) trait Grammar {
     /// Returns the form of the node's parent; `None` for the root.
     fn parent_form(&self, tree: &Concrete<'_>, at: Index) -> Option<GrammarForm>;
     /// Iterates direct children in source order.
-    fn children<'a>(
-        &'a self,
-        tree: &'a Concrete<'_>,
-        at: Index,
-    ) -> impl Iterator<Item = Index> + 'a;
+    fn children<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a;
     /// Iterates direct children in reverse source order.
     fn children_back<'a>(
-        &'a self,
+        &self,
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a;
@@ -33,7 +29,7 @@ pub(crate) trait Grammar {
     /// Counts named direct children of `at` (including comments).
     fn named_count(&self, tree: &Concrete<'_>, at: Index) -> Count;
     /// Iterates named non-comment direct children in source order.
-    fn named<'a>(&'a self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a;
+    fn named<'a>(&self, tree: &'a Concrete<'_>, at: Index) -> impl Iterator<Item = Index> + 'a;
     /// Finds the first child of `at` with the given `role`.
     fn field(&self, tree: &Concrete<'_>, at: Index, role: Role) -> Option<Index>;
     /// Finds the first anonymous child matching `token`.

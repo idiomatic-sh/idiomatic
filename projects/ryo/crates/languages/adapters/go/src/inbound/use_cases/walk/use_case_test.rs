@@ -4,7 +4,7 @@
 use super::fixtures::{FillSummary, UnsupportedNamedVisitor, all_columns, fill_with};
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::{interface::Roles as _, types::AstField};
+use crate::domain::roles::types::AstField;
 use crate::domain::syntax::service::{kind_bits, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -203,7 +203,6 @@ fn probe_linked_naming(
         )),
         ryo_language::Symbols::default(),
     );
-    let roles = crate::domain::roles::service::RolesService;
     for (fields, field) in [
         (FieldRequest::Wanted, AstField::Package),
         (FieldRequest::Unwanted, AstField::None),
@@ -229,7 +228,7 @@ fn probe_linked_naming(
                         .children_of(ryo_language::Position::from(0_u32))
                         .first()
                         .map(|&at| file.tree.field_of(at)),
-                    Some(roles.field_bits(field))
+                    Some(ryo_language::FieldCode::from(field))
                 );
                 visited = true;
             },

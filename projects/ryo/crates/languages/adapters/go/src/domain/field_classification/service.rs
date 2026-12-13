@@ -4,7 +4,7 @@ use super::interface::FieldClassification;
 use super::types::Holding;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::{interface::Roles, types::AstField};
+use crate::domain::roles::{interface::WriteFields, types::AstField};
 use crate::domain::siblings::interface::Siblings;
 use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSibling};
 use crate::domain::syntax::service::{is_root, is_token, kind, parent};
@@ -19,7 +19,7 @@ pub(crate) struct FieldClassificationService<I, S, R> {
     instruments: I,
     /// Sibling order and token selection.
     siblings: S,
-    /// Field code vocabulary.
+    /// Writes the column using the provider’s field vocabulary.
     roles: R,
 }
 
@@ -53,7 +53,9 @@ fn is(
     }
 }
 
-impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassificationService<I, S, R> {
+impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
+    FieldClassificationService<I, S, R>
+{
     /// Compose the field classifier once per provider.
     pub(crate) const fn new(instruments: I, siblings: S, roles: R) -> Self {
         Self {
@@ -366,7 +368,7 @@ impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassificationSer
     }
 }
 
-impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassification
+impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields> FieldClassification
     for FieldClassificationService<I, S, R>
 {
     fn node_role(
@@ -499,23 +501,16 @@ impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassification
         ));
         // Each role depends on both earlier and later siblings. Only visit a complete tree.
         let classified = if fields == ryo_language::FieldRequest::Wanted {
-            self.instruments.measure(
-                ryo_language::PointName::from(
-                    crate::domain::language::constants::POINT_FIELD_CLASSIFICATION,
-                ),
-                || {
-                    self.roles.write_fields(tree, |table, at| {
-                        self.field_of(
-                            &WalkedTree {
-                                table,
-                                source,
-                                file,
-                            },
-                            at,
-                        )
-                    })
-                },
-            )
+            self.roles.write_fields(tree, |table, at| {
+                self.field_of(
+                    &WalkedTree {
+                        table,
+                        source,
+                        file,
+                    },
+                    at,
+                )
+            })
         } else {
             Count::from(0_usize)
         };

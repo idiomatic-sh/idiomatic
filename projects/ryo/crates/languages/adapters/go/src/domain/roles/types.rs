@@ -173,3 +173,10 @@ pub(crate) enum AstField {
     #[strum(serialize = "y")]
     FieldY,
 }
+
+/// Projects grammar roles into a completed syntax tree.
+#[derive(Debug)]
+pub(crate) struct RoleClassifier<I> {
+    /// Worker instruments.
+    pub(crate) instruments: I,
+}
