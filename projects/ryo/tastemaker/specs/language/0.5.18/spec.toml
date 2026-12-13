@@ -8,12 +8,6 @@ specs = [
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
-  # The enclosing language-crate concept owns these paths during checks.
-  # The following templates supply their initial provider-specific contents.
-  { template = "language-recognition-interface", file = "src/domain/language/interface.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Classify one source path using the provider’s recognition contract." },
-  { template = "language-recognition-service", file = "src/domain/language/service.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Bind the provider kit once when constructing the path classifier." },
-  { template = "language-recognition-service-test", file = "src/domain/language/service_test.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Exercise the recognition service with the shared provider test kit." },
-  { template = "language-recognition-constants", file = "src/domain/language/constants.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Declare the language name, extension, skips and unresolved name reasons." },
   { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "writer", file = "src/outbound/syntax/adapters/{library}/writer.rs", count = { min = 0 }, description = "Optional parser-library traversal and serialization, owned by the syntax adapter and using its schemas and plain types." },
   { template = "contracts", file = "src/inbound/use_cases.rs", description = "The provider declares the `walk` and `project` use case modules." },
   { alias = "walk-module", template = "contract-module", file = "src/inbound/use_cases/walk.rs", params = { contract = "walk" }, description = "The walk module declares the use case and its test." },

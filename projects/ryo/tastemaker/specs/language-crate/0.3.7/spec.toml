@@ -2,9 +2,7 @@ description = "Composite spec for a Ryo language provider crate: combines `idiom
 why = "Every language provider under `crates/languages/adapters/{lang}` has identical package, import, collection, and contract invariants. Composing them once eliminates nine repetitive `provider-package` blocks and three `provider-imports` blocks from `projects/ryo/tastemaker.toml`."
 closed = false
 specs = [
-  # Place the shared concept first so it owns file counts and checks. The language
-  # scaffold supplies the provider-specific recognition operation and test kit.
-  { alias = "file-recognition", spec = "idiomatic.arch/concept@0.2.5", include = ["src/domain/language"], params = { item-trait = [], implements = [], contracts = [] }, description = "Each provider owns path classification behind its LanguageServicePort interface." },
+  { spec = "idiomatic.ryo/file-recognition@0.1.0", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
   { spec = "idiomatic.ryo/injected-components@0.1.3", include = ["."], description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
   { spec = "idiomatic.ryo/language@0.5.18", include = ["."], params = { lang = { param = "lang" } }, description = "Language provider layout, contracts, fixtures, and benchmark rules." },
   { spec = "idiomatic.arch/provider-package@0.2.0", include = ["."], description = "Provider crate package layout." },

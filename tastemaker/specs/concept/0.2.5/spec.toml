@@ -2,6 +2,7 @@ description = "One domain concept: one interface and its implementation, with it
 why = "A domain concept is a directory holding one interface (`interface.rs`, one trait named for the directory and its role) and its implementation (`service.rs`), so a caller takes the concept as a generic parameter bounded by the trait, a fixture implements the same trait for a test, and a second backend replaces the first without changing a caller (PATTERN.md). Its plain data is `types.rs`, its failure one enum in `errors.rs`, its constants `constants.rs`; a value with behaviour is a directory of the concept, `<value>/value.rs` with its proof and its module file `<value>.rs`; it may hold collections of items sharing one trait. A concept whose interface another crate implements is a contract (`contracts`): its interface and its crate-local cases (`fixtures/contract.rs`), and no service. A nested concept is a sibling concept, never a part below this one. The domain spec places it at `src/{concept}`, the nu-hex at `src/domain/{concept}`; the product's tastemaker.toml names only the crate."
 conditions = { has-service = { description = "The concept has a service.rs, and so a test of it.", rule = { rule = "service-present", include = ["service.rs"] } }, implements-foreign = { description = "The placing spec lists the concept in `implements`: it implements another crate's interface and has none of its own.", rule = { rule = "concept-implements", include = ["service.rs"], params = { implements = { param = "implements" } } } }, is-contract = { description = "The placing spec lists the concept in `contracts`: another crate implements its interface.", rule = { rule = "concept-is-contract", include = ["interface.rs"], params = { contracts = { param = "contracts" } } } } }
 specs = [
+  { spec = "idiomatic.arch/concept-checks@0.1.0", include = ["."], description = "Check concept boundaries, service shape, plain data and behavioral proofs independently of the selected templates." },
   { spec = "idiomatic.arch/collection@0.1.5", include = ["collections/{collection}"], count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The collections of this concept: each a collection of items sharing one trait." },
 ]
 templates = [
@@ -27,29 +28,12 @@ templates = [
   { alias = "value-errors", template = "idiomatic.arch/errors@0.1.0", file = "{value}/errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "A value's failure at its checked construction, one enum." },
 ]
 rules = [
-  { rule = "idiomatic.arch/kind-suffix@0.2.1", include = ["interface.rs"], params = { kind = "concept", exposed = [] }, description = "A method-bearing interface is named <Concept>ServicePort. A marker or associated data trait may use <Concept>." },
-  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "The interface file holds one trait plus the handles it names, no free function and no default body." },
-  { rule = "service-shape", include = ["service.rs"], description = "The service holds its interface's implementation, its struct and its environment, nothing else." },
-  { rule = "fns-only-in-service", include = ["types.rs", "errors.rs"], description = "A concept declares its functions in service.rs or a value's value.rs, never in its data." },
-  { rule = "idiomatic.arch/value-companions@0.2.0", include = ["*/value.rs", "*/value_test.rs"], description = "Every behaviour value has its module, implementation and adjacent proof." },
-  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the concept is a module the crate reaches." },
-  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "*/value_test.rs", { placed-by = "group-test" }], description = "Proofs execute a real subject over nonempty cases." },
-  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "The concept's types.rs is its data and its trait impls: no `impl Type { }` block." },
-  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs", "*/value.rs"], description = "The concept owns a nominal type directly or through a value." },
-  { rule = "idiomatic.arch/public-fields@0.3.0", include = ["types.rs"], description = "Every field of a struct in a types.rs is public: a type is its data." },
-  { rule = "idiomatic.arch/no-domain-aliases@0.1.0", include = ["types.rs", "errors.rs"], description = "The concept's types and errors are nominal types, never type aliases." },
-  { rule = "idiomatic.arch/error-name@0.1.0", include = ["errors.rs", "*/errors.rs"], description = "An errors.rs, the concept's or a value's, declares exactly one enum named <Name>Error and no other type." },
-  { rule = "idiomatic.arch/unit-cases@0.2.0", include = ["*.rs", "*_test/**/*.rs"], description = "The concept's test has a `succeeds` row, and a `refuses` row where its errors.rs has a variant of its own." },
-  { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No file of the concept is only comments and imports." },
-  { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs"], description = "A `TryFrom`, an `impl FromStr` or a fallible constructor is never written in the concept's own files; a value's checked construction is its value.rs." },
-  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["*.rs", "*/value.rs"], exclude = ["*_test.rs", "fixtures.rs"], description = "Nothing in the concept but its tests and its fixtures reads a `fixtures` module." },
-  { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["fixtures.rs", "*_test.rs"], description = "A concept names no `factory` module: only an edge builds an adapter." },
-  { rule = "idiomatic.arch/test-shape@0.1.0", include = ["*_test.rs", { placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },
-  { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = ["*_test.rs", { placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A test file has a runner for each case word its `CASES` table has rows of." },
-  { rule = "idiomatic.arch/case-expectation@0.1.0", include = ["*_test.rs", { placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A row expects a value or an error variant, never any success." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = [{ placed-by = "group-test" }], description = "Proofs execute a real subject over nonempty cases." },
+  { rule = "idiomatic.arch/test-shape@0.1.0", include = [{ placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },
+  { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = [{ placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A test file has a runner for each case word its `CASES` table has rows of." },
+  { rule = "idiomatic.arch/case-expectation@0.1.0", include = [{ placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A row expects a value or an error variant, never any success." },
   { alias = "group-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "group-module" }, { placed-by = "nested-group-module" }], description = "A group's module file declares the group's modules only." },
   { alias = "value-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "value-module" }], description = "A value's module file declares its `value` and `value_test` only." },
-  { alias = "service-test-form", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = ["service_test.rs"], params = { case-table = "exempt" }, description = "The service's proof is a case table, or the namespace of its groups." },
 ]
 
 [params]
@@ -606,9 +590,9 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
 '''
-then.only = ['idiomatic.arch/concept/service-shape']
+then.only = ['idiomatic.arch/concept-checks/service-shape']
 then.findings = [
-  { rule = 'idiomatic.arch/concept/service-shape', path = 'src/domain/polite/service.rs', line = 15 },
+  { rule = 'idiomatic.arch/concept-checks/service-shape', path = 'src/domain/polite/service.rs', line = 15 },
 ]
 
 [[scenarios]]

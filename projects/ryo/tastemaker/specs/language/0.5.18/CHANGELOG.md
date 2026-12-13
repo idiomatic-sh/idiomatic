@@ -1,6 +1,6 @@
 # 0.5.18
 
-Scaffold native path recognition and its constants using the selected extension and the provider’s measuring kit.
+Leave the native path recognition files to the provider’s file-recognition spec.
 
 Bind each syntax writer, parsed-file visitor, relation dispatcher and traversal buffer when constructing a walk worker. Use benchmark 0.2.11 and the provider test harness for allocation and conformance checks.
 

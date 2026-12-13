@@ -1,5 +1,7 @@
 ## 0.2.5
 
+Share concept checks with specialized layouts without placing generic templates over native files.
+
 Scaffold a public ServicePort named for the concept. The kind-suffix rule checks the directory stem and distinguishes executable contracts from markers and associated data.
 
 ## 0.2.4
