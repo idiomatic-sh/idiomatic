@@ -80,6 +80,10 @@ impl WorkerTrace {
                 | "PackageAssembler.assembled"
                 | "CatalogResolver.resolved"
                 | "LinkResolver.linked"
+                | "PackageDependencyItem.read"
+                | "SourceDependencyItem.read"
+                | "Selected.catalog"
+                | "Selected.link"
         ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
@@ -378,7 +382,6 @@ fn numeric_projection_uses_the_selected_syntax_reader() {
         TokenChildrenOnly::new(trace.clone()),
         FileViewService::new(trace.clone(), ryo_language::CellsService),
         crate::domain::model::service::ModelService::new(trace.clone(), ryo_language::KeysService),
-        ryo_language::KeysService,
     );
     assert_eq!(
         readers.numbers().exactness_of(
@@ -674,9 +677,135 @@ fn linked_project_measures_selected_workers_only_when_requested() {
                 ("LinkResolver.linked", false),
             ]);
         }
+        let item = if relation == Relation::SourceDependency {
+            "SourceDependencyItem.read"
+        } else {
+            "PackageDependencyItem.read"
+        };
+        expected.extend([(item, true), (item, false)]);
         assert_eq!(
             std::mem::take(&mut *trace.0.lock().expect("trace lock")),
             expected
         );
     }
+}
+
+#[derive(Clone)]
+struct Selected(WorkerTrace);
+
+impl crate::domain::catalogs::interface::CatalogProjection for Selected {
+    fn exactness(&self, _: &crate::domain::packages::types::Version) -> ryo_language::Flag {
+        self.0.measure(PointName::from("Selected.catalog"), || {
+            ryo_language::Flag::Raised
+        })
+    }
+
+    fn revision_of<'a>(
+        &self,
+        _: &'a crate::domain::packages::types::Version,
+        _: ryo_language::DependencyOrigin,
+    ) -> crate::domain::packages::types::Spec<'a> {
+        crate::domain::packages::types::Spec("selected")
+    }
+}
+
+impl crate::domain::links::interface::SourceProjection for Selected {
+    fn link_span(
+        &self,
+        _: &crate::domain::links::types::TypeScriptImportLink,
+    ) -> ryo_language::ByteSpan {
+        self.0.measure(PointName::from("Selected.link"), || {
+            ryo_language::ByteSpan {
+                start: 42_u32.into(),
+                end: 43_u32.into(),
+            }
+        })
+    }
+
+    fn cause_of(
+        &self,
+        _: &crate::domain::links::types::Unresolved,
+    ) -> crate::domain::links::types::Cause {
+        crate::domain::links::types::Cause("selected cause".into())
+    }
+}
+
+#[test]
+fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
+    use crate::domain::manifests::collections::manifests::{
+        package_dependency::item::PackageDependencyItem,
+        source_dependency::item::SourceDependencyItem,
+    };
+    use crate::domain::packages::interface::ManifestSymbols as _;
+    use crate::fixtures::projects::{read, request};
+    use crate::inbound::use_cases::project::use_case::TypeScriptManifests;
+    use ryo_language::{
+        ByteSpan, FileId, Flag, LinkedProject, Missing, NameText, ProjectFileRows, Relation,
+        ReportText, Rows, SymbolTableService,
+    };
+    let trace = WorkerTrace::default();
+    let (project, readers) = crate::build_project(
+        trace.clone(),
+        crate::PackagesService::new(trace.clone(), SymbolTableService, crate::MergeDeclarations),
+        |parts| crate::RowParts {
+            packages: parts.packages,
+            catalogs: Selected(trace.clone()),
+            links: Selected(trace.clone()),
+        },
+    );
+    let project =
+        LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, trace.clone(), readers);
+    let files = &[
+        ("app.ts", "import './lib'; import './missing';"),
+        ("lib.ts", "export {};"),
+        ("package.json", r#"{"dependencies":{"dep":"*"}}"#),
+    ];
+    let (packages, mut symbols) = read::<PackageDependencyItem<crate::QuietReaders>>(files);
+    let [mut package] = packages.rows[..] else {
+        panic!("one package dependency")
+    };
+    assert_eq!(package.exact, Flag::Lowered);
+    package.exact = Flag::Raised;
+    package.revision = SymbolTableService.intern(&mut symbols, NameText::from("selected"));
+    let mut expected = ProjectFileRows::default();
+    expected.write(package);
+    let (sources, source_symbols) = read::<SourceDependencyItem<crate::QuietReaders>>(files);
+    let [mut source] = sources.rows[..] else {
+        panic!("one source dependency")
+    };
+    let written = crate::fixtures::projects::shown(&source_symbols, source.written);
+    source.written = SymbolTableService.intern(&mut symbols, NameText::from(written.as_str()));
+    source.span = ByteSpan {
+        start: 42_u32.into(),
+        end: 43_u32.into(),
+    };
+    Rows::<ryo_language::SourceDependencyRow>::partial_at(
+        &mut expected,
+        FileId::from(0_u32),
+        ReportText::from("selected cause"),
+        Missing::Any,
+    );
+    expected.write(source);
+    let mut actual = ProjectFileRows::default();
+    let _result = request(
+        files,
+        vec![Relation::PackageDependency, Relation::SourceDependency],
+    )
+    .with_request(|input| project.project(input, &mut symbols, &mut actual))
+    .expect("linked dependencies");
+    assert_eq!(actual, expected);
+    let events = trace.0.lock().expect("trace lock");
+    assert!(
+        events.ends_with(&[
+            ("PackageDependencyItem.read", true),
+            ("Selected.catalog", true),
+            ("Selected.catalog", false),
+            ("PackageDependencyItem.read", false),
+            ("SourceDependencyItem.read", true),
+            ("Selected.link", true),
+            ("Selected.link", false),
+            ("SourceDependencyItem.read", false),
+        ]),
+        "{events:?}"
+    );
 }

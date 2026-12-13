@@ -346,6 +346,9 @@ impl<I: ryo_language::Instruments, P: CombineDeclarations> AssemblePackages
     for PackageAssembler<I, P>
 {
     type Declarations = P;
+    fn declarations(&self) -> &P {
+        &self.declarations
+    }
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
         let start = self
             .instruments
@@ -365,7 +368,7 @@ impl<I: ryo_language::Instruments, P: CombineDeclarations> AssemblePackages
             {
                 Some(package) => {
                     package.declared = self
-                        .declarations
+                        .declarations()
                         .combined(std::mem::take(&mut package.declared), fact.declared);
                 }
                 None if fact.manifest == fact.about => packages.push(Package {

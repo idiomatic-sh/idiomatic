@@ -30,6 +30,10 @@ impl<I: ryo_language::Instruments, K: Keys> ModelService<I, K> {
 }
 
 impl<I: ryo_language::Instruments, K: Keys> Model for ModelService<I, K> {
+    type Keys = K;
+    fn keys(&self) -> &K {
+        &self.keys
+    }
     type Lines = super::types::LineIndexer<I>;
     fn lines(&self) -> Self::Lines {
         Self::Lines {

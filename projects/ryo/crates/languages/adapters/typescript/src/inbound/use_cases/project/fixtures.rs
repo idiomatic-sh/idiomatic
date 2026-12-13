@@ -1,7 +1,7 @@
 //! Test fixtures for the `project` use case.
 
 use crate::domain::catalogs::types::{CatalogResolver, RequirementReader};
-use crate::domain::links::{service::LinksService, types::LinkResolver};
+use crate::domain::links::service::LinksService;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::fixtures::packages;
 use crate::inbound::use_cases::project::use_case::{
@@ -85,11 +85,7 @@ pub(crate) fn fake_project(
                 instruments: crate::fixtures::contract::QuietKit,
                 packages: packages(),
             },
-            links: LinkResolver {
-                instruments: crate::fixtures::contract::QuietKit,
-                links: LinksService::new(crate::fixtures::contract::QuietKit, packages()),
-                packages: packages(),
-            },
+            links: LinksService::new(crate::fixtures::contract::QuietKit, packages()),
             context: ryo_language::ProjectContextService,
             readers: FakeManifestReaders { reader },
             notes: NotesFake,

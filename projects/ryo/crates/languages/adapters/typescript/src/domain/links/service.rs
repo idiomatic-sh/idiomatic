@@ -5,7 +5,6 @@ use super::constants::{
     ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
 };
 use super::interface::{Links, ResolveLinks, SourceProjection};
-use super::types::LinkResolver;
 use super::types::{
     Candidate, Cause, FilePlace, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink,
     Unresolved,
@@ -34,9 +33,6 @@ impl<I: ryo_language::Instruments, P: PackageLocations> LinksService<I, P> {
             packages,
         }
     }
-}
-
-impl<I: ryo_language::Instruments, P: PackageLocations + Clone> LinksService<I, P> {
     /// Binary-searches `files` for `path`.
     fn listed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
         match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
@@ -112,16 +108,7 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
     }
 }
 
-impl<I: ryo_language::Instruments, P: PackageLocations + Clone> Links for LinksService<I, P> {
-    type Resolver = LinkResolver<I, Self, P>;
-    fn into_resolver(self) -> Self::Resolver {
-        LinkResolver {
-            instruments: self.instruments.clone(),
-            packages: self.packages.clone(),
-            links: self,
-        }
-    }
-
+impl<I: ryo_language::Instruments, P: PackageLocations> Links for LinksService<I, P> {
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
@@ -174,9 +161,7 @@ impl<I: ryo_language::Instruments, P: PackageLocations + Clone> Links for LinksS
     }
 }
 
-impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
-    for LinkResolver<I, L, P>
-{
+impl<I: ryo_language::Instruments, P: PackageLocations> ResolveLinks for LinksService<I, P> {
     fn outcome(
         &self,
         files: &[FilePath],
@@ -191,9 +176,8 @@ impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
             || written.starts_with(&format!("{PARENT}{SEPARATOR}"));
         if relative {
             return self
-                .links
                 .normalized(self.packages.directory(path), RepositoryPath(written))
-                .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
+                .and_then(|target| self.probed(files, RepositoryPath(&target.0)))
                 .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
         }
         if written.starts_with(PACKAGE_IMPORT) {
@@ -222,21 +206,18 @@ impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
                 .targets
                 .iter()
                 .filter_map(|target| {
-                    self.links.normalized(
+                    self.normalized(
                         Directory(ROOT),
                         RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
                     )
                 })
-                .find_map(|target| self.links.probed(files, RepositoryPath(&target.0)))
+                .find_map(|target| self.probed(files, RepositoryPath(&target.0)))
                 .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
         }
         options
             .base
-            .and_then(|base| {
-                self.links
-                    .normalized(Directory(&base.0), RepositoryPath(&specifier.0))
-            })
-            .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
+            .and_then(|base| self.normalized(Directory(&base.0), RepositoryPath(&specifier.0)))
+            .and_then(|target| self.probed(files, RepositoryPath(&target.0)))
             .map_or(ImportOutcome::Outside, ImportOutcome::File)
     }
 
@@ -246,14 +227,15 @@ impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(LinkResolver.linked)
+                // Retain the public measurement name after consolidating resolver state.
+                "LinkResolver.linked"
             )));
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
             let Some(note) = note else {
                 continue;
             };
-            let source = self.links.file_id(FilePlace(place));
+            let source = self.file_id(FilePlace(place));
             found.analyzed.push(source);
             for import in &note.imports {
                 match self.outcome(
@@ -288,9 +270,7 @@ impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
     }
 }
 
-impl<I: ryo_language::Instruments, P: PackageLocations + Clone> SourceProjection
-    for LinksService<I, P>
-{
+impl<I: ryo_language::Instruments, P: PackageLocations> SourceProjection for LinksService<I, P> {
     fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
         ByteSpan {
             start: link.start,

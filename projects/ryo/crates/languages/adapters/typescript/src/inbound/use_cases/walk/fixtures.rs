@@ -75,7 +75,6 @@ pub(crate) fn fake_walk()
                         WalkQuietInstruments,
                         ryo_language::KeysService,
                     ),
-                    ryo_language::KeysService,
                 ),
             ),
             scripts: super::service::ScriptSelectionService::new(

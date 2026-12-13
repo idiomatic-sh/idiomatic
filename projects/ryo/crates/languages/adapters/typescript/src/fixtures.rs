@@ -63,7 +63,6 @@ pub(crate) fn quiet_readers() -> impl crate::domain::relations::interface::Relat
             contract::QuietKit,
             ryo_language::KeysService,
         ),
-        ryo_language::KeysService,
     )
 }
 

@@ -58,6 +58,8 @@ pub(crate) trait CombineDeclarations {
 pub(crate) trait AssemblePackages {
     /// Merge rule bound to the assembler.
     type Declarations: CombineDeclarations;
+    /// Borrow the provider's rule for merging facts about the same package.
+    fn declarations(&self) -> &Self::Declarations;
     /// Assembles per-adapter facts into deduplicated `Package` entries.
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package>;
 }

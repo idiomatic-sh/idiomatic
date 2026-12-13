@@ -94,17 +94,18 @@ fn succeeds() {
             declared.overrides.get(&PackageName("b".into())),
             Some(&Version("3".into()))
         );
+        let locations = crate::fixtures::packages();
         let requirements = PinnedRequirements(crate::domain::catalogs::types::RequirementReader {
-            packages: crate::fixtures::packages(),
+            packages: locations.clone(),
         });
         let catalogs = crate::domain::catalogs::service::CatalogsService::new(
             crate::fixtures::contract::QuietKit,
-            SharedCatalog,
-            requirements,
+            locations.clone(),
+            requirements.clone(),
         );
         let linked = ManifestReadingNpmAdapter::new(
             crate::fixtures::contract::QuietKit,
-            crate::fixtures::packages(),
+            locations,
             catalogs.clone(),
             catalogs.requirements().clone(),
         );
@@ -159,7 +160,19 @@ fn succeeds() {
             ],
             refused: Vec::new(),
         };
+        // The selected package paths keep siblings separate. An explicit
+        // shared workspace policy can admit the same sibling catalog.
         let resolver = catalogs.into_resolver();
+        assert_eq!(resolver.resolved(&mut packages.clone()).len(), 1);
+        let shared_resolver = crate::domain::catalogs::service::CatalogsService::new(
+            crate::fixtures::contract::QuietKit,
+            SharedCatalog,
+            requirements,
+        )
+        .into_resolver();
+        assert_eq!(shared_resolver.resolved(&mut packages.clone()), []);
+        packages.entries.first_mut().expect("catalog root").manifest =
+            ManifestPath("package.json".into());
         let rejected = resolver.resolved(&mut packages);
         assert!(rejected.is_empty(), "{rejected:?}");
         let dependency = packages

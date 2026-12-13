@@ -4,6 +4,7 @@ use super::interface::{AssemblePackages as _, Packages as _};
 use super::types::{Declared, Fact, ManifestPath, Package, PackageName};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
+#[derive(Clone)]
 struct KeepPrimary;
 
 impl super::interface::CombineDeclarations for KeepPrimary {
@@ -84,10 +85,12 @@ fn succeeds() {
             ..Declared::default()
         },
     };
-    let primary_only = super::types::PackageAssembler {
-        declarations: KeepPrimary,
-        instruments: crate::fixtures::contract::QuietKit,
-    };
+    let primary_only = crate::PackagesService::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::SymbolTableService,
+        KeepPrimary,
+    )
+    .assembler();
     assert_eq!(
         primary_only.assembled(vec![config.clone(), own.clone()]),
         [Package {
@@ -105,5 +108,32 @@ fn succeeds() {
                 ..Declared::default()
             }
         }]
+    );
+}
+
+#[test]
+fn selected_combiner_controls_workspace_members_from_secondary_manifests() {
+    use crate::fixtures::contract::QuietKit;
+    use crate::fixtures::projects::{project, request};
+    use crate::fixtures::workspaces::PNPM_MEMBERS;
+    use ryo_language::project::interface::ProjectUseCase as _;
+    let (primary, _) = crate::build_project(
+        QuietKit,
+        crate::PackagesService::new(QuietKit, ryo_language::SymbolTableService, KeepPrimary),
+        core::convert::identity,
+    );
+    let () = request(PNPM_MEMBERS, vec![ryo_language::Relation::WorkspaceMember]).with_request(
+        |input| {
+            let merged = project().resolve(input).expect("merge workspace");
+            let kept = primary.resolve(input).expect("primary only");
+            let packages = crate::fixtures::packages();
+            assert_eq!(
+                packages
+                    .members(input.files, &merged.derived.packages)
+                    .len(),
+                1
+            );
+            assert_eq!(packages.members(input.files, &kept.derived.packages), []);
+        },
     );
 }

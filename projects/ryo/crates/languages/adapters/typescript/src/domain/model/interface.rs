@@ -5,6 +5,10 @@ use ryo_language::Offset;
 
 /// Resets per-file read indexes while retaining buffer capacity.
 pub(crate) trait Model {
+    /// Key operations shared by batches and retained index cleanup.
+    type Keys: ryo_language::Keys;
+    /// Borrow this model's selected key operations.
+    fn keys(&self) -> &Self::Keys;
     /// Line indexer bound to the worker recorder.
     type Lines: IndexLines;
     /// Bind line indexing to this model's worker.

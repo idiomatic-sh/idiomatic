@@ -8,12 +8,7 @@ use crate::domain::packages::types::{Directory, PackageSet, RepositoryPath};
 use ryo_language::{ByteSpan, FileId, FilePath};
 
 /// Operations resolving module specifiers to repository files and building `Linked` models.
-pub(crate) trait Links: SourceProjection {
-    /// The project operation bound to its root-selected collaborators.
-    type Resolver: ResolveLinks;
-    /// Bind the project resolver to this path policy.
-    fn into_resolver(self) -> Self::Resolver;
-
+pub(crate) trait Links: SourceProjection + ResolveLinks {
     /// Converts `place` to its `FileId`.
     fn file_id(&self, place: FilePlace) -> FileId;
 
@@ -37,7 +32,7 @@ pub(crate) trait ResolveLinks {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked;
 }
 
-/// Project dependency fields from resolved facts.
+/// Project import spans and the causes of unresolved module imports.
 pub(crate) trait SourceProjection {
     /// Byte span of `link`.
     fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan;

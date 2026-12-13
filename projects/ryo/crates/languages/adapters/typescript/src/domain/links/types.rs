@@ -76,14 +76,3 @@ pub(crate) struct Options<'a> {
     /// The `baseUrl`, from the repository root.
     pub base: Option<&'a ManifestPath>,
 }
-
-/// Resolves all imports in one project with the provider's measuring kit.
-#[derive(Debug)]
-pub(crate) struct LinkResolver<I, L, P> {
-    /// Instruments supplied by the composition root.
-    pub instruments: I,
-    /// Lookup and normalization rules for module paths.
-    pub links: L,
-    /// Package path rules used for relative imports.
-    pub packages: P,
-}

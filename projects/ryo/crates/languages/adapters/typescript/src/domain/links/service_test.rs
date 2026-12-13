@@ -3,7 +3,7 @@
 
 use super::interface::ResolveLinks as _;
 use super::service::LinksService;
-use super::types::{ImportOutcome, LinkResolver};
+use super::types::ImportOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::types::{
@@ -178,14 +178,10 @@ fn subject((path, specifier): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let resolver = LinkResolver {
-        instruments: crate::fixtures::contract::QuietKit,
-        links: LinksService::new(
-            crate::fixtures::contract::QuietKit,
-            crate::fixtures::packages(),
-        ),
-        packages: crate::fixtures::packages(),
-    };
+    let resolver = LinksService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::fixtures::packages(),
+    );
     match resolver.outcome(
         &files,
         &packages(),
@@ -204,14 +200,7 @@ fn subject((path, specifier): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
-    let relocated = LinkResolver {
-        instruments: crate::fixtures::contract::QuietKit,
-        links: LinksService::new(
-            crate::fixtures::contract::QuietKit,
-            crate::fixtures::packages(),
-        ),
-        packages: LibraryRoot,
-    };
+    let relocated = LinksService::new(crate::fixtures::contract::QuietKit, LibraryRoot);
     assert_eq!(
         relocated.outcome(
             &[FilePath::from("lib/b.ts".to_owned())],
@@ -227,14 +216,10 @@ fn succeeds() {
         FilePath::from("missing.ts".to_owned()),
         FilePath::from("empty.ts".to_owned()),
     ];
-    let resolver = LinkResolver {
-        instruments: crate::fixtures::contract::QuietKit,
-        links: LinksService::new(
-            crate::fixtures::contract::QuietKit,
-            crate::fixtures::packages(),
-        ),
-        packages: crate::fixtures::packages(),
-    };
+    let resolver = LinksService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::fixtures::packages(),
+    );
     let found = resolver.linked(
         &files,
         &[None, Some(Note::default())],

@@ -715,7 +715,6 @@ where
                         QuietKit,
                         ryo_language::KeysService,
                     ),
-                    ryo_language::KeysService,
                 ),
             ),
             scripts: super::service::ScriptSelectionService::new(

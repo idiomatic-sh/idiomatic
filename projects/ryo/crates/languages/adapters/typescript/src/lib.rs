@@ -55,7 +55,7 @@ use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::composition::build_oxc_parser;
-use domain::links::{interface::Links as _, service::LinksService};
+use domain::links::service::LinksService;
 use ryo_language::{ByteSlice, Count, Recognition, SourcePath};
 use ryo_language::{
     FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, ManifestFile,
@@ -230,13 +230,12 @@ where
 }
 
 /// Compose the relation readers once for the lifetime of the linked walk.
-fn relation_readers<I, N, S, V, M, K>(
+fn relation_readers<I, N, S, V, M>(
     instruments: I,
     names: N,
     syntax: S,
     views: V,
     model: M,
-    keys: K,
 ) -> impl RelationReaders
 where
     I: Instruments,
@@ -247,7 +246,7 @@ where
     S::Numbers: Send + Sync,
     M: Model + Clone + Send + Sync,
     M::Lines: Send + Sync,
-    K: ryo_language::Keys + Send + Sync,
+    M::Keys: Clone + Send + Sync,
     V::Diagnostics<ryo_language::DiagnosticRowsService<V::Encoding, I>>: Send + Sync,
 {
     let readers = domain::file_view::types::SyntaxReaders {
@@ -302,7 +301,7 @@ where
             instruments.clone(),
             readers,
             model.clone(),
-            ryo_language::KeyBatchService::new(keys, instruments.clone()),
+            ryo_language::KeyBatchService::new(model.keys().clone(), instruments.clone()),
         ),
         numbers,
         diagnostics,
@@ -347,7 +346,7 @@ where
     let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
     let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
     let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
-    let model = ModelService::new(instruments.clone(), keys.clone());
+    let model = ModelService::new(instruments.clone(), keys);
     let syntax = SyntaxReadingService::new(
         instruments.clone(),
         views.clone(),
@@ -386,7 +385,6 @@ where
                     syntax.clone(),
                     views,
                     model.clone(),
-                    keys,
                 ),
             ),
             model,
@@ -415,7 +413,7 @@ where
     }
 }
 
-/// Reader choices shared by the resolver and manifest items.
+/// Default projections built from the resolver policies before provider selection.
 type ProjectReaders<I, P> =
     RowParts<P, CatalogsService<I, P, RequirementReader<P>>, LinksService<I, P>>;
 
@@ -478,7 +476,7 @@ where
             manifests,
             packages: packages.assembler(),
             catalogs: catalogs.clone().into_resolver(),
-            links: links.into_resolver(),
+            links,
             context: ryo_language::ProjectContextService,
             readers: TypeScriptManifestReaders {
                 npm: npm(
@@ -521,7 +519,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
-        readers:readers,
+        readers: readers,
         dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
@@ -556,7 +554,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
-        readers:readers,
+        readers: readers,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
