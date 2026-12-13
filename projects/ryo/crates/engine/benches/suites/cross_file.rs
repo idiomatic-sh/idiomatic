@@ -253,6 +253,7 @@ pub(crate) struct CrossFilePrepared<I>(
     String,
     Vec<FixtureFile>,
     Vec<FilePath>,
+    I,
 )
 where
     I: Instruments + Clone;
@@ -291,9 +292,9 @@ where
             ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
             kit.clone(),
         ),
-        instruments: kit,
+        instruments: kit.clone(),
     });
-    CrossFilePrepared(svc, programs, present.to_owned(), files, inv)
+    CrossFilePrepared(svc, programs, present.to_owned(), files, inv, kit)
 }
 
 /// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
@@ -319,7 +320,8 @@ where
         .0
         .project_population(&state.1, &[RuleOrdinal::from(2)], mk_in());
     let reach = u64::from(pop.per_file(RuleOrdinal::from(2)) == ProjectReach::WholeProject);
-    let Ok(mut handovers) = carry_files_into_handovers(&state.2, &state.3, &state.1, &state.0)
+    let Ok(mut handovers) =
+        carry_files_into_handovers(state.5.clone(), &state.2, &state.3, &state.1, &state.0)
     else {
         return CrossFileObserved::default();
     };

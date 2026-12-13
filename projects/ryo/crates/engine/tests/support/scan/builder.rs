@@ -312,20 +312,17 @@ pub(crate) struct RecordingSink {
     pub manifests: usize,
 }
 
-impl<C> CrossFileSink<Store<C>> for RecordingSink
+impl<C, K: Instruments> CrossFileSink<Store<C>, K> for RecordingSink
 where
     C: CrossingCounter + 'static,
 {
-    fn carry<'t, K>(
+    fn carry<'t>(
         &mut self,
         _source: CarrySource<'_, K>,
         buffers: &mut FileBuffers<Store<C>>,
         _file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, TestTable<C>>>,
-    ) -> Result<(), TableError>
-    where
-        K: Instruments,
-    {
+    ) -> Result<(), TableError> {
         for item in tables {
             self.carried_blocks += 1_usize;
             let reader = ryo_operators::run::service::read(buffers, item.table);

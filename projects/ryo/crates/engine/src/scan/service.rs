@@ -321,7 +321,7 @@ where
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject,
     {
         let scan_start = self.instruments.enter(ScanPoint::Scan.into());

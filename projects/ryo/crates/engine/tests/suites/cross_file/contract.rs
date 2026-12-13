@@ -103,14 +103,18 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
         SourcePath::from("src/beta.ext"),
     ];
 
-    let mut hand_beta_rev = scan_file_into_handover(&svc, &programs, &paths, 1_u32, b"fn_beta");
-    let mut hand_alpha_rev = scan_file_into_handover(&svc, &programs, &paths, 0_u32, b"fn_alpha");
+    let mut hand_beta_rev =
+        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 1_u32, b"fn_beta");
+    let mut hand_alpha_rev =
+        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 0_u32, b"fn_alpha");
     assert_eq!(log.pair("symbols.intern"), (2, 2));
     svc.receive(&mut hand_beta_rev);
     svc.receive(&mut hand_alpha_rev);
 
-    let mut hand_alpha_fwd = scan_file_into_handover(&svc, &programs, &paths, 0_u32, b"fn_alpha");
-    let mut hand_beta_fwd = scan_file_into_handover(&svc, &programs, &paths, 1_u32, b"fn_beta");
+    let mut hand_alpha_fwd =
+        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 0_u32, b"fn_alpha");
+    let mut hand_beta_fwd =
+        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 1_u32, b"fn_beta");
     svc.receive(&mut hand_alpha_fwd);
     svc.receive(&mut hand_beta_fwd);
 

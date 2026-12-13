@@ -77,12 +77,12 @@ pub(crate) struct WorkerTransfer<'a, S, N> {
 }
 
 /// Per-source mapper translating scan-side file and symbol IDs into a worker's [`Handover`].
-pub(crate) struct SourceNumbers<'a, S, I, K>
+pub(crate) struct SourceNumbers<'a, S, I>
 where
     S: Tables,
 {
     /// Source file paths, dictionary, reserved reasons, and absent identity.
-    pub source: CarrySource<'a, K>,
+    pub source: CarrySource<'a, I>,
     /// Destination worker handover owning transfer-world paths and words.
     pub handover: &'a mut Handover<S, I>,
     /// Per-source memoized file ID translations.

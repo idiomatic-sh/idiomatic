@@ -242,10 +242,10 @@ where
 ///
 /// Returns [`TableError::UnboundWord`] when `source.reserved` and the destination handover's
 /// reserved vocabulary for `source.language` differ in length.
-pub(crate) fn source_numbers<'a, S, I, K>(
-    source: CarrySource<'a, K>,
+pub(crate) fn source_numbers<'a, S, I>(
+    source: CarrySource<'a, I>,
     handover: &'a mut Handover<S, I>,
-) -> Result<SourceNumbers<'a, S, I, K>, TableError>
+) -> Result<SourceNumbers<'a, S, I>, TableError>
 where
     S: Tables,
 {
@@ -279,7 +279,7 @@ where
     })
 }
 
-impl<S: Tables, I: Instruments, K: Instruments> CarryNumbers for SourceNumbers<'_, S, I, K> {
+impl<S: Tables, I: Instruments> CarryNumbers for SourceNumbers<'_, S, I> {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let raw =
             u32::try_from(u64::from(file)).map_err(|_err| TableError::UnboundFile { file })?;
@@ -323,17 +323,16 @@ impl<S: Tables, I: Instruments, K: Instruments> CarryNumbers for SourceNumbers<'
     }
 }
 
-impl<S: Tables, I: Instruments> CrossFileSink<S> for FileHandover<'_, S, I> {
-    fn carry<'t, K>(
+impl<S: Tables, I: Instruments> CrossFileSink<S, I> for FileHandover<'_, S, I> {
+    fn carry<'t>(
         &mut self,
-        source: CarrySource<'_, K>,
+        source: CarrySource<'_, I>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
     ) -> Result<(), TableError>
     where
         S::Table: 't,
-        K: Instruments,
     {
         if self.intake == IntakeState::Finalized {
             return Err(TableError::UnboundFile {

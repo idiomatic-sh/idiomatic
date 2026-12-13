@@ -252,8 +252,8 @@ impl WholeFileOpeners<TestStore, LocateService<Off>, TestStub, TestStub, ScanSer
         StubWorker(scan)
     }
 }
-impl CrossFileSink<TestStore> for TestStub {
-    fn carry<'t, K>(
+impl<K: instrumentation::Instruments> CrossFileSink<TestStore, K> for TestStub {
+    fn carry<'t>(
         &mut self,
         _: CarrySource<'_, K>,
         _: &mut FileBuffers<TestStore>,
@@ -262,7 +262,6 @@ impl CrossFileSink<TestStore> for TestStub {
     ) -> Result<(), TableError>
     where
         TestTable: 't,
-        K: instrumentation::Instruments,
     {
         Ok(())
     }

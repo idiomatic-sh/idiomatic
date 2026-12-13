@@ -23,7 +23,7 @@ pub trait Scan: ScanWorkers + Send + Sync {
         cross_file: &mut X,
     ) -> ScanResult
     where
-        X: CrossFileSink<Self::Store>,
+        X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject;
 
     /// Drives one claimed file through the worker's retained `TypedReader`.
@@ -80,21 +80,20 @@ pub trait WorkerState {
 }
 
 /// Receives packed cross-file contributions, cut frontiers, project notes, and manifests.
-pub trait CrossFileSink<S: Tables> {
+pub trait CrossFileSink<S: Tables, I: instrumentation::Instruments> {
     /// Consumes one source's lazy crossing tables in order, packing each completed block.
     ///
     /// # Errors
     ///
     /// Returns a [`TableError`] if packing or transferring a block fails.
-    fn carry<'t, K>(
+    fn carry<'t>(
         &mut self,
-        source: CarrySource<'_, K>,
+        source: CarrySource<'_, I>,
         buffers: &mut FileBuffers<S>,
         file: FileId,
         tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
     ) -> Result<(), TableError>
     where
-        K: instrumentation::Instruments,
         S::Table: 't;
 
     /// Records one cut rule's frontier for this file and request.

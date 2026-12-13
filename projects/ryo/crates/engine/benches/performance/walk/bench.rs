@@ -402,8 +402,8 @@ impl<I: Instruments> WalkUseCase for ScanWalk<I> {
 /// Counting [`CrossFileSink`] recording carried `(blocks, frontiers)` during `ScanReplay`.
 #[derive(Default)]
 pub(crate) struct CountingSink(pub u64, pub u64);
-impl CrossFileSink<Store> for CountingSink {
-    fn carry<'t, K>(
+impl<K: Instruments> CrossFileSink<Store, K> for CountingSink {
+    fn carry<'t>(
         &mut self,
         _: CarrySource<'_, K>,
         _: &mut FileBuffers<Store>,
@@ -412,7 +412,6 @@ impl CrossFileSink<Store> for CountingSink {
     ) -> Result<(), TableError>
     where
         TestTable: 't,
-        K: Instruments,
     {
         self.0 = self
             .0

@@ -38,7 +38,7 @@ pub(crate) fn forward_sink<S, X, I>(
 where
     I: Instruments,
     S: Tables,
-    X: CrossFileSink<S>,
+    X: CrossFileSink<S, I>,
 {
     match event {
         SinkEvent::Carry {
