@@ -13,9 +13,8 @@ use instrumentation::{Instruments, Off};
 use ryo_engine::{
     BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handover, Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach,
-    ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
-    UnboundedBudget,
+    Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
+    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread, UnboundedBudget,
 };
 use ryo_engine::{
     BuildPopulation as _, PopulationFactory as _, PopulationParts, ProjectPopulationFactory,
@@ -312,16 +311,24 @@ fn check_population(
     Ok(())
 }
 
-/// Real worker handovers prepared before timing population, receipt and evaluation.
-pub(crate) struct CrossFilePrepared<I>(
-    CrossFileService<BenchCrossFileEnv<I>>,
-    Programs,
-    Option<Vec<Handover<BenchStore, I>>>,
-    Vec<FixtureFile>,
-    Vec<FilePath>,
-)
+/// Reusable corpus inputs. Each measured pass scans fresh worker handovers.
+pub(crate) struct CrossFilePrepared<I>
 where
-    I: Instruments + Clone;
+    I: Instruments + Clone,
+{
+    /// Coordinator receiving both workers.
+    service: CrossFileService<BenchCrossFileEnv<I>>,
+    /// Compiled project rules shared by workers and coordinator.
+    programs: Programs,
+    /// Corpus word used to construct each scan.
+    present_word: String,
+    /// Source inputs for the workers.
+    files: Vec<FixtureFile>,
+    /// Project paths in original input order.
+    inventory: Vec<FilePath>,
+    /// Shared recording context for each fresh scan.
+    kit: I,
+}
 
 /// Builds a [`CrossFilePrepared`] harness from decoded corpus files, memberships, and kit.
 fn build_cross_file_state<I>(
@@ -329,7 +336,7 @@ fn build_cross_file_state<I>(
     files: Vec<FixtureFile>,
     memberships: Vec<(u32, u32)>,
     kit: I,
-) -> Result<CrossFilePrepared<I>, ReplayError>
+) -> CrossFilePrepared<I>
 where
     I: Instruments + Clone,
 {
@@ -360,28 +367,23 @@ where
         ),
         instruments: kit.clone(),
     });
-    // The replay starts its clock after prepare. Worker scans supply this sample's inputs.
-    let handovers = carry_files_into_handovers(kit, present, &files, &programs, &svc)?;
-    Ok(CrossFilePrepared(
-        svc,
+    CrossFilePrepared {
+        service: svc,
         programs,
-        Some(handovers),
+        present_word: present.to_owned(),
         files,
-        inv,
-    ))
+        inventory: inv,
+        kit,
+    }
 }
 
-/// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
+/// Populate the project, scan the files, receive both workers and evaluate the requests.
 fn run_cross_file_pass<I, const REQUESTS: usize>(
-    state: &mut CrossFilePrepared<I>,
+    state: &CrossFilePrepared<I>,
 ) -> Result<CrossFileObserved, ReplayError>
 where
     I: Instruments + Clone,
 {
-    let mut handovers = state
-        .2
-        .take()
-        .ok_or_else(|| ReplayError::new("cross-file sample already consumed"))?;
     let (root, given, observe) = (
         RootPath::from("/repo".to_owned()),
         GivenProjectInventory::default(),
@@ -391,17 +393,28 @@ where
         root: &root,
         authority: ProjectAuthority::Given,
         root_check: ProjectRoot::Usable,
-        inventory: &state.4,
+        inventory: &state.inventory,
         scope: &UNDECLARED_SCOPE,
         given_inventory: &given,
         observe: &observe,
     };
+    // Match the query pipeline's execute_single_slot. It plans project reach before
+    // running scan shards, then evaluates the received handovers. Population is also
+    // the registered first production entry. Keep fresh scans inside this shared pass
+    // so replay and Divan both time them and the corpus checks observe their points.
     let pop = state
-        .0
-        .project_population(&state.1, &[RuleOrdinal::from(2)], mk_in());
+        .service
+        .project_population(&state.programs, &[RuleOrdinal::from(2)], mk_in());
     let reach = u64::from(pop.per_file(RuleOrdinal::from(2)) == ProjectReach::WholeProject);
+    let mut handovers = carry_files_into_handovers(
+        state.kit.clone(),
+        &state.present_word,
+        &state.files,
+        &state.programs,
+        &state.service,
+    )?;
     for handover in &mut handovers {
-        state.0.receive(handover);
+        state.service.receive(handover);
     }
     let bindings = [ScanBinding {
         load: Count::from(0),
@@ -417,7 +430,7 @@ where
         rows: RowKeeping::OnePerKey,
     }];
     let req_files: Vec<_> = state
-        .3
+        .files
         .iter()
         .enumerate()
         .map(|(idx, file)| RequestFile::Read {
@@ -427,7 +440,7 @@ where
         })
         .collect();
     let mk_req = |req_id: u32| CrossFileRequest::<EmptyHost, BenchMissing> {
-        programs: &state.1,
+        programs: &state.programs,
         request: RequestPlace::from(req_id),
         inputs: mk_in(),
         rules: &closed,
@@ -447,7 +460,7 @@ where
         registered_work: Count::from(REQUESTS),
     };
     let answers = state
-        .0
+        .service
         .cross_file(run, Handovers(handovers), &mut retained)
         .map_err(|error| ReplayError::new(format!("cross-file evaluation failed: {error}")))?;
     let joined: u64 = answers
@@ -495,8 +508,13 @@ where
             fixture.files,
             fixture.memberships.clone(),
             kit,
+        );
+        check_population(
+            &prepared.programs,
+            &prepared.inventory,
+            fixture.memberships,
+            exp[15],
         )?;
-        check_population(&prepared.1, &prepared.4, fixture.memberships, exp[15])?;
         Ok(Preparation {
             prepared,
             expected: ProjectionAnswers {
@@ -543,35 +561,20 @@ where
     }
 }
 
-/// Divan growth workload timing `CrossFileService` handover receipt and joined cross-file evaluation.
+/// Time the same worker scans, handover receipt and evaluation as the component replay.
 pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
     let files: Vec<FixtureFile> = (0_u32..count)
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
-    bencher
-        .with_inputs(|| {
-            let prepared =
-                build_cross_file_state("target", files.clone(), memberships.clone(), Off);
-            assert!(
-                prepared.is_ok(),
-                "handover preparation failed: {:?}",
-                prepared.as_ref().err()
-            );
-            prepared
-        })
-        .bench_local_refs(|prepared| {
-            let result = prepared
-                .as_mut()
-                .map_err(|error| error.to_string())
-                .and_then(|state| {
-                    run_cross_file_pass::<_, 2>(state).map_err(|error| error.to_string())
-                });
-            assert!(
-                result.is_ok(),
-                "cross-file sample failed: {:?}",
-                result.err()
-            );
-            let _observed = black_box(result);
-        });
+    let state = build_cross_file_state("target", files, memberships, Off);
+    bencher.bench_local(|| {
+        let result = run_cross_file_pass::<_, 2>(&state);
+        assert!(
+            result.is_ok(),
+            "cross-file sample failed: {:?}",
+            result.as_ref().err()
+        );
+        let _observed = black_box(result);
+    });
 }
