@@ -136,13 +136,16 @@ impl ReadFile for TracedReader<'_> {
         ElementReadsService.visited(elements, scope)
     }
 
-    fn cell<T: FileCell>(
+    fn cell<T>(
         &self,
         value: T,
         symbols: &Symbols,
         source: ByteSlice<'_>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
-    ) -> T {
+    ) -> T
+    where
+        T: FileCell,
+    {
         self.conversions.set(self.conversions.get() + 1);
         ElementReadsService.cell(value, symbols, source, words)
     }
