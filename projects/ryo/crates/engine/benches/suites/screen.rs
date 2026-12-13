@@ -507,7 +507,9 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         || screens.certified_roots() != Count::from(2_usize)
         || bindings.iter().any(|&binding| {
             screens.tree_needs(binding) != [ryo_programs::TreeNeed::Words]
-                || !screens.root_columns(binding).eq([Some(columns.as_slice())])
+                || !screens
+                    .root_columns(binding)
+                    .eq([Proof::Proven(columns.as_slice())])
         })
     {
         return Err(ReplayError::new(format!(

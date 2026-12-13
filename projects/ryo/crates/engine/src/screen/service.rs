@@ -22,7 +22,7 @@ use super::types::{
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::screen::concepts::clause_scratch::interface::ClauseScratch as _;
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::exact::types::{LocationColumn, Proof};
 use crate::screen::concepts::proved_nodes::interface::ProvedNodes;
 use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup;
 use crate::screen::concepts::screen_plan::interface::ScreenPlan;
@@ -515,8 +515,11 @@ impl ScreenResults for ScreenScratch {
             .root_columns(binding)
             .zip(masks)
             .filter_map(|(columns, mask)| {
+                let Proof::Proven(columns) = columns else {
+                    return None;
+                };
                 Some(LocatedNodes {
-                    columns: columns?,
+                    columns,
                     nodes: NodeSet::from_words(&mask.words),
                 })
             })
@@ -568,19 +571,24 @@ impl ScreenPlan for Screens {
     fn root_columns(
         &self,
         binding: BindingNumber,
-    ) -> impl Iterator<Item = Option<&[LocationColumn]>> {
+    ) -> impl Iterator<Item = Proof<&[LocationColumn]>> {
         let roots = self
             .program
             .by_binding
             .get(&binding)
             .map_or(&[][..], |plan| plan.roots.as_ref());
         roots.iter().map(|root| {
-            let index = self
+            let Ok(index) = self
                 .program
                 .exact
                 .binary_search_by_key(root, |cert| cert.root)
-                .ok()?;
-            Some(self.program.exact.get(index)?.columns.as_ref())
+            else {
+                return Proof::Unproven;
+            };
+            match self.program.exact.get(index) {
+                Some(cert) => Proof::Proven(cert.columns.as_ref()),
+                None => Proof::Unproven,
+            }
         })
     }
 

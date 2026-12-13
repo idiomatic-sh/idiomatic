@@ -152,3 +152,50 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
         [TextId::from(1_u32), TaggedSlot::default().subject]
     );
 }
+
+#[test]
+fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
+    use super::concepts::compile::types::{
+        BindingWitnessPlan, DOMAIN_EMPTY, NEED_EMPTY, RootCertificate, RootIndex,
+    };
+    use super::concepts::exact::types::LocationColumn;
+    use ryo_operators::RuleOrdinal;
+    use ryo_tree::Presence;
+
+    let mut screens = Screens::empty();
+    let binding = BindingNumber(Count::from(0_usize));
+    screens.program.roots = vec![NEED_EMPTY; 2];
+    let _old = screens.program.by_binding.insert(
+        binding,
+        BindingWitnessPlan {
+            rule: RuleOrdinal::from(0_u32),
+            roots: Box::new([RootIndex(0), RootIndex(1)]),
+            crossing_count: Count::from(0_usize),
+            domain_roots: Box::new([]),
+            filled_reads: Box::new([]),
+            has_late_reads: Presence::Absent,
+        },
+    );
+    screens.program.exact.push(RootCertificate {
+        root: RootIndex(1),
+        nodes: DOMAIN_EMPTY,
+        guard: NEED_EMPTY,
+        facts: Box::new([]),
+        columns: Box::new([LocationColumn::Node]),
+    });
+    let mut scratch = ScreenScratch::default();
+    let masks = [3_u32, 67].map(|position| {
+        let mut mask = WitnessBitMask::default();
+        mask.insert_position(Position::from(position));
+        mask
+    });
+    let _prior_masks = scratch.exact.insert(binding, Vec::from(masks));
+    let mut results = scratch.located(&screens, binding);
+    let certified = results.next().expect("second root has a certificate");
+    assert_eq!(certified.columns, &[LocationColumn::Node]);
+    assert_eq!(
+        certified.nodes.iter().collect::<Vec<_>>(),
+        [Position::from(67_u32)]
+    );
+    assert!(results.next().is_none());
+}
