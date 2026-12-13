@@ -1,5 +1,5 @@
 description = "The concrete type that implements a behavior contract names its implementation role."
-why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and local type aliases. A blanket impl over a type parameter has no concrete owner to name. Tuples, arrays, slices, pointers and trait objects need a named wrapper to implement a role. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve reexports or cross-file type aliases, or infer generic substitutions."
+why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and type aliases reached by direct imports, crate paths or sibling paths within a source tree. A blanket impl over a type parameter has no concrete owner to name. Tuples, arrays, slices, pointers and trait objects need a named wrapper to implement a role. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve glob imports or reexports, or infer generic substitutions."
 
 query = '''
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
@@ -30,7 +30,24 @@ let aliases = select l.id as id, l.file as file, r.name as name from live as l j
 let associated = select r.id as id from children as l join children as r on l.id = r.parent where l.kind = "assoc-item-list" and r.kind = "type-alias";
 let local = antijoin(left=aliases, right=associated, left-on=["id"], right-on=["id"]);
 let values = select l.file as file, l.name as name, r.id as ty from local as l join children as r on l.id = r.parent where ends_with(r.kind,"-type");
-let links = select l.ty as src, r.ty as dst from names as l join values as r on l.file = r.file and l.name = r.name where l.target = l.name or l.target = concat("self::",l.name);
+let files = select file from nodes where kind = "source-file";
+let packages = replace(from=files, text="file", pattern="(^|/)src/.*$", replacement="", output="package");
+let relative = replace(from=packages, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="relative");
+let modules = replace(from=relative, text="relative", pattern="^(lib|main)$|/mod$", replacement="", output="module");
+let prefixes = replace(from=modules, text="module", pattern="/", replacement="::", output="prefix");
+let locations = replace(from=prefixes, text="prefix", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let catalog = select l.ty as decl, l.file as file, l.name as name, r.package as package, r.prefix as prefix from values as l join locations as r on l.file = r.file;
+let located = select l.ty as ref, l.file as site, l.target as target, l.name as name, r.package as package, r.parent as parent from names as l join locations as r on l.file = r.file;
+let options = select l.ref as ref, l.site as site, l.target as target, l.name as name, l.parent as parent, r.decl as decl, r.file as file, r.prefix as prefix from located as l join catalog as r on l.package = r.package and l.name = r.name;
+let nearby = replace(from=options, text="target", pattern="^super::|::[^:]+$", replacement="", output="sibling");
+let explicit = select ref, decl from nearby where (site = file and (target = name or target = concat("self::",name))) or target = concat("crate::",prefix,"::",name) or (prefix = "" and target = concat("crate::",name)) or (starts_with(target,"super::") and ((target = concat("super::",name) and parent = prefix) or (parent = "" and sibling = prefix) or prefix = concat(parent,"::",sibling)));
+let qualified = select * from options where glob_any(target,"*::*");
+let suffixes = replace(from=qualified, text="target", pattern="^[^:]+::", replacement="", output="suffix");
+let renamed = select l.ref as ref, l.decl as decl, l.prefix as prefix, l.parent as parent, l.name as name, l.suffix as suffix, r.target as path from suffixes as l join imports as r on l.site = r.file where l.target = concat(r.binding,"::",l.suffix);
+let relative-imports = replace(from=renamed, text="path", pattern="^super::", replacement="", output="sibling");
+let alias-paths = select ref, decl from relative-imports where concat(path,"::",suffix) = concat("crate::",prefix,"::",name) or (starts_with(path,"super::") and (concat(parent,"::",sibling,"::",suffix) = concat(prefix,"::",name) or (parent = "" and concat(sibling,"::",suffix) = concat(prefix,"::",name))));
+let matched = union(left=explicit, right=alias-paths);
+let links = select ref as src, decl as dst from matched;
 let edges = union(left=links, right=wrappers);
 let chain = closure(edges=edges, source="src", destination="dst");
 let inner = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.dst as ty from headers as l join chain as r on l.ty = r.src;
@@ -50,7 +67,7 @@ let words = select l.id as id, r.child as token from identifiers as l join "synt
 let generic = select l.id as id, r.text as target from words as l join "syntax-tree" as r on l.token = r.id;
 let concrete = antijoin(left=owners, right=generic, left-on=["id","target"], right-on=["id","target"]);
 let pairs = select l.id as id, l.file as file, l.span as span, l.name as name, r.trait as trait from concrete as l join traits as r on l.id = r.id;
-let valid = select id from pairs where (ends_with(trait,"ServicePort") and glob_any(name,"{?*Service,?*Reader,?*Writer,?*Factory}")) or (ends_with(trait,"OutboundPort") and glob_any(name,"?*Adapter")) or (ends_with(trait,"UseCase") and glob_any(name,"{?*UseCaseImpl,?*Service}")) or (ends_with(trait,"Item") and glob_any(name,"?*Item"));
+let valid = select id from pairs where (ends_with(trait,"ServicePort") and glob_any(name,"{?*Service,?*Reader,?*Writer,?*Factory}")) or (ends_with(trait,"OutboundPort") and glob_any(name,"?*Adapter")) or (ends_with(trait,"UseCase") and glob_any(name,"?*UseCaseImpl")) or (ends_with(trait,"Item") and glob_any(name,"?*Item"));
 let findings = antijoin(left=pairs, right=valid, left-on=["id"], right-on=["id"]);
 emit findings subject "file" key("span");
 '''
@@ -58,7 +75,7 @@ emit findings subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "`{name}` does not name an implementation role for `{trait}`"
-help = "Use <Role>Service, Reader, Writer or Factory for service ports, <Role>Adapter for outbound ports, <Role>UseCaseImpl or Service for inbound contracts, and <Role>Item for collection items."
+help = "Use <Role>Service, Reader, Writer or Factory for service ports, <Role>Adapter for outbound ports, <Role>UseCaseImpl for inbound contracts, and <Role>Item for collection items."
 
 [given]
 include = ["**/src/**/*.rs"]
@@ -127,7 +144,7 @@ then.findings = [
 
 [[scenarios]]
 id = "role-pairs"
-scenario = "Valid role names in the wrong pair fail. Keep the collection convention and both inbound implementation forms."
+scenario = "Valid role names in the wrong pair fail. Keep the collection convention and the distinct inbound implementation role."
 given.files.'demo/src/roles.rs' = '''
 impl LookupOutboundPort for LookupService {}
 impl LookupServicePort for LookupAdapter {}
@@ -145,6 +162,7 @@ then.findings = [
   { path = "demo/src/roles.rs", line = 3 },
   { path = "demo/src/roles.rs", line = 4 },
   { path = "demo/src/roles.rs", line = 5 },
+  { path = "demo/src/roles.rs", line = 8 },
 ]
 
 [[scenarios]]
@@ -191,4 +209,35 @@ then.findings = [
   { path = "demo/src/service.rs", line = 9 },
   { path = "demo/src/service.rs", line = 14 },
   { path = "demo/src/service.rs", line = 16 },
+]
+
+[[scenarios]]
+id = "cross-file-owners"
+scenario = "Qualified and imported aliases reveal the actual implementation owner, even through another alias. Namesakes in other modules or crates stay separate."
+given.files.'demo/src/lake/types.rs' = '''
+pub struct Reservoir;
+pub type ReadService = Reservoir;
+pub type StoreAdapter = (Reservoir,);
+pub type Numeric<T> = super::work::NumericService<T>;
+pub type Chain = crate::lake::types::ReadService;
+'''
+given.files.'demo/src/lake/work.rs' = '''
+pub struct NumericService<T>(T);
+use crate::lake::types::{Chain as LegitService, Numeric as Input};
+use crate::lake::types as records;
+impl ReadServicePort for crate::lake::types::ReadService {}
+impl ReadServicePort for LegitService {}
+impl ReadServicePort for &super::types::ReadService {}
+impl StoreOutboundPort for records::StoreAdapter {}
+impl ReadServicePort for Input<u8> {}
+impl ReadServicePort for crate::other::ReadService {}
+impl ReadServicePort for external::ReadService {}
+'''
+given.files.'demo/src/other.rs' = 'pub struct ReadService;'
+given.files.'elsewhere/src/lake/types.rs' = 'pub type Numeric<T> = Vec<T>;'
+then.findings = [
+  { path = "demo/src/lake/work.rs", line = 4 },
+  { path = "demo/src/lake/work.rs", line = 5 },
+  { path = "demo/src/lake/work.rs", line = 6 },
+  { path = "demo/src/lake/work.rs", line = 7 },
 ]
