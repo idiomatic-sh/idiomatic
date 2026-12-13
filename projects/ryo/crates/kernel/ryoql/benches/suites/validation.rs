@@ -142,6 +142,38 @@ pub(crate) struct LinkedInput {
     linked: ryo_ryoql::WrittenProgram,
 }
 
+/// Only admitted roots have linked input. ValidationReplay and EmitReplay
+/// exercise refusals through the checker, including the diagnostic location.
+fn linked_expected(capture: &Capture, id: &str) -> Result<(String, usize), ReplayError> {
+    use super::syntax::expected;
+    let admissions = expected(capture, &format!("FRONT\t{id}\t"))?;
+    let roots = expected(capture, &format!("ROOT\t{id}\t"))?;
+    let ([front], [root]) = (admissions.as_slice(), roots.as_slice()) else {
+        return Err(ReplayError::new(
+            "expected one admission and one root per source",
+        ));
+    };
+    let front = front.split('\t').collect::<Vec<_>>();
+    let ["FRONT", _, status @ "accepted"] = front.as_slice() else {
+        return Err(ReplayError::new("linked validation needs an admitted root"));
+    };
+    let root = root.split('\t').collect::<Vec<_>>();
+    let ["ROOT", _, steps, imports, parameters, observations, emit] = root.as_slice() else {
+        return Err(ReplayError::new("invalid archived root layout"));
+    };
+    if emit.is_empty()
+        || [steps, imports, observations]
+            .iter()
+            .any(|n| n.parse::<usize>().is_err())
+    {
+        return Err(ReplayError::new("invalid archived root metadata"));
+    }
+    let count = parameters
+        .parse::<usize>()
+        .map_err(|_| ReplayError::new("invalid archived parameter count"))?;
+    Ok(((*status).to_owned(), count))
+}
+
 /// Run the full validation operation independently of parsing and linking.
 pub(crate) struct LinkedReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
@@ -159,17 +191,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
             .next()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
         let id = ryo_ryoql::syntax::service::root_id(&request.text);
-        let rows = crate::fixtures::text(capture, "expected.capture")?;
-        let status = rows
-            .lines()
-            .find_map(|row| row.strip_prefix(&format!("FRONT\t{id}\t")))
-            .ok_or_else(|| ReplayError::new("missing archived admission"))?;
-        let count = rows
-            .lines()
-            .find_map(|row| row.strip_prefix(&format!("ROOT\t{id}\t")))
-            .and_then(|row| row.split('\t').nth(2))
-            .and_then(|count| count.parse::<usize>().ok())
-            .ok_or_else(|| ReplayError::new("missing archived parameter count"))?;
+        let expected = linked_expected(capture, &id.to_string())?;
         let linked = super::check::checker(instrumentation::Off)
             .check(request.clone())
             .map_err(|error| ReplayError::new(error.to_string()))?
@@ -188,7 +210,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
                 request,
                 linked,
             },
-            expected: (status.to_owned(), count),
+            expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
