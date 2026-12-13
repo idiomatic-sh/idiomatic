@@ -1,6 +1,9 @@
 //! Arguments of the project operator.
 use crate::operator_catalog::collections::operators::interface::ProjectKernel;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+};
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::row_groups::interface::DistinctProjection as _;
@@ -20,12 +23,11 @@ fn inputs(arguments: &ProjectArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{first, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(pick(first(shapes)?, &arguments.columns)?.into())
+    Ok(shapes.primary()?.pick(&arguments.columns)?.into())
 }
 
 item!(Project, ProjectArguments, bind_recipe);
@@ -44,9 +46,7 @@ fn bind_recipe(
             arguments
                 .columns
                 .iter()
-                .map(|name| {
-                    crate::operator_catalog::concepts::columns::service::ordinal(input, name)
-                })
+                .map(|name| input.ordinal(name))
                 .collect::<Result<_, _>>()?,
         )
     })
@@ -68,11 +68,10 @@ impl<Owner: OperationInstruments> ProjectKernel for Owner {
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
-                use crate::operator_catalog::concepts::columns::service::{cursors, row_numbers};
                 self.first_rows(
                     seen,
-                    &cursors(source, selected),
-                    row_numbers(source.rows())?,
+                    &source.cursors(selected),
+                    source.rows().row_numbers()?,
                     kept,
                 );
                 writer.gather(source, kept, selected);

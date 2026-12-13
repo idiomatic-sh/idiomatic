@@ -1,5 +1,8 @@
 //! Arguments of the group-digest operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
@@ -24,18 +27,17 @@ fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{field, first, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
-    let mut output = pick(source, &arguments.keys)?;
-    let _distinct_column = named(source, &arguments.distinct)?;
+    let source = shapes.primary()?;
+    let mut output = source.pick(&arguments.keys)?;
+    let _distinct_column = source.named(&arguments.distinct)?;
     output.extend([
-        field(&arguments.digest, CellKind::Number),
-        field(&arguments.count, CellKind::Number),
+        arguments.digest.field(CellKind::Number),
+        arguments.count.field(CellKind::Number),
     ]);
     Ok(output.into())
 }
@@ -61,19 +63,16 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    cursors, ordinal, ordinals, row_numbers,
-                };
                 use ryo_symbols::Lookup as _;
                 use ryo_table::ColumnRead as _;
                 use std::hash::Hasher as _;
-                let columns = ordinals(shape, &arguments.keys)?;
-                let keys = cursors(source, &columns);
-                let at = ordinal(shape, &arguments.distinct)?;
+                let columns = shape.ordinals(&arguments.keys)?;
+                let keys = source.cursors(&columns);
+                let at = shape.ordinal(&arguments.distinct)?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
                 let mut groups = Groups::<rustc_hash::FxHashSet<ValueDigest>>::default();
-                for index in row_numbers(source.rows())? {
+                for index in source.rows().row_numbers()? {
                     let word = distinct.at(index);
                     let value = u64::from(word);
                     let mut hash = rustc_hash::FxHasher::default();

@@ -1,6 +1,6 @@
 //! Arguments of the cycles operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::{first, named};
+use crate::operator_catalog::concepts::columns::interface::{InputShapes as _, ShapeColumns as _};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::StepNumber;
 use ryo_table::Shape;
@@ -23,10 +23,10 @@ fn inputs(arguments: &CyclesArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
+    let source = shapes.primary()?;
     Ok(vec![
-        named(source, &arguments.source)?.clone(),
-        named(source, &arguments.destination)?.clone(),
+        source.named(&arguments.source)?.clone(),
+        source.named(&arguments.destination)?.clone(),
     ]
     .into())
 }

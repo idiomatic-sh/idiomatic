@@ -2,6 +2,7 @@
 use super::types::UnionSource;
 use crate::operator_catalog::collections::operators::interface::UnionKernel;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{RowNumbers as _, ShapeColumns as _};
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::prepare::concepts::steps::types::StepNumber;
 use instrumentation::Instruments as _;
@@ -63,7 +64,7 @@ where
     if aligned {
         writer.append(source);
     } else {
-        let rows = crate::operator_catalog::concepts::columns::service::row_numbers(source.rows())?;
+        let rows = source.rows().row_numbers()?;
         numbers.clear();
         numbers.extend(rows);
         writer.gather(source, numbers, order);
@@ -89,9 +90,7 @@ fn bind_recipe(
     let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
     for &other in rest {
         for col in left_cols {
-            mappings.push(
-                crate::operator_catalog::concepts::columns::service::ordinal(other, &col.name)?,
-            );
+            mappings.push(other.ordinal(&col.name)?);
         }
     }
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(mappings.into()))

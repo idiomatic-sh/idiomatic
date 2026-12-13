@@ -1,5 +1,8 @@
 //! Arguments of the difference operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ReadColumns as _, RowNumbers as _, ShapeColumns as _, StepLookup as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// Inputs and operand ordering for set difference or intersection.
@@ -18,12 +21,14 @@ fn inputs(arguments: &SetArguments) -> StepInputs {
     StepInputs(arguments.written_inputs.0.clone())
 }
 
-use crate::operator_catalog::concepts::columns::service::by_step;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
+    Ok(arguments
+        .written_inputs
+        .by_step(shapes, arguments.left)?
+        .clone())
 }
 
 /// Keep complete rows belonging to the indicated set, once each in left-input order.
@@ -35,13 +40,12 @@ pub(in crate::operator_catalog::collections::operators) fn members(
     expected: ryo_table::RowHit,
     writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{all_columns, cursors, row_numbers};
     use crate::run::concepts::resources::service::{first, membership};
     use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-    let right_columns = cursors(right, order);
-    let left_columns = all_columns(left)?;
+    let right_columns = right.cursors(order);
+    let left_columns = left.all_columns()?;
     let mut members = DistinctRows::default();
-    for row in row_numbers(right.rows())? {
+    for row in right.rows().row_numbers()? {
         let _new_member = first(&mut members, &right_columns, row);
     }
     let mut emitted = DistinctRows::default();
@@ -64,15 +68,13 @@ pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
     _symbols: &mut impl ryo_symbols::Intern,
 ) -> Result<crate::kernels::concepts::recipe::types::BoundOperation, OperatorFault> {
     use ryo_table::table::service::columns;
-    let left = by_step(&arguments.written_inputs, inputs, arguments.left)?;
-    let right = by_step(&arguments.written_inputs, inputs, arguments.right)?;
+    let left = arguments.written_inputs.by_step(inputs, arguments.left)?;
+    let right = arguments.written_inputs.by_step(inputs, arguments.right)?;
     let left_fields = columns(left);
     let right_fields = columns(right);
     let order = left_fields
         .iter()
-        .map(|field| {
-            crate::operator_catalog::concepts::columns::service::ordinal(right, &field.name)
-        })
+        .map(|field| right.ordinal(&field.name))
         .collect::<Result<Vec<_>, _>>()?;
     if order.len() != right_fields.len()
         || left_fields.iter().zip(&order).any(|(field, &index)| {

@@ -12,7 +12,7 @@ use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
-use crate::operator_catalog::concepts::columns::service::row_numbers;
+use crate::operator_catalog::concepts::columns::interface::RowNumbers as _;
 use crate::operator_catalog::concepts::select_execution::service::{
     Fallibility, PairDirection, SourceMask, flatten_conjuncts, has_fallible,
     single_source_candidate, source_mask,
@@ -601,7 +601,7 @@ where
 {
     let mut cur = [RowNumber::from(0); 2];
     if preds.is_empty() {
-        return Ok(row_numbers(source.rows())?.collect());
+        return Ok(source.rows().row_numbers()?.collect());
     }
     if let Some(IndexedCandidate {
         index: cand_idx,
@@ -665,10 +665,10 @@ where
     }
     let checks = compile_checks(preds, columns);
     if checks.is_empty() {
-        return Ok(row_numbers(source.rows())?.collect());
+        return Ok(source.rows().row_numbers()?.collect());
     }
     let mut kept = Vec::new();
-    for row in row_numbers(source.rows())? {
+    for row in source.rows().row_numbers()? {
         set_side(&mut cur, side, row);
         if eval_checks(&checks, &cur, eval)? == FlatVerdict::Holds {
             kept.push(row);
@@ -2136,7 +2136,7 @@ where
             }
         }
     } else {
-        for p_row in row_numbers(partner_len)? {
+        for p_row in partner_len.row_numbers()? {
             if partner_key.at(p_row) == key && try_partner(p_row, eval)? == PartnerStep::Stop {
                 break;
             }
@@ -2196,11 +2196,11 @@ where
         return Ok(filtered);
     }
     if driver_checks.is_empty() {
-        return Ok(row_numbers(driver.rows())?.collect());
+        return Ok(driver.rows().row_numbers()?.collect());
     }
     let mut cur = [RowNumber::from(0); 2];
     let mut kept = Vec::new();
-    for d_row in row_numbers(driver.rows())? {
+    for d_row in driver.rows().row_numbers()? {
         set_side(&mut cur, driver_side, d_row);
         if eval_checks(driver_checks, &cur, eval)? == FlatVerdict::Holds {
             kept.push(d_row);
@@ -2348,7 +2348,7 @@ where
             }
         }
     } else {
-        for p_row in row_numbers(partner.rows())? {
+        for p_row in partner.rows().row_numbers()? {
             if probe_streamed_partner_row(
                 &plan,
                 &driver_index,
@@ -2638,7 +2638,7 @@ where
             )?;
         }
     } else {
-        for d_row in row_numbers(plan.driver.rows())? {
+        for d_row in plan.driver.rows().row_numbers()? {
             visit_equijoin_driver(
                 &plan,
                 driving_key,

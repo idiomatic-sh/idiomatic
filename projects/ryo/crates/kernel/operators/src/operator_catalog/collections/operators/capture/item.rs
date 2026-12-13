@@ -3,6 +3,10 @@ use crate::compare::types::LiteralText;
 use crate::operator_catalog::collections::operators::interface::CaptureKernel;
 use crate::operator_catalog::concepts::arguments::types::CaptureSeparator;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+    WriteProjection as _,
+};
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
@@ -32,19 +36,15 @@ fn inputs(arguments: &CaptureArguments) -> StepInputs {
 }
 
 use super::types::{CapturedGroups, PathFragment, PatternFragment, SlotOrdinal, SlotRange};
-use crate::operator_catalog::concepts::columns::service::{
-    all_columns, append, field, first, ordinal, row_numbers,
-};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
+    Ok(shapes.primary()?.append_fields(
         arguments
             .captures
             .iter()
-            .map(|name| field(name, CellKind::Symbol)),
+            .map(|name| name.field(CellKind::Symbol)),
     ))
 }
 
@@ -212,15 +212,15 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                     CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
                 };
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
-                let path_column = ordinal(shape, &arguments.path)?;
+                let path_column = shape.ordinal(&arguments.path)?;
                 let file = source.kind(path_column) == CellKind::File;
                 let path = source.column(path_column);
-                let output_columns = all_columns(source)?;
+                let output_columns = source.all_columns()?;
                 let mut cache = rustc_hash::FxHashMap::<CellWord, CapturedGroups>::default();
                 let mut recent = std::collections::VecDeque::with_capacity(2);
                 let mut slots = Vec::new();
                 let mut spelling = Vec::new();
-                for at in row_numbers(source.rows())? {
+                for at in source.rows().row_numbers()? {
                     let key = path.at(at);
                     if u64::from(key) == u64::MAX {
                         continue;
@@ -271,17 +271,11 @@ impl<Owner: OperationInstruments> CaptureKernel for Owner {
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                crate::operator_catalog::concepts::columns::service::selected(
-                                    writer,
-                                    source,
-                                    &output_columns,
-                                    at,
-                                );
+                                writer.selected(source, &output_columns, at);
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                crate::operator_catalog::concepts::columns::service::with_fields(
-                                    writer,
+                                writer.with_fields(
                                     source,
                                     &output_columns,
                                     at,

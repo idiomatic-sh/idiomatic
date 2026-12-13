@@ -1,5 +1,9 @@
 //! Arguments of the subtree-class operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+    WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `subtree-class`: each root with the class of the subtree below it, two roots of one class exactly
@@ -41,20 +45,15 @@ fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
     ])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Number)],
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields([arguments.output.field(CellKind::Number)]))
 }
 
-use crate::operator_catalog::concepts::columns::service::{
-    cursors, ordinal, ordinals, row_numbers,
-};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_relations::NodeId;
 use ryo_table::{CellWord, ColumnName, ColumnRead, RowNumber, TableRead, TableWrite};
@@ -270,16 +269,16 @@ where
     let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    let id = input.column(ordinal(source_shape, &arguments.id)?);
-    let parent = ordinal(edges_shape, &arguments.parent)?;
-    let child = edges.column(ordinal(edges_shape, &arguments.child)?);
-    let steps = cursors(edges, &ordinals(edges_shape, &arguments.step)?);
-    let node_id = ordinal(nodes_shape, &arguments.id)?;
-    let node_labels = cursors(nodes, &ordinals(nodes_shape, &arguments.label)?);
-    let leaf_id = ordinal(leaves_shape, &arguments.id)?;
-    let leaf_labels = cursors(leaves, &ordinals(leaves_shape, &arguments.leaf_label)?);
+    let id = input.column(source_shape.ordinal(&arguments.id)?);
+    let parent = edges_shape.ordinal(&arguments.parent)?;
+    let child = edges.column(edges_shape.ordinal(&arguments.child)?);
+    let steps = edges.cursors(&edges_shape.ordinals(&arguments.step)?);
+    let node_id = nodes_shape.ordinal(&arguments.id)?;
+    let node_labels = nodes.cursors(&nodes_shape.ordinals(&arguments.label)?);
+    let leaf_id = leaves_shape.ordinal(&arguments.id)?;
+    let leaf_labels = leaves.cursors(&leaves_shape.ordinals(&arguments.leaf_label)?);
     let mut frontier = Vec::new();
-    for at in row_numbers(input.rows())? {
+    for at in input.rows().row_numbers()? {
         frontier.push(NodeId::from(u64::from(id.at(at))));
     }
     let mut members = FxHashMap::default();
@@ -325,17 +324,10 @@ where
         child,
     };
     let classes = classify(&order, &members, &fields)?;
-    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
-    for at in row_numbers(input.rows())? {
+    let output_columns = input.all_columns()?;
+    for at in input.rows().row_numbers()? {
         if let Some(Some(class)) = classes.get(&NodeId::from(u64::from(id.at(at)))) {
-            crate::operator_catalog::concepts::columns::service::with_field(
-                out,
-                input,
-                &output_columns,
-                at,
-                CellKind::Number,
-                *class,
-            );
+            out.with_field(input, &output_columns, at, CellKind::Number, *class);
         }
     }
     Ok(())

@@ -1,5 +1,8 @@
 //! Arguments of the span-between operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, RowNumbers as _, ShapeColumns as _, SpanOperands as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `span-between`: every input row with the span from the start of one span to the end of another.
@@ -20,15 +23,13 @@ fn inputs(arguments: &SpanBetweenArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBetweenArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Span)],
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields([arguments.output.field(CellKind::Span)]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -47,12 +48,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::ordinal;
                 write(
                     input,
                     [
-                        ordinal(shape, &arguments.start)?,
-                        ordinal(shape, &arguments.end)?,
+                        shape.ordinal(&arguments.start)?,
+                        shape.ordinal(&arguments.end)?,
                     ],
                     source_len,
                     writer,
@@ -68,15 +68,14 @@ pub(super) fn write(
     source_len: ryo_table::Count,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
     use ryo_table::ColumnRead as _;
-    require_spans(input, operands)?;
+    input.require_spans(operands)?;
     let [start, end] = operands.map(|column| input.column(column));
     let absent = (u64::from(u32::from(ryo_table::NO_SPAN.start)) << u32::BITS)
         | u64::from(u32::from(ryo_table::NO_SPAN.end));
     let low = u64::from(u32::MAX);
     let mut spans = Vec::with_capacity(usize::from(input.rows()));
-    for row in row_numbers(input.rows())? {
+    for row in input.rows().row_numbers()? {
         let left = u64::from(start.at(row));
         let right = u64::from(end.at(row));
         for word in [left, right] {

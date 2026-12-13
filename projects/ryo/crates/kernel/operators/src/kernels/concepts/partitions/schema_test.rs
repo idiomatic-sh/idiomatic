@@ -1,8 +1,7 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
 use super::schema::{GraphColumns, Partitions};
-use crate::operator_catalog::concepts::columns::service::{bind_columns, opened_columns};
-use crate::operator_catalog::concepts::columns::service::{
-    clear_partitions, emit_partitioned, enter_partition, lookup_partition,
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnCache as _, PartitionIndex as _, PartitionOutput as _, ReadColumns as _,
 };
 use crate::test_tables::{Store, TestTable};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableColumns as _, Tables as _};
@@ -21,27 +20,27 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     ]);
     let table = TestTable::from_rows(&shape, &[&[10, 1], &[20, 2], &[10, 3]]);
     let reader = table.reader();
-    let mut opened = opened_columns();
-    let keys = bind_columns(&mut opened, &reader, &[0.into()]);
+    let mut opened = reader.opened_columns();
+    let keys = opened.bind_columns(&[0.into()]);
     let mut partitions = Partitions::default();
     assert_eq!(
-        enter_partition(&mut partitions, keys.as_ref(), 0.into()),
+        partitions.enter_partition(keys.as_ref(), 0.into()),
         0.into()
     );
     assert_eq!(
-        enter_partition(&mut partitions, keys.as_ref(), 1.into()),
+        partitions.enter_partition(keys.as_ref(), 1.into()),
         1.into()
     );
     assert_eq!(
-        enter_partition(&mut partitions, keys.as_ref(), 2.into()),
+        partitions.enter_partition(keys.as_ref(), 2.into()),
         0.into()
     );
     assert_eq!(
-        lookup_partition(&partitions, keys.as_ref(), &[10.into()]),
+        partitions.lookup_partition(keys.as_ref(), &[10.into()]),
         Some(0.into())
     );
     assert_eq!(
-        lookup_partition(&partitions, keys.as_ref(), &[99.into()]),
+        partitions.lookup_partition(keys.as_ref(), &[99.into()]),
         None
     );
 
@@ -67,8 +66,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&out_shape);
     let mut writer = store.write(&prepared, 1.into());
-    emit_partitioned(
-        &columns,
+    columns.emit_partitioned(
         &mut writer,
         &[CellKind::Number],
         0.into(),
@@ -80,9 +78,9 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
         vec![vec![10, 5, 8]]
     );
 
-    clear_partitions(&mut partitions);
+    partitions.clear_partitions();
     assert_eq!(
-        lookup_partition(&partitions, columns.keys.as_ref(), &[10.into()]),
+        partitions.lookup_partition(columns.keys.as_ref(), &[10.into()]),
         None
     );
 }

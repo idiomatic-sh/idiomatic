@@ -7,6 +7,7 @@ use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
+use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
@@ -275,10 +276,8 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
         }
         let right_reaches: Vec<ryo_table::KeyReach> = if phase == PairPhase::CrossFile
             && let Some(tbl) = right_table
-            && let Ok(ords) = crate::operator_catalog::concepts::columns::service::ordinals(
-                right_shape,
-                &arguments.right_on,
-            ) {
+            && let Ok(ords) = right_shape.ordinals(&arguments.right_on)
+        {
             let store = &run.buffers.as_ref().store;
             ords.into_iter().map(|col| store.reach(tbl, col)).collect()
         } else {

@@ -1,5 +1,6 @@
 //! Pair ordered rows from shaped sources.
-use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::operator_catalog::concepts::columns::interface::ColumnCache;
+
 use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
@@ -22,15 +23,16 @@ pub(crate) trait OrderedPairing {
     where
         Rows: TableColumns;
     /// Consume matching inputs in key and order sequence using the cursors shared with projection.
-    fn consume_inputs<'a, Rows>(
+    fn consume_inputs<'a, Rows, Cache>(
         &self,
         left: &Input<'a, Rows>,
         right: &Input<'a, Rows>,
-        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        left_opened: &mut Cache,
+        right_opened: &mut Cache,
         dictionary: &Dictionary<impl instrumentation::Instruments>,
         emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
-        Rows: TableColumns;
+        Rows: TableColumns,
+        Cache: ColumnCache<Rows::Cursor<'a>>;
 }

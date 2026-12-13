@@ -2,6 +2,10 @@
 use crate::compare::types::LiteralText;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::arguments::types::{CapturedText, OptionalColumn};
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+    WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -40,14 +44,13 @@ fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
 }
 
 use super::types::{FollowingByte, MatchRange, OccurrenceRow, Search};
-use crate::operator_catalog::concepts::columns::service::{field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::service::columns;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = columns(first(shapes)?).to_vec();
-    append_outputs(arguments, |name, kind| output.push(field(name, kind)))?;
+    let mut output = columns(shapes.primary()?).to_vec();
+    append_outputs(arguments, |name, kind| output.push(name.field(kind)))?;
     Ok(output.into())
 }
 
@@ -94,25 +97,22 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
                 use ryo_table::ColumnRead as _;
                 if usize::from(source.rows()) > 0 {
                     validate_outputs(arguments)?;
                 }
-                let span_column = ordinal(shape, &arguments.span)?;
+                let span_column = shape.ordinal(&arguments.span)?;
                 let span = source.column(span_column);
                 let base_line = match &arguments.base_line {
-                    OptionalColumn::Written(name) => Some(source.column(ordinal(shape, name)?)),
+                    OptionalColumn::Written(name) => Some(source.column(shape.ordinal(name)?)),
                     OptionalColumn::Unwritten => None,
                 };
-                let output_columns = all_columns(source)?;
+                let output_columns = source.all_columns()?;
                 let mut generated = Vec::new();
                 append_outputs(arguments, |_, kind| generated.push(kind))?;
                 let mut row = vec![ryo_table::CellWord::default(); generated.len()];
                 let mut text = Vec::new();
-                for at in row_numbers(source.rows())? {
+                for at in source.rows().row_numbers()? {
                     if source.kind(span_column) != CellKind::Span {
                         return Err(OperatorFault::ShapeMismatch);
                     }
@@ -158,8 +158,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         },
                         resources.symbols(),
                         |matched| {
-                            crate::operator_catalog::concepts::columns::service::with_fields(
-                                writer,
+                            writer.with_fields(
                                 source,
                                 &output_columns,
                                 at,

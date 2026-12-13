@@ -1,4 +1,5 @@
 //! Retain and borrow the native path supplied to a capture.
+use crate::operator_catalog::concepts::columns::interface::WriteProjection as _;
 
 /// Retain the caller's path allocation across capture operations.
 ///
@@ -659,8 +660,7 @@ pub(crate) fn write_numbers(
 ) {
     let index =
         |column: ryo_table::ColumnNumber| usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-    crate::operator_catalog::concepts::columns::service::append_row(
-        writer,
+    writer.append_row(
         (keys.len() + numbers.len()).into(),
         |field| {
             keys.get(index(field))

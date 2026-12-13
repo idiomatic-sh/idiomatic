@@ -3,6 +3,9 @@ use crate::operator_catalog::concepts::arguments::types::StepInputs;
 use crate::operator_catalog::concepts::arguments::types::{
     OrderComparison, OrderKind, SortDirection,
 };
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::service as groups;
@@ -29,20 +32,14 @@ fn inputs(arguments: &OrderArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{
-    append, cursors, field, first, ordinal, ordinals, row_numbers,
-};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [
-            field(&arguments.rank, CellKind::Number),
-            field(&arguments.step, CellKind::Number),
-        ],
-    ))
+    Ok(shapes.primary()?.append_fields([
+        arguments.rank.field(CellKind::Number),
+        arguments.step.field(CellKind::Number),
+    ]))
 }
 
 use super::types::{Key, SortBytes, SortText};
@@ -167,11 +164,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 use crate::run::concepts::row_groups::schema::Groups;
                 use ryo_table::ColumnRead as _;
-                let keys = cursors(input, &ordinals(shape, &arguments.keys)?);
-                let position = input.column(ordinal(shape, &arguments.position)?);
+                let keys = input.cursors(&shape.ordinals(&arguments.keys)?);
+                let position = input.column(shape.ordinal(&arguments.position)?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = ordinal(shape, &comparison.column)?;
+                    let id = shape.ordinal(&comparison.column)?;
                     comparisons.push((
                         input.column(id),
                         input.kind(id),
@@ -194,7 +191,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 .take(length)
                 .collect::<Vec<_>>();
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
-                for (row, ranking) in row_numbers(input.rows())?.zip(&rankings) {
+                for (row, ranking) in input.rows().row_numbers()?.zip(&rankings) {
                     let ordinal = groups::position(&mut partitions, &keys, row);
                     groups::data(&mut partitions, ordinal)?.push(Entry {
                         row,

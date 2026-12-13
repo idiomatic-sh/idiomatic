@@ -2,6 +2,9 @@
 use super::schema::Components;
 use crate::cases::check;
 use crate::kernels::concepts::traversal::service::emit_components as emit;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnCache as _, PartitionIndex as _, ReadColumns as _,
+};
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::TableColumns as _;
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber, Shape, ShapeColumn, TableWrite as _};
@@ -185,18 +188,11 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let shape = endpoints();
     let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 3]]);
     let reader = table.reader();
-    let mut opened = crate::operator_catalog::concepts::columns::service::opened_columns();
-    let keys = crate::operator_catalog::concepts::columns::service::bind_columns(
-        &mut opened,
-        &reader,
-        &[],
-    );
-    let partition = crate::operator_catalog::concepts::columns::service::lookup_partition(
-        &crate::kernels::concepts::partitions::schema::Partitions::default(),
-        keys.as_ref(),
-        &[],
-    )
-    .map(u32::from);
+    let mut opened = reader.opened_columns();
+    let keys = opened.bind_columns(&[]);
+    let partition = crate::kernels::concepts::partitions::schema::Partitions::default()
+        .lookup_partition(keys.as_ref(), &[])
+        .map(u32::from);
     check(
         ORIGIN,
         "the_empty_key_is_the_first_partition",

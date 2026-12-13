@@ -2,7 +2,7 @@
 use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::first;
+use crate::operator_catalog::concepts::columns::interface::InputShapes as _;
 use crate::{OperatorFault, OperatorName, RelationInput};
 
 use ryo_symbols::Intern;
@@ -18,7 +18,7 @@ impl OperatorsItem for Base {
         StepInputs(Vec::new())
     }
     fn shape(&self, _: &RelationInput, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        Ok(first(inputs)?.clone())
+        Ok(inputs.primary()?.clone())
     }
     fn prepare(
         &self,

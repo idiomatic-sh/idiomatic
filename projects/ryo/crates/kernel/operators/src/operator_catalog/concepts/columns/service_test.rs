@@ -1,6 +1,8 @@
 //! Verify catalog column resolution and output shape helpers.
-use super::service::{append, by_step, field, first, named, pick, position, sided};
 use crate::operator_catalog::concepts::arguments::types::{OutputColumn, Side, StepInputs};
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, ShapeColumns as _, StepLookup as _,
+};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 
 #[test]
@@ -13,31 +15,28 @@ fn resolves_named_picked_and_sided_columns() {
         name: String::from("b").into(),
         kind: CellKind::Number,
     }]);
-    let _first = first(&[&left]).expect("first shape");
+    let _first = [&left].primary().expect("first shape");
     let steps = StepInputs(vec![0.into(), 1.into()]);
-    assert_eq!(position(&steps, 1.into()).expect("pos"), 1.into());
-    let _second = by_step(&steps, &[&left, &right], 1.into()).expect("by step");
+    assert_eq!(steps.step_position(1.into()).expect("pos"), 1.into());
+    let _second = steps.by_step(&[&left, &right], 1.into()).expect("by step");
     assert_eq!(
-        named(&left, &String::from("a").into()).expect("named").kind,
+        left.named(&String::from("a").into()).expect("named").kind,
         CellKind::Node
     );
     assert_eq!(
-        pick(&left, &[String::from("a").into()])
-            .expect("pick")
-            .len(),
+        left.pick(&[String::from("a").into()]).expect("pick").len(),
         1
     );
-    let combined = append(&left, [field(&String::from("c").into(), CellKind::Flag)]);
+    let combined =
+        left.append_fields([ryo_table::ColumnName::from(String::from("c")).field(CellKind::Flag)]);
     assert_eq!(ryo_table::table::service::columns(&combined).len(), 2);
-    let out = sided(
-        &[&left, &right],
-        &[OutputColumn {
+    let out = [&left, &right]
+        .sided(&[OutputColumn {
             name: String::from("x").into(),
             side: Side::Right,
             column: String::from("b").into(),
-        }],
-    )
-    .expect("sided");
+        }])
+        .expect("sided");
     assert_eq!(
         ryo_table::table::service::columns(&out)[0].kind,
         CellKind::Number
@@ -57,7 +56,7 @@ fn copy_matching_accepts_hits_in_input_order() {
     }]);
     let table = TestTable::from_rows(&shape, &[&[7], &[5], &[3]]);
     let reader = table.reader();
-    let cursors = super::service::all_columns(&reader).unwrap();
+    let cursors = reader.all_columns().unwrap();
     let mut writer = TestWriter::new(&shape);
     owner
         .copy_matching(&reader, &cursors, &mut writer, |row| {
@@ -106,7 +105,7 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     let shape = Shape::from(Vec::new());
     let table = TestTable::from_rows(&shape, &[]);
     let reader = table.reader();
-    let cursors = super::service::all_columns(&reader).unwrap();
+    let cursors = reader.all_columns().unwrap();
     let mut writer = TestWriter::new(&shape);
     assert_eq!(
         owner.copy_matching(&Overflow, &cursors, &mut writer, |_| panic!(

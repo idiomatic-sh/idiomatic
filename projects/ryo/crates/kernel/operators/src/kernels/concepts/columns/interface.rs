@@ -1,7 +1,8 @@
 //! Ordered join projection planning.
-use super::schema::{OpenedColumns, ProjectedColumn};
+use super::schema::ProjectedColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
+use crate::operator_catalog::concepts::columns::interface::ColumnCache;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::TableColumns;
 
@@ -13,8 +14,8 @@ pub(crate) trait OrderedProjection {
         left: &Input<'a, Rows>,
         right: &Input<'a, Rows>,
         output: &[OutputColumn],
-        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        left_opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
+        right_opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
     ) -> Result<Vec<ProjectedColumn<Rows::Cursor<'a>>>, OperatorFault>
     where
         Rows: TableColumns;

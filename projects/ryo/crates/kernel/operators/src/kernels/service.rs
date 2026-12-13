@@ -43,6 +43,7 @@ use crate::operator_catalog::collections::operators::interface::{
 use crate::operator_catalog::collections::operators::select::types::{SelectArguments, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
+use crate::operator_catalog::concepts::columns::interface::{ReadColumns, ShapeColumns as _};
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
 use crate::operator_catalog::concepts::select_execution::service::{
@@ -729,7 +730,7 @@ impl<
         let select = spec.select;
         let columns = inputs
             .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .map(ReadColumns::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -839,7 +840,7 @@ impl<
         }
         let columns = inputs
             .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .map(ReadColumns::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let width = select.values.len();
         let mut projections = None;
@@ -1001,7 +1002,7 @@ impl<
         let select = spec.select;
         let columns = inputs
             .iter()
-            .map(crate::operator_catalog::concepts::columns::service::all_columns)
+            .map(ReadColumns::all_columns)
             .collect::<Result<Vec<_>, _>>()?;
         let multi_distinct = inputs.len() > 1 && select.multiplicity == Multiplicity::Distinct;
         let unique = Self::unique_columns_for_select(select, inputs, spec.phase)?;
@@ -1320,13 +1321,8 @@ impl<
             target_node.producers.get(1),
             target_node.source_shapes.get(1),
         ) {
-            let left_on = crate::operator_catalog::concepts::columns::service::ordinal(
-                left_shape, left_name,
-            )?;
-            let right_on = crate::operator_catalog::concepts::columns::service::ordinal(
-                right_shape,
-                right_name,
-            )?;
+            let left_on = left_shape.ordinal(left_name)?;
+            let right_on = right_shape.ordinal(right_name)?;
             (self.pair_probe_eligibility(
                 run.program,
                 run.buffers,

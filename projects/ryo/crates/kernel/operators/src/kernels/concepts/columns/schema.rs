@@ -16,16 +16,6 @@ pub(crate) struct OpenedColumn<C> {
     pub cursor: C,
 }
 
-/// Deduplicate physical column bindings within one input table without allocating for common widths.
-pub(crate) struct OpenedColumns<C> {
-    /// Stack-resident entries for up to `INLINE_OPEN` distinct columns.
-    pub inline: [Option<OpenedColumn<C>>; INLINE_OPEN],
-    /// Number of populated inline slots.
-    pub len: Count,
-    /// Additional columns beyond the inline prefix.
-    pub overflow: Vec<OpenedColumn<C>>,
-}
-
 /// Values bound once per physical column; wide declared keys retain their full width.
 pub(crate) enum BoundCursors<C> {
     /// No partition tuple was declared.

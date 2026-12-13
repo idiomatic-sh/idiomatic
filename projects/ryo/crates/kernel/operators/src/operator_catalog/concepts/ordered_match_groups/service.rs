@@ -1,13 +1,14 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
 use crate::kernels::concepts::columns::interface::OrderedProjection as _;
-use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
+use crate::kernels::concepts::columns::schema::Pick;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
 };
 use crate::operator_catalog::concepts::arguments::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::columns::service::{
-    bind_columns, open_column, opened_columns, ordinal, ordinals, row_numbers,
+use crate::operator_catalog::concepts::columns::interface::{
+    CellOrdinal as _, ColumnCache, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+    WriteProjection as _,
 };
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
@@ -24,12 +25,12 @@ use ryo_table::{
 pub(super) fn numeric_pair<'a, Rows>(
     input: &Input<'a, Rows>,
     columns: [ColumnNumber; 2],
-    opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+    opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
 ) -> Result<Vec<OrderedKey<NumericKey>>, OperatorFault>
 where
     Rows: TableColumns,
 {
-    let [first, second] = columns.map(|column| open_column(opened, input.rows, column));
+    let [first, second] = columns.map(|column| opened.open_column(column));
     let biased = |word| u128::from(u64::from(word) ^ (i64::MIN.cast_unsigned()));
     ordered_rows(input, opened, |row| {
         Ok(NumericKey(
@@ -43,7 +44,7 @@ fn symbol_groups<'a, Rows>(
     left: &Input<'a, Rows>,
     right: &Input<'a, Rows>,
     columns: [ColumnNumber; 2],
-    opened: [&mut OpenedColumns<Rows::Cursor<'a>>; 2],
+    opened: [&mut impl ColumnCache<Rows::Cursor<'a>>; 2],
     dictionary: &Dictionary<impl instrumentation::Instruments>,
     mut emit: impl FnMut(RowNumber, RowNumber),
 ) -> Result<(), OperatorFault>
@@ -58,7 +59,7 @@ where
         (Side::Left, left, left_column, left_opened),
         (Side::Right, right, right_column, right_opened),
     ] {
-        let words = open_column(side_opened, input.rows, column);
+        let words = side_opened.open_column(column);
         visit_rows(
             input,
             side_opened,
@@ -80,9 +81,7 @@ where
     let mut groups = groups
         .into_iter()
         .map(|(word, group)| {
-            let bytes: &[u8] = dictionary
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
-                .into();
+            let bytes: &[u8] = dictionary.text(word.low_ordinal()).into();
             (bytes, group)
         })
         .collect::<Vec<_>>();
@@ -125,19 +124,19 @@ where
 /// Partition rows into the original key groups. An explicit file filter requires a scoped key.
 fn visit_rows<'a, Rows>(
     input: &Input<'a, Rows>,
-    opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+    opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
     includes: impl Fn(RowNumber) -> RowHit,
     mut accept: impl FnMut(OrderedRow) -> Result<(), OperatorFault>,
 ) -> Result<(), OperatorFault>
 where
     Rows: TableColumns,
 {
-    let order_position = ordinal(input.shape, input.order)?;
+    let order_position = input.shape.ordinal(input.order)?;
     if input.rows.kind(order_position) != CellKind::Number {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let order = open_column(opened, input.rows, order_position);
-    for row in row_numbers(input.rows.rows())? {
+    let order = opened.open_column(order_position);
+    for row in input.rows.rows().row_numbers()? {
         if includes(row) == RowHit::Miss {
             continue;
         }
@@ -150,7 +149,7 @@ where
 /// Keep one sortable descriptor per row, borrowing the input and its spelling storage.
 fn ordered_rows<'a, Rows, K>(
     input: &Input<'a, Rows>,
-    opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+    opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
     mut key: impl FnMut(RowNumber) -> Result<K, OperatorFault>,
 ) -> Result<Vec<OrderedKey<K>>, OperatorFault>
 where
@@ -183,7 +182,7 @@ fn groups<'a, 'b, Rows>(
     columns: &[ColumnNumber],
     bound: &'b [Rows::Cursor<'a>],
     excluded: Option<&[CellWord]>,
-    opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+    opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
 ) -> Result<Groups<'b, Rows::Cursor<'a>>, OperatorFault>
 where
     Rows: TableColumns,
@@ -232,12 +231,12 @@ fn single_key<'a, 'd, Rows>(
     column: ColumnNumber,
     kind: CellKind,
     dictionary: &'d Dictionary<impl instrumentation::Instruments>,
-    opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+    opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
 ) -> Result<Vec<OrderedKey<Part<'d>>>, OperatorFault>
 where
     Rows: TableColumns,
 {
-    let cursor = open_column(opened, input.rows, column);
+    let cursor = opened.open_column(column);
     ordered_rows(input, opened, |row| {
         let word = cursor.at(row);
         if kind == CellKind::Symbol && u64::from(word) >= u64::from(dictionary.count()) {
@@ -256,7 +255,7 @@ fn composite_keys<'a, 'b, Rows, I>(
     bound: &'b [Rows::Cursor<'a>],
     dictionary: &'b Dictionary<I>,
     kinds: &'b [CellKind],
-    opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+    opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
 ) -> Result<Vec<CompositeKey<'b, Rows::Cursor<'a>, I>>, OperatorFault>
 where
     I: instrumentation::Instruments,
@@ -307,27 +306,25 @@ fn join_group(
 /// Bind each grouping kind against its own declared input schema.
 fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, OperatorFault> {
     keys.iter()
-        .map(|key| {
-            crate::operator_catalog::concepts::columns::service::named(shape, key)
-                .map(|column| column.kind)
-        })
+        .map(|key| shape.named(key).map(|column| column.kind))
         .collect()
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
     super::interface::OrderedPairing for Owner
 {
-    fn consume_inputs<'a, Rows>(
+    fn consume_inputs<'a, Rows, Cache>(
         &self,
         left: &Input<'a, Rows>,
         right: &Input<'a, Rows>,
-        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        left_opened: &mut Cache,
+        right_opened: &mut Cache,
         dictionary: &Dictionary<impl instrumentation::Instruments>,
         mut emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
         Rows: TableColumns,
+        Cache: ColumnCache<Rows::Cursor<'a>>,
     {
         use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
@@ -337,8 +334,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 if kinds != key_kinds(right.shape, right.keys)? {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ids = ordinals(left.shape, left.keys)?;
-                let right_ids = ordinals(right.shape, right.keys)?;
+                let left_ids = left.shape.ordinals(left.keys)?;
+                let right_ids = right.shape.ordinals(right.keys)?;
                 match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
                     ([left_key], [right_key], [CellKind::Symbol]) => {
                         symbol_groups(
@@ -365,8 +362,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         self.merge_keys(&left, &right, &mut emit)?;
                     }
                     _ => {
-                        let left_keys = bind_columns(left_opened, left.rows, &left_ids);
-                        let right_keys = bind_columns(right_opened, right.rows, &right_ids);
+                        let left_keys = left_opened.bind_columns(&left_ids);
+                        let right_keys = right_opened.bind_columns(&right_ids);
                         let left = composite_keys(
                             left,
                             left_keys.as_ref(),
@@ -404,16 +401,15 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         if left.keys.len() != right.keys.len() {
             return Err(OperatorFault::ShapeMismatch);
         }
-        let mut left_opened = opened_columns();
-        let mut right_opened = opened_columns();
+        let mut left_opened = left.rows.opened_columns();
+        let mut right_opened = right.rows.opened_columns();
         let picks =
             self.bind_projection(left, right, output, &mut left_opened, &mut right_opened)?;
         let pick = |column: ColumnNumber| {
             picks.get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
         };
         let mut emit = |left_row, right_row| {
-            crate::operator_catalog::concepts::columns::service::append_row(
-                writer,
+            writer.append_row(
                 picks.len().into(),
                 |column| pick(column).map_or(CellKind::Number, |column| column.kind),
                 |column| {
@@ -434,12 +430,12 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 emit,
             )?,
             Pairing::Nearest(bound) => {
-                let left_ids = ordinals(left.shape, left.keys)?;
-                let left_keys = bind_columns(&mut left_opened, left.rows, &left_ids);
+                let left_ids = left.shape.ordinals(left.keys)?;
+                let left_keys = left_opened.bind_columns(&left_ids);
                 let left_groups =
                     groups(left, &left_ids, left_keys.as_ref(), None, &mut left_opened)?;
-                let right_ids = ordinals(right.shape, right.keys)?;
-                let right_keys = bind_columns(&mut right_opened, right.rows, &right_ids);
+                let right_ids = right.shape.ordinals(right.keys)?;
+                let right_keys = right_opened.bind_columns(&right_ids);
                 let mut right_groups = groups(
                     right,
                     &right_ids,

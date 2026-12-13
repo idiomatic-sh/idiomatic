@@ -1,6 +1,10 @@
 //! Arguments of the render-syntax operator.
 use crate::compare::types::LiteralText;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    CellOrdinal as _, ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _,
+    ShapeColumns as _, WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -22,15 +26,13 @@ fn inputs(arguments: &RenderSyntaxArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &RenderSyntaxArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Symbol)],
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields([arguments.output.field(CellKind::Symbol)]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -49,24 +51,19 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
                 use crate::operator_catalog::errors::RenderContext;
                 use crate::run::concepts::resources::interface::RenderRows as _;
                 use crate::run::types::{RenderOutcome, RenderRequest};
                 use ryo_table::ColumnRead as _;
-                let output_columns = all_columns(input)?;
-                let nodes = input.column(ordinal(shape, &arguments.node)?);
+                let output_columns = input.all_columns()?;
+                let nodes = input.column(shape.ordinal(&arguments.node)?);
                 if usize::from(input.rows()) == 0 {
                     return Ok(());
                 }
                 let context = RenderContext::from(arguments.context.as_ref().to_owned());
-                let mut results = row_numbers(input.rows())?;
-                let requests = row_numbers(input.rows())?.map(|row_number| RenderRequest {
-                    node: crate::operator_catalog::concepts::columns::service::low_ordinal(
-                        nodes.at(row_number),
-                    ),
+                let mut results = input.rows().row_numbers()?;
+                let requests = input.rows().row_numbers()?.map(|row_number| RenderRequest {
+                    node: nodes.at(row_number).low_ordinal(),
                     context: &context,
                 });
                 resources.renderer().render(requests, |result| {
@@ -76,8 +73,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     match result {
                         RenderOutcome::NotApplicable => (),
                         RenderOutcome::Rendered(id) => {
-                            crate::operator_catalog::concepts::columns::service::with_field(
-                                writer,
+                            writer.with_field(
                                 input,
                                 &output_columns,
                                 at,

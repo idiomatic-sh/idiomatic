@@ -3,6 +3,7 @@ use super::schema::{Key, SemanticKey};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, Part, SignedWord, Spelling,
 };
+use crate::operator_catalog::concepts::columns::interface::CellOrdinal as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::{Dictionary, Lookup as _};
 use ryo_table::{CellKind, CellWord, ColumnRead, RowNumber};
@@ -15,11 +16,7 @@ pub(crate) fn part(
     word: CellWord,
 ) -> Part<'_> {
     match kind {
-        CellKind::Symbol => Part::Text(Spelling(
-            dictionary
-                .text(crate::operator_catalog::concepts::columns::service::low_ordinal(word))
-                .into(),
-        )),
+        CellKind::Symbol => Part::Text(Spelling(dictionary.text(word.low_ordinal()).into())),
         CellKind::Number => Part::Number(SignedWord(u64::from(word).cast_signed())),
         CellKind::File | CellKind::Node | CellKind::Span | CellKind::Flag => Part::Word(word),
     }

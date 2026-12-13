@@ -10,7 +10,7 @@ use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::concepts::unary::service as unary;
 use crate::operator_catalog::collections::operators::interface::AxisKernel as _;
-use crate::operator_catalog::concepts::columns::service::position;
+use crate::operator_catalog::concepts::columns::interface::StepLookup as _;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
@@ -92,7 +92,7 @@ pub(crate) fn primary_ordinal(call: &Call) -> Result<Option<SourceOrdinal>, Oper
         | Call::Antijoin(_)
         | Call::Union(_) => Ok(None),
         Call::Intersection(args) | Call::Difference(args) => {
-            Ok(Some(position(&args.written_inputs, args.left)?))
+            Ok(Some(args.written_inputs.step_position(args.left)?))
         }
         Call::AsOf(_)
         | Call::OrderedMatch(_)
@@ -155,7 +155,7 @@ where
     let owner = run.node;
     match &node.call {
         Call::Intersection(args) | Call::Difference(args) => {
-            missing_node(run, owner, position(&args.written_inputs, args.right)?)
+            missing_node(run, owner, args.written_inputs.step_position(args.right)?)
         }
         Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
             missing_node(run, owner, 1.into())
@@ -167,9 +167,9 @@ where
             run,
             owner,
             [
-                position(&args.written_inputs, args.edges)?,
-                position(&args.written_inputs, args.lattice)?,
-                position(&args.written_inputs, args.from)?,
+                args.written_inputs.step_position(args.edges)?,
+                args.written_inputs.step_position(args.lattice)?,
+                args.written_inputs.step_position(args.from)?,
             ],
         ),
         Call::Axis(args) if primary_nonempty => {
@@ -366,15 +366,15 @@ where
 {
     match usize::from(extra_count(extras)) {
         0 => Ok(Some(pull_request(
-            position(&args.written_inputs, args.edges)?,
+            args.written_inputs.step_position(args.edges)?,
             PullKind::Standard,
         ))),
         1 => Ok(Some(pull_request(
-            position(&args.written_inputs, args.lattice)?,
+            args.written_inputs.step_position(args.lattice)?,
             PullKind::Standard,
         ))),
         2 => Ok(Some(pull_request(
-            position(&args.written_inputs, args.from)?,
+            args.written_inputs.step_position(args.from)?,
             PullKind::Standard,
         ))),
         _ => Ok(None),
@@ -408,12 +408,12 @@ where
         Call::Intersection(args) | Call::Difference(args) => {
             if primary.is_none() {
                 Ok(Some(pull_request(
-                    position(&args.written_inputs, args.left)?,
+                    args.written_inputs.step_position(args.left)?,
                     PullKind::Primary,
                 )))
             } else if count == 0 {
                 Ok(Some(pull_request(
-                    position(&args.written_inputs, args.right)?,
+                    args.written_inputs.step_position(args.right)?,
                     PullKind::Standard,
                 )))
             } else {
@@ -662,9 +662,9 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                 self.ordered_dfs(run, node, args, roots, edges)
             }
             Call::Worklist(args) => {
-                let roots_pos = position(&args.written_inputs, args.from)?;
-                let edges_pos = position(&args.written_inputs, args.edges)?;
-                let lattice_pos = position(&args.written_inputs, args.lattice)?;
+                let roots_pos = args.written_inputs.step_position(args.from)?;
+                let edges_pos = args.written_inputs.step_position(args.edges)?;
+                let lattice_pos = args.written_inputs.step_position(args.lattice)?;
                 let [Some(edges), Some(lattice), Some(roots)] = &extras else {
                     return Err(OperatorFault::MissingInput);
                 };

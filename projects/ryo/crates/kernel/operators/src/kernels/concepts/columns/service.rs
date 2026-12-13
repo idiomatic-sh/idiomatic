@@ -1,10 +1,10 @@
 //! Row and single-row column cursor trait implementations.
-use super::schema::{OpenedColumns, ProjectedColumn};
+use super::schema::ProjectedColumn;
 use super::schema::{Pick, Row, Single};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::arguments::types::Side;
-use crate::operator_catalog::concepts::columns::service::{open_column, ordinal};
+use crate::operator_catalog::concepts::columns::interface::{ColumnCache, ShapeColumns as _};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, RowCount, RowNumber, StoredRead,
@@ -67,8 +67,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         left: &Input<'a, Rows>,
         right: &Input<'a, Rows>,
         output: &[OutputColumn],
-        left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
-        right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        left_opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
+        right_opened: &mut impl ColumnCache<Rows::Cursor<'a>>,
     ) -> Result<Vec<ProjectedColumn<Rows::Cursor<'a>>>, OperatorFault>
     where
         Rows: TableColumns,
@@ -81,17 +81,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 for column in output {
                     let (kind, source) = match column.side {
                         Side::Left => {
-                            let at = ordinal(left.shape, &column.column)?;
-                            (
-                                left.rows.kind(at),
-                                Pick::Left(open_column(left_opened, left.rows, at)),
-                            )
+                            let at = left.shape.ordinal(&column.column)?;
+                            (left.rows.kind(at), Pick::Left(left_opened.open_column(at)))
                         }
                         Side::Right => {
-                            let at = ordinal(right.shape, &column.column)?;
+                            let at = right.shape.ordinal(&column.column)?;
                             (
                                 right.rows.kind(at),
-                                Pick::Right(open_column(right_opened, right.rows, at)),
+                                Pick::Right(right_opened.open_column(at)),
                             )
                         }
                     };

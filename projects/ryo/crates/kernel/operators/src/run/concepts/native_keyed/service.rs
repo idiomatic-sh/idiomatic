@@ -2,6 +2,7 @@
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
+use crate::operator_catalog::concepts::columns::interface::RowNumbers as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::Producer;
@@ -162,7 +163,7 @@ where
     };
     let keys = driver.column(key);
     let files = file_column.map(|column| driver.column(column));
-    for row in crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())? {
+    for row in driver.rows().row_numbers()? {
         match *probe {
             Probe::Element(_) | Probe::Parent(_) => {
                 let Ok(id) = u32::try_from(u64::from(keys.at(row))) else {

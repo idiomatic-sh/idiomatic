@@ -4,6 +4,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     ProjectedColumn, SelectArguments, Selection,
 };
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
+use crate::operator_catalog::concepts::columns::interface::RowNumbers as _;
 use crate::operator_catalog::concepts::select_execution::service::{
     SeedProjection, projected_column, seed_key, seed_projection, seed_residual, seed_terms,
 };
@@ -123,9 +124,7 @@ where
     let keys = driver.column(seed_key(projection));
     let residuals = seed_residual(projection).map(|column| driver.column(column));
     let walked = (|| {
-        for number in
-            crate::operator_catalog::concepts::columns::service::row_numbers(driver.rows())?
-        {
+        for number in driver.rows().row_numbers()? {
             let origin = keys.at(number);
             if u64::from(origin) == u64::MAX {
                 continue;

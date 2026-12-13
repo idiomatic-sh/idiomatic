@@ -1,5 +1,6 @@
 //! Verify single-row table and cursor trait adapters.
 use super::schema::Row;
+use crate::operator_catalog::concepts::columns::interface::ReadColumns as _;
 use ryo_table::{CellKind, CellWord, ColumnRead as _, StoredRead as _, TableColumns as _};
 
 #[test]
@@ -28,9 +29,13 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     use super::{interface::OrderedProjection as _, schema::Pick};
     use crate::operator_catalog::collections::operators::ordered_match::types::Input;
     use crate::operator_catalog::concepts::arguments::types::{OutputColumn, Side};
-    use crate::operator_catalog::concepts::columns::service::opened_columns;
-    use crate::{OperatorFault, test_tables::TestTable};
+    use crate::{
+        OperatorFault,
+        test_tables::{PORTS, PortCall, Store, TestTable},
+    };
+    use ryo_table::Tables as _;
     use ryo_table::{ColumnName, Shape, ShapeColumn};
+    use std::sync::Arc;
     let kit = instrumentation::recording::Recorder::default();
     let owner = crate::test_worker::kernels(kit.clone());
     let name: ColumnName = "value".to_owned().into();
@@ -40,14 +45,15 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     }]);
     let left = TestTable::from_rows(&shape, &[&[11]]);
     let right = TestTable::from_rows(&shape, &[&[12]]);
+    let store = Store::<true>::default();
     let input = Input {
-        rows: &left.reader(),
+        rows: &store.read(&left),
         shape: &shape,
         order: &name,
         keys: &[],
     };
     let other = Input {
-        rows: &right.reader(),
+        rows: &store.read(&right),
         ..input
     };
     let column = |side, source: &str| OutputColumn {
@@ -55,8 +61,9 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
         side,
         column: source.to_owned().into(),
     };
-    let mut left_opened = opened_columns();
-    let mut right_opened = opened_columns();
+    let _prior = PORTS.replace(Some(Vec::new()));
+    let mut left_opened = input.rows.opened_columns();
+    let mut right_opened = other.rows.opened_columns();
     for side in [Side::Left, Side::Right] {
         assert!(matches!(
             owner.bind_projection(
@@ -82,8 +89,13 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
             &mut right_opened,
         )
         .unwrap();
-    assert_eq!(usize::from(left_opened.len), 1);
-    assert_eq!(usize::from(right_opened.len), 1);
+    assert_eq!(
+        PORTS.take().expect("projection input trace"),
+        [
+            PortCall::Column(Arc::as_ptr(right.as_ref()).addr(), 0.into()),
+            PortCall::Column(Arc::as_ptr(left.as_ref()).addr(), 0.into())
+        ]
+    );
     assert_eq!(
         picks
             .into_iter()

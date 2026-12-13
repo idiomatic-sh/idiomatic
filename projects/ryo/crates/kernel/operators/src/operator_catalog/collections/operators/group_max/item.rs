@@ -1,6 +1,7 @@
 //! Operations for group max calls.
 use super::super::group_min::item::GroupOrderArguments;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::InputShapes as _;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
@@ -8,11 +9,10 @@ fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
 }
 
 use crate::OperatorFault;
-use crate::operator_catalog::concepts::columns::service::first;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(first(shapes)?.clone())
+    Ok(shapes.primary()?.clone())
 }
 
 item!(GroupMax, GroupOrderArguments);

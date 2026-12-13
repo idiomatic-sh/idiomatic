@@ -1,6 +1,9 @@
 //! Arguments of the rows operator.
 use crate::operator_catalog::concepts::arguments::types::ConstantRow;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, WriteProjection as _,
+};
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
 
@@ -35,7 +38,6 @@ impl From<RowsArguments> for SharedRows {
 
 use super::super::interface::OperatorsItem;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::operator_catalog::concepts::columns::service::field;
 
 use ryo_symbols::Intern;
 use ryo_table::{CellKind, Shape};
@@ -54,7 +56,7 @@ impl OperatorsItem for Rows {
         Ok(rows
             .columns
             .iter()
-            .map(|name| field(name, CellKind::Symbol))
+            .map(|name| name.field(CellKind::Symbol))
             .collect::<Vec<_>>()
             .into())
     }
@@ -95,8 +97,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 for row in rows {
-                    crate::operator_catalog::concepts::columns::service::append_row(
-                        out,
+                    out.append_row(
                         row.len().into(),
                         |_| CellKind::Symbol,
                         |column| {

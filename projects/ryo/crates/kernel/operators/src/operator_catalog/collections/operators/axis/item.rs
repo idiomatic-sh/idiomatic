@@ -1,6 +1,6 @@
 //! Arguments of the axis operator.
 use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark, StepInputs};
-use crate::operator_catalog::concepts::columns::service::append;
+use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 use crate::operator_catalog::constants::AXIS_RELATED;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::concepts::steps::types::StepNumber;
@@ -32,13 +32,10 @@ fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [starts, _, _] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    Ok(append(
-        starts,
-        [ShapeColumn {
-            name: String::from(<&str>::from(AXIS_RELATED)).into(),
-            kind: CellKind::Node,
-        }],
-    ))
+    Ok(starts.append_fields([ShapeColumn {
+        name: String::from(<&str>::from(AXIS_RELATED)).into(),
+        kind: CellKind::Node,
+    }]))
 }
 
 item!(Axis, AxisArguments);

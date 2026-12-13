@@ -8,7 +8,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, SelectArguments, Selection,
 };
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark, SelectedColumns};
-use crate::operator_catalog::concepts::columns::service::field;
+use crate::operator_catalog::concepts::columns::interface::ColumnField as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
     CellKind, ColumnNumber, ColumnRead as _, Count, RowCount, RowHit, RowNumber, Shape, TableRead,
@@ -1073,7 +1073,7 @@ pub(crate) fn projected(
                     | PlanExpression::NotIn(_)
                     | PlanExpression::Or(_) => CellKind::Flag,
                 };
-                Ok(field(&item.name, kind))
+                Ok(item.name.field(kind))
             })
             .collect::<Result<_, OperatorFault>>()?,
     };

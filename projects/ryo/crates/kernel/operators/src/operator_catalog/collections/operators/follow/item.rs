@@ -2,7 +2,7 @@
 use super::super::closure::item::EdgeArguments;
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::columns::service::{first, named, pick};
+use crate::operator_catalog::concepts::columns::interface::{InputShapes as _, ShapeColumns as _};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 
@@ -13,14 +13,14 @@ fn inputs(arguments: &EdgeArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
+    let source = shapes.primary()?;
     let mut output = match &arguments.keys {
         EdgeKeys::Unwritten => Vec::new(),
-        EdgeKeys::Written(keys) => pick(source, keys)?,
+        EdgeKeys::Written(keys) => source.pick(keys)?,
     };
     output.extend([
-        named(source, &arguments.source)?.clone(),
-        named(source, &arguments.destination)?.clone(),
+        source.named(&arguments.source)?.clone(),
+        source.named(&arguments.destination)?.clone(),
     ]);
     Ok(output.into())
 }

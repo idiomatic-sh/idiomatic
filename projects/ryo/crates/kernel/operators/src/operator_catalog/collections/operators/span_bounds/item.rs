@@ -1,5 +1,8 @@
 //! Arguments of the span-bounds operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, RowNumbers as _, ShapeColumns as _, SpanOperands as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `span-bounds`: every input row with the start and the end of one of its spans.
@@ -20,18 +23,14 @@ fn inputs(arguments: &SpanBoundsArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [
-            field(&arguments.start_output, CellKind::Number),
-            field(&arguments.end_output, CellKind::Number),
-        ],
-    ))
+    Ok(shapes.primary()?.append_fields([
+        arguments.start_output.field(CellKind::Number),
+        arguments.end_output.field(CellKind::Number),
+    ]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -49,14 +48,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                write(
-                    input,
-                    crate::operator_catalog::concepts::columns::service::ordinal(
-                        shape,
-                        &arguments.span,
-                    )?,
-                    writer,
-                )
+                write(input, shape.ordinal(&arguments.span)?, writer)
             })
     }
 }
@@ -67,14 +59,13 @@ pub(super) fn write(
     column: ryo_table::ColumnNumber,
     writer: &mut impl ryo_table::TableWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{require_spans, row_numbers};
     use ryo_table::ColumnRead as _;
-    require_spans(input, [column])?;
+    input.require_spans([column])?;
     let span = input.column(column);
     let width = usize::from(input.rows());
     let mut starts = Vec::with_capacity(width);
     let mut ends = Vec::with_capacity(width);
-    for row in row_numbers(input.rows())? {
+    for row in input.rows().row_numbers()? {
         let word = u64::from(span.at(row));
         let start = word >> u32::BITS;
         let end = word & u64::from(u32::MAX);

@@ -1,6 +1,9 @@
 //! Arguments of the fits-rendered operator.
 use crate::compare::types::{LiteralText, WholeNumber};
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _, WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -26,12 +29,11 @@ fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::first;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(first(shapes)?.clone())
+    Ok(shapes.primary()?.clone())
 }
 
 /// Width in terminal display columns.
@@ -90,9 +92,6 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, cursors, ordinal, ordinals, row_numbers,
-                };
                 use ryo_symbols::Lookup as _;
                 use ryo_table::ColumnRead as _;
                 let raw = <&[u8]>::from(resources.source());
@@ -108,11 +107,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                 if arguments.literals.len() != arguments.texts.len().saturating_add(1) {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let output_columns = all_columns(input)?;
-                let texts = cursors(input, &ordinals(shape, &arguments.texts)?);
-                let span = input.column(ordinal(shape, &arguments.span)?);
+                let output_columns = input.all_columns()?;
+                let texts = input.cursors(&shape.ordinals(&arguments.texts)?);
+                let span = input.column(shape.ordinal(&arguments.span)?);
                 let mut rendered = String::new();
-                for at in row_numbers(input.rows())? {
+                for at in input.rows().row_numbers()? {
                     rendered.clear();
                     let symbols = resources.symbols();
                     for (lit, col) in arguments.literals.iter().zip(&texts) {
@@ -157,12 +156,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         LineWidth(tab),
                     )? == LineFit::Within
                     {
-                        crate::operator_catalog::concepts::columns::service::selected(
-                            writer,
-                            input,
-                            &output_columns,
-                            at,
-                        );
+                        writer.selected(input, &output_columns, at);
                     }
                 }
                 Ok(())

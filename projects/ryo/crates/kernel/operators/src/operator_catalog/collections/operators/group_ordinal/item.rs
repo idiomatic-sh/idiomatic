@@ -1,5 +1,9 @@
 //! Arguments of the group-ordinal operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+    WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::service as groups;
 
@@ -21,16 +25,14 @@ fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Number)],
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields([arguments.output.field(CellKind::Number)]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -48,17 +50,14 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, cursors, ordinal, ordinals, row_numbers,
-                };
                 use ryo_table::ColumnRead as _;
-                let whole = all_columns(source)?;
-                let key = cursors(source, &ordinals(shape, &arguments.keys)?);
-                let order = source.column(ordinal(shape, &arguments.order)?);
+                let whole = source.all_columns()?;
+                let key = source.cursors(&shape.ordinals(&arguments.keys)?);
+                let order = source.column(shape.ordinal(&arguments.order)?);
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
-                for index in row_numbers(source.rows())? {
+                for index in source.rows().row_numbers()? {
                     if groups::position(&mut distinct, &whole, index).0 < emitted.len() {
                         continue;
                     }
@@ -82,14 +81,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     let suffix = u64::try_from(rank)
                         .map_err(|_overflow| OperatorFault::ShapeMismatch)?
                         .into();
-                    crate::operator_catalog::concepts::columns::service::with_field(
-                        writer,
-                        source,
-                        &whole,
-                        index,
-                        CellKind::Number,
-                        suffix,
-                    );
+                    writer.with_field(source, &whole, index, CellKind::Number, suffix);
                 }
                 Ok(())
             })

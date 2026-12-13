@@ -1,5 +1,9 @@
 //! Arguments of the words operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    CellOrdinal as _, ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _,
+    ShapeColumns as _, WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -19,14 +23,13 @@ fn inputs(arguments: &WordsArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first, named};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &WordsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
-    let _text_column = named(source, &arguments.text)?;
-    Ok(append(source, [field(&arguments.word, CellKind::Symbol)]))
+    let source = shapes.primary()?;
+    let _text_column = source.named(&arguments.text)?;
+    Ok(source.append_fields([arguments.word.field(CellKind::Symbol)]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -45,27 +48,22 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
                 use ryo_symbols::{Intern as _, Lookup as _};
                 use ryo_table::ColumnRead as _;
-                let output_columns = all_columns(input)?;
-                let id = ordinal(shape, &arguments.text)?;
+                let output_columns = input.all_columns()?;
+                let id = shape.ordinal(&arguments.text)?;
                 let column = input.column(id);
                 let kind = input.kind(id);
                 let mut text = Vec::new();
                 let mut word = String::new();
-                for at in row_numbers(input.rows())? {
+                for at in input.rows().row_numbers()? {
                     let cell = column.at(at);
                     if u64::from(cell) == u64::MAX {
                         continue;
                     }
                     let bytes = match kind {
                         CellKind::File => resources.path(cell),
-                        CellKind::Symbol => resources.symbols().text(
-                            crate::operator_catalog::concepts::columns::service::low_ordinal(cell),
-                        ),
+                        CellKind::Symbol => resources.symbols().text(cell.low_ordinal()),
                         CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => {
                             continue;
                         }
@@ -90,8 +88,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         if next_word {
                             let word_id =
                                 u64::from(u32::from(symbols.intern(word.as_bytes().into()))).into();
-                            crate::operator_catalog::concepts::columns::service::with_field(
-                                writer,
+                            writer.with_field(
                                 input,
                                 &output_columns,
                                 at,

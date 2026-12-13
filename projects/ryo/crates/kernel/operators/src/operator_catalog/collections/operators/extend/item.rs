@@ -2,6 +2,9 @@
 use crate::compare::types::{PlanConstant, PlanNumber};
 use crate::operator_catalog::concepts::arguments::types::ExtendedValue;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ShapeColumns as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 
 /// `extend`: every input row with constant columns added.
@@ -18,29 +21,22 @@ fn inputs(arguments: &ExtendArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        arguments.values.iter().map(|value| {
-            field(
-                &value.name,
-                match &value.value {
-                    PlanConstant::Number(_) => CellKind::Number,
-                    PlanConstant::Text(text) if text.as_ref().parse::<bool>().is_ok() => {
-                        CellKind::Flag
-                    }
-                    PlanConstant::Text(_)
-                    | PlanConstant::List(_)
-                    | PlanConstant::Map(_)
-                    | PlanConstant::Absent => CellKind::Symbol,
-                },
-            )
-        }),
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields(arguments.values.iter().map(|value| {
+            value.name.field(match &value.value {
+                PlanConstant::Number(_) => CellKind::Number,
+                PlanConstant::Text(text) if text.as_ref().parse::<bool>().is_ok() => CellKind::Flag,
+                PlanConstant::Text(_)
+                | PlanConstant::List(_)
+                | PlanConstant::Map(_)
+                | PlanConstant::Absent => CellKind::Symbol,
+            })
+        })))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>

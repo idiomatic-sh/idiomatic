@@ -1,5 +1,9 @@
 //! Arguments of the ordered-dfs operator.
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnCache as _, ColumnField as _, PartitionIndex as _, ReadColumns as _, RowNumbers as _,
+    ShapeColumns as _, WriteProjection as _,
+};
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -31,7 +35,6 @@ fn inputs(arguments: &OrderedDfsArguments) -> StepInputs {
     StepInputs(vec![arguments.from, arguments.edges])
 }
 
-use crate::operator_catalog::concepts::columns::service::{field, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
@@ -39,12 +42,12 @@ fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, Op
     let [roots, edges] = shapes else {
         return Err(OperatorFault::MissingInput);
     };
-    let mut output = pick(roots, &arguments.keys)?;
-    output.push(named(roots, &arguments.root)?.clone());
+    let mut output = roots.pick(&arguments.keys)?;
+    output.push(roots.named(&arguments.root)?.clone());
     for column in [&arguments.source, &arguments.destination, &arguments.edge] {
-        output.push(named(edges, column)?.clone());
+        output.push(edges.named(column)?.clone());
     }
-    output.push(field(&arguments.output, CellKind::Number));
+    output.push(arguments.output.field(CellKind::Number));
     Ok(output.into())
 }
 
@@ -184,7 +187,7 @@ fn sort_edges(
             })
     };
     ordered.clear();
-    for row in row_numbers(count)? {
+    for row in count.row_numbers()? {
         if u64::from(rank.at(row)) == u64::MAX {
             return Err(OperatorFault::MissingDfsOrder);
         }
@@ -211,10 +214,10 @@ fn bind_partitions(
     walk.root_columns.clear();
     walk.edge_columns.clear();
     for name in &arguments.keys {
-        walk.root_columns.push(ordinal(root_shape, name)?);
-        walk.edge_columns.push(ordinal(edge_shape, name)?);
+        walk.root_columns.push(root_shape.ordinal(name)?);
+        walk.edge_columns.push(edge_shape.ordinal(name)?);
     }
-    let root_number = ordinal(root_shape, &arguments.root)?;
+    let root_number = root_shape.ordinal(&arguments.root)?;
     walk.root_columns.push(root_number);
     Ok(())
 }
@@ -278,8 +281,7 @@ fn emit_visit(
     visit: &EdgeVisit,
 ) {
     let prefix = bound_roots.len();
-    crate::operator_catalog::concepts::columns::service::append_row(
-        out,
+    out.append_row(
         (prefix + 4).into(),
         |column| {
             let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
@@ -300,11 +302,6 @@ fn emit_visit(
     );
 }
 
-use crate::operator_catalog::concepts::columns::service::{
-    bind_columns, open_column, opened_columns, ordinal, row_numbers,
-};
-use crate::operator_catalog::concepts::columns::service::{clear_partitions, enter_partition};
-
 /// Walk each distinct root and emit every visited edge in deterministic depth-first order.
 pub(super) fn run(
     arguments: &OrderedDfsArguments,
@@ -316,25 +313,20 @@ pub(super) fn run(
     walk: &mut Walk,
 ) -> Result<(), OperatorFault> {
     bind_partitions(walk, arguments, root_shape, edge_shape)?;
-    let mut root_opened = opened_columns();
-    let bound_roots = bind_columns(&mut root_opened, roots, &walk.root_columns);
+    let mut root_opened = roots.opened_columns();
+    let bound_roots = root_opened.bind_columns(&walk.root_columns);
     let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
         return Err(OperatorFault::ShapeMismatch);
     };
     let edge_outputs = [
-        ordinal(edge_shape, &arguments.source)?,
-        ordinal(edge_shape, &arguments.destination)?,
-        ordinal(edge_shape, &arguments.edge)?,
+        edge_shape.ordinal(&arguments.source)?,
+        edge_shape.ordinal(&arguments.destination)?,
+        edge_shape.ordinal(&arguments.edge)?,
     ];
-    let mut edge_opened = opened_columns();
-    let [source, destination, edge] =
-        edge_outputs.map(|number| open_column(&mut edge_opened, edges, number));
-    let order = open_column(
-        &mut edge_opened,
-        edges,
-        ordinal(edge_shape, &arguments.order)?,
-    );
-    let bound_edges = bind_columns(&mut edge_opened, edges, &walk.edge_columns);
+    let mut edge_opened = edges.opened_columns();
+    let [source, destination, edge] = edge_outputs.map(|number| edge_opened.open_column(number));
+    let order = edge_opened.open_column(edge_shape.ordinal(&arguments.order)?);
+    let bound_edges = edge_opened.bind_columns(&walk.edge_columns);
     let partitions = bound_edges.as_ref();
     fill_output_kinds(
         &mut walk.output_kinds,
@@ -351,10 +343,10 @@ pub(super) fn run(
         &source,
         &order,
     )?;
-    clear_partitions(&mut walk.roots_seen);
-    for row in row_numbers(roots.rows())? {
+    walk.roots_seen.clear_partitions();
+    for row in roots.rows().row_numbers()? {
         let origin = root.at(row);
-        if enter_partition(&mut walk.roots_seen, bound_roots.as_ref(), row) != row {
+        if walk.roots_seen.enter_partition(bound_roots.as_ref(), row) != row {
             continue;
         }
         let partition_hash = hash_prefix(root_partitions, row);

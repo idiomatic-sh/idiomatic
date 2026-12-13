@@ -1,6 +1,9 @@
 //! Arguments of the replace operator.
 use crate::compare::types::LiteralText;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, RowNumbers as _, ShapeColumns as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -24,15 +27,13 @@ fn inputs(arguments: &ReplaceArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ReplaceArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Symbol)],
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields([arguments.output.field(CellKind::Symbol)]))
 }
 
 /// Whether the matcher emitted a replacement for this source spelling.
@@ -61,16 +62,15 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{ordinal, row_numbers};
                 use ryo_symbols::{Intern as _, Lookup as _};
                 use ryo_table::ColumnRead as _;
-                let column = ordinal(shape, &arguments.text)?;
+                let column = shape.ordinal(&arguments.text)?;
                 let text = input.column(column);
                 let symbols = resources.symbols();
                 let input_words = u64::from(symbols.count());
                 let mut changed = crate::compare::types::MadeText::default();
                 let mut rewritten = Vec::with_capacity(usize::from(input.rows()));
-                for row in row_numbers(input.rows())? {
+                for row in input.rows().row_numbers()? {
                     if input.kind(column) != CellKind::Symbol {
                         return Err(OperatorFault::ShapeMismatch);
                     }

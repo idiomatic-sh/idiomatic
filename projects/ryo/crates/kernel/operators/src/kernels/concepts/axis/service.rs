@@ -2,7 +2,9 @@
 use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::concepts::arguments::types::{Direction, ExistsMark};
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::columns::service::{borrowed_ordinal, row_numbers};
+use crate::operator_catalog::concepts::columns::interface::{
+    ReadColumns as _, RowNumbers as _, ShapeColumns as _, WriteProjection as _,
+};
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
@@ -262,7 +264,7 @@ where
     let Some(dom_shape) = node.source_shapes.get(2) else {
         return TreeDomainCoverage::Filtered;
     };
-    if borrowed_ordinal(dom_shape, AXIS_ID).is_err() {
+    if dom_shape.borrowed_ordinal(AXIS_ID).is_err() {
         return TreeDomainCoverage::Filtered;
     }
     let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
@@ -294,7 +296,7 @@ where
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         return TreeDomainCoverage::Filtered;
     };
-    let Ok(id_pos) = borrowed_ordinal(&dom_node.shape, AXIS_ID) else {
+    let Ok(id_pos) = dom_node.shape.borrowed_ordinal(AXIS_ID) else {
         return TreeDomainCoverage::Filtered;
     };
     let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
@@ -411,8 +413,8 @@ pub(crate) fn row_links<'t, P, R>(
 ) -> Result<Links<'t, P, R>, OperatorFault> {
     Ok(Links::Rows {
         source,
-        parent: borrowed_ordinal(shape, <&str>::from(ryo_relations::PARENT).into())?,
-        child: borrowed_ordinal(shape, AXIS_CHILD)?,
+        parent: shape.borrowed_ordinal(<&str>::from(ryo_relations::PARENT).into())?,
+        child: shape.borrowed_ordinal(AXIS_CHILD)?,
     })
 }
 
@@ -580,7 +582,7 @@ where
     P: PlanInputs<S>,
     R: TableRead,
 {
-    let domain_id = borrowed_ordinal(domain_shape, AXIS_ID)?;
+    let domain_id = domain_shape.borrowed_ordinal(AXIS_ID)?;
     let domain_rows = usize::from(domain.rows());
     if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
         let cursor = domain.column(domain_id);
@@ -630,16 +632,15 @@ where
     P: PlanInputs<S>,
     R: TableRead,
 {
-    let src = input.column(borrowed_ordinal(shape, AXIS_ID)?);
-    let output_columns = crate::operator_catalog::concepts::columns::service::all_columns(input)?;
+    let src = input.column(shape.borrowed_ordinal(AXIS_ID)?);
+    let output_columns = input.all_columns()?;
     let mut seen = visited_new();
     let mut stack = Vec::new();
     let mut queue = VecDeque::new();
-    for row_number in row_numbers(input.rows())? {
+    for row_number in input.rows().row_numbers()? {
         let start = NodeId::from(u64::from(src.at(row_number)));
         let mut emit = |candidate: NodeId| {
-            crate::operator_catalog::concepts::columns::service::with_field(
-                writer,
+            writer.with_field(
                 input,
                 &output_columns,
                 row_number,

@@ -1,5 +1,8 @@
 //! Arguments of the group-min operator.
 use crate::operator_catalog::concepts::arguments::types::{SortDirection, StepInputs};
+use crate::operator_catalog::concepts::columns::interface::{
+    InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::service as groups;
 
@@ -19,13 +22,12 @@ fn inputs(arguments: &GroupOrderArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::first;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(_: &GroupOrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(first(shapes)?.clone())
+    Ok(shapes.primary()?.clone())
 }
 
 /// Retain all rows tied for the group's extreme signed order value, in encounter order.
@@ -37,11 +39,8 @@ pub(in crate::operator_catalog::collections::operators) fn extreme(
     file_domain: crate::operator_catalog::concepts::arguments::types::FileDomain,
     writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
 ) -> Result<(), OperatorFault> {
-    use crate::operator_catalog::concepts::columns::service::{
-        cursors, ordinal, ordinals, row_numbers,
-    };
     use ryo_table::{CellKind, ColumnRead as _};
-    let key_ords = ordinals(shape, &arguments.keys)?;
+    let key_ords = shape.ordinals(&arguments.keys)?;
     let shape_cols = ryo_table::table::service::columns(shape);
     let non_file: Vec<ryo_table::ColumnNumber> = if file_domain
         == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
@@ -64,7 +63,7 @@ pub(in crate::operator_catalog::collections::operators) fn extreme(
     } else {
         non_file.as_slice()
     };
-    let keys = cursors(source, hash_ords);
+    let keys = source.cursors(hash_ords);
     let columns = (0..usize::from(source.width()))
         .map(|n| {
             u32::try_from(n)
@@ -72,10 +71,10 @@ pub(in crate::operator_catalog::collections::operators) fn extreme(
                 .map_err(|_overflow| OperatorFault::ShapeMismatch)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let order = source.column(ordinal(shape, &arguments.order)?);
+    let order = source.column(shape.ordinal(&arguments.order)?);
     let mut groups = Groups::<Option<i64>>::default();
     let mut selected = Vec::new();
-    for number in row_numbers(source.rows())? {
+    for number in source.rows().row_numbers()? {
         let group = groups::position(&mut groups, &keys, number);
         let value = u64::from(order.at(number)).cast_signed();
         let best = groups::data(&mut groups, group)?;
@@ -84,7 +83,7 @@ pub(in crate::operator_catalog::collections::operators) fn extreme(
             SortDirection::Ascending => previous.min(value),
         }));
     }
-    for number in row_numbers(source.rows())? {
+    for number in source.rows().row_numbers()? {
         let group = groups::position(&mut groups, &keys, number);
         if *groups::data(&mut groups, group)? == Some(u64::from(order.at(number)).cast_signed()) {
             selected.push(number);

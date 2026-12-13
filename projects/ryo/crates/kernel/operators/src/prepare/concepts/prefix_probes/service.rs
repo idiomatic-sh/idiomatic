@@ -1,4 +1,5 @@
 //! Existential witness probes, `Antijoin`, and `Axis` lowering onto multi-hop [`ChainState`]s.
+use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 
 use super::schema::{
     LinearProbeStep, ProbeLinkIdx, ResolvedAxisDomain, SiblingSide, UniversalAxisDomain,
@@ -8,7 +9,6 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::axis::item::AxisArguments;
 use crate::operator_catalog::concepts::arguments::types::{Direction, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::columns::service::borrowed_ordinal;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::OperatorCall;
@@ -270,11 +270,10 @@ pub(crate) fn resolve_antijoin_pair(
     right_shape: &Shape,
     args: &AntijoinArguments,
 ) -> Option<crate::prepare::concepts::prefix::types::AntijoinRegPair> {
-    use crate::operator_catalog::concepts::columns::service::ordinal;
     use crate::prepare::concepts::prefix::types::AntijoinRegPair;
     let mut id_pairs: Vec<AntijoinRegPair> = Vec::new();
     for (l_name, r_name) in args.left_on.iter().zip(&args.right_on) {
-        let (Ok(l_ord), Ok(r_ord)) = (ordinal(left_shape, l_name), ordinal(right_shape, r_name))
+        let (Ok(l_ord), Ok(r_ord)) = (left_shape.ordinal(l_name), right_shape.ordinal(r_name))
         else {
             return None;
         };
@@ -444,7 +443,7 @@ fn resolve_universal_axis_domain(
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         return None;
     };
-    let Ok(id_pos) = borrowed_ordinal(&dom.shape, AXIS_ID) else {
+    let Ok(id_pos) = dom.shape.borrowed_ordinal(AXIS_ID) else {
         return None;
     };
     let Ok(id_idx) = usize::try_from(u32::from(id_pos)) else {
@@ -547,7 +546,7 @@ fn resolve_axis_domain(
         return None;
     }
     let dom_shape = bound.source_shapes.get(2)?;
-    let Ok(dom_id_ord) = borrowed_ordinal(dom_shape, AXIS_ID) else {
+    let Ok(dom_id_ord) = dom_shape.borrowed_ordinal(AXIS_ID) else {
         return None;
     };
     let Ok(dom_id_idx) = usize::try_from(u32::from(dom_id_ord)) else {
@@ -609,7 +608,7 @@ pub(crate) fn compile_axis(
     from.edges_rel = merged_rel_option(merge_opt_rel(from.edges_rel, Some(edges_rel))?);
 
     let from_shape = bound.source_shapes.first()?;
-    let Ok(id_ord) = borrowed_ordinal(from_shape, AXIS_ID) else {
+    let Ok(id_ord) = from_shape.borrowed_ordinal(AXIS_ID) else {
         return None;
     };
     let Ok(id_idx) = usize::try_from(u32::from(id_ord)) else {

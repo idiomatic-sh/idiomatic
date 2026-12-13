@@ -1,6 +1,9 @@
 //! Arguments of the group-count operator.
 use crate::operator_catalog::concepts::arguments::types::CountedRows;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::service as groups;
 
@@ -22,14 +25,13 @@ fn inputs(arguments: &GroupCountArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{field, first, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = pick(first(shapes)?, &arguments.keys)?;
-    output.push(field(&arguments.count, CellKind::Number));
+    let mut output = shapes.primary()?.pick(&arguments.keys)?;
+    output.push(arguments.count.field(CellKind::Number));
     Ok(output.into())
 }
 
@@ -49,11 +51,8 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    cursors, ordinal, ordinals, row_numbers,
-                };
-                let columns = ordinals(shape, &arguments.keys)?;
-                let keys = cursors(source, &columns);
+                let columns = shape.ordinals(&arguments.keys)?;
+                let keys = source.cursors(&columns);
                 let shape_cols = ryo_table::table::service::columns(shape);
                 let non_file_columns: Vec<ryo_table::ColumnNumber> = if file_domain
         == crate::operator_catalog::concepts::arguments::types::FileDomain::SingleFileClean
@@ -75,11 +74,11 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     if non_file_columns.is_empty() || non_file_columns.len() == columns.len() {
                         keys.clone()
                     } else {
-                        cursors(source, &non_file_columns)
+                        source.cursors(&non_file_columns)
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
-                    CountedRows::Distinct(name) => Some(source.column(ordinal(shape, name)?)),
+                    CountedRows::Distinct(name) => Some(source.column(shape.ordinal(name)?)),
                 };
                 let mut groups = Groups::<usize>::default();
                 let mut distinct_rows = Groups::<()>::default();
@@ -88,7 +87,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     distinct_keys.push(value);
                 }
                 let mut distinct_count = 0;
-                for index in row_numbers(source.rows())? {
+                for index in source.rows().row_numbers()? {
                     if distinct.is_some() {
                         let group = groups::position(&mut distinct_rows, &distinct_keys, index);
                         if group.0 < distinct_count {

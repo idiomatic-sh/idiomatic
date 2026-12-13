@@ -10,6 +10,7 @@ use crate::operator_catalog::collections::operators::interface::AntijoinKernel a
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::arguments::types::CountMark;
+use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
@@ -106,15 +107,14 @@ where
     {
         return Ok(None);
     }
-    let column =
-        crate::operator_catalog::concepts::columns::service::ordinal(&producer.shape, right_name)?;
+    let column = producer.shape.ordinal(right_name)?;
     let Some(form) = form(program, producer, column) else {
         return Ok(None);
     };
     let Some(left_shape) = parent.source_shapes.first() else {
         return Err(OperatorFault::MissingInput);
     };
-    let key = crate::operator_catalog::concepts::columns::service::ordinal(left_shape, left_name)?;
+    let key = left_shape.ordinal(left_name)?;
     let keys = buffers.as_ref().store.each_key(left, key);
     Ok(Some(ProbeTarget {
         id: *id,

@@ -3,6 +3,7 @@
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};
 use crate::kernels::concepts::traversal::service::{index, scratch_edges, scratch_walk};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::concepts::columns::interface::PartitionIndex as _;
 use crate::{cases::check, test_tables::TestTable};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn, TableError};
 
@@ -52,12 +53,10 @@ fn domain_closure_adjacency_service_test_succeeds() {
         Destinations::Reachable,
     )
     .expect("two partitions");
-    let isolated = crate::operator_catalog::concepts::columns::service::lookup_partition(
-        &scratch_edges(&graph).groups,
-        bound.keys.as_ref(),
-        &[1.into()],
-    )
-    .expect("second partition");
+    let isolated = scratch_edges(&graph)
+        .groups
+        .lookup_partition(bound.keys.as_ref(), &[1.into()])
+        .expect("second partition");
     let actual = scratch_edges(&graph)
         .starts
         .iter()
@@ -258,12 +257,10 @@ fn domain_partition_service_test_succeeds() {
         // outcome and observe the original physical row positions returned from each bucket.
         let mut physical = Vec::new();
         for key in queried {
-            let group = crate::operator_catalog::concepts::columns::service::lookup_partition(
-                &scratch_edges(&adjacency).groups,
-                bound.keys.as_ref(),
-                &[ryo_table::CellWord::from(key)],
-            )
-            .expect("present partition");
+            let group = scratch_edges(&adjacency)
+                .groups
+                .lookup_partition(bound.keys.as_ref(), &[ryo_table::CellWord::from(key)])
+                .expect("present partition");
             let slot = scratch_edges(&adjacency)
                 .starts
                 .get(&PartitionedVertex(group, Vertex(0.into())))

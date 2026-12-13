@@ -2,6 +2,7 @@
 use crate::operator_catalog::collections::operators::ordered_match::{
     item_test::outcomes, types::Input, types::Pairing,
 };
+use crate::operator_catalog::concepts::columns::interface::ReadColumns as _;
 use crate::{OperatorFault, test_tables::TestTable};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
@@ -65,7 +66,7 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
         keys: &[],
         order: &order,
     };
-    let mut opened = crate::operator_catalog::concepts::columns::service::opened_columns();
+    let mut opened = reader.opened_columns();
     let sorted = super::service::numeric_pair(&input, [0.into(), 1.into()], &mut opened).unwrap();
     assert_eq!(
         sorted

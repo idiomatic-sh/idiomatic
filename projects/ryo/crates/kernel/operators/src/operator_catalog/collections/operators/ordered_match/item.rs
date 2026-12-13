@@ -1,6 +1,7 @@
 //! Arguments of the ordered-match operator.
 use crate::operator_catalog::concepts::arguments::types::OutputColumn;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::InputShapes as _;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::prepare::concepts::steps::types::StepNumber;
 
@@ -28,12 +29,11 @@ fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
     StepInputs(vec![arguments.left, arguments.right])
 }
 
-use crate::operator_catalog::concepts::columns::service::sided;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    sided(shapes, &arguments.output)
+    shapes.sided(&arguments.output)
 }
 
 use super::types::{Input, Pairing};

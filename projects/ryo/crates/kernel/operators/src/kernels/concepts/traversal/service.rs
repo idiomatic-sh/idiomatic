@@ -9,9 +9,8 @@ use crate::operator_catalog::collections::operators::ordered_dfs::item::OrderedD
 use crate::operator_catalog::collections::operators::subtree_class::item::SubtreeClassArguments;
 use crate::operator_catalog::collections::operators::worklist::item::WorklistArguments;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::columns::service::{
-    bind_columns, clear_partitions, emit_partitioned, enter_partition, lookup_partition,
-    open_column, opened_columns,
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnCache as _, PartitionIndex as _, PartitionOutput as _, ReadColumns as _,
 };
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
@@ -334,8 +333,7 @@ pub(crate) fn traverse(
             origin.0,
             destinations,
             |word, _position| {
-                emit_partitioned(
-                    &columns,
+                columns.emit_partitioned(
                     writer,
                     &scratch.partition_kinds,
                     partition,
@@ -398,7 +396,10 @@ pub(crate) fn reachable_from(
     if partition.len() != columns.keys.as_ref().len() {
         return Err(GraphFault::ShapeMismatch);
     }
-    let Some(group) = lookup_partition(&scratch.edges.groups, columns.keys.as_ref(), partition)
+    let Some(group) = scratch
+        .edges
+        .groups
+        .lookup_partition(columns.keys.as_ref(), partition)
     else {
         return Ok(());
     };
@@ -461,11 +462,11 @@ where
         let position = graph_ordinal(shape, name)?;
         edges.partition_columns.push(position);
     }
-    let mut opened = opened_columns();
+    let mut opened = source.opened_columns();
     let origin = graph_ordinal(shape, endpoints.start)?;
-    let from = open_column(&mut opened, source, origin);
+    let from = opened.open_column(origin);
     let destination = graph_ordinal(shape, endpoints.end)?;
-    let to = open_column(&mut opened, source, destination);
+    let to = opened.open_column(destination);
     scratch.partition_kinds.clear();
     scratch.partition_kinds.extend(
         edges
@@ -474,13 +475,13 @@ where
             .map(|&column| source.kind(column)),
     );
     let columns = GraphColumns {
-        keys: bind_columns(&mut opened, source, &edges.partition_columns),
+        keys: opened.bind_columns(&edges.partition_columns),
         endpoints: [source.kind(origin), source.kind(destination)],
         destination: to,
     };
     let last = last_row(source)?;
 
-    clear_partitions(&mut edges.groups);
+    edges.groups.clear_partitions();
 
     edges.starts.clear();
     edges.start_order.clear();
@@ -490,7 +491,7 @@ where
     }
     if let Some(last) = last {
         for row in (0..=u32::from(last)).map(RowNumber::from) {
-            let group = enter_partition(&mut edges.groups, columns.keys.as_ref(), row);
+            let group = edges.groups.enter_partition(columns.keys.as_ref(), row);
             let from = Vertex(from.at(row));
             let key = PartitionedVertex(group, from);
             if destinations == Destinations::Fixed && from.0 == to.at(row) {

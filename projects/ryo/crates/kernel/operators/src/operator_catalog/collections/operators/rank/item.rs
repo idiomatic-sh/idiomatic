@@ -1,6 +1,10 @@
 //! Arguments of the rank operator.
 use crate::compare::types::PlanConstant;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _, ShapeColumns as _,
+    WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -23,14 +27,13 @@ fn inputs(arguments: &RankArguments) -> StepInputs {
 }
 
 use super::types::{RankLayers, RankSpelling};
-use crate::operator_catalog::concepts::columns::service::{append, field, first, named};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &RankArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let source = first(shapes)?;
-    let _column = named(source, &arguments.column)?;
-    Ok(append(source, [field(&arguments.output, CellKind::Number)]))
+    let source = shapes.primary()?;
+    let _column = source.named(&arguments.column)?;
+    Ok(source.append_fields([arguments.output.field(CellKind::Number)]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -50,16 +53,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
                 use ryo_symbols::Lookup as _;
                 use ryo_table::ColumnRead as _;
-                let output_columns = all_columns(input)?;
-                let id = ordinal(shape, &arguments.column)?;
+                let output_columns = input.all_columns()?;
+                let id = shape.ordinal(&arguments.column)?;
                 let column = input.column(id);
                 let kind = input.kind(id);
-                for at in row_numbers(input.rows())? {
+                for at in input.rows().row_numbers()? {
                     let ranks = ranks.as_ref().map_err(Clone::clone)?;
                     let cell = column.at(at);
                     if u64::from(cell) == u64::MAX {
@@ -77,14 +77,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         }
                     };
                     if let Some(&rank) = ranks.0.get(<&[u8]>::from(bytes)) {
-                        crate::operator_catalog::concepts::columns::service::with_field(
-                            writer,
-                            input,
-                            &output_columns,
-                            at,
-                            CellKind::Number,
-                            rank,
-                        );
+                        writer.with_field(input, &output_columns, at, CellKind::Number, rank);
                     }
                 }
                 Ok(())

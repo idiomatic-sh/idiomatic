@@ -1,4 +1,5 @@
 //! Wave C3d prefix fusion compilation for `Extend`, child-count `GroupCount`, and `Union`.
+use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 
 use crate::compare::types::{Comparator, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -148,9 +149,7 @@ fn collect_group_count_keys(
     let mut output_cols = Vec::with_capacity(keys.len() + 1);
     let mut has_parent_id = false;
     for key_name in keys {
-        let Ok(ord) =
-            crate::operator_catalog::concepts::columns::service::ordinal(source_shape, key_name)
-        else {
+        let Ok(ord) = source_shape.ordinal(key_name) else {
             return None;
         };
         let Ok(idx) = usize::try_from(u32::from(ord)) else {
@@ -230,9 +229,7 @@ pub(crate) fn compile_group_count(prev: &ChainState, bound: &BoundNode) -> Optio
     let (parent_reg, child_reg) = (*parent, *child);
     let source_shape = bound.source_shapes.first()?;
     if let CountedRows::Distinct(name) = &args.distinct {
-        let Ok(ord) =
-            crate::operator_catalog::concepts::columns::service::ordinal(source_shape, name)
-        else {
+        let Ok(ord) = source_shape.ordinal(name) else {
             return None;
         };
         let Ok(idx) = usize::try_from(u32::from(ord)) else {
@@ -614,9 +611,7 @@ pub(crate) fn compile_source_matches(
         return None;
     };
     let source_shape = bound.source_shapes.first()?;
-    let Ok(span_ord) =
-        crate::operator_catalog::concepts::columns::service::ordinal(source_shape, &args.span)
-    else {
+    let Ok(span_ord) = source_shape.ordinal(&args.span) else {
         return None;
     };
     let Ok(span_idx) = usize::try_from(u32::from(span_ord)) else {
@@ -636,9 +631,7 @@ pub(crate) fn compile_source_matches(
         if !matches!(args.line_output, OptionalColumn::Unwritten) {
             return None;
         }
-        let Ok(_ord) =
-            crate::operator_catalog::concepts::columns::service::ordinal(source_shape, base_line)
-        else {
+        let Ok(_ord) = source_shape.ordinal(base_line) else {
             return None;
         };
     }

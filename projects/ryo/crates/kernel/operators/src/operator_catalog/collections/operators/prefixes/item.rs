@@ -1,6 +1,10 @@
 //! Arguments of the prefixes operator.
 use crate::compare::types::LiteralText;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::columns::interface::{
+    CellOrdinal as _, ColumnField as _, InputShapes as _, ReadColumns as _, RowNumbers as _,
+    ShapeColumns as _, WriteProjection as _,
+};
 use crate::prepare::concepts::steps::types::StepNumber;
 use crate::run::concepts::resources::interface::Resources;
 
@@ -23,15 +27,13 @@ fn inputs(arguments: &PrefixesArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
-use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &PrefixesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(append(
-        first(shapes)?,
-        [field(&arguments.output, CellKind::Symbol)],
-    ))
+    Ok(shapes
+        .primary()?
+        .append_fields([arguments.output.field(CellKind::Symbol)]))
 }
 
 impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
@@ -50,34 +52,23 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                use crate::operator_catalog::concepts::columns::service::{
-                    all_columns, ordinal, row_numbers,
-                };
                 use ryo_symbols::{Intern as _, Lookup as _};
                 use ryo_table::ColumnRead as _;
-                let output_columns = all_columns(input)?;
-                let text_column = input.column(ordinal(shape, &arguments.text)?);
+                let output_columns = input.all_columns()?;
+                let text_column = input.column(shape.ordinal(&arguments.text)?);
                 let sep = arguments.separator.as_ref().as_bytes();
                 if sep.is_empty() {
                     return Err(OperatorFault::WrongBinding);
                 }
                 let mut text = Vec::new();
                 let symbols = resources.symbols();
-                for at in row_numbers(input.rows())? {
+                for at in input.rows().row_numbers()? {
                     let value = text_column.at(at);
                     if u64::from(value) == u64::MAX {
                         continue;
                     }
                     text.clear();
-                    text.extend_from_slice(
-                        symbols
-                            .text(
-                                crate::operator_catalog::concepts::columns::service::low_ordinal(
-                                    value,
-                                ),
-                            )
-                            .into(),
-                    );
+                    text.extend_from_slice(symbols.text(value.low_ordinal()).into());
                     for prefix in text
                         .windows(sep.len())
                         .enumerate()
@@ -86,14 +77,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                         .chain(std::iter::once(text.as_slice()))
                     {
                         let word_id = u64::from(u32::from(symbols.intern(prefix.into()))).into();
-                        crate::operator_catalog::concepts::columns::service::with_field(
-                            writer,
-                            input,
-                            &output_columns,
-                            at,
-                            CellKind::Symbol,
-                            word_id,
-                        );
+                        writer.with_field(input, &output_columns, at, CellKind::Symbol, word_id);
                     }
                 }
                 Ok(())

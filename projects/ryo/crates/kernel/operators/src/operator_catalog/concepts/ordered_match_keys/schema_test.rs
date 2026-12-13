@@ -1,5 +1,6 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
+use crate::operator_catalog::concepts::columns::interface::{InputShapes as _, ReadColumns as _};
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedPairing as _;
 use crate::test_tables::{PortCall, TestTable};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -33,9 +34,7 @@ fn borrowing_keys_preserves_the_historical_hash_for_each_width_and_order() {
         assert_eq!(
             hasher.hash_one(&historical),
             hasher.hash_one(Key {
-                columns: &crate::operator_catalog::concepts::columns::service::cursors(
-                    &reader, &columns
-                ),
+                columns: &reader.cursors(&columns),
                 row: 0.into()
             })
         );
@@ -75,9 +74,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         side,
         column: column.to_owned().into(),
     });
-    let output_shape =
-        crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
-            .expect("valid projection");
+    let output_shape = [&shape, &shape].sided(&output).expect("valid projection");
     let dictionary = DictionaryFactory::new(instrumentation::Off)
         .layer(&ryo_symbols::FrozenDictionary::default());
     let store = Store::<true>::default();
@@ -193,9 +190,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
             side: Side::Right,
             column: order.clone(),
         });
-        let output_shape =
-            crate::operator_catalog::concepts::columns::service::sided(&[&shape, &shape], &output)
-                .expect("valid projection");
+        let output_shape = [&shape, &shape].sided(&output).expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let _old = PORTS.replace(Some(Vec::new()));
         crate::test_worker::kernels(instrumentation::Off)
@@ -292,11 +287,9 @@ fn as_of_with_excluded_files_binds_each_column_once() {
             column: order.clone(),
         },
     ];
-    let output_shape = crate::operator_catalog::concepts::columns::service::sided(
-        &[&file_shape, &file_shape],
-        &output,
-    )
-    .expect("valid shape");
+    let output_shape = [&file_shape, &file_shape]
+        .sided(&output)
+        .expect("valid shape");
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
@@ -353,11 +346,9 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
         side: Side::Right,
         column: order.clone(),
     }];
-    let n_out_shape = crate::operator_catalog::concepts::columns::service::sided(
-        &[&numeric_shape, &numeric_shape],
-        &n_output,
-    )
-    .expect("valid numeric shape");
+    let n_out_shape = [&numeric_shape, &numeric_shape]
+        .sided(&n_output)
+        .expect("valid numeric shape");
     let store = Store::<true>::default();
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
