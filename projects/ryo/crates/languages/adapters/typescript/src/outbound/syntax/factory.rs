@@ -7,9 +7,14 @@
 pub(crate) fn oxc_parser<I>(
     instruments: I,
     source: impl ryo_language::Trees + Send + Sync,
+    flow_source: impl ryo_language::Trees + Send + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
 where
     I: ryo_language::Instruments,
 {
-    super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter::new(instruments, source)
+    super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter::new(
+        instruments,
+        source,
+        flow_source,
+    )
 }

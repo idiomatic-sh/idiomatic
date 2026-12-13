@@ -205,6 +205,8 @@ where
             syntax: oxc_parser(
                 instruments.clone(),
                 ryo_language::SourceTextService::owned(instruments.clone()),
+                // Flow reparses the same input without counting it as a new source read.
+                ryo_language::TreesService,
             ),
             embedded: TypeScriptEmbeddedReaders {
                 vue: vue(instruments.clone()),

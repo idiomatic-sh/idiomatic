@@ -48,16 +48,18 @@ use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
     ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
-    SyntaxAcceptance, Trees, TreesService, WalkError, WordForm,
+    SyntaxAcceptance, Trees, WalkError, WordForm,
 };
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxOxcParserAdapter<I, T> {
+pub(crate) struct SyntaxOxcParserAdapter<I, T, F> {
     /// File-level passes sharing the adapter instrument kit.
     passes: OxcPasses<I>,
     /// Reads the valid UTF-8 prefix for the initial parse.
     source: T,
+    /// Reads the same bytes when a lazy control-flow pass requests them.
+    flow_source: F,
 }
 
 /// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
@@ -288,8 +290,8 @@ fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
     }
 }
 
-impl<I: ryo_language::Instruments, T: Trees + Send + Sync> SyntaxPort<I>
-    for SyntaxOxcParserAdapter<I, T>
+impl<I: ryo_language::Instruments, T: Trees + Send + Sync, F: Trees + Send + Sync> SyntaxPort<I>
+    for SyntaxOxcParserAdapter<I, T, F>
 {
     type Scratch = OxcWalkScratch;
 
@@ -428,12 +430,13 @@ fn project_flow_root(
     projection.root.unwrap_or(NodeIndex(0_u32))
 }
 
-impl<I: ryo_language::Instruments, T: Trees> SyntaxOxcParserAdapter<I, T> {
+impl<I: ryo_language::Instruments, T: Trees, F: Trees> SyntaxOxcParserAdapter<I, T, F> {
     /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(crate) const fn new(instruments: I, source: T) -> Self {
+    pub(crate) const fn new(instruments: I, source: T, flow_source: F) -> Self {
         Self {
             passes: OxcPasses { instruments },
             source,
+            flow_source,
         }
     }
 
@@ -511,7 +514,10 @@ impl<I: ryo_language::Instruments, T: Trees> SyntaxOxcParserAdapter<I, T> {
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        let readable = TreesService.readable_text(ByteSlice::from(input.text.0)).0;
+        let readable = self
+            .flow_source
+            .readable_text(ByteSlice::from(input.text.0))
+            .0;
         let allocator = take_allocator(scratch);
         let parsed = Parser::new(
             &allocator,

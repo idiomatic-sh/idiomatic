@@ -126,6 +126,14 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         ),
         ("docs/fragment.html", br##"<base href="#here">"##),
     ];
+    // The source point predates reader injection. Count it per file to catch bypasses and duplicates.
+    let prefix_reads = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Enter("language.source.prefix")))
+            .count()
+    };
+    let mut visited = 0;
     for (idx, (path, bytes)) in sources.iter().enumerate() {
         let file_id = FileId::from(u32::try_from(idx + 1_usize).unwrap_or(u32::MAX));
         let visit = VisitRequest {
@@ -142,6 +150,12 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
+        visited += 1;
+        assert_eq!(
+            prefix_reads(&log.snapshot()?),
+            visited,
+            "one source prefix per parse through {path}"
+        );
     }
 
     let events = log.snapshot()?;
@@ -162,6 +176,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let declined = reader.visit(bad_visit, &mut tree, &mut symbols, &mut |_file, _syms| {});
     assert!(declined.is_err(), "non-HTML file must return Err from walk");
     let after_error = log.snapshot()?;
+    assert_eq!(
+        prefix_reads(&after_error),
+        visited,
+        "declined path must not read a prefix"
+    );
     assert_all_points_lifo_balanced(&after_error);
     Ok(())
 }

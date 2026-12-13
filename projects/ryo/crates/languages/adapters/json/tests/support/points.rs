@@ -106,6 +106,14 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
     let mut symbols = Symbols::default();
 
+    // The source point predates reader injection. Count it per file to catch bypasses and duplicates.
+    let prefix_reads = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Enter("language.source.prefix")))
+            .count()
+    };
+    let mut visited = 0;
     for (idx, (path, bytes)) in [
         ("package.json", &b"{\"name\": \"demo\"}\n"[..]),
         ("tsconfig.json", &b"// comment\n{\"strict\": true,}\n"[..]),
@@ -128,6 +136,12 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
+        visited += 1;
+        assert_eq!(
+            prefix_reads(&log.snapshot()?),
+            visited,
+            "one source prefix per parse through {path}"
+        );
     }
 
     let events = log.snapshot()?;
@@ -150,6 +164,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         "non-JSON file under Detected must return Err from walk"
     );
     let after_error = log.snapshot()?;
+    assert_eq!(
+        prefix_reads(&after_error),
+        visited,
+        "declined path must not read a prefix"
+    );
     assert_all_points_lifo_balanced(&after_error);
     Ok(())
 }

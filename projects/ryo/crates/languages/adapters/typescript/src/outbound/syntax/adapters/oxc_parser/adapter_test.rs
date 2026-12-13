@@ -103,6 +103,7 @@ fn subject(ask: Input) -> Value {
     let adapter = SyntaxOxcParserAdapter::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::TreesService,
+        ryo_language::TreesService,
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
@@ -214,7 +215,7 @@ impl OxcPassLog {
 fn check_piggybacked_semantics() -> String {
     let log = OxcPassLog::default();
     let reader = ryo_language::SourceTextService::owned(log.clone());
-    let adapter = SyntaxOxcParserAdapter::new(log.clone(), reader);
+    let adapter = SyntaxOxcParserAdapter::new(log.clone(), reader, ryo_language::TreesService);
     let samples = [
         (
             Dialect::TypeScript,
@@ -393,8 +394,10 @@ fn check_flow_passes(
 
 #[test]
 fn succeeds() {
+    flow_uses_its_own_source_reader();
     let adapter = SyntaxOxcParserAdapter::new(
         crate::fixtures::contract::QuietKit,
+        ryo_language::TreesService,
         ryo_language::TreesService,
     );
     check(&adapter);
@@ -402,6 +405,7 @@ fn succeeds() {
     let measured = crate::outbound::syntax::factory::oxc_parser(
         crate::fixtures::contract::QuietKit,
         ryo_language::SourceTextService::owned(log.clone()),
+        ryo_language::TreesService,
     );
     let sample = "const café = 1;";
     assert_eq!(
@@ -410,4 +414,44 @@ fn succeeds() {
     );
     assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Invert the two reader selections to check the flow read independently.
+fn flow_uses_its_own_source_reader() {
+    use crate::fixtures::contract::QuietKit;
+
+    let log = OxcPassLog::default();
+    let adapter = crate::outbound::syntax::factory::oxc_parser(
+        QuietKit,
+        ryo_language::TreesService,
+        ryo_language::SourceTextService::owned(log.clone()),
+    );
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+    let mut file_writer = writer(&mut tree, kind_count);
+    let mut scratch = Default::default();
+    let source = b"const n = 1;";
+    adapter
+        .read(
+            SyntaxSource(source),
+            Dialect::TypeScript,
+            &mut file_writer,
+            &mut WalkBuffers::default(),
+            &mut scratch,
+        )
+        .expect("parse valid TypeScript");
+    assert_eq!(log.completed(), Vec::<PointName>::new());
+
+    adapter.read_flow(
+        FlowInput {
+            text: SyntaxSource(source),
+            dialect: Dialect::TypeScript,
+            scope: FlowScope::GraphOnly,
+        },
+        finished(&mut file_writer),
+        &mut scratch,
+        &mut FlowFacts::default(),
+        None,
+    );
+    assert_eq!(log.completed(), [PointName::from("language.source.prefix")]);
 }

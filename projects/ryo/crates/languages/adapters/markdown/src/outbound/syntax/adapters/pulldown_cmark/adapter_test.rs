@@ -198,7 +198,11 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, s
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&crate::build_syntax(crate::fixtures::contract::QuietKit));
+            let plain = super::adapter::SyntaxPulldownCmarkAdapter {
+                instruments: crate::fixtures::contract::QuietKit,
+                source: ryo_language::TreesService,
+            };
+            check(&plain);
             let shown = elements_of(
                 &crate::build_syntax(crate::fixtures::contract::QuietKit),
                 text,
