@@ -30,6 +30,7 @@ impl ShareRecordingPool {
 }
 
 impl ColumnPool for ShareRecordingPool {
+    type Batch = PoolColumns;
     type Share = crate::column_pool::service::PoolShare;
 
     fn share(&self, share: WorkerShare) -> Self::Share {
@@ -82,7 +83,7 @@ impl ColumnPool for ShareRecordingPool {
 fn a_store_takes_its_share_of_the_pool() {
     let pool = ShareRecordingPool::new();
     let inner = pool.inner.as_ref().expect("inner pool");
-    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
+    let stores = crate::tables::types_test::worker_builder::stores(pool.clone(), Off);
 
     // Zero share counts as one (full budget).
     {
@@ -101,7 +102,7 @@ fn a_store_takes_its_share_of_the_pool() {
         prewarm.push(Vec::with_capacity(chunk));
         total += chunk;
     }
-    pool.give(PoolColumns::from_vec(prewarm));
+    pool.give(PoolColumns::from(prewarm));
     let stocked = inner.current_pooled_cells().0;
     assert!(stocked > half);
 
@@ -113,7 +114,7 @@ fn a_store_takes_its_share_of_the_pool() {
         assert_eq!(inner.current_pooled_cells().0, stocked);
 
         // Returning another column while already above half must discard it.
-        pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(1024)]));
+        pool.give(PoolColumns::from(vec![Vec::with_capacity(1024)]));
         assert_eq!(inner.current_pooled_cells().0, stocked);
 
         // LIFO drop restores the previous limit only when the outer nested guard drops.
@@ -149,11 +150,16 @@ fn stores_is_send_and_sync_and_sendable_forms_cross_threads() {
     {
     }
 
-    require_send_sync::<crate::tables::worker_builder::Stores<ColumnPoolService<Off>, Off>>();
-    require_clone::<crate::tables::worker_builder::Stores<ColumnPoolService<Off>, Off>>();
+    require_send_sync::<TestFactory<ColumnPoolService<Off>, Off>>();
+    require_clone::<TestFactory<ColumnPoolService<Off>, Off>>();
     require_send_sync::<PackedTable>();
     require_send_sync::<AnswerRows>();
 
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let _worker = stores.worker(WorkerShare(Count::from(1)));
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> =
+    crate::Stores<P, I, crate::tables::types_test::worker_builder::TableWorker<I>>;

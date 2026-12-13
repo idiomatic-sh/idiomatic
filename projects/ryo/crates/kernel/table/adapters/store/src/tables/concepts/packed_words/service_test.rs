@@ -86,7 +86,8 @@ fn discriminating_columns() -> [Vec<CellWord>; 6] {
 
 #[test]
 fn every_packed_form_reads_back_the_word_written() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("c_const", CellKind::Number),

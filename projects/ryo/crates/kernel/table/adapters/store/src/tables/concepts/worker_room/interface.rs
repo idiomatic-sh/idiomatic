@@ -55,7 +55,7 @@ pub(crate) trait WorkerRooms<I: RowMeasurement> {
 }
 
 /// Reuse distinct-key buffers on final release.
-pub(crate) trait KeyScratch: core::fmt::Debug + 'static {
+pub trait KeyScratch: core::fmt::Debug + 'static {
     /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
     /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
     fn return_key_scratch(&self, vector: Vec<CellWord>);

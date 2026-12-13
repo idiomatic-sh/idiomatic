@@ -9,10 +9,8 @@ use ryo_table::{
 
 /// A worker together with its independently readable table.
 type WrittenRows = (
-    crate::worker_builder::Store<ColumnPoolService<ComponentKit>, ComponentKit>,
-    crate::tables::concepts::worker_table::types::WorkerTable<
-        crate::worker_builder::Worker<ColumnPoolService<ComponentKit>, ComponentKit>,
-    >,
+    BuiltStore<ColumnPoolService<ComponentKit>, ComponentKit>,
+    <BuiltStore<ColumnPoolService<ComponentKit>, ComponentKit> as ryo_table::PackTables>::Table,
 );
 
 /// Magic prefix guarding `RYOREPL1` capture payloads.
@@ -79,7 +77,7 @@ pub(crate) fn file_word_shape() -> Shape {
 
 /// Worker factory and the captured input sequence, before any thread-local storage is opened.
 pub(crate) type SourceRows = (
-    crate::worker_builder::Stores<ColumnPoolService<ComponentKit>, ComponentKit>,
+    TestFactory<ColumnPoolService<ComponentKit>, ComponentKit>,
     Vec<u64>,
 );
 
@@ -211,7 +209,7 @@ pub(crate) fn pack_file(state: &mut WrittenRows, file: u64) -> Result<PackedTabl
 
 /// One populated file with independent keys for hits, misses and repeated lookups.
 pub(crate) type PopulationInput = (
-    crate::worker_builder::Store<ColumnPoolService<ComponentKit>, ComponentKit>,
+    BuiltStore<ColumnPoolService<ComponentKit>, ComponentKit>,
     ryo_store::PreparedShape,
     PackedTable,
     Vec<CellWord>,
@@ -251,3 +249,8 @@ pub(crate) fn prepare_population(
         expected: (source.1, replies),
     })
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> = ryo_store::Stores<P, I, crate::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

@@ -12,7 +12,7 @@ use ryo_table::{
 #[test]
 fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     let pool = ColumnPoolService::new(Off);
-    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
+    let stores = crate::tables::types_test::worker_builder::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -78,7 +78,7 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
 #[test]
 fn write_take_column_reuses_pre_acquired_buffer_and_returns_displaced() {
     let pool = ColumnPoolService::new(Off);
-    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
+    let stores = crate::tables::types_test::worker_builder::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -133,8 +133,10 @@ fn binding_through_another_store_preserves_the_validation_workers_pool() {
     let source = ColumnPoolService::new(Off);
     let observer = ColumnPoolService::new(Off);
     let share = WorkerShare(Count::from(1));
-    let mut owner = crate::tables::worker_builder::stores(source.clone(), Off).worker(share);
-    let mut other = crate::tables::worker_builder::stores(observer.clone(), Off).worker(share);
+    let mut owner =
+        crate::tables::types_test::worker_builder::stores(source.clone(), Off).worker(share);
+    let mut other =
+        crate::tables::types_test::worker_builder::stores(observer.clone(), Off).worker(share);
     let prepared = owner.prepare(&test_shape(&[("n", CellKind::Number)]));
     let mut fill = owner.write_filled(&prepared);
     let mut values = Vec::with_capacity(64);

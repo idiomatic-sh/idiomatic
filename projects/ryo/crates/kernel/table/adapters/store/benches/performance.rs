@@ -5,7 +5,7 @@ mod builder;
 /// Replay cases and growth workloads for `column_pool` and `tables`.
 mod suites;
 use builder::file_word_shape;
-use ryo_store::{column_pool, tables};
+use ryo_store as subject;
 #[path = "../tests/support/worker/builder.rs"]
 mod worker_builder;
 use ryo_store::ColumnPoolService;
@@ -20,7 +20,7 @@ use ryo_replay::benches as paired;
 use ryo_replay::{ReplayError, Suite};
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
-use suites::{column_pool as pool_cases, tables as table_cases};
+use suites::{column_pool, tables};
 
 /// The measurement operations present in a complete growth run.
 const OPERATIONS: [&str; 3] = [
@@ -37,32 +37,32 @@ fn replay() -> Result<(), ReplayError> {
     let subject_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<pool_cases::ColumnPoolReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<pool_cases::RetainedPoolReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::KeptIndexReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::TablesReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::PackReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::ShortPackReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::WorkerReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::FinishReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::AssembleReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::MaterializeReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::PostingsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::DistinctReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::TranslateReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::PrepareReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::AnswersReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::ReceiveReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::OwnedReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::EncoderReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<table_cases::MatchReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<column_pool::ColumnPoolReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<column_pool::RetainedPoolReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::KeptIndexReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::TablesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::PackReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::ShortPackReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::WorkerReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::FinishReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::AssembleReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::MaterializeReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::PostingsReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::DistinctReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::TranslateReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::PrepareReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::AnswersReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::ReceiveReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::OwnedReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::EncoderReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<tables::MatchReplay>(&subject_dir)?;
     suite.finish()
 }
 
 /// Time thread-local size-class column pool list/take/give reuse.
 #[divan::bench(name = "column_pool/round", args = [SIZE, 4 * SIZE])]
 fn bench_pool_round(bencher: Bencher<'_, '_>, count: u32) {
-    pool_cases::pool_round(bencher, count);
+    column_pool::pool_round(bencher, count);
 }
 
 /// Number of parallel worker threads in `read_keep_and_finish` (`tests.tsv:31`).
@@ -241,4 +241,64 @@ fn main() -> io::Result<()> {
         _ => divan::main(),
     }
     Ok(())
+}
+
+/// Move a full batch of warmed buffers back and forth without touching the registry.
+#[divan::bench(name = "column_pool/transfer", args = [SIZE, 4 * SIZE])]
+fn bench_transfer(bencher: Bencher<'_, '_>, count: u32) {
+    use ryo_store::column_pool::interface::{ColumnBatch as _, ColumnPool as _};
+    let pool = ColumnPoolService::new(instrumentation::Off);
+    let width = Count::from(usize::try_from(count).expect("fixture width fits usize"));
+    let rows = RowCount::from(8);
+    let mut donor = pool.list(width);
+    let mut target = pool.list(width);
+    pool.take(rows, width, &mut donor);
+    bencher.bench_local(|| {
+        target.take_from(&mut donor, rows, width);
+        std::mem::swap(&mut target, &mut donor);
+        black_box(donor.width())
+    });
+    pool.give(donor);
+    pool.give(target);
+}
+
+/// Reuse nonempty provider buffers across repeated fills on one worker share.
+#[divan::bench(name = "tables/recycle_fill", args = [SIZE, 4 * SIZE])]
+fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: u32) {
+    use instrumentation::Off;
+    use ryo_store::column_pool::interface::ColumnPool as _;
+    use ryo_store::tables::concepts::kept_indexes::service::IndexService;
+    use ryo_store::tables::concepts::population::service::PopulationService;
+    use ryo_store::tables::concepts::worker_column::service::ColumnService;
+    use ryo_store::tables::concepts::worker_room::{service::RoomService, types::WorkerRoom};
+    use ryo_store::tables::concepts::worker_table::{
+        interface::FillColumns as _, service::TableService,
+    };
+    use std::rc::Rc;
+    let pool = ColumnPoolService::new(Off);
+    let share = pool.share(WorkerShare(Count::from(1)));
+    let room = Rc::new(WorkerRoom::default());
+    let rooms = Rc::new(RoomService::new(Rc::clone(&room), Off));
+    let indexes = Rc::new(IndexService::new(room, Off));
+    let population = Rc::new(PopulationService::new(
+        Rc::clone(&rooms),
+        Rc::clone(&indexes),
+        Off,
+    ));
+    let context = TableService::new(
+        pool.for_share(&share),
+        Off,
+        rooms,
+        indexes,
+        ColumnService::new(Off),
+        population,
+    );
+    let width = Count::from(usize::try_from(count).expect("fixture width fits usize"));
+    bencher.bench_local(|| {
+        let mut columns = context.take_fill_columns(width);
+        for column in &mut columns {
+            column.push(CellWord::from(1_u64));
+        }
+        context.return_fill_columns(black_box(columns));
+    });
 }

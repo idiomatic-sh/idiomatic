@@ -2,7 +2,6 @@
 
 use super::interface::Distinct;
 use super::types::{DistinctKeys, DistinctKeysStorage, SharedKeyVec};
-use crate::column_pool::interface::ColumnBuffers as _;
 use crate::column_pool::interface::ColumnPool as _;
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
@@ -10,7 +9,7 @@ use crate::tables::concepts::population::interface::Populations as _;
 use crate::tables::concepts::worker_column::interface::NodeWord as _;
 use crate::tables::concepts::worker_reader::interface::TableView as _;
 use crate::tables::concepts::worker_room::interface::RowMeasurement as _;
-use crate::tables::concepts::worker_room::interface::WorkerRooms as _;
+use crate::tables::concepts::worker_room::interface::{KeyScratch, WorkerRooms};
 use crate::tables::concepts::worker_table::interface::TableHandles;
 
 use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage, WorkerTable};
@@ -26,10 +25,10 @@ use std::rc::Rc;
 /// Upper capacity bound for retained distinct scratch buffers before releasing oversized allocations.
 const MAX_DISTINCT_SCRATCH_CAP: usize = 65_536;
 
-impl DistinctKeys {
+impl<H: KeyScratch> DistinctKeys<H> {
     /// Creates a `DistinctKeys` cursor positioned at the beginning of `storage`.
     #[must_use = "discarding the key iterator drops the computed keys"]
-    pub(crate) fn from_storage(storage: DistinctKeysStorage) -> Self {
+    pub(crate) fn from_storage(storage: DistinctKeysStorage<H>) -> Self {
         Self {
             storage,
             position: Count::from(0),
@@ -38,7 +37,7 @@ impl DistinctKeys {
 
     /// Borrows the backing storage of this iterator.
     #[must_use = "discarding storage reference drops key lookup"]
-    fn storage(&self) -> &DistinctKeysStorage {
+    fn storage(&self) -> &DistinctKeysStorage<H> {
         &self.storage
     }
 
@@ -199,7 +198,7 @@ impl<C, I: Instruments> DistinctService<C, I> {
         if usize::from(width) > 0 {
             self.context.pool().take(out_rows, width, &mut out_cols);
         }
-        let mut dst_cols = out_cols.into_vec();
+        let mut dst_cols: Vec<Vec<CellWord>> = out_cols.into();
         for (col_idx, dst) in dst_cols
             .iter_mut()
             .enumerate()
@@ -212,7 +211,11 @@ impl<C, I: Instruments> DistinctService<C, I> {
     }
 
     /// Fast path for `DistinctKeys` over a single packed column (`Constant` / `Sequence` avoid sorting).
-    fn keys_from_packed_words(&self, words: &Words, rows: RowCount) -> DistinctKeys
+    fn keys_from_packed_words(
+        &self,
+        words: &Words,
+        rows: RowCount,
+    ) -> DistinctKeys<<C::Rooms as WorkerRooms<C::Kit>>::Shared>
     where
         C: TableHandles<Table = WorkerTable<C>>,
     {
@@ -239,7 +242,10 @@ impl<C, I: Instruments> DistinctService<C, I> {
     }
 
     /// Sorts and deduplicates `buf`, wrapping it in shared `DistinctKeys` storage.
-    fn finalize_sorted_keys(&self, mut buf: Vec<CellWord>) -> DistinctKeys
+    fn finalize_sorted_keys(
+        &self,
+        mut buf: Vec<CellWord>,
+    ) -> DistinctKeys<<C::Rooms as WorkerRooms<C::Kit>>::Shared>
     where
         C: TableHandles<Table = WorkerTable<C>>,
     {
@@ -289,7 +295,7 @@ fn filled_cell_at(filled: &FilledInner, col: ColumnNumber, row: RowNumber) -> Ce
     }
 }
 
-impl Default for DistinctKeys {
+impl<H: KeyScratch> Default for DistinctKeys<H> {
     fn default() -> Self {
         DistinctKeys::from_storage(DistinctKeysStorage::Inline {
             word: NULL_WORD,
@@ -297,7 +303,7 @@ impl Default for DistinctKeys {
         })
     }
 }
-impl Iterator for DistinctKeys {
+impl<H: KeyScratch> Iterator for DistinctKeys<H> {
     type Item = CellWord;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -325,7 +331,7 @@ impl Iterator for DistinctKeys {
     }
 }
 
-impl ExactSizeIterator for DistinctKeys {
+impl<H: KeyScratch> ExactSizeIterator for DistinctKeys<H> {
     fn len(&self) -> usize {
         let total = match self.storage() {
             DistinctKeysStorage::Inline { len, .. } | DistinctKeysStorage::Sequence { len, .. } => {
@@ -340,6 +346,7 @@ impl ExactSizeIterator for DistinctKeys {
 impl<C: TableHandles<Table = WorkerTable<C>>, I: Instruments> Distinct<C>
     for DistinctService<C, I>
 {
+    type Scratch = <C::Rooms as WorkerRooms<C::Kit>>::Shared;
     /// Deduplicate one worker table, preserving original order and the all-distinct fast path.
     fn distinct(&self, table: WorkerTable<C>) -> WorkerTable<C> {
         let rows_in = table.row_count();
@@ -354,7 +361,11 @@ impl<C: TableHandles<Table = WorkerTable<C>>, I: Instruments> Distinct<C>
     }
 
     /// Builds a sorted unique `DistinctKeys` iterator for `column` of `storage`.
-    fn distinct_keys_for(&self, storage: &TableStorage, column: ColumnNumber) -> DistinctKeys {
+    fn distinct_keys_for(
+        &self,
+        storage: &TableStorage,
+        column: ColumnNumber,
+    ) -> DistinctKeys<Self::Scratch> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         match storage {
             TableStorage::Population(pop) if pop.pieces.len() == 1 => pop

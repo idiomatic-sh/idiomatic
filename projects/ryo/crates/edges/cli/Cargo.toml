@@ -82,6 +82,7 @@ ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools
 divan.workspace = true
 sha2.workspace = true
 snapbox.workspace = true
+static_assertions.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 trycmd.workspace = true

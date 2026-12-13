@@ -195,6 +195,7 @@ impl<I: Instruments> ColumnService<I> {
     }
 }
 impl<I: Instruments> LentColumns for ColumnService<I> {
+    type Word = CellWord;
     /// Reads one cell of a lent column, installing a full translation once `asked * 8 >= rows`.
     #[inline]
     fn lent_cell(

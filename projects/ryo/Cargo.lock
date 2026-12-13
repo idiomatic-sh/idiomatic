@@ -1316,6 +1316,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "snapbox",
+ "static_assertions",
  "tempfile",
  "thiserror 2.0.20",
  "tikv-jemallocator",
@@ -1664,6 +1665,7 @@ dependencies = [
  "idiomatic-sh-ryo-table",
  "idiomatic-sh-ryo-tree",
  "idiomatic-sh-ryo-validate",
+ "static_assertions",
  "tempfile",
  "thiserror 2.0.20",
 ]

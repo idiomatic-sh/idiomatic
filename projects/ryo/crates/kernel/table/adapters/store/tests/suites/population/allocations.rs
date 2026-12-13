@@ -11,9 +11,7 @@ use ryo_table::{
 };
 
 /// Checks cold 1-to-3 `write_prefix` + `append` adopts external tails without copying them.
-fn assert_prefix_append_adopts_tails(
-    store: &mut crate::worker_builder::Store<ColumnPoolService<Off>, Off>,
-) {
+fn assert_prefix_append_adopts_tails(store: &mut BuiltStore<ColumnPoolService<Off>, Off>) {
     let one_shape = make_shape(&[("a", CellKind::Number)]);
     let three_shape = make_shape(&[
         ("a", CellKind::Number),
@@ -237,3 +235,8 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
         "releasing population must free retained heap bytes: before_release={live_after_repeat} after_release={live_after_release}"
     );
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> = ryo_store::Stores<P, I, crate::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

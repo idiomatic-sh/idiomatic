@@ -67,7 +67,7 @@ impl Instruments for LocalCounter {
 
 /// Packs one piece of `(file: File, node: Node, sym: Symbol, num: Number)` rows.
 fn pack_piece<I>(
-    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<I>, I>,
+    store: &mut BuiltStore<ColumnPoolService<I>, I>,
     prepared: &super::concepts::prepared_shape::types::PreparedShape,
     home: u64,
     rows: &[(u64, CellWord, u64, u64)],
@@ -102,7 +102,8 @@ where
 
 #[test]
 fn compact_packed_blocks_decode_rows_and_random_access() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -146,12 +147,10 @@ fn compact_packed_blocks_decode_rows_and_random_access() {
 }
 
 /// Worker store alias for population unit tests.
-type TestStore =
-    crate::tables::worker_builder::Store<ColumnPoolService<LocalCounter>, LocalCounter>;
+type TestStore = BuiltStore<ColumnPoolService<LocalCounter>, LocalCounter>;
 /// Worker table alias for population unit tests.
-type TestTable = crate::tables::concepts::worker_table::types::WorkerTable<
-    crate::tables::worker_builder::Worker<ColumnPoolService<LocalCounter>, LocalCounter>,
->;
+type TestTable =
+    <BuiltStore<ColumnPoolService<LocalCounter>, LocalCounter> as ryo_table::PackTables>::Table;
 
 /// Shorthand `CellWord` constructor for compact test assertions.
 fn word(value: u64) -> CellWord {
@@ -264,8 +263,10 @@ fn assert_reach_and_pruning(
 #[test]
 fn a_population_hands_its_pieces_in_hand() {
     let kit = LocalCounter::default();
-    let stores =
-        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::tables::types_test::worker_builder::stores(
+        ColumnPoolService::new(kit.clone()),
+        kit.clone(),
+    );
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -350,7 +351,8 @@ fn a_population_hands_its_pieces_in_hand() {
 
 #[test]
 fn pack_interns_a_new_path_before_absent_refusal() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("file", CellKind::File), ("sym", CellKind::Symbol)]);
     let prepared = store.prepare(&shape);
@@ -381,3 +383,9 @@ fn pack_interns_a_new_path_before_absent_refusal() {
     );
     assert_eq!(mismatched.err(), Some(TableError::UnequalColumnLengths));
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> =
+    crate::Stores<P, I, crate::tables::types_test::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

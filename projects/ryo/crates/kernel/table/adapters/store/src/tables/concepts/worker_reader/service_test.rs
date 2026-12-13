@@ -23,12 +23,11 @@ fn a_reader_and_a_column_are_copy() {
     {
     }
 
-    require_copy::<
-        WorkerReader<'_, crate::tables::worker_builder::Worker<ColumnPoolService<Off>, Off>>,
-    >();
+    require_copy::<WorkerReader<'_, WorkerContext<ColumnPoolService<Off>, Off>>>();
     require_copy::<WorkerColumn<'_>>();
 
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("n", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -42,7 +41,8 @@ fn a_reader_and_a_column_are_copy() {
 
 #[test]
 fn file_columns_match_owned_cells_in_the_executor_namespace() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("node", CellKind::Node),
@@ -102,7 +102,8 @@ fn file_columns_match_owned_cells_in_the_executor_namespace() {
 
 #[test]
 fn reserved_cells_are_not_file_dictionary_offsets() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("sym", CellKind::Symbol)]);
     let prepared = store.prepare(&shape);
@@ -145,7 +146,8 @@ fn reserved_cells_are_not_file_dictionary_offsets() {
 
 #[test]
 fn validated_slot_preserves_bind_order() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("sym", CellKind::Symbol), ("node", CellKind::Node)]);
     let prepared = store.prepare(&shape);
@@ -249,7 +251,8 @@ fn validated_slot_preserves_bind_order() {
 
 #[test]
 fn real_fact_access_borrows_the_submitted_buffer() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("num", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -339,3 +342,17 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     );
     assert_eq!(col.at(RowNumber::from(2)), CellWord::from(3_u64));
 }
+
+/// Pool, room, column, and population services bound to a test worker.
+type WorkerContext<P, I> = crate::tables::concepts::worker_table::service::TableService<
+    P,
+    I,
+    crate::tables::concepts::worker_room::service::RoomService<I>,
+    crate::tables::concepts::kept_indexes::service::IndexService<I>,
+    crate::tables::concepts::worker_column::service::ColumnService<I>,
+    crate::tables::concepts::population::service::PopulationService<
+        I,
+        crate::tables::concepts::worker_room::service::RoomService<I>,
+        crate::tables::concepts::kept_indexes::service::IndexService<I>,
+    >,
+>;

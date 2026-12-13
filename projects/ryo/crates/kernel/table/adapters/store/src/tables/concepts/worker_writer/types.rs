@@ -1,7 +1,6 @@
 //! `WorkerWriter`, `WorkerFiller` and `ValidatedFill` types.
 
 use crate::column_pool::interface::ColumnPool as _;
-use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::worker_table::interface::FillColumns;
 
 use crate::tables::concepts::worker_table::types::FilledInner;
@@ -64,11 +63,11 @@ impl<C: FillColumns> Drop for WorkerWriter<C> {
             RetentionMode::Retained => {
                 self.context
                     .pool()
-                    .give_retained(self.retained_cells, PoolColumns::from_vec(columns));
+                    .give_retained(self.retained_cells, columns.into());
             }
             RetentionMode::Pooled => {
                 if !columns.is_empty() || columns.capacity() > 0 {
-                    self.context.pool().give(PoolColumns::from_vec(columns));
+                    self.context.pool().give(columns.into());
                 }
             }
         }

@@ -58,13 +58,10 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
 }
 
 /// Measures constant metadata cost of population assembly and `prepare()` independent of rows/columns.
-fn assert_metadata_only_assembly_and_prepare(
-    store: &mut crate::worker_builder::Store<ColumnPoolService<Off>, Off>,
-) {
+fn assert_metadata_only_assembly_and_prepare(store: &mut BuiltStore<ColumnPoolService<Off>, Off>) {
     let pop_shape = make_shape(&[("file", CellKind::File), ("n", CellKind::Number)]);
     let pop_prep = store.prepare(&pop_shape);
-    let build_pair = |worker: &mut crate::worker_builder::Store<ColumnPoolService<Off>, Off>,
-                      count: usize| {
+    let build_pair = |worker: &mut BuiltStore<ColumnPoolService<Off>, Off>, count: usize| {
         let mut pieces = Vec::new();
         for home in [1_u64, 2_u64] {
             let mut writer = worker.write(&pop_prep, RowCount::from(count));
@@ -254,3 +251,8 @@ fn workers_keep_separate_tables() {
     );
     worker_b.release(table_b);
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> = ryo_store::Stores<P, I, crate::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

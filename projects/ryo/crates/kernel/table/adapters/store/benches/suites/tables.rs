@@ -18,7 +18,7 @@ use ryo_table::{
 /// Prepared state for `TablesReplay`.
 pub(crate) struct TablesPrepared<I> {
     /// Store factory parameterized by the replay's measuring adapter.
-    stores: crate::worker_builder::Stores<ColumnPoolService<I>, I>,
+    stores: TestFactory<ColumnPoolService<I>, I>,
     /// Two-column `(file: File, key: Number)` shape.
     shape: Shape,
     /// Captured key words for each row.
@@ -192,11 +192,9 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
 /// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
 pub(crate) struct IndexPrepared<I: Instruments> {
     /// Owns the pooled buffers and the injected measuring adapter.
-    store: crate::worker_builder::Store<ColumnPoolService<I>, I>,
+    store: BuiltStore<ColumnPoolService<I>, I>,
     /// Owned table populated with the captured keys during preparation.
-    table: crate::tables::concepts::worker_table::types::WorkerTable<
-        crate::worker_builder::Worker<ColumnPoolService<I>, I>,
-    >,
+    table: <BuiltStore<ColumnPoolService<I>, I> as ryo_table::PackTables>::Table,
     /// Probe keys in reference order.
     probes: Vec<CellWord>,
 }
@@ -272,11 +270,10 @@ use ryo_store::PackedTable;
 use ryo_table::{StoredRead as _, TableError, TableFill as _};
 
 /// One worker and its measured production collaborators.
-type MeasuredStore = crate::worker_builder::Store<ColumnPoolService<ComponentKit>, ComponentKit>;
+type MeasuredStore = BuiltStore<ColumnPoolService<ComponentKit>, ComponentKit>;
 /// Worker-owned handle to captured rows.
-type MeasuredTable = crate::tables::concepts::worker_table::types::WorkerTable<
-    crate::worker_builder::Worker<ColumnPoolService<ComponentKit>, ComponentKit>,
->;
+type MeasuredTable =
+    <BuiltStore<ColumnPoolService<ComponentKit>, ComponentKit> as ryo_table::PackTables>::Table;
 
 /// Select exactly one lifecycle call, with every finished row checked after recording.
 macro_rules! write_case {
@@ -772,3 +769,8 @@ impl ryo_replay::Counterexample<ShortPackReplay> for TableError {
         Ok(())
     }
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> = ryo_store::Stores<P, I, crate::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

@@ -16,6 +16,7 @@ use super::concepts::packed_table::interface::Receive;
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::interface::PackColumns;
 use super::concepts::store::types::StoreParts;
+use super::concepts::stores::types::WorkerLease;
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
 use super::concepts::worker_table::interface::FillColumns;
 use super::concepts::worker_table::types::FilledInner;
@@ -23,6 +24,7 @@ use super::concepts::worker_table::types::{TableStorage, WorkerTable};
 use super::concepts::worker_writer::interface::{FilledSlot as _, Writers};
 use super::concepts::worker_writer::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use super::types::{StoreOutcome, StorePoint};
+use crate::column_pool::interface::ColumnPool;
 
 use instrumentation::Instruments;
 use ryo_table::table::service::columns;
@@ -37,12 +39,22 @@ pub struct StoreService<C: FillColumns, I, D, W, B, S, A, R> {
     pub(in crate::tables) parts: StoreParts<C, D, W, B, S, A, R>,
     /// Recorder for store-level measurements.
     pub(in crate::tables) instruments: I,
+    /// Release the active budget after all worker operations have dropped.
+    _share: <C::Pool as ColumnPool>::Share,
 }
 impl<C: FillColumns, I: Instruments, D, W, B, S, A, R> StoreService<C, I, D, W, B, S, A, R> {
     /// Retain all worker-local operations and the share guard.
     #[must_use = "the worker needs this service to perform table operations"]
-    pub const fn new(parts: StoreParts<C, D, W, B, S, A, R>, instruments: I) -> Self {
-        Self { parts, instruments }
+    pub fn new(
+        worker: WorkerLease<C::Pool>,
+        instruments: I,
+        bind: impl FnOnce(C::Pool) -> StoreParts<C, D, W, B, S, A, R>,
+    ) -> Self {
+        Self {
+            parts: bind(worker.pool),
+            instruments,
+            _share: worker.share,
+        }
     }
 }
 impl<
@@ -70,11 +82,12 @@ impl<
     }
 }
 
-impl<C, I, D, W, B, S, A, R> Tables for StoreService<C, I, D, W, B, S, A, R>
+impl<C, I, D, W, B, S, A, R, H> Tables for StoreService<C, I, D, W, B, S, A, R>
 where
     C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>,
     I: Instruments,
-    D: Distinct<C>,
+    D: Distinct<C, Scratch = H>,
+    H: super::concepts::worker_room::interface::KeyScratch,
     W: Writers<C, Slot = ValidatedFill<C>>,
     B: PackColumns<C>,
     S: PrepareShape,
@@ -95,7 +108,7 @@ where
     where
         Self: 't;
     type Validated = ValidatedFill<C>;
-    type DistinctKeys = DistinctKeys;
+    type DistinctKeys = DistinctKeys<H>;
 
     fn read<'t>(&self, table: &'t WorkerTable<C>) -> WorkerReader<'t, C>
     where
@@ -148,7 +161,7 @@ where
     fn raw<'t>(
         &self,
         slot: &'t ValidatedFill<C>,
-    ) -> impl TableColumns + Copy + 't + use<'t, C, I, D, W, B, S, A, R>
+    ) -> impl TableColumns + Copy + 't + use<'t, C, I, D, W, B, S, A, R, H>
     where
         Self: 't,
     {
@@ -189,7 +202,7 @@ where
         self.parts.distinct.distinct(table)
     }
 
-    fn each_key(&self, table: &WorkerTable<C>, column: ColumnNumber) -> DistinctKeys {
+    fn each_key(&self, table: &WorkerTable<C>, column: ColumnNumber) -> DistinctKeys<H> {
         match table.inner() {
             Some(inner) => self
                 .parts

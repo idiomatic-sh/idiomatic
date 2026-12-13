@@ -1040,3 +1040,13 @@ fn query_run_preserves_output_errors() {
         );
     }
 }
+
+/// Verify the actual worker graph chosen by this composition root. Every
+/// handle borrowing worker storage must stay on the worker that owns it.
+type LocalStore = <super::composition::CliStores<Off> as ryo_table::StoreFactory>::Store;
+static_assertions::assert_not_impl_any!(LocalStore: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::PackTables>::Table: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Reader<'static>: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Writer: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Filler: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Prepared: Send);

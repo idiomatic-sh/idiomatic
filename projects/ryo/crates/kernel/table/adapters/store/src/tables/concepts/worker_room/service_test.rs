@@ -66,7 +66,7 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
 
 /// Builds a 5-column packed block covering Constant, Sequence, Ordered, Unsorted, and Full encodings.
 fn multi_encoding_packed(
-    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<Off>, Off>,
+    store: &mut BuiltStore<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> (PackedTable, CellWord) {
     let mut writer = store.write(prepared, RowCount::from(4));
@@ -113,7 +113,8 @@ fn multi_encoding_packed(
 
 #[test]
 fn nested_find_on_population_piece_does_not_panic() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("const_col", CellKind::Number),
@@ -156,7 +157,8 @@ fn nested_find_on_population_piece_does_not_panic() {
 
 #[test]
 fn piece_rows_of_matches_every_encoding() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("const_col", CellKind::Number),
@@ -226,3 +228,9 @@ fn piece_rows_of_matches_every_encoding() {
         &[RowNumber::from(0), RowNumber::from(2)]
     );
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> =
+    crate::Stores<P, I, crate::tables::types_test::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

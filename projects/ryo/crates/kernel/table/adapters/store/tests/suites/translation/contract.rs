@@ -12,10 +12,8 @@ use ryo_table::{reserved_words, word_map};
 
 /// Asserts that numeric columns stay lent across > `rows` cell and cursor asks without translating.
 fn assert_numeric_stays_lent(
-    store: &crate::worker_builder::Store<ColumnPoolService<LocalInstruments>, LocalInstruments>,
-    view: &crate::tables::concepts::worker_table::types::WorkerTable<
-        crate::worker_builder::Worker<ColumnPoolService<LocalInstruments>, LocalInstruments>,
-    >,
+    store: &BuiltStore<ColumnPoolService<LocalInstruments>, LocalInstruments>,
+    view: &<BuiltStore<ColumnPoolService<LocalInstruments>, LocalInstruments> as ryo_table::PackTables>::Table,
     kit: &LocalInstruments,
     rows: u32,
 ) {
@@ -141,3 +139,8 @@ fn a_lent_column_is_translated_once_inside_the_store() {
 
     assert_numeric_stays_lent(&store, &view_a, &kit, rows);
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> = ryo_store::Stores<P, I, crate::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

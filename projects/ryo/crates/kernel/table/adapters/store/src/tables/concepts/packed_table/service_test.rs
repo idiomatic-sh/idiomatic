@@ -34,7 +34,8 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     let canon_2 = intern_shape(&mut interner, &shape_a2);
     assert_eq!(canon_1, canon_2);
 
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prep_a = store.prepare(&shape_a1);
     let prep_b = store.prepare(&shape_b);
@@ -133,7 +134,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
 
 /// Builds a packed 7-column block covering File, Node, Symbol (narrow & widen), Span, Number, Flag.
 fn build_renumber_fixture(
-    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<Off>, Off>,
+    store: &mut BuiltStore<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(3));
@@ -189,7 +190,8 @@ fn build_renumber_fixture(
 
 #[test]
 fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file_const", CellKind::File),
@@ -282,7 +284,8 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
 
 #[test]
 fn renumber_maps_out_of_range_node_file_to_null() {
-    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
+    let stores =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("node", CellKind::Node)]);
     let prepared = store.prepare(&shape);
@@ -305,3 +308,9 @@ fn renumber_maps_out_of_range_node_file_to_null() {
         NULL_WORD
     );
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> =
+    crate::Stores<P, I, crate::tables::types_test::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

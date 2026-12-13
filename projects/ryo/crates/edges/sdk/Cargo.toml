@@ -51,6 +51,7 @@ thiserror.workspace = true
 dhat.workspace = true
 divan.workspace = true
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../tools/perf/runners/replay" }
+static_assertions.workspace = true
 tempfile.workspace = true
 
 [lints]

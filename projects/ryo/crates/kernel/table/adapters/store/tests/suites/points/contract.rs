@@ -47,7 +47,7 @@ const ALL_STORE_POINTS: [StorePoint; 29] = [
 
 /// Exercises pack, renumber, population, postings, full materialization, and answers on `store`.
 fn exercise_pack_population_and_answers(
-    store: &mut crate::worker_builder::Store<ColumnPoolService<LocalInstruments>, LocalInstruments>,
+    store: &mut BuiltStore<ColumnPoolService<LocalInstruments>, LocalInstruments>,
     prepared: &crate::subject::PreparedShape,
     prepared_wrong: &crate::subject::PreparedShape,
 ) {
@@ -213,3 +213,8 @@ fn store_enters_every_point() {
         assert_eq!(kit.outcomes(fallible), vec![ok, refused]);
     }
 }
+
+/// Factory for the selected test pool and recorder.
+type TestFactory<P, I> = ryo_store::Stores<P, I, crate::worker_builder::TableWorker<I>>;
+/// Concrete worker opened by the fixture.
+type BuiltStore<P, I> = <TestFactory<P, I> as ryo_table::StoreFactory>::Store;

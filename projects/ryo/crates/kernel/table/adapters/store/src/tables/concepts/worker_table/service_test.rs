@@ -12,7 +12,7 @@ fn table_rows_and_shape_report_owned_metadata() {
     let shape = test_shape(&[("n", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
     let worker = ryo_table::StoreFactory::worker(
-        &crate::tables::worker_builder::stores(pool, Off),
+        &crate::tables::types_test::worker_builder::stores(pool, Off),
         ryo_table::WorkerShare(ryo_table::Count::from(1)),
     );
     let tables = &worker.parts.context;

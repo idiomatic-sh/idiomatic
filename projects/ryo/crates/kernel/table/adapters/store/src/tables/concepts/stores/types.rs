@@ -5,9 +5,9 @@ use crate::column_pool::interface::ColumnPool;
 #[derive(Debug)]
 pub struct WorkerLease<P: ColumnPool> {
     /// Handle to the worker's share of the column pool.
-    pub pool: P,
+    pub(in crate::tables) pool: P,
     /// Restore the previous budget when the worker drops.
-    pub share: P::Share,
+    pub(in crate::tables) share: P::Share,
 }
 
 /// The run's store factory (`Send + Sync + Clone`); cloning shares the run's pool and instruments.
@@ -16,38 +16,70 @@ pub struct WorkerLease<P: ColumnPool> {
 /// and `PreparedShape`) are bound to their worker thread and cannot be sent across threads:
 ///
 /// ```compile_fail,E0277
-/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
-/// use ryo_store::tables::service::StoreService;
+/// # use instrumentation::Off;
+/// # use ryo_store::tables::concepts as parts;
+/// # type Room = parts::worker_room::service::RoomService<Off>;
+/// # type Index = parts::kept_indexes::service::IndexService<Off>;
+/// # type Population = parts::population::service::PopulationService<Off, Room, Index>;
+/// # type Worker = parts::worker_table::service::TableService<ryo_store::ColumnPoolService<Off>,
+/// #     Off, Room, Index, parts::worker_column::service::ColumnService<Off>, Population>;
+/// # type Store = ryo_store::tables::service::StoreService<Worker, Off,
+/// #     parts::distinct::service::DistinctService<Worker, Off>,
+/// #     parts::worker_writer::service::WriterService<Worker, Off>,
+/// #     parts::store::service::PackService<Off, Room, Population>,
+/// #     parts::prepared_shape::service::ShapeService<Off>,
+/// #     parts::answer_rows::service::AnswerService<Off>,
+/// #     parts::packed_table::service::ReceiveService<Off>>;
 /// fn require_send<T: Send>() {}
-/// fn check<C:FillColumns>() { require_send::<StoreService<C,instrumentation::Off,(),(),(),(),(),()>>(); }
+/// require_send::<Store>();
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
-/// use ryo_store::{WorkerTable};
+/// # use instrumentation::Off;
+/// # use ryo_store::tables::concepts as parts;
+/// # type Room = parts::worker_room::service::RoomService<Off>;
+/// # type Index = parts::kept_indexes::service::IndexService<Off>;
+/// # type Population = parts::population::service::PopulationService<Off, Room, Index>;
+/// # type Worker = parts::worker_table::service::TableService<ryo_store::ColumnPoolService<Off>,
+/// #     Off, Room, Index, parts::worker_column::service::ColumnService<Off>, Population>;
 /// fn require_send<T: Send>() {}
-/// fn check<C:FillColumns+'static>() { require_send::<WorkerTable<C>>(); }
+/// require_send::<ryo_store::WorkerTable<Worker>>();
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
-/// use ryo_store::{WorkerReader};
+/// # use instrumentation::Off;
+/// # use ryo_store::tables::concepts as parts;
+/// # type Room = parts::worker_room::service::RoomService<Off>;
+/// # type Index = parts::kept_indexes::service::IndexService<Off>;
+/// # type Population = parts::population::service::PopulationService<Off, Room, Index>;
+/// # type Worker = parts::worker_table::service::TableService<ryo_store::ColumnPoolService<Off>,
+/// #     Off, Room, Index, parts::worker_column::service::ColumnService<Off>, Population>;
 /// fn require_send<T: Send>() {}
-/// fn check<C:FillColumns+'static>() { require_send::<WorkerReader<'static, C>>(); }
+/// require_send::<ryo_store::WorkerReader<'static, Worker>>();
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
-/// use ryo_store::{WorkerWriter};
+/// # use instrumentation::Off;
+/// # use ryo_store::tables::concepts as parts;
+/// # type Room = parts::worker_room::service::RoomService<Off>;
+/// # type Index = parts::kept_indexes::service::IndexService<Off>;
+/// # type Population = parts::population::service::PopulationService<Off, Room, Index>;
+/// # type Worker = parts::worker_table::service::TableService<ryo_store::ColumnPoolService<Off>,
+/// #     Off, Room, Index, parts::worker_column::service::ColumnService<Off>, Population>;
 /// fn require_send<T: Send>() {}
-/// fn check<C:FillColumns+'static>() { require_send::<WorkerWriter<C>>(); }
+/// require_send::<ryo_store::WorkerWriter<Worker>>();
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
-/// use ryo_store::{WorkerFiller};
+/// # use instrumentation::Off;
+/// # use ryo_store::tables::concepts as parts;
+/// # type Room = parts::worker_room::service::RoomService<Off>;
+/// # type Index = parts::kept_indexes::service::IndexService<Off>;
+/// # type Population = parts::population::service::PopulationService<Off, Room, Index>;
+/// # type Worker = parts::worker_table::service::TableService<ryo_store::ColumnPoolService<Off>,
+/// #     Off, Room, Index, parts::worker_column::service::ColumnService<Off>, Population>;
 /// fn require_send<T: Send>() {}
-/// fn check<C:FillColumns+'static>() { require_send::<WorkerFiller<C>>(); }
+/// require_send::<ryo_store::WorkerFiller<Worker>>();
 /// ```
 ///
 /// ```compile_fail,E0277

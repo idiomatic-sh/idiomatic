@@ -38,7 +38,7 @@ pub(crate) trait TableHandles: FillColumns {
     /// Column index cache.
     type Indexes: Indexes;
     /// Lent column translator.
-    type Columns: LentColumns;
+    type Columns: LentColumns<Word = CellWord>;
     /// Population routing and materialization.
     type Population: Populations;
     /// Borrow the recorder attached to table operations.

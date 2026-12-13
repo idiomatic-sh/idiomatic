@@ -4,9 +4,7 @@ use super::interface::{FilledSlot, Writers};
 use super::types::{
     FillerParts, RetentionMode, ValidatedFill, WorkerFiller, WorkerWriter, WriteState,
 };
-use crate::column_pool::interface::ColumnBuffers as _;
 use crate::column_pool::interface::ColumnPool as _;
-use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::interface::Indexes as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::ColumnCache;
@@ -98,7 +96,7 @@ impl<C: FillColumns> WorkerWriter<C> {
             RetentionMode::Pooled => {
                 if displaced.capacity() > 0 {
                     let mut returned = self.context.pool().list(Count::from(1));
-                    returned.as_mut_vec().push(displaced);
+                    returned.as_mut().push(displaced);
                     self.context.pool().give(returned);
                 }
             }
@@ -202,7 +200,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         }
         WorkerWriter::from_parts(
             prepared.as_ref().clone(),
-            cols.into_vec(),
+            cols.into(),
             room,
             Rc::clone(&self.context),
         )
@@ -224,7 +222,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         }
         WorkerWriter::from_parts(
             prepared.as_ref().clone(),
-            cols.into_vec(),
+            cols.into(),
             source_rows,
             Rc::clone(&self.context),
         )
@@ -242,7 +240,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         };
         WorkerWriter::from_parts_with_retained(
             prepared.as_ref().clone(),
-            cols.into_vec(),
+            cols.into(),
             room,
             Rc::clone(&self.context),
             RetentionMode::Retained,
@@ -475,11 +473,13 @@ impl<C: TableHandles> TableFill for WorkerWriter<C> {
             } else {
                 self.room_hint
             };
-            let mut single = PoolColumns::with_capacity(Count::from(1));
+            let mut single = Vec::with_capacity(1).into();
             self.context
                 .pool()
                 .take(effective_room, Count::from(1), &mut single);
-            single.into_vec().pop().unwrap_or_default()
+            Into::<Vec<Vec<CellWord>>>::into(single)
+                .pop()
+                .unwrap_or_default()
         };
         self.next_take = Count::from(idx.saturating_add(1));
         self.context.instruments().leave(start, &[]);

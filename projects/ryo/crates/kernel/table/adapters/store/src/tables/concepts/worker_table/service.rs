@@ -2,9 +2,7 @@
 
 use super::interface::{FillColumns, TableHandles};
 use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTable, WorkerTableInner};
-use crate::column_pool::interface::ColumnBuffers as _;
 use crate::column_pool::interface::ColumnPool;
-use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::interface::IndexRows as _;
 use crate::tables::concepts::kept_indexes::interface::Indexes;
 use crate::tables::concepts::packed_words::service as words_service;
@@ -77,7 +75,7 @@ impl<P: ColumnPool, I, R, X, L, M> FillColumns for TableService<P, I, R, X, L, M
         if usize::from(width) > 0 {
             self.pool.take(RowCount::from(0), width, &mut columns);
         }
-        columns.into_vec()
+        columns.into()
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPool`, dropping
@@ -90,7 +88,7 @@ impl<P: ColumnPool, I, R, X, L, M> FillColumns for TableService<P, I, R, X, L, M
         if columns.is_empty() {
             return;
         }
-        self.pool.give(PoolColumns::from_vec(columns));
+        self.pool.give(columns.into());
     }
 }
 
@@ -138,8 +136,14 @@ impl<C: FillColumns> WorkerTable<C> {
     }
 }
 
-impl<P: ColumnPool, I: Instruments, R: WorkerRooms<I>, X: Indexes, L: LentColumns, M: Populations>
-    TableHandles for TableService<P, I, R, X, L, M>
+impl<
+    P: ColumnPool,
+    I: Instruments,
+    R: WorkerRooms<I>,
+    X: Indexes,
+    L: LentColumns<Word = CellWord>,
+    M: Populations,
+> TableHandles for TableService<P, I, R, X, L, M>
 {
     type Table = WorkerTable<Self>;
     type Filled = FilledInner;

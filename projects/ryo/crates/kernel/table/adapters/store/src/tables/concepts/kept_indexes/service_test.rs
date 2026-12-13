@@ -59,8 +59,10 @@ impl Instruments for PointCounter {
 #[test]
 fn an_index_is_built_once_per_column_and_kept() {
     let kit = PointCounter::default();
-    let stores =
-        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::tables::types_test::worker_builder::stores(
+        ColumnPoolService::new(kit.clone()),
+        kit.clone(),
+    );
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("k", CellKind::Number), ("v", CellKind::Number)]);
     let prepared = store.prepare(&shape);

@@ -61,6 +61,7 @@ impl Drop for CountedShare {
 }
 
 impl ColumnPool for CountingPool {
+    type Batch = PoolColumns;
     type Share = CountedShare;
 
     fn share(&self, _share: WorkerShare) -> Self::Share {

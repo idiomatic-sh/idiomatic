@@ -1,7 +1,7 @@
 //! Per-thread size-class column pool and worker share guard.
 
+use super::interface::ColumnBatch;
 use super::interface::ColumnPool;
-use super::interface::{ColumnBatch, ColumnBuffers};
 use super::types::{
     ActiveShares, CellBudget, PoolColumns, PoolRegistry, ShareEntry, ShareId, SizeClass,
     ThreadPool, ThreadSlot,
@@ -25,11 +25,6 @@ impl PoolColumns {
         Self {
             columns: Vec::with_capacity(usize::from(width)),
         }
-    }
-
-    /// Wraps an internal column vector list for transfer across the pool contract.
-    pub(crate) fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
-        Self { columns }
     }
 }
 impl ColumnBatch for PoolColumns {
@@ -55,18 +50,6 @@ impl ColumnBatch for PoolColumns {
         }
     }
 }
-impl ColumnBuffers for PoolColumns {
-    /// Extracts the underlying column vectors inside the store crate.
-    fn into_vec(self) -> Vec<Vec<CellWord>> {
-        self.columns
-    }
-
-    /// Borrows the underlying column vectors mutably inside the store crate.
-    fn as_mut_vec(&mut self) -> &mut Vec<Vec<CellWord>> {
-        &mut self.columns
-    }
-}
-
 /// Build 139's per-thread size-class pool, the one `ColumnPool` the edges pass.
 #[derive(Clone, Debug)]
 pub struct ColumnPoolService<I> {
@@ -143,7 +126,7 @@ impl<I: Instruments> ColumnPoolService<I> {
         if count == 0 && released == 0 {
             return;
         }
-        let list = columns.into_vec();
+        let list = columns.columns;
         let start = self.kit.enter(StorePoint::PoolGive.into());
         let mut retained_cells = CellBudget(0_usize);
         let dropped_list = if let Some(slot) = &self.bound_slot {
@@ -267,6 +250,7 @@ impl Drop for PoolShare {
 }
 
 impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
+    type Batch = PoolColumns;
     type Share = PoolShare;
 
     fn share(&self, share: WorkerShare) -> Self::Share {
@@ -347,14 +331,14 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
                 },
             ],
         );
-        PoolColumns::from_vec(list)
+        PoolColumns::from(list)
     }
 
     fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns) {
         let requested_rows = usize::from(room);
         let count = usize::from(columns);
         let start = self.kit.enter(StorePoint::PoolTake.into());
-        let target = into.as_mut_vec();
+        let target = into.as_mut();
         target.reserve(count);
         let start_len = target.len();
         if count > 0 {
@@ -414,7 +398,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         let requested_rows = usize::from(room);
         let count = usize::from(columns);
         let start = self.kit.enter(StorePoint::PoolTake.into());
-        let target = into.as_mut_vec();
+        let target = into.as_mut();
         target.reserve(count);
         let mut capacity_sum = 0_usize;
         for _ in 0..count {

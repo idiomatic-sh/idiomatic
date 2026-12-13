@@ -1,4 +1,4 @@
-pub(crate) mod interface;
+pub mod interface;
 pub mod service;
 pub mod types;
 

@@ -1775,3 +1775,13 @@ fn fails() {
 fn rejects() {
     run(CASES, Word::Rejects, subject);
 }
+
+/// Verify the actual worker graph chosen by this composition root. Every
+/// handle borrowing worker storage must stay on the worker that owns it.
+type LocalStore = <super::composition::SdkStores<InstrumentsOff> as ryo_table::StoreFactory>::Store;
+static_assertions::assert_not_impl_any!(LocalStore: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::PackTables>::Table: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Reader<'static>: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Writer: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Filler: Send);
+static_assertions::assert_not_impl_any!(<LocalStore as ryo_table::Tables>::Prepared: Send);

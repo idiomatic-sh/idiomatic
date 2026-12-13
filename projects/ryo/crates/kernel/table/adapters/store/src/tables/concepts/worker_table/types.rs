@@ -3,7 +3,6 @@
 use super::interface::FillColumns;
 
 use crate::column_pool::interface::ColumnPool as _;
-use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::types::ColumnCache;
@@ -77,10 +76,16 @@ pub(crate) struct WorkerTableInner<C: FillColumns> {
 /// Internal table layout is private and cannot be reached by callers:
 ///
 /// ```compile_fail,E0616
-/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// # use instrumentation::Off;
+/// # use ryo_store::tables::concepts as parts;
+/// # type Room = parts::worker_room::service::RoomService<Off>;
+/// # type Index = parts::kept_indexes::service::IndexService<Off>;
+/// # type Population = parts::population::service::PopulationService<Off, Room, Index>;
+/// # type Worker = parts::worker_table::service::TableService<ryo_store::ColumnPoolService<Off>,
+/// #     Off, Room, Index, parts::worker_column::service::ColumnService<Off>, Population>;
 /// use ryo_store::WorkerTable;
 ///
-/// fn expose<C: FillColumns>(table: &WorkerTable<C>) {
+/// fn expose(table: &WorkerTable<Worker>) {
 ///     let _ = &table.inner;
 /// }
 /// ```
@@ -112,11 +117,9 @@ impl<C: FillColumns> Drop for WorkerTable<C> {
                     let columns = core::mem::take(&mut owned.columns);
                     let retained = owned.retained_cells;
                     if usize::from(retained) > 0 {
-                        context
-                            .pool()
-                            .give_retained(retained, PoolColumns::from_vec(columns));
+                        context.pool().give_retained(retained, columns.into());
                     } else if !columns.is_empty() || columns.capacity() > 0 {
-                        context.pool().give(PoolColumns::from_vec(columns));
+                        context.pool().give(columns.into());
                     } else {
                         // Empty unretained column vector needs no pool return.
                     }

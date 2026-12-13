@@ -9,8 +9,9 @@ use std::rc::Rc;
 
 #[test]
 fn filled_and_written_tables_share_the_allocating_worker() {
-    let mut store = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off)
-        .worker(WorkerShare(Count::from(1)));
+    let mut store =
+        crate::tables::types_test::worker_builder::stores(ColumnPoolService::new(Off), Off)
+            .worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(&test_shape(&[("id", CellKind::Number)]));
     let mut writer = store.write(&prepared, 1_usize.into());
     writer.row(&[3_u64.into()]);

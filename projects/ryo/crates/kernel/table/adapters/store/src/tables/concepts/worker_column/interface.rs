@@ -5,6 +5,8 @@ use ryo_table::{CellKind, CellWord, ColumnNumber, RowNumber, WordMap};
 
 /// Translate file-local columns and cache repeated reads.
 pub(crate) trait LentColumns {
+    /// Translated words preserve node ordinals.
+    type Word: NodeWord;
     /// Reads one cell of a lent column, installing a full translation once `asked * 8 >= rows`.
     fn lent_cell(
         &self,
@@ -14,7 +16,7 @@ pub(crate) trait LentColumns {
         slice: &[CellWord],
         kind: CellKind,
         words: Option<&WordMap>,
-    ) -> CellWord;
+    ) -> Self::Word;
     /// Opens a cursor on a lent column, installing a full translation once `asked * 4 >= rows`.
     fn lent_column<'c>(
         &self,
