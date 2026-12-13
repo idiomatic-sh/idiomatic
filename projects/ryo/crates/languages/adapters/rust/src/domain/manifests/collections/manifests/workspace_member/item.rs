@@ -16,7 +16,7 @@ pub(crate) struct WorkspaceMemberItem;
 // which is what this relation says of it: no row; a manifest the run does not list is numbered after the files it lists.
 ryo_language::reads! {
     WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, symbols, kit|
-    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService::new(kit).located_of(input.request.files, packages))) {
+    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService::new(kit).located_of(&input.derived.placement.listed, packages))) {
         each (&located.packages.refused) as refused {
             when identity(PackagesService.refused_membership(refused)) {
                 Analysis::Unanalyzed => {

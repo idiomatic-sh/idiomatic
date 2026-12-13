@@ -171,7 +171,7 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
         .iter()
         .map(|path| ryo_language::FilePath::from((*path).to_owned()))
         .collect();
-    let mut placed: Vec<(u32, String)> = PackagesService
+    let mut placed: Vec<(u32, String)> = reader
         .numbered(&files, &packages)
         .into_iter()
         .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))

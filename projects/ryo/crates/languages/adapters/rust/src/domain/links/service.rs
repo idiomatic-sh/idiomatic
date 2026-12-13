@@ -6,11 +6,7 @@ use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
 use crate::domain::package_index::interface::PackageIndex;
-use crate::domain::package_index::service::PackageIndexService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
 use crate::domain::paths::interface::Paths;
-use crate::domain::paths::service::PathsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{
@@ -45,37 +41,6 @@ fn link_span(link: &SourceDependencyLink) -> ryo_language::ByteSpan {
     ryo_language::ByteSpan {
         start: link.start,
         end: link.end,
-    }
-}
-
-/// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
-#[must_use = "discarding the returned value drops computed data"]
-fn packaged_in(
-    files: &[FilePath],
-    packages: &Packages,
-    indexed: crate::domain::package_index::types::IndexedProject,
-) -> Packaged {
-    let crate::domain::package_index::types::IndexedProject {
-        kept,
-        owners: index,
-    } = indexed;
-    let placed: Vec<Placed> = files
-        .iter()
-        .enumerate()
-        .filter(|(_, file)| kept.contains(&RepoPath(file.as_ref().into())))
-        .filter_map(|(place, file)| {
-            let directory =
-                PackageIndexService.package_of(&index, &RepoPath(file.as_ref().into()))?;
-            Some(Placed {
-                place: ListIndex(place),
-                package: PathsService.manifest_in(directory),
-            })
-        })
-        .collect();
-    Packaged {
-        files: placed,
-        listed: PackagesService.numbered(files, packages),
-        refused: packages.refused.clone(),
     }
 }
 
@@ -253,15 +218,6 @@ impl super::interface::Links for LinksService {
         link_span(link)
     }
 
-    fn packaged_in(
-        &self,
-        files: &[FilePath],
-        packages: &Packages,
-        indexed: crate::domain::package_index::types::IndexedProject,
-    ) -> Packaged {
-        packaged_in(files, packages, indexed)
-    }
-
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed> {
         gaps_in(trees)
     }
@@ -299,6 +255,39 @@ impl<
             modules,
             notes,
             instruments,
+        }
+    }
+
+    /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
+    fn packaged_in(
+        &self,
+        files: &[FilePath],
+        packages: &Packages,
+        listed: BTreeMap<RepoPath, ryo_language::FileId>,
+        indexed: crate::domain::package_index::types::IndexedProject,
+    ) -> Packaged {
+        let crate::domain::package_index::types::IndexedProject {
+            kept,
+            owners: index,
+        } = indexed;
+        let placed: Vec<Placed> = files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| kept.contains(&RepoPath(file.as_ref().into())))
+            .filter_map(|(place, file)| {
+                let directory = self
+                    .index
+                    .package_of(&index, &RepoPath(file.as_ref().into()))?;
+                Some(Placed {
+                    place: ListIndex(place),
+                    package: self.paths.manifest_in(directory),
+                })
+            })
+            .collect();
+        Packaged {
+            files: placed,
+            listed,
+            refused: packages.refused.clone(),
         }
     }
 

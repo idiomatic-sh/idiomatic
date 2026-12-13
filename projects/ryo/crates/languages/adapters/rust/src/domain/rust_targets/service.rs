@@ -2,7 +2,6 @@
 //! pass has been told; what it has not been told, it wants.
 
 use crate::domain::paths::interface::Paths;
-use crate::domain::paths::service::PathsService;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::constants::{
@@ -200,20 +199,20 @@ pub(crate) struct RustTargetsService;
 
 impl super::interface::RustTargets for RustTargetsService {
     type Discovery<P: Paths> = TargetDiscovery<P>;
-    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::TargetBatch<'i, I>;
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::TargetBatch { instruments }
-    }
-
+    type Batch<I: ryo_language::Instruments, P: Paths> = super::types::TargetBatch<I, P>;
     fn crate_name(&self, name: &PackageName) -> TargetName {
         crate_name(name)
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Batch for super::types::TargetBatch<'_, I> {
+impl<I: ryo_language::Instruments, P: Paths> super::interface::Batch
+    for super::types::TargetBatch<I, P>
+{
+    type Paths = P;
+    type Instruments = I;
+    fn new(paths: P, instruments: I) -> Self {
+        Self { paths, instruments }
+    }
     fn visit_roots(
         &self,
         files: &BTreeSet<RepoPath>,
@@ -230,13 +229,14 @@ impl<I: ryo_language::Instruments> super::interface::Batch for super::types::Tar
                 for manifest in files.iter().filter(|path| {
                     path.rsplit('/').next() == Some(crate::domain::paths::constants::MANIFEST)
                 }) {
-                    let package = PathsService.directory_of(manifest);
+                    let package = self.paths.directory_of(manifest);
                     let declared: Vec<RepoPath> = roots
                         .get(&package)
                         .into_iter()
                         .flatten()
                         .filter_map(|root| {
-                            PathsService.join(&RepoPath(Box::default()), &Relative(root.0.clone()))
+                            self.paths
+                                .join(&RepoPath(Box::default()), &Relative(root.0.clone()))
                         })
                         .filter(|root| files.contains(root))
                         .collect();

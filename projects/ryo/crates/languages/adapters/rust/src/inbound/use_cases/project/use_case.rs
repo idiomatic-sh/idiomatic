@@ -17,10 +17,10 @@ use crate::domain::manifests::collections::manifests::{
 };
 use crate::domain::manifests::interface::Manifests as _;
 use crate::domain::module_tree::types::ModuleSegment;
-use crate::domain::package_index::interface::BuildIndex;
+use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
-use crate::domain::packages::interface::{Packages as _, ReadPackages};
+use crate::domain::packages::interface::ReadPackages;
 use crate::domain::packages::types::{PackageRefusal, Packages};
 use crate::domain::paths::interface::{Paths as _, SelectProject};
 use crate::domain::paths::types::{
@@ -83,10 +83,6 @@ pub(crate) trait ProjectPorts: Send + Sync {
     type Links: crate::domain::links::interface::Links + Send + Sync;
     /// Project link analysis.
     fn links(&self) -> &Self::Links;
-    /// Package listing and identification.
-    type Packages: crate::domain::packages::interface::Packages + Send + Sync;
-    /// Package listing and identification.
-    fn packages(&self) -> &Self::Packages;
     /// Cargo platform batches.
     type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
     /// Cargo platform batches.
@@ -107,7 +103,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Per-file note codec adapter.
     type Notes: NotesPort;
     /// Builds the file and package ownership index before linking.
-    type Indexer: BuildIndex;
+    type Indexer: PackageIndex;
     /// Selects project work from the supplied manifest paths and requested relations.
     type Selector: SelectProject;
     /// Reads each round of Cargo package discovery.
@@ -560,11 +556,36 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
         };
         let unlisted = self
             .env
-            .packages()
+            .package_reader()
             .unlisted_among(request.files, &packages)
             .into_iter()
             .map(|manifest| FilePath::from(manifest.0.into_string()))
             .collect();
+        if request.wanted.iter().any(|relation| {
+            matches!(
+                relation,
+                ryo_language::Relation::FilePackage
+                    | ryo_language::Relation::WorkspaceMember
+                    | ryo_language::Relation::PackageDependency
+            )
+        }) {
+            let listed = self.env.package_reader().numbered(request.files, &packages);
+            if request
+                .wanted
+                .contains(&ryo_language::Relation::FilePackage)
+            {
+                let indexed =
+                    self.env
+                        .indexer()
+                        .build(request.files, &packages.outputs, &packages.roots);
+                derived.placement =
+                    self.env
+                        .merger()
+                        .packaged_in(request.files, &packages, listed, indexed);
+            } else {
+                derived.placement.listed = listed;
+            }
+        }
         derived.packages = Some(packages);
         Ok(Resolved {
             observed_entries: receipt,

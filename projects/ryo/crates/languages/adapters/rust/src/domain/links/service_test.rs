@@ -2,8 +2,7 @@
 
 use crate::domain::links::interface::{Links as _, MergeLinks as _};
 use crate::domain::links::service::LinksService;
-use crate::domain::package_index::interface::{BuildIndex as _, PackageIndex as _};
-use crate::domain::package_index::service::PackageIndexService;
+use crate::domain::package_index::interface::PackageIndex as _;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{ExternCrate, Externs, LinkRun, Linked, SourceDependencyLink};
@@ -18,7 +17,7 @@ use crate::domain::paths::types::Section;
 use ryo_language::{FilePath, Offset};
 
 /// A scenario: a repository of files with their facts, and what to link.
-pub(super) type Input = fn() -> Repository;
+pub(super) type Fixture = fn() -> Repository;
 /// The links as `source -> target`, then the files analyzed, all by path.
 pub(super) type Value = &'static str;
 pub(super) type Failure = ();
@@ -183,23 +182,41 @@ fn files_in_an_output_directory_belong_to_no_package() -> Repository {
 }
 
 /// The rows of this part's cases.
+/// The production worker and its substitution control.
+#[derive(Clone, Copy)]
+enum Scenario {
+    /// Original project fixtures.
+    Original(Fixture),
+    /// Swap one project collaborator and compare outcomes.
+    Injected,
+}
+
+/// Case input for the worker fixtures and substitution control.
+type Input = Scenario;
+
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("file_placement_uses_the_selected_ownership_index"),
+        word: Word::Succeeds,
+        input: || Scenario::Injected,
+        expect: Expect::Value("selected"),
+    },
     Case {
         name: CaseName("a_path_from_the_crate_root_names_the_file_of_the_module"),
         word: Word::Succeeds,
-        input: || a_path_from_the_crate_root,
+        input: || Scenario::Original(a_path_from_the_crate_root),
         expect: Expect::Value("p/src/b.rs -> p/src/c.rs | p/src/b.rs p/src/c.rs p/src/lib.rs"),
     },
     Case {
         name: CaseName("a_child_named_bare_is_the_file_of_the_child"),
         word: Word::Succeeds,
-        input: || a_child_named_bare,
+        input: || Scenario::Original(a_child_named_bare),
         expect: Expect::Value("p/src/lib.rs -> p/src/b.rs | p/src/b.rs p/src/lib.rs"),
     },
     Case {
         name: CaseName("super_goes_to_the_module_above"),
         word: Word::Succeeds,
-        input: || a_path_from_the_module_above,
+        input: || Scenario::Original(a_path_from_the_module_above),
         expect: Expect::Value(
             "p/src/a/b.rs -> p/src/s.rs | p/src/a.rs p/src/a/b.rs p/src/lib.rs p/src/s.rs",
         ),
@@ -207,30 +224,30 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_file_no_crate_root_declares_is_not_analyzed"),
         word: Word::Succeeds,
-        input: || a_file_no_crate_root_declares_is_not_analyzed,
+        input: || Scenario::Original(a_file_no_crate_root_declares_is_not_analyzed),
         expect: Expect::Value(" | p/src/lib.rs"),
     },
     Case {
         name: CaseName("a_file_with_a_syntax_error_is_not_analyzed"),
         word: Word::Succeeds,
-        input: || a_file_with_a_syntax_error_is_not_analyzed,
+        input: || Scenario::Original(a_file_with_a_syntax_error_is_not_analyzed),
         expect: Expect::Value(" | p/src/lib.rs"),
     },
     Case {
         name: CaseName("a_path_into_its_own_file_is_no_dependency"),
         word: Word::Succeeds,
-        input: || a_path_into_its_own_file_is_no_dependency,
+        input: || Scenario::Original(a_path_into_its_own_file_is_no_dependency),
         expect: Expect::Value(" | p/src/b.rs p/src/lib.rs"),
     },
     Case {
         name: CaseName("files_in_an_output_directory_belong_to_no_package"),
         word: Word::Succeeds,
-        input: || files_in_an_output_directory_belong_to_no_package,
+        input: || Scenario::Original(files_in_an_output_directory_belong_to_no_package),
         expect: Expect::Value("p/src/b.rs -> p/src/c.rs | p/src/b.rs p/src/c.rs p/src/lib.rs"),
     },
 ];
 
-pub(super) fn subject(made: Input) -> Value {
+pub(super) fn subject(made: Fixture) -> Value {
     let made = made();
     let files: Vec<FilePath> = made
         .files
@@ -305,7 +322,12 @@ pub(super) fn subject(made: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, |input| {
+        Ok(match input {
+            Scenario::Original(fixture) => subject(fixture),
+            Scenario::Injected => file_placement_uses_the_selected_ownership_index(),
+        })
+    });
 }
 
 /// Links the files one after the other: the same pieces the `project` contract spreads over the machine.
@@ -319,9 +341,7 @@ fn link(
     let crate::domain::package_index::types::IndexedProject {
         kept,
         owners: packages,
-    } = PackageIndexService
-        .builder(crate::fixtures::contract::QuietKit)
-        .build(files, outputs, roots);
+    } = crate::package_index(crate::fixtures::contract::QuietKit).build(files, outputs, roots);
     let run = LinkRun {
         kept: &kept,
         files,
@@ -350,3 +370,45 @@ fn link(
 mod aliases;
 #[cfg(test)]
 mod external;
+
+/// Ownership replacement for the file placement pass.
+struct NoOwner;
+
+impl crate::domain::package_index::interface::PackageIndex for NoOwner {
+    fn build(
+        &self,
+        files: &[FilePath],
+        outputs: &[RepoPath],
+        roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
+    ) -> crate::domain::package_index::types::IndexedProject {
+        crate::package_index(crate::fixtures::contract::QuietKit).build(files, outputs, roots)
+    }
+    fn package_of<'a>(
+        &self,
+        _: &'a crate::domain::package_index::types::Index,
+        _: &RepoPath,
+    ) -> Option<&'a RepoPath> {
+        None
+    }
+}
+
+fn file_placement_uses_the_selected_ownership_index() -> Value {
+    use crate::fixtures::contract::QuietKit;
+    let files = ["p/Cargo.toml", "p/src/lib.rs"].map(|name| FilePath::from(name.to_owned()));
+    let packages = crate::domain::packages::types::Packages::default();
+    let indexed = || crate::package_index(QuietKit).build(&files, &[], &packages.roots);
+    let worker = crate::link_merger(QuietKit);
+    let baseline = worker.packaged_in(&files, &packages, BTreeMap::new(), indexed());
+    assert_eq!(baseline.files.len(), 2);
+    let swapped = super::types::LinkMerger::new(
+        worker.paths,
+        worker.dependencies,
+        NoOwner,
+        worker.modules,
+        worker.notes,
+        worker.instruments,
+    );
+    let changed = swapped.packaged_in(&files, &packages, BTreeMap::new(), indexed());
+    assert_eq!(changed.files.len(), 0);
+    "selected"
+}

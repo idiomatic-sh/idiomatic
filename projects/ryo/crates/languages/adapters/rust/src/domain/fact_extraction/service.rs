@@ -360,6 +360,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtraction
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Stable measurement name retained across the provider migration.
                 stringify!(NoteExtractor.note_of)
             )));
         let mut note = Note {

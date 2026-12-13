@@ -44,20 +44,6 @@ pub(crate) trait Packages {
     fn is_unanalyzed(&self, packages: &super::types::Packages, dependency: &Dependency)
     -> Analysis;
 
-    /// The manifests the packages name that are not among the `files` the run lists.
-    fn unlisted_among(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> Vec<RepoPath>;
-
-    /// The number of each manifest the packages name.
-    fn numbered(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> BTreeMap<RepoPath, ryo_language::FileId>;
-
     /// Why a dependency on a package that no workspace holds leaves the rows partly read.
     fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause;
 }
@@ -94,6 +80,25 @@ pub(crate) trait ReadPackages {
         candidate: &RepoPath,
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
+    /// Gather manifest paths for package members, dependencies and target roots.
+    fn named_manifests(
+        &self,
+        packages: &super::types::Packages,
+    ) -> std::collections::BTreeSet<RepoPath>;
+    /// The manifests the packages name that are not among the `files` the run lists.
+    fn unlisted_among(
+        &self,
+        files: &[ryo_language::FilePath],
+        packages: &super::types::Packages,
+    ) -> Vec<RepoPath>;
+
+    /// The number of each manifest the packages name.
+    fn numbered(
+        &self,
+        files: &[ryo_language::FilePath],
+        packages: &super::types::Packages,
+    ) -> BTreeMap<RepoPath, ryo_language::FileId>;
+
     /// Select supplied Cargo manifests in the caller's order.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
 

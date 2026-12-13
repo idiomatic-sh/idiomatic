@@ -34,14 +34,6 @@ pub(crate) trait Links {
     /// Where the path of a link is written.
     fn link_span(&self, link: &SourceDependencyLink) -> ryo_language::ByteSpan;
 
-    /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
-    fn packaged_in(
-        &self,
-        files: &[FilePath],
-        packages: &Packages,
-        indexed: crate::domain::package_index::types::IndexedProject,
-    ) -> Packaged;
-
     /// The modules that could not be followed in any of the trees, each once.
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed>;
 
@@ -75,6 +67,15 @@ pub(crate) trait MergeLinks {
         notes: Self::Notes,
         instruments: Self::Instruments,
     ) -> Self;
+    /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
+    fn packaged_in(
+        &self,
+        files: &[FilePath],
+        packages: &Packages,
+        listed: BTreeMap<RepoPath, ryo_language::FileId>,
+        indexed: crate::domain::package_index::types::IndexedProject,
+    ) -> Packaged;
+
     /// The dependencies of one file and whether it was analyzed.
     fn examine(
         &self,

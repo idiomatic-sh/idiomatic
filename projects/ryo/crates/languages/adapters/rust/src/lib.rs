@@ -15,13 +15,11 @@ use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
-use crate::domain::package_index::{
-    interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
-};
+use crate::domain::package_index::service::PackageIndexService;
 use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
-use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
+use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
 use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
@@ -190,13 +188,36 @@ where
     CargoBatch::new(domain::rust_targets::service::RustTargetsService, kit)
 }
 
+/// Project request selector for the provider's repository path conventions.
+type CargoSelection<I> = <PathsService as domain::paths::interface::Paths>::Selector<I>;
+
+/// Provider-owned enumeration of retained Cargo targets.
+type CargoTargets<I> = <domain::rust_targets::service::RustTargetsService as domain::rust_targets::interface::RustTargets>::Batch<I, PathsService>;
+/// Bind Cargo target enumeration to the repository path conventions.
+fn target_batch<I>(kit: I) -> CargoTargets<I>
+where
+    I: Instruments,
+{
+    use domain::rust_targets::interface::Batch as _;
+    CargoTargets::new(PathsService, kit)
+}
+/// Package ownership for a resolved project.
+type CargoIndex<I> = PackageIndexService<I, PathsService, CargoTargets<I>>;
+/// Choose repository paths and target enumeration once per indexer.
+fn package_index<I>(kit: I) -> CargoIndex<I>
+where
+    I: Instruments,
+{
+    PackageIndexService::new(PathsService, target_batch(kit.clone()), kit)
+}
+
 /// Per-project module traversal and link resolution selected for Rust.
 type CargoLinker<I> = <LinksService as domain::links::interface::Links>::Merger<
     I,
     domain::fact_notes::service::FactNotesService<I>,
     PathsService,
     CargoBatch<I>,
-    PackageIndexService,
+    CargoIndex<I>,
     domain::module_tree::service::ModuleTreeService<I, PathsService>,
 >;
 
@@ -208,7 +229,7 @@ where
     LinkMerger::new(
         PathsService,
         dependency_batch(kit.clone()),
-        PackageIndexService,
+        package_index(kit.clone()),
         domain::module_tree::service::ModuleTreeService::new(PathsService, kit.clone()),
         domain::fact_notes::service::FactNotesService::new(kit.clone()),
         kit,
@@ -222,17 +243,15 @@ where
     I: Instruments,
 {
     /// Indexes retained repository files before linking.
-    indexer: PackageIndexBuilder<I>,
+    indexer: CargoIndex<I>,
     /// Decides which project phases the request requires.
-    selector: ProjectSelector<I>,
+    selector: CargoSelection<I>,
     /// Reads packages once per workspace discovery round.
     package_reader: CargoReader<I>,
     /// Repository path semantics.
     paths: PathsService,
     /// Project link analysis.
     links: LinksService,
-    /// Package listing and identification.
-    packages: PackagesService,
     /// Cargo platform batches.
     platforms: CargoPlatforms<I>,
     /// Project receipt construction.
@@ -267,8 +286,8 @@ where
     type Scheduler = S;
     type Conditions = C;
     type Notes = N;
-    type Indexer = PackageIndexBuilder<I>;
-    type Selector = ProjectSelector<I>;
+    type Indexer = CargoIndex<I>;
+    type Selector = CargoSelection<I>;
     type PackageReader = CargoReader<I>;
     type Merger = CargoLinker<I>;
     type Kit = I;
@@ -314,10 +333,6 @@ where
     type Links = LinksService;
     fn links(&self) -> &Self::Links {
         &self.links
-    }
-    type Packages = PackagesService;
-    fn packages(&self) -> &Self::Packages {
-        &self.packages
     }
     type Platforms = CargoPlatforms<I>;
     fn platforms(&self) -> &Self::Platforms {
@@ -376,11 +391,10 @@ where
     I: Instruments,
 {
     ProjectContract::new(RustProjectPorts {
-        indexer: PackageIndexService.builder(instruments.clone()),
-        selector: PathsService.selector(instruments.clone()),
+        indexer: package_index(instruments.clone()),
+        selector: CargoSelection::new(instruments.clone()),
         paths: PathsService,
         links: LinksService,
-        packages: PackagesService,
         platforms: platform_batch(instruments.clone()),
         context: ProjectContextService,
         package_reader: package_reader(instruments.clone()),

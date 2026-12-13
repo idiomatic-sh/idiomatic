@@ -147,6 +147,8 @@ fn target_names(rows: &[Vec<Cell>]) -> Vec<String> {
 /// Scenarios for `mention`.
 #[derive(Clone, Copy)]
 enum Scenario {
+    /// Compare the selected syntax reader with the production worker.
+    Injected,
     /// Walks `tests/fixtures/relations/mention/input.rs` and compares every column and row.
     Fixture,
     /// Negative case: ordinary identifiers outside any `TokenTree` produce zero `mention` rows.
@@ -168,6 +170,12 @@ type Failure = ();
 
 /// Case table for `mention`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("detached_identifiers_do_not_produce_mentions"),
+        word: Word::Succeeds,
+        input: || Scenario::Injected,
+        expect: Expect::Value("selected"),
+    },
     Case {
         name: CaseName("a_row_is_5_numbers_in_column_order"),
         word: Word::Succeeds,
@@ -203,6 +211,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `mention` scenarios without leaking heap allocations.
 fn subject(scenario: Input) -> Value {
     match scenario {
+        Scenario::Injected => detached_identifiers_do_not_produce_mentions(),
         Scenario::Fixture => {
             let (complete, columns, rows) = run_mention("mention/input.rs", INPUT);
             let Expected {
@@ -289,4 +298,98 @@ fn subject(scenario: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Treat all elements as their own parents so identifiers cannot have a token-tree parent.
+struct Detached(ryo_language::ElementReadsService);
+use ryo_language::{
+    ChildOrdinal, Children, Count, Diagnostic, Elements, FirstToken, Flags, KindBits, Offset,
+    Position, Symbol,
+};
+impl ryo_language::ElementReads for Detached {
+    fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e> {
+        self.0.children(elements, parent)
+    }
+    fn diagnostic_count(&self, elements: &Elements) -> Count {
+        self.0.diagnostic_count(elements)
+    }
+    fn diagnostics<'e>(&self, elements: &'e Elements) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
+        self.0.diagnostics(elements)
+    }
+    fn end_at(&self, elements: &Elements, position: Position) -> Offset {
+        self.0.end_at(elements, position)
+    }
+    fn end_of(&self, elements: &Elements) -> Position {
+        self.0.end_of(elements)
+    }
+    fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
+        self.0.first_token_text(elements, of)
+    }
+    fn flags_at(&self, elements: &Elements, at: Position) -> Flags {
+        self.0.flags_at(elements, at)
+    }
+    fn kind_at(&self, elements: &Elements, position: Position) -> KindBits {
+        self.0.kind_at(elements, position)
+    }
+    fn last_at(&self, elements: &Elements, at: Position) -> Position {
+        self.0.last_at(elements, at)
+    }
+    fn ordinal_at(&self, elements: &Elements, at: Position) -> ChildOrdinal {
+        self.0.ordinal_at(elements, at)
+    }
+    fn parent_at(&self, _: &Elements, at: Position) -> Position {
+        at
+    }
+    fn positions(&self, elements: &Elements) -> impl Iterator<Item = Position> {
+        self.0.positions(elements)
+    }
+    fn start_at(&self, elements: &Elements, position: Position) -> Offset {
+        self.0.start_at(elements, position)
+    }
+    fn text_at(&self, elements: &Elements, at: Position) -> Symbol {
+        self.0.text_at(elements, at)
+    }
+}
+
+fn detached_identifiers_do_not_produce_mentions() -> Value {
+    use super::interface::Mention as _;
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::Dictionaries as _;
+    let piece =
+        crate::scripted_tree!(SourceFile { TokenTree { LParen("("),Ident("target"),RParen(")") } });
+    let (mut elements, mut symbols, text) =
+        crate::outbound::syntax::fixtures::script::table_of(&piece);
+    let shapes = crate::rust_shapes(QuietKit);
+    let mut file = crate::domain::file_view::types::RustFile {
+        shapes: &shapes,
+        elements: &mut elements,
+        source: ByteSlice::from(text.as_bytes()),
+        file: FileId::from(0_u32),
+        symbols: &mut symbols,
+        model: &mut crate::domain::model::types::ReadIndexes::default(),
+    };
+    let mut words = ryo_language::DictionaryFactory::new(QuietKit)
+        .layer(&ryo_language::FrozenDictionary::default());
+    let mut baseline = ColumnSink::default();
+    let mut swapped = ColumnSink::default();
+    let selected = super::service::MentionService::new(
+        crate::domain::file_view::service::FileViewService,
+        Detached(ryo_language::ElementReadsService),
+        ryo_language::CellsService,
+        crate::domain::scopes::service::ScopesService,
+        QuietKit,
+    );
+    assert!(matches!(
+        crate::mentions(QuietKit).fill(&mut file, &mut words, &mut baseline),
+        FileRows::Complete
+    ));
+    assert!(matches!(
+        selected.fill(&mut file, &mut words, &mut swapped),
+        FileRows::Complete
+    ));
+    assert_eq!(baseline.columns.len(), 5);
+    assert!(baseline.columns.iter().all(|column| column.len() == 1));
+    assert_eq!(swapped.columns.len(), 5);
+    assert!(swapped.columns.iter().all(Vec::is_empty));
+    "selected"
 }

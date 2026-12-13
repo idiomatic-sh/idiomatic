@@ -6,12 +6,8 @@ use crate::domain::links::service::LinksService;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
-use crate::domain::package_index::{
-    interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
-};
-use crate::domain::packages::service::PackagesService;
 use crate::domain::paths::types::Section;
-use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
+use crate::domain::paths::{interface::SelectProject as _, service::PathsService};
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::outbound::conditions::factory::cargo_platform;
@@ -40,17 +36,15 @@ pub(crate) struct Wrote {
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
 pub(crate) struct FakeProjectPorts<M, P, C, N> {
     /// Indexes retained repository files before linking.
-    indexer: PackageIndexBuilder<QuietKit>,
+    indexer: crate::CargoIndex<QuietKit>,
     /// Decides which project phases the request requires.
-    selector: ProjectSelector<QuietKit>,
+    selector: crate::CargoSelection<QuietKit>,
     /// Reads packages once per workspace discovery round.
     package_reader: crate::CargoReader<QuietKit>,
     /// Repository path semantics.
     paths: PathsService,
     /// Project link analysis.
     links: LinksService,
-    /// Package listing and identification.
-    packages: PackagesService,
     /// Cargo platform batches.
     platforms: crate::CargoPlatforms<QuietKit>,
     /// Project receipt construction.
@@ -85,8 +79,8 @@ where
     type Scheduler = JobSchedulingFake;
     type Conditions = C;
     type Notes = N;
-    type Indexer = PackageIndexBuilder<QuietKit>;
-    type Selector = ProjectSelector<QuietKit>;
+    type Indexer = crate::CargoIndex<QuietKit>;
+    type Selector = crate::CargoSelection<QuietKit>;
     type PackageReader = crate::CargoReader<QuietKit>;
     type Merger = crate::CargoLinker<QuietKit>;
     type Kit = QuietKit;
@@ -134,10 +128,6 @@ where
     type Links = LinksService;
     fn links(&self) -> &Self::Links {
         &self.links
-    }
-    type Packages = PackagesService;
-    fn packages(&self) -> &Self::Packages {
-        &self.packages
     }
     type Platforms = crate::CargoPlatforms<QuietKit>;
     fn platforms(&self) -> &Self::Platforms {
@@ -416,11 +406,10 @@ pub(crate) fn use_case(
         files.push((source.to_owned(), String::new()));
     }
     ProjectContract::new(FakeProjectPorts {
-        indexer: PackageIndexService.builder(QuietKit),
-        selector: PathsService.selector(QuietKit),
+        indexer: crate::package_index(QuietKit),
+        selector: crate::CargoSelection::new(QuietKit),
         paths: PathsService,
         links: LinksService,
-        packages: PackagesService,
         platforms: crate::platform_batch(QuietKit),
         context: ProjectContextService,
         package_reader: crate::package_reader(QuietKit),

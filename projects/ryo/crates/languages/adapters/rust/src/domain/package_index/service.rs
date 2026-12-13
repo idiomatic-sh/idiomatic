@@ -1,78 +1,60 @@
 //! The packages of a repository as extents of directories: which package holds a file, and which files belong to a package at all.
 
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::Paths;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::types::{
-    ExtentReach, Index, IndexedProject, ListIndex, Package, PackageDirectory, PackageIndexBuilder,
-};
-use crate::domain::rust_targets::interface::{Batch as _, RustTargets as _};
-use crate::domain::rust_targets::service::RustTargetsService;
+use super::types::{ExtentReach, Index, IndexedProject, ListIndex, Package, PackageDirectory};
+use crate::domain::rust_targets::interface::Batch;
 
 use crate::domain::paths::types::Lying;
 use crate::domain::paths::types::RepoPath;
 use ryo_language::{Count, FilePath};
 
-/// Whether `file` is in the directory `package`.
 /// How many directories deep a path is.
 fn depth(path: &RepoPath) -> Count {
     Count::from(path.split('/').filter(|part| !part.is_empty()).count())
 }
 
-/// The package `file` belongs to: the innermost one whose directory holds it. A target a package declares outside its own
-/// directory brings that target's directory into the package, as deep as it lies; a package's own directory wins a tie.
-#[must_use = "discarding the returned value drops computed data"]
-fn package_of<'a>(index: &'a Index, file: &RepoPath) -> Option<&'a RepoPath> {
-    index
-        .extents
-        .iter()
-        .filter(|extent| PathsService.within(file, &extent.directory) == Lying::Within)
-        .max_by_key(|extent| (depth(&extent.directory), extent.reach))
-        .and_then(|extent| index.directories.get(extent.package.0))
-        .map(|package| &package.directory)
+/// Package ownership and target discovery bound to one worker.
+#[derive(Debug)]
+pub(crate) struct PackageIndexService<I, P, T> {
+    /// Worker that requested the index.
+    instruments: I,
+    /// Repository path semantics.
+    paths: P,
+    /// Finds the declared and present target roots.
+    targets: T,
 }
 
-/// The files that belong to some package: all but those under a directory a workspace writes its outputs to.
-#[must_use = "discarding the returned value drops computed data"]
-fn kept_files(files: &[FilePath], outputs: &[RepoPath]) -> BTreeSet<RepoPath> {
-    files
-        .iter()
-        .map(|file| RepoPath(file.as_ref().into()))
-        .filter(|file| {
-            !outputs
-                .iter()
-                .any(|each| !each.is_empty() && PathsService.within(file, each) == Lying::Within)
-        })
-        .collect()
-}
-
-/// Stateless service implementing `PackageIndex`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PackageIndexService;
-
-impl super::interface::PackageIndex for PackageIndexService {
-    type Builder<I: ryo_language::Instruments> = PackageIndexBuilder<I>;
-
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        PackageIndexBuilder { instruments }
+impl<I: ryo_language::Instruments, P: Paths, T: Batch> PackageIndexService<I, P, T> {
+    /// Bind both indexing passes to the provider's selections.
+    pub(crate) const fn new(paths: P, targets: T, instruments: I) -> Self {
+        Self {
+            instruments,
+            paths,
+            targets,
+        }
     }
-
+}
+impl<I: ryo_language::Instruments, P: Paths, T: Batch> super::interface::PackageIndex
+    for PackageIndexService<I, P, T>
+{
     fn package_of<'a>(&self, index: &'a Index, file: &RepoPath) -> Option<&'a RepoPath> {
-        package_of(index, file)
+        index
+            .extents
+            .iter()
+            .filter(|extent| self.paths.within(file, &extent.directory) == Lying::Within)
+            .max_by_key(|extent| (depth(&extent.directory), extent.reach))
+            .and_then(|extent| index.directories.get(extent.package.0))
+            .map(|package| &package.directory)
     }
-}
-
-impl<I: ryo_language::Instruments> super::interface::BuildIndex for PackageIndexBuilder<I> {
     fn build(
         &self,
         files: &[FilePath],
         outputs: &[RepoPath],
         roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
     ) -> IndexedProject {
+        // Retain the historical measurement identity of the index build.
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -80,34 +62,38 @@ impl<I: ryo_language::Instruments> super::interface::BuildIndex for PackageIndex
                 stringify!(::),
                 stringify!(PackageIndexBuilder.build)
             )));
-        let kept = kept_files(files, outputs);
+        let kept = files
+            .iter()
+            .map(|file| RepoPath(file.as_ref().into()))
+            .filter(|file| {
+                !outputs
+                    .iter()
+                    .any(|each| !each.is_empty() && self.paths.within(file, each) == Lying::Within)
+            })
+            .collect();
         let mut owners = Index::default();
-        RustTargetsService.batch(&self.instruments).visit_roots(
-            &kept,
-            roots,
-            |package, declared| {
-                let at = ListIndex(owners.directories.len());
-                owners.extents.push(PackageDirectory {
-                    directory: package.clone(),
-                    package: at,
-                    reach: ExtentReach::Own,
-                });
-                owners.extents.extend(
-                    declared
-                        .iter()
-                        .filter(|root| PathsService.within(root, &package) == Lying::Apart)
-                        .map(|root| PackageDirectory {
-                            directory: PathsService.directory_of(root),
-                            package: at,
-                            reach: ExtentReach::Target,
-                        }),
-                );
-                owners.directories.push(Package {
-                    directory: package,
-                    roots: declared,
-                });
-            },
-        );
+        self.targets.visit_roots(&kept, roots, |package, declared| {
+            let at = ListIndex(owners.directories.len());
+            owners.extents.push(PackageDirectory {
+                directory: package.clone(),
+                package: at,
+                reach: ExtentReach::Own,
+            });
+            owners.extents.extend(
+                declared
+                    .iter()
+                    .filter(|root| self.paths.within(root, &package) == Lying::Apart)
+                    .map(|root| PackageDirectory {
+                        directory: self.paths.directory_of(root),
+                        package: at,
+                        reach: ExtentReach::Target,
+                    }),
+            );
+            owners.directories.push(Package {
+                directory: package,
+                roots: declared,
+            });
+        });
         let project = IndexedProject { kept, owners };
         self.instruments.leave(start, &[]);
         project

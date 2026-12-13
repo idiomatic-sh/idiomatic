@@ -117,7 +117,7 @@ fn an_alias_in_an_inline_module_and_the_path_in_another_of_the_same_name() -> Re
 }
 
 /// What a row is given: the parent table's input.
-type Input = super::super::Input;
+type Input = super::super::Fixture;
 /// What a row expects: the parent table's value.
 type Value = super::super::Value;
 /// What a refused row expects: the parent table's failure.
