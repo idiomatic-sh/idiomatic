@@ -9,7 +9,6 @@ use crate::domain::node::interface::{NodePositions as _, NodeRows as _};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::key_facts::types::KeyBuild;
-use crate::domain::model_view::types::PartState;
 
 use crate::domain::key_facts::constants::INCOMPLETE;
 
@@ -48,31 +47,27 @@ fn key_row(
     }
 }
 
-/// Keys the constants of the file, when no fill of the file has yet: a value's class is named by a member of it, so the
-/// constants are keyed whole, once, by the first fill that asks, whole or by key.
-pub(crate) fn keyed_constants(
+/// Borrow the independent parts of the current file for either fill route.
+fn borrow_keys(
     file: &mut PythonFile<'_, impl ryo_language::Instruments>,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {
-    if file.analysed.keys == PartState::Pending {
-        let index = &mut file.buffers.keys;
-        file.keys.keyed(
-            &file.syntax,
-            &mut KeyBuild {
-                index,
-                words,
-                text: &mut file.buffers.text,
-            },
-        );
-        file.analysed.keys = PartState::Ready;
-    }
+    file.keys.keyed(
+        &file.syntax,
+        &mut file.analysed.keys,
+        &mut KeyBuild {
+            index: &mut file.buffers.keys,
+            words,
+            text: &mut file.buffers.text,
+        },
+    );
 }
 
 // The engine fills `constant-key` from the walked file: every row of the file, or the row of one constant, read from the class
 // the file's keys give it.
 ryo_language::fills! {
     ConstantKeyItem<I> => ryo_language::ConstantKey, file('f, PythonFile<'f, I>) |file, words, rows| {
-        keyed_constants(file, words);
+        borrow_keys(file, words);
         if file.buffers.keys.state == KeyTableState::Partial {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;
@@ -87,7 +82,7 @@ ryo_language::fills! {
         told_incomplete(file, rows);
     }
     key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
-        keyed_constants(file, words);
+        borrow_keys(file, words);
         if file.buffers.keys.state == KeyTableState::Partial {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;

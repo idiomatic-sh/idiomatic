@@ -12,6 +12,7 @@ use crate::domain::constant_numbers::types::{
 };
 use crate::domain::model::types::{KeyTable, KeyTableState};
 
+use crate::domain::model_view::types::PartState;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, Expr, ExprBinOp, ExprUnaryOp, Number, Operator, UnaryOp};
 use ryo_language::{Count, KeyWordPush, NameText, Position};
@@ -173,8 +174,12 @@ impl<
     fn keyed(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        state: &mut PartState,
         build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
     ) {
+        if *state == PartState::Ready {
+            return;
+        }
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -189,6 +194,7 @@ impl<
             == KeyTableState::Partial
         {
             self.instruments.leave(mark, &[]);
+            *state = PartState::Ready;
             return;
         }
         for (id, node) in file.tree.nodes.iter().enumerate().rev() {
@@ -197,7 +203,7 @@ impl<
                 KeyOutcome::NotConstant if build.index.state == KeyTableState::Partial => break,
                 KeyOutcome::NotConstant => continue,
                 KeyOutcome::Constant => None,
-                KeyOutcome::Numeric(state) => Some(state),
+                KeyOutcome::Numeric(numeric) => Some(numeric),
             };
             let mut all_pushed = true;
             for staged in build.index.pending.iter().copied() {
@@ -222,6 +228,7 @@ impl<
             }
         }
         self.instruments.leave(mark, &[]);
+        *state = PartState::Ready;
     }
 
     /// Writes the key of a signed number: the operand's number, negated under a minus.

@@ -1,16 +1,19 @@
 //! The `key_facts` concept's interface.
 
 use super::types::{KeyBuild, KeyOutcome};
+use crate::domain::model_view::types::PartState;
 use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{AnyNodeRef, ExprBinOp, ExprUnaryOp};
 
 /// The `key_facts` concept interface.
 pub(crate) trait KeyFacts {
+    /// Both whole and keyed requests share one attempt per file, including partial results.
     /// Finds the class of every constant of `file`, by node id: one pass from the last node to the first, so an element's class is
     /// known before its tuple's is asked. A class is named by its last member in the file.
     fn keyed(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        state: &mut PartState,
         build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
     );
 

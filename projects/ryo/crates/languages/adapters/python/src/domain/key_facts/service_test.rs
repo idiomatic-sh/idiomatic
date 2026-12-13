@@ -4,9 +4,9 @@ use super::interface::KeyFacts as _;
 use super::types::KeyBuild;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
+use crate::domain::model_view::types::PartState;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::interface::{IndexNodes as _, NodeWords as _};
-use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
 use ruff_python_ast::AnyNodeRef;
@@ -77,6 +77,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             let mut text = TextBuffer::default();
             crate::keys_pass(probe.clone()).keyed(
                 file,
+                &mut PartState::Pending,
                 &mut KeyBuild {
                     index: &mut index,
                     words: &mut words,
@@ -95,6 +96,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             let mut text = TextBuffer::default();
             crate::keys_pass(crate::fixtures::contract::QuietKit).keyed(
                 file,
+                &mut PartState::Pending,
                 &mut KeyBuild {
                     index: &mut one,
                     words: &mut words,
@@ -120,25 +122,29 @@ fn subject(input: Input) -> Result<Value, Failure> {
         let mut text = TextBuffer::default();
         crate::keys_pass(crate::fixtures::contract::QuietKit).keyed(
             file,
+            &mut PartState::Pending,
             &mut KeyBuild {
                 index: &mut index,
                 words: &mut words,
                 text: &mut text,
             },
         );
-        for numbered in NodeService.typed_nodes(file) {
+        for numbered in crate::python_nodes().typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node {
-                let class = NodeService.id_of(&*statement.value).and_then(|id| {
-                    index
-                        .classes
-                        .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
-                        .copied()
-                        .flatten()
-                });
+                let class = crate::python_nodes()
+                    .id_of(&*statement.value)
+                    .and_then(|id| {
+                        index
+                            .classes
+                            .get(usize::try_from(u32::from(id)).unwrap_or(usize::MAX))
+                            .copied()
+                            .flatten()
+                    });
                 shown.push(class.map_or_else(
                     || "-".to_owned(),
                     |found| {
-                        <&str>::from(NodeService.written(file, found.representative)).to_owned()
+                        <&str>::from(crate::python_nodes().written(file, found.representative))
+                            .to_owned()
                     },
                 ));
             }
@@ -170,14 +176,18 @@ fn preflight() -> Failure {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        crate::keys_pass(probe.clone()).keyed(
-            file,
-            &mut KeyBuild {
-                index: &mut index,
-                words: &mut words,
-                text: &mut text,
-            },
-        );
+        let service = crate::keys_pass(probe.clone());
+        let mut state = PartState::Pending;
+        let mut build = KeyBuild {
+            index: &mut index,
+            words: &mut words,
+            text: &mut text,
+        };
+        service.keyed(file, &mut state, &mut build);
+        assert_eq!(state, PartState::Ready);
+        // A later fill of the same file must preserve the refusal even if storage is available.
+        build.index.reservations.class_count = None;
+        service.keyed(file, &mut state, &mut build);
     });
     probe.check();
     assert_eq!(index.classes.len(), 0);
