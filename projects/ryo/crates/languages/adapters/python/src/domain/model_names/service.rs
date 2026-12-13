@@ -275,3 +275,16 @@ impl super::interface::FindName for ModelNamesService {
         found(table, text, hashed(text))
     }
 }
+
+impl<N: ModelNames> crate::domain::qualification::interface::BuiltinNames for N {
+    type Cache = FixedWords;
+
+    fn builtin_word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        held: &mut Self::Cache,
+        name: NameText<'static>,
+    ) -> Symbol {
+        self.fixed_word(words, held, name)
+    }
+}

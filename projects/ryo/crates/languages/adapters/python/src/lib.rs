@@ -140,7 +140,11 @@ where
 {
     let symbols = domain::lexical_facts::types::LexicalSymbols {
         labels: names.batch(instruments.clone()),
-        builtins: domain::qualification::service::QualificationService,
+        builtins: domain::qualification::types::BuiltinWriter {
+            qualification: domain::qualification::service::QualificationService,
+            names: names.clone(),
+            instruments: instruments.clone(),
+        },
         origins: domain::unresolved_names::service::UnresolvedNamesService
             .origins(instruments.clone()),
     };

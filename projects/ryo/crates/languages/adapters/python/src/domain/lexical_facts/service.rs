@@ -15,7 +15,7 @@ use crate::domain::model_resolution::interface::ModelResolution;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeIdentity;
-use crate::domain::qualification::interface::Qualification;
+use crate::domain::qualification::interface::WriteQualification;
 use crate::domain::unresolved_names::interface::UnresolvedOrigins;
 
 use crate::domain::model_lexical::constants::MODULE;
@@ -98,7 +98,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: Qualification,
+    Q: WriteQualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -252,7 +252,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: Qualification,
+    Q: WriteQualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > LexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -386,7 +386,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: Qualification,
+    Q: WriteQualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -449,7 +449,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: Qualification,
+    Q: WriteQualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -622,20 +622,18 @@ impl<
         let builtin = self
             .names
             .fixed_word(words, held, NameText::from(implicit::BUILTIN));
-        let inventory = self
-            .instruments
-            .enter(ryo_language::PointName::from(implicit::BUILTIN_ROWS_POINT));
-        for entry in self.symbols.builtins.builtins() {
-            rows.write(ImplicitSymbolRow {
-                name: self.names.fixed_word(words, held, entry.name),
-                kind: builtin,
-                scope,
-                since_major: entry.since.major,
-                since_minor: entry.since.minor,
-                file: read.file,
+        self.symbols
+            .builtins
+            .builtin_rows(words, held, |name, since| {
+                rows.write(ImplicitSymbolRow {
+                    name,
+                    kind: builtin,
+                    scope,
+                    since_major: since.major,
+                    since_minor: since.minor,
+                    file: read.file,
+                });
             });
-        }
-        self.instruments.leave(inventory, &[]);
         let module_global =
             self.names
                 .fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));
