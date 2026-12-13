@@ -10,8 +10,7 @@ use crate::domain::file_view::types::{RustFile, RustWalk};
 use crate::domain::language::constants::{COUNT_ELEMENTS, EMPTY_TEXT, SKIPS};
 
 use crate::domain::mention::constants::MENTION;
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
+
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -24,16 +23,16 @@ use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, TapeTexts};
 use crate::types::RustPoint;
-use ryo_language::author::concepts::builders::service::TableBuilderService;
+
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Builders as _, BuildersService, Count, CountName, Elements, EmbeddedMapping, EmbeddedText,
-    ExpansionId, ExpansionMarks as _, Expansions, FieldRequest, FileRelation, FileTree,
-    FileTreeWriter, Flag, Instruments, KindBits, MeasurementCount, NO_FIELD, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisit, PointName, Position,
-    ProjectUse, PropertyId, PropertyText, Recognition, Relation, ReportText, SkippedDirectory,
-    SourcePath, SourceWords, SymbolTable as _, SymbolTableService, Symbols, TableBuilder,
-    TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError, WalkRequest,
+    Count, CountName, Elements, EmbeddedMapping, EmbeddedText, ExpansionId, ExpansionMarks as _,
+    Expansions, FieldRequest, FileRelation, FileTree, FileTreeWriter, Flag, Instruments, KindBits,
+    MeasurementCount, NO_FIELD, NameText, Offset, OptionalCapability, ParseConfigurationIdentity,
+    ParsedFile, ParsedVisit, PointName, Position, ProjectUse, PropertyId, PropertyText,
+    Recognition, Relation, ReportText, SkippedDirectory, SourcePath, SourceWords, Symbols,
+    TableBuilder, TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError,
+    WalkRequest,
 };
 use std::fmt::Write as _;
 
@@ -55,9 +54,46 @@ struct ExpansionOrigin {
     id: ExpansionId,
 }
 
+/// Publish both parts of the walk vocabulary.
+pub(crate) trait WalkNames {
+    /// Collect the registered vocabulary for the walk.
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary;
+}
+
+/// Reset the worker's retained tables at the end of each file.
+pub(crate) trait ResetTables: Default + Send + 'static {
+    /// Reset retained indexes even when the caller reuses scratch before cleanup.
+    fn clear_model(&self, model: &mut ReadIndexes);
+    /// Clear the element and symbol tables together.
+    fn clear(&self, elements: &mut Elements, symbols: &mut Symbols);
+}
+
+/// Provider-selected table initialization and expansion handling.
+pub(crate) trait Hydration {
+    /// Reset operations selected for the same table representation.
+    type Reset: ResetTables;
+    /// Begin a new file on this worker.
+    fn table_builder<'a>(
+        &self,
+        elements: &'a mut Elements,
+        symbols: &'a mut Symbols,
+        source: ryo_language::ByteSlice<'a>,
+    ) -> TableBuilder<'a>;
+    /// Borrow the measured expansion operations during the replay.
+    fn marks(&self) -> impl ryo_language::ExpansionMarks;
+}
+
+/// Materialize semantic tables only on demand.
+pub(super) trait Hydrate {
+    /// Replay the walked tree once for all relation and note readers.
+    fn ensure_elements(&mut self);
+}
+
 /// The buffers a worker's walk keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
-pub(crate) struct RustScratch {
+pub(crate) struct RustScratch<C> {
+    /// Clears the worker's grammar-specific tables.
+    reset: C,
     /// The elements of the file in hand, hydrated lazily when a semantic filler or note runs.
     pub(crate) elements: Elements,
     /// The names of the file in hand, hydrated lazily alongside `elements`.
@@ -84,11 +120,10 @@ const SOFT_CAP_TOKEN_BITS: usize = 1_024;
 /// Maximum hydrate stack capacity retained in `RustScratch` across files.
 const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
 
-impl WalkScratch for RustScratch {
+impl<C: ResetTables> WalkScratch for RustScratch<C> {
     fn reset_after_file(&mut self) {
-        BuildersService.clear_elements(&mut self.elements);
-        SymbolTableService.clear_symbols(&mut self.symbols);
-        ModelService.clear(&mut self.model);
+        self.reset.clear(&mut self.elements, &mut self.symbols);
+        self.reset.clear_model(&mut self.model);
         if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
             self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
         }
@@ -237,12 +272,12 @@ impl<I: Instruments> Output for DirectSink<'_, '_, I> {
     }
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
+impl<S, N, I, F, H, M, B, X, R, V, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>
 where
     I: Instruments,
     V: crate::domain::file_view::interface::ReadFile,
     B: ryo_language::Builders,
-    X: ryo_language::ExpansionMarks,
+    X: Hydration,
     A: crate::domain::fields::interface::ClassifyFields,
 {
     /// Replays one contiguous preorder slice `[start..end)` of `tree` into `table_builder`.
@@ -264,7 +299,8 @@ where
                 }
             }
             if let Some(origin) = expansion {
-                self.expansion_marks
+                self.hydration
+                    .marks()
                     .mark_expansion(table_builder, pos, origin.host, origin.id);
             }
             let kind = tree.kind_of(pos);
@@ -305,22 +341,22 @@ where
         }
     }
 }
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A>
-    WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
+impl<S, N, I, F, H, M, B, X, R, V, L, A> Hydrate
+    for WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>, I, H>
 where
     V: crate::domain::file_view::interface::ReadFile,
     B: ryo_language::Builders,
-    X: ryo_language::ExpansionMarks,
+    X: Hydration,
     A: crate::domain::fields::interface::ClassifyFields,
     I: Instruments,
 {
     /// Lazily hydrates `self.view.elements` and `self.view.symbols` from `self.tree` on the first
     /// semantic fill, named relation fill, or note request for the current file.
-    pub(super) fn ensure_elements(&mut self) {
+    fn ensure_elements(&mut self) {
         if self.elements_ready == Flag::Raised {
             return;
         }
-        let mut table_builder = TableBuilderService::new(&self.ports.instruments).table_builder(
+        let mut table_builder = self.ports.hydration.table_builder(
             self.view.elements,
             self.view.symbols,
             self.view.source,
@@ -349,10 +385,7 @@ where
             Position::from(0_u32)..own_end,
             None,
         );
-        let marks =
-            ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService::new(
-                &self.ports.instruments,
-            );
+        let marks = self.ports.hydration.marks();
         let mut exp_number = 0_u32;
         let mut last_host: Option<Position> = None;
         for seg in self.tree.embedded_segments() {
@@ -393,20 +426,19 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
+pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>
 where
     I: Instruments,
 {
     /// Writes lazy semantic elements.
     pub(crate) builders: B,
     /// Attaches macro origins to replayed elements.
-    pub(crate) expansion_marks: X,
+    pub(crate) hydration: X,
     /// Publishes grammar field names in field-code order.
     pub(crate) vocabulary: R,
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
-    /// Clears the per-file read indexes.
-    pub(crate) model: D,
+
     /// Reads named mentions from macro token trees.
     pub(crate) mentions: M,
     /// Prepares the structural index on demand.
@@ -423,18 +455,17 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkUseCase
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, V, L, A> WalkUseCase
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
-    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    R: crate::domain::labels::interface::Vocabulary + Send + Sync + 'static,
+    X: Hydration + Send + Sync + 'static,
+    R: WalkNames + Send + Sync + 'static,
     V: Send + Sync + 'static,
     Self: for<'file> ryo_language::Fillers<
             Instruments = I,
-            File<'file> = WalkFile<'file, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>,
+            File<'file> = WalkFile<'file, WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>, I, H>,
         >,
-    D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
@@ -444,7 +475,7 @@ where
     N: NotesPort + 'static,
     I: Instruments,
 {
-    type Scratch = RustScratch;
+    type Scratch = RustScratch<X::Reset>;
 
     const KIND_COUNT: Count = crate::domain::syntax::service::KIND_COUNT;
 
@@ -572,7 +603,7 @@ where
         &self,
         request: WalkRequest<'_>,
         tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut RustScratch,
+        scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
@@ -624,7 +655,7 @@ where
             self.ports.instruments.leave(start, &[]);
             built
         };
-        self.ports.model.clear(&mut scratch.model);
+        scratch.reset.clear_model(&mut scratch.model);
         let mut file = WalkFile {
             ports: &self.ports,
             tree: finished_tree,

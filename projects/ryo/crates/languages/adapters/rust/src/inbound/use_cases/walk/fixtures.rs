@@ -35,10 +35,10 @@ pub(crate) fn declining_walk() -> impl WalkUseCase {
         ports: WalkPorts {
             language: DeclineFiles,
             builders: selected.builders,
-            expansion_marks: selected.expansion_marks,
+            hydration: selected.hydration,
             vocabulary: selected.vocabulary,
             files: selected.files,
-            model: selected.model,
+
             fields: selected.fields,
             mentions: selected.mentions,
             shapes: selected.shapes,
@@ -70,6 +70,10 @@ impl Instruments for CountingKit {
             let _prev = self.enters.fetch_add(1, Ordering::Relaxed);
         }
         point
+    }
+
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure(point, operation)
     }
 
     fn measure_component<T>(
@@ -106,10 +110,10 @@ where
         ports: WalkPorts {
             language: selected.language,
             builders: selected.builders,
-            expansion_marks: selected.expansion_marks,
+            hydration: selected.hydration,
             vocabulary: selected.vocabulary,
             files: selected.files,
-            model: selected.model,
+
             fields: selected.fields,
             mentions: selected.mentions,
             shapes: selected.shapes,

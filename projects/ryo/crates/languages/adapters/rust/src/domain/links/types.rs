@@ -149,3 +149,12 @@ pub(crate) struct LinkMerger<I, N, P, D, X, M> {
     /// Measuring kit selected by the provider root.
     pub(crate) instruments: I,
 }
+
+/// Resolved project facts paired with the row readers chosen for this request.
+#[derive(Debug)]
+pub(crate) struct ProjectRows<R> {
+    /// The resolution result shared by all requested relations.
+    pub(crate) facts: Linked,
+    /// Bound readers for the static manifest dispatch.
+    pub(crate) readers: R,
+}

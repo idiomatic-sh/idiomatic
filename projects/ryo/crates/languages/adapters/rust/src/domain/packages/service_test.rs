@@ -187,18 +187,21 @@ fn diagnoses(input: Files) -> Value {
         .map(|manifest| ryo_language::FilePath::from(manifest.0.as_ref().to_owned()))
         .collect();
     files.sort_by(|left, right| left.as_ref().cmp(right.as_ref()));
-    let lines: Vec<String> = PackagesService
-        .diagnoses_in(&files, &packages)
-        .iter()
-        .map(|each| {
-            format!(
-                "{} {:?}: {}",
-                u32::from(each.file),
-                each.stage,
-                each.reason.0
-            )
-        })
-        .collect();
+    let lines: Vec<String> = PackagesService::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::SymbolTableService,
+    )
+    .diagnoses_in(&files, &packages)
+    .iter()
+    .map(|each| {
+        format!(
+            "{} {:?}: {}",
+            u32::from(each.file),
+            each.stage,
+            each.reason.0
+        )
+    })
+    .collect();
     // The answer is leaked: a case compares it with text that lives for the whole run.
     Box::leak(lines.join("\n").into_boxed_str())
 }
@@ -215,7 +218,11 @@ fn memberships(input: Files) -> Value {
             format!(
                 "{}: {:?}",
                 refused.manifest.0,
-                PackagesService.refused_membership(refused)
+                PackagesService::new(
+                    crate::fixtures::contract::QuietKit,
+                    ryo_language::SymbolTableService
+                )
+                .refused_membership(refused)
             )
         })
         .collect();
@@ -422,7 +429,11 @@ fn succeeds() {
     let depender = RepoPath("app/Cargo.toml".into());
     let target = RepoPath("support/Cargo.toml".into());
     assert_eq!(
-        PackagesService.unanalyzed_cause(&depender, &target),
+        PackagesService::new(
+            crate::fixtures::contract::QuietKit,
+            ryo_language::SymbolTableService
+        )
+        .unanalyzed_cause(&depender, &target),
         super::types::Cause::Unanalyzed { depender, target }
     );
 }

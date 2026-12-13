@@ -24,19 +24,6 @@ use crate::domain::rust_targets::types::Manifest;
 
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
 
-/// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
-fn named(
-    symbols: &mut ryo_language::Symbols,
-    text: ryo_language::NameText<'_>,
-) -> ryo_language::Symbol {
-    ryo_language::SymbolTable::intern_derived(
-        &ryo_language::SymbolTableService,
-        symbols,
-        ryo_language::ByteSlice::from(&[][..]),
-        text,
-    )
-}
-
 /// Why a manifest Cargo refused leaves the rows of a relation partly read.
 #[must_use = "discarding the returned value drops computed data"]
 fn refusal_cause(refusal: &PackageRefusal) -> Cause {
@@ -102,11 +89,27 @@ fn is_unanalyzed(packages: &Packages, dependency: &Dependency) -> Analysis {
     }
 }
 
-/// Stateless service implementing `Packages`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PackagesService;
+/// Cargo diagnostics and names for project rows.
+#[derive(Clone, Debug)]
+pub(crate) struct PackagesService<K, S> {
+    /// Recorder selected by the project.
+    instruments: K,
+    /// Intern manifest fields in the caller's symbol table.
+    symbols: S,
+}
+impl<K: ryo_language::Instruments, S: ryo_language::SymbolTable> PackagesService<K, S> {
+    /// Bind derived names to the selected interner.
+    pub(crate) const fn new(instruments: K, symbols: S) -> Self {
+        Self {
+            instruments,
+            symbols,
+        }
+    }
+}
 
-impl super::interface::Packages for PackagesService {
+impl<K: ryo_language::Instruments, S: ryo_language::SymbolTable> super::interface::Packages
+    for PackagesService<K, S>
+{
     type Reader<
         I: ryo_language::Instruments,
         P: crate::domain::paths::interface::Paths,
@@ -119,7 +122,17 @@ impl super::interface::Packages for PackagesService {
         symbols: &mut ryo_language::Symbols,
         text: ryo_language::NameText<'_>,
     ) -> ryo_language::Symbol {
-        named(symbols, text)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackagesService.named)
+            )),
+            || {
+                self.symbols
+                    .intern_derived(symbols, ryo_language::ByteSlice::from(&[][..]), text)
+            },
+        )
     }
 
     fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause {

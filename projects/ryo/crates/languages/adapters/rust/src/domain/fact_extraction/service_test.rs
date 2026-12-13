@@ -91,6 +91,7 @@ fn module_path_uses_the_injected_decoder() -> Value {
     let swapped = super::service::FactExtractionService::new(
         ryo_language::ElementReadsService,
         RewrittenText(&count),
+        crate::domain::syntax::service::SyntaxService::new(QuietKit),
         QuietKit,
     );
     let note = swapped.note_of(&tree);

@@ -5,8 +5,7 @@ use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
     ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Diagnostic, Dictionary,
     ElementReads as _, Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId,
-    ParameterKind, Position, RelationsItem, Rows, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, Symbols, TextBytes, Tree,
+    ParameterKind, Position, RelationsItem, Rows, Symbol, SymbolText, Symbols, TextBytes, Tree,
 };
 
 impl<Q: crate::domain::rust_syntax::interface::RustSyntax> ReadFile for Q {
@@ -77,7 +76,13 @@ impl<Q: crate::domain::rust_syntax::interface::RustSyntax> ReadFile for Q {
     where
         T: FileCell,
     {
-        value.cell(symbols, source, words)
+        value.map_symbol(|symbol| match self.symbol_text(symbols, source, symbol) {
+            SymbolText::Text(text) => {
+                let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+                Symbol::from(u32::from(id))
+            }
+            SymbolText::NoBytes | SymbolText::NotUtf8 => NO_SYMBOL,
+        })
     }
 }
 /// Per-worker dispatcher for the typed Rust relation readers.
@@ -176,19 +181,8 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> FileView for FileViewService<
 }
 
 impl FileCell for Symbol {
-    fn cell(
-        self,
-        symbols: &Symbols,
-        source: ByteSlice<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-    ) -> Self {
-        match SymbolTableService.text_of(symbols, source, self) {
-            SymbolText::Text(text) => {
-                let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
-                Symbol::from(u32::from(id))
-            }
-            SymbolText::NoBytes | SymbolText::NotUtf8 => NO_SYMBOL,
-        }
+    fn map_symbol(self, map: impl FnOnce(Symbol) -> Symbol) -> Self {
+        map(self)
     }
 }
 
@@ -196,7 +190,7 @@ impl FileCell for Symbol {
 macro_rules! plain_cells {
     ($($kind:ty),* $(,)?) => {$(
         impl FileCell for $kind {
-            fn cell(self, _symbols: &Symbols, _source: ByteSlice<'_>, _words: &mut Dictionary<impl ryo_language::Instruments>) -> Self {
+            fn map_symbol(self, _map:impl FnOnce(Symbol)->Symbol) -> Self {
                 self
             }
         }

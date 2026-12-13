@@ -258,8 +258,8 @@ fn restricted_members() -> Result<Value, Failure> {
     use crate::fixtures::project::{NoDeclarations, RestrictedPaths};
     let path = |text: &str| RepoPath(text.into());
     let restricted = WorkspacesService::new(
-        RestrictedPaths(PathsService),
-        crate::declarations(),
+        RestrictedPaths(PathsService::new(QuietKit)),
+        crate::declarations(QuietKit),
         QuietKit,
     );
     assert!(
@@ -272,7 +272,7 @@ fn restricted_members() -> Result<Value, Failure> {
         crate::workspaces(QuietKit).members_of(looking, &root)
     })?;
     assert!(standard.members.contains(&path("helper/Cargo.toml")));
-    let reader = WorkspacesService::new(PathsService, NoDeclarations, QuietKit);
+    let reader = WorkspacesService::new(PathsService::new(QuietKit), NoDeclarations, QuietKit);
     let found = answering(PATH_MEMBER, |looking| reader.members_of(looking, &root))?;
     Ok(Box::leak(
         found

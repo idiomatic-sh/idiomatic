@@ -16,7 +16,7 @@ use crate::domain::manifests::collections::manifests::{
     manifest_diagnostic::item::ManifestDiagnosticItem,
     package_dependency::item::PackageDependencyItem, workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::Manifests as _;
+use crate::domain::manifests::interface::{Manifests as _, RowReaders as _};
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
@@ -74,18 +74,19 @@ struct ConsultedRead {
 
 /// Collaborator environment injected into `ProjectContract`.
 pub(crate) trait ProjectPorts: Send + Sync {
+    /// Readers selected once for link and manifest rows.
+    type Rows: crate::domain::manifests::interface::RowReaders;
+
     /// Provider-selected manifest role classifier.
-    type ManifestRoles: crate::domain::manifests::interface::Manifests + Send + Sync;
+    type ManifestRoles: crate::domain::manifests::interface::Manifests<Readers = Self::Rows>
+        + Send
+        + Sync;
     /// Share the same classifier across project requests.
     fn manifest_roles(&self) -> &Self::ManifestRoles;
     /// Repository path semantics.
     type Paths: crate::domain::paths::interface::Paths + Send + Sync;
     /// Repository path semantics.
     fn paths(&self) -> &Self::Paths;
-    /// Project link analysis.
-    type Links: crate::domain::links::interface::Links + Send + Sync;
-    /// Project link analysis.
-    fn links(&self) -> &Self::Links;
     /// Cargo platform batches.
     type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
     /// Cargo platform batches.
@@ -205,7 +206,13 @@ impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
                     return Ok(None);
                 }
                 let note = self.env.notes().note_in(*raw)?;
-                Ok(Some(self.env.links().declared_in(&note)))
+                Ok(Some(
+                    self.env
+                        .manifest_roles()
+                        .readers()
+                        .links()
+                        .declared_in(&note),
+                ))
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
@@ -246,7 +253,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
         let examined = self.spread(request.files, &|place, file| {
             merger.examine(run, owners, &trees, &externs, place, file)
         });
-        let gaps = self.env.links().gaps_in(&trees);
+        let gaps = self.env.manifest_roles().readers().links().gaps_in(&trees);
         drop(trees);
         drop(externs);
         Ok(merger.merged(run, gaps, examined))
@@ -490,7 +497,7 @@ fn dedup_consulted(reads: Vec<ConsultedRead>) -> Vec<ProjectDependency> {
 }
 
 impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
-    type Derived = Linked;
+    type Derived = crate::domain::links::types::ProjectRows<E::Rows>;
     type PerFile = NoPerFileProject;
 
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
@@ -516,7 +523,10 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
         ryo_language::ProjectEntrySource::Absent
     }
 
-    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError> {
         let receipt = self.env.context().receipt(request.observed_entries);
         if self.env.selector().supply_of(request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
@@ -524,7 +534,10 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
                 refused: Vec::new(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                derived: Linked::default(),
+                derived: Self::Derived {
+                    facts: Linked::default(),
+                    readers: self.env.manifest_roles().readers().clone(),
+                },
             });
         }
         let mut found = Vec::new();
@@ -610,13 +623,16 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
             refused,
             unlisted,
             consulted,
-            derived,
+            derived: Self::Derived {
+                facts: derived,
+                readers: self.env.manifest_roles().readers().clone(),
+            },
         })
     }
 
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
+    ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
@@ -624,14 +640,18 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
         )
     }
 
-    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
+    fn workspace_member<Worker>(
+        &self,
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
         reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
     }
 
-    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
+    fn source_dependency<Worker>(
+        &self,
+    ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
@@ -641,7 +661,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
+    ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
@@ -649,7 +669,9 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
         )
     }
 
-    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
+    fn module_identity<Worker>(
+        &self,
+    ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
@@ -658,21 +680,23 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
         absent(AbsenceCause::NotYetRead)
     }
 
-    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
         reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
     }
 
-    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
+    fn analyzed_source<Worker>(
+        &self,
+    ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
@@ -686,12 +710,12 @@ pub(crate) struct RustManifests;
 impl<E: ProjectPorts, L: LinkState> ryo_language::ManifestPlan<ProjectContract<E, L>>
     for RustManifests
 {
-    type AnalyzedSource = AnalyzedSourceItem;
-    type FilePackage = FilePackageItem;
-    type ManifestDiagnostic = ManifestDiagnosticItem;
+    type AnalyzedSource = AnalyzedSourceItem<E::Rows>;
+    type FilePackage = FilePackageItem<E::Rows>;
+    type ManifestDiagnostic = ManifestDiagnosticItem<E::Rows>;
     type ModuleIdentity = ryo_language::RegisteredManifest;
-    type PackageDependency = PackageDependencyItem;
+    type PackageDependency = PackageDependencyItem<E::Rows>;
     type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
-    type SourceDependency = SourceDependencyItem;
-    type WorkspaceMember = WorkspaceMemberItem;
+    type SourceDependency = SourceDependencyItem<E::Rows>;
+    type WorkspaceMember = WorkspaceMemberItem<E::Rows>;
 }

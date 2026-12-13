@@ -8,7 +8,7 @@ use crate::domain::fact_notes::types::{
 };
 use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::syntax::interface::Syntax;
 use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Decoded, DecodedText, ElementReads, Position, Tree};
@@ -16,28 +16,33 @@ use std::borrow::Cow;
 
 /// Extractor lent to walks that request per-file project notes.
 #[derive(Debug)]
-pub(crate) struct FactExtractionService<I, E, D> {
+pub(crate) struct FactExtractionService<I, E, D, G> {
     /// Read syntax elements from the provider's tree.
     elements: E,
     /// Decode explicit module paths.
     decoded: D,
+    /// Decode kinds with the grammar selected by the walk.
+    grammar: G,
     /// Instruments selected when linking this provider.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D> {
+impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, G: Syntax>
+    FactExtractionService<I, E, D, G>
+{
     /// Bind element navigation and decoding for all notes produced on this worker.
-    pub(crate) const fn new(elements: E, decoded: D, instruments: I) -> Self {
+    pub(crate) const fn new(elements: E, decoded: D, grammar: G, instruments: I) -> Self {
         Self {
             elements,
             decoded,
+            grammar,
             instruments,
         }
     }
 
     /// Interpret the kind returned by the same reader used for navigation.
     fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
-        kind_of(self.elements.kind_at(tree.elements, at))
+        self.grammar.kind(self.elements.kind_at(tree.elements, at))
     }
     /// Interpret the leaf flag of a discovered child.
     fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
@@ -156,8 +161,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     /// Every `use` target and every outermost path of two segments or more in the file.
     fn written_paths<'a>(&self, tree: &Tree<'a>, out: &mut Vec<WrittenNote<'a>>) {
         let (use_bits, path_bits) = (
-            kind_bits(Kind::Node(Node::Use)),
-            kind_bits(Kind::Node(Node::Path)),
+            self.grammar.bits(Kind::Node(Node::Use)),
+            self.grammar.bits(Kind::Node(Node::Path)),
         );
         let mut prefix: Vec<LexemeText<'a>> = Vec::new();
         for node in self.elements.positions(tree.elements) {
@@ -351,8 +356,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     }
 }
 
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtraction
-    for FactExtractionService<I, E, D>
+impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, G: Syntax> FactExtraction
+    for FactExtractionService<I, E, D, G>
 {
     fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {
         let start = self

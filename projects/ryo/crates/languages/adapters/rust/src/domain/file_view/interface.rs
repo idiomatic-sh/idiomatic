@@ -8,13 +8,8 @@ use ryo_language::{
 
 /// Value convertible into a cell stored in the per-file dictionary.
 pub(crate) trait FileCell {
-    /// Converts `self` using `symbols`, `source`, and the per-file `words` dictionary.
-    fn cell(
-        self,
-        symbols: &Symbols,
-        source: ByteSlice<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-    ) -> Self;
+    /// Map only symbol columns through the file dictionary.
+    fn map_symbol(self, map: impl FnOnce(ryo_language::Symbol) -> ryo_language::Symbol) -> Self;
 }
 
 /// Associates a Rust relation marker with its catalog row type.

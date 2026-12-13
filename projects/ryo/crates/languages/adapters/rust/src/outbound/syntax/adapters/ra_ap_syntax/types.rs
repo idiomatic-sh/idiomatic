@@ -1,6 +1,5 @@
 //! The types of the `ra_ap_syntax` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use crate::outbound::syntax::types::OpaqueMacros;
 use ra_ap_syntax::SyntaxKind;
 use ryo_language::{Count, Flag, Offset, Position};
 
@@ -135,8 +134,6 @@ pub(crate) struct NodeChildren {
 /// State of the macro-call walker over a tree.
 #[derive(Debug)]
 pub(crate) struct Walker {
-    /// The built-in macros whose arguments are never read again.
-    pub opaque: OpaqueMacros<'static>,
     /// Where the last name written starts.
     pub name_from: Offset,
     /// Where the last name written ends.
@@ -151,11 +148,4 @@ pub(crate) struct Walker {
     pub found: Vec<Expansion>,
     /// The text an argument list is parsed from, kept between calls.
     pub buffer: ArgumentList,
-}
-
-/// Parser passes sharing the adapter's single instrument kit.
-#[derive(Debug)]
-pub(super) struct RustPasses<I> {
-    /// The root's statically selected instruments.
-    pub(super) instruments: I,
 }

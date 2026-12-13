@@ -46,6 +46,73 @@ enum Given {
     ParentTargetDirectory,
 }
 
+/// Trace only row-time operations. Project resolution also needs the link policy.
+#[derive(Clone)]
+struct TracedRows {
+    /// Keep the usual row representation.
+    readers: crate::CargoRows<crate::fixtures::contract::QuietKit>,
+    /// Number of manifest field accesses after resolution.
+    names: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+impl crate::domain::manifests::interface::RowReaders for TracedRows {
+    fn links(&self) -> &impl crate::domain::links::interface::Links {
+        &self.readers.links
+    }
+    fn dependencies(&self) -> &impl crate::domain::dependencies::interface::Dependencies {
+        &self.readers.dependencies
+    }
+    fn packages(&self) -> &impl crate::domain::packages::interface::Packages {
+        let _previous = self
+            .names
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        &self.readers.packages
+    }
+}
+
+/// The generated source-dependency item must get the chosen name interner from resolution.
+fn verify_row_readers(input: &PreparedCase) -> Result<(), Failure> {
+    use crate::fixtures::contract::QuietKit;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let names = Arc::new(AtomicUsize::new(0));
+    let rows = TracedRows {
+        readers: crate::cargo_rows(QuietKit),
+        names: Arc::clone(&names),
+    };
+    let project = super::use_case::ProjectContract::new(
+        crate::fixtures::project::project_ports_with_rows(input.held.clone(), rows),
+        crate::domain::link_state::service::LinkStateService::new(QuietKit),
+    );
+    let linked = ryo_language::LinkedProject::new(project, QuietKit);
+    let mut out = Collect::default();
+    let relation = ryo_language::Relation::SourceDependency;
+    let _resolved = with_request(
+        &input.manifests,
+        &input.notes,
+        &input.files,
+        relation,
+        |request| {
+            read_project(
+                &linked,
+                request,
+                &mut ryo_language::Symbols::default(),
+                &mut out,
+            )
+        },
+    )?;
+    assert_eq!(
+        out.by_relation
+            .get(&relation)
+            .expect("one source dependency")
+            .len(),
+        1
+    );
+    assert_eq!(names.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
 /// What a row of the cases is given.
 type Input = Given;
 /// What the contract wrote, relation by relation, for the relations asked of it.
@@ -412,6 +479,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     let prepared = prepare_case(given);
     if matches!(given, Given::Linked) {
         verify_project_demands(&prepared)?;
+        verify_row_readers(&prepared)?;
     }
     let contract = ryo_language::LinkedProject::new(
         use_case(prepared.held),
@@ -484,7 +552,7 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
         &input.files,
         Relation::WorkspaceMember,
         |request| {
-            let listing = project.resolve(request)?.derived;
+            let listing = project.resolve(request)?.derived.facts;
             assert_eq!(listing.placement.len(), 0);
             assert_eq!(listing.analyzed.len(), 0);
             let listed = listing
@@ -500,6 +568,7 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
             let numbered = alternate
                 .resolve(request)?
                 .derived
+                .facts
                 .located
                 .expect("the workspace was read")
                 .listed
@@ -515,7 +584,8 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
                     wanted: &[Relation::SourceDependency],
                     ..*request
                 })?
-                .derived;
+                .derived
+                .facts;
             assert!(
                 links
                     .located
@@ -535,7 +605,8 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
                     wanted: &wanted,
                     ..*request
                 })?
-                .derived;
+                .derived
+                .facts;
             assert_ne!(mixed.placement.len(), 0);
             assert_ne!(mixed.analyzed.len(), 0);
             assert_eq!(

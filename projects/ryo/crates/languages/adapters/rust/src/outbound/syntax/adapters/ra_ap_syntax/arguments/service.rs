@@ -4,43 +4,61 @@
 use super::super::constants::{ARRAY_ROOTS, LIST_ROOTS, MATCHES, VEC};
 use super::super::schemas::step_of;
 use super::super::types::{
-    ArgumentGrammar, ArgumentList, Cursor, HeldMacro, MacroArgument, MacroName, NodeChildren,
-    RustPasses, RustText, Step, Walker,
+    ArgumentGrammar, ArgumentList, Cursor, Expansion, HeldMacro, MacroArgument, MacroName,
+    NodeChildren, Open, RustText, Step, Walker,
 };
+
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::types::OpaqueMacros;
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
 use ra_ap_syntax::{Edition, SyntaxKind};
-use ryo_language::{Count, Flag, Offset};
+use ryo_language::{Count, Flag, Offset, Position};
 
-/// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
-pub(in super::super) fn called(
-    done: &HeldMacro,
-    walker: &mut Walker,
-    text: RustText<'_>,
-    end: Offset,
-) -> Option<Vec<MacroArgument>> {
-    let closed = matches!(
-        (done.opening?, done.closing?),
-        (SyntaxKind::L_PAREN, SyntaxKind::R_PAREN)
-            | (SyntaxKind::L_BRACK, SyntaxKind::R_BRACK)
-            | (SyntaxKind::L_CURLY, SyntaxKind::R_CURLY)
-    );
-    if !closed {
-        return None;
-    }
-    let grammar = grammar_of(&done.name, walker.opaque)?;
-    let written = text
-        .0
-        .get(usize::from(index(done.start))..usize::from(index(end)))?;
-    arguments(grammar, RustText(written), done.start, &mut walker.buffer)
+/// Recognize macro calls and drive the expansion queue using one event encoder.
+#[derive(Debug)]
+pub(crate) struct RustArgumentsService<I, E> {
+    /// The names skipped by the expansion pass.
+    opaque: OpaqueMacros<'static>,
+    /// Both passes emit the same token representation.
+    emitter: E,
+    /// Expansion measurements.
+    instruments: I,
 }
-
+impl<I: ryo_language::Instruments, E: Emit> RustArgumentsService<I, E> {
+    /// Bind the macro policy at the syntax adapter factory.
+    pub(crate) const fn new(opaque: OpaqueMacros<'static>, emitter: E, instruments: I) -> Self {
+        Self {
+            opaque,
+            emitter,
+            instruments,
+        }
+    }
+    /// The arguments of the call whose token tree `done` held, ending at `end` of `text`.
+    fn called(
+        &self,
+        done: &HeldMacro,
+        walker: &mut Walker,
+        text: RustText<'_>,
+        end: Offset,
+    ) -> Option<Vec<MacroArgument>> {
+        let closed = matches!(
+            (done.opening?, done.closing?),
+            (SyntaxKind::L_PAREN, SyntaxKind::R_PAREN)
+                | (SyntaxKind::L_BRACK, SyntaxKind::R_BRACK)
+                | (SyntaxKind::L_CURLY, SyntaxKind::R_CURLY)
+        );
+        if !closed {
+            return None;
+        }
+        let grammar = grammar_of(&done.name, self.opaque)?;
+        let written = text
+            .0
+            .get(usize::from(index(done.start))..usize::from(index(end)))?;
+        arguments(grammar, RustText(written), done.start, &mut walker.buffer)
+    }
+}
 /// The grammar the arguments of a call of the macro `name` are read by.
-pub(in super::super) fn grammar_of(
-    name: &MacroName,
-    opaque: OpaqueMacros<'_>,
-) -> Option<ArgumentGrammar> {
+fn grammar_of(name: &MacroName, opaque: OpaqueMacros<'_>) -> Option<ArgumentGrammar> {
     if opaque.0.contains(&&**name) {
         None
     } else if **name == *VEC {
@@ -53,7 +71,7 @@ pub(in super::super) fn grammar_of(
 }
 
 /// The arguments of a call read by `grammar` from its token tree, `text`, starting at `start`.
-pub(in super::super) fn arguments(
+fn arguments(
     grammar: ArgumentGrammar,
     text: RustText<'_>,
     start: Offset,
@@ -213,7 +231,7 @@ fn read_as(text: RustText<'_>, entry: &TopEntryPoint) -> Option<Vec<Step>> {
 }
 
 /// Parses `text` as `entry` and verifies no step triggers `invalid` and the whole text was consumed.
-pub(in super::super) fn read_fragment(
+fn read_fragment(
     text: RustText<'_>,
     entry: &TopEntryPoint,
     invalid: impl Fn(&Step) -> Flag,
@@ -233,29 +251,26 @@ pub(in super::super) fn read_fragment(
 }
 
 /// The text index an offset stands for.
-pub(in super::super) fn index(offset_val: Offset) -> Count {
+fn index(offset_val: Offset) -> Count {
     Count::from(usize::try_from(u32::from(offset_val)).unwrap_or(usize::MAX))
 }
 
 /// The offset a text index stands for.
-pub(in super::super) fn offset(index_val: Count) -> Offset {
+fn offset(index_val: Count) -> Offset {
     Offset::from(u32::try_from(usize::from(index_val)).unwrap_or(u32::MAX))
 }
 
 /// Advance the parser walker through a source step or a reparsed argument step.
-pub(in super::super) trait ArgumentStep {
+pub(crate) trait ArgumentStep {
     /// Write the step and queue any nested expansions discovered at this cursor.
     fn feed(
-        &mut self,
+        &self,
+        walker: &mut Walker,
         builder: &mut impl Output,
         text: RustText<'_>,
         step: &Step,
         cursor: &mut Cursor,
     );
-}
-
-/// Publish all queued macro arguments and nested expansions in FIFO order.
-pub(in super::super) trait ArgumentExpansion {
     /// Publish all queued macro arguments and nested expansions in FIFO order.
     fn expand_arguments(
         &self,
@@ -266,7 +281,106 @@ pub(in super::super) trait ArgumentExpansion {
     );
 }
 
-impl<I: ryo_language::Instruments> ArgumentExpansion for RustPasses<I> {
+impl<I: ryo_language::Instruments, E: Emit> ArgumentStep for RustArgumentsService<I, E> {
+    fn feed(
+        &self,
+        walker: &mut Walker,
+        builder: &mut impl Output,
+        text: RustText<'_>,
+        step: &Step,
+        cursor: &mut Cursor,
+    ) {
+        if let Some(each) = walker.held.as_mut() {
+            let from = cursor.position;
+            self.emitter.emit(builder, text, step, cursor);
+            match *step {
+                Step::Token(kind, _) if usize::from(each.depth) == 1 => {
+                    if from == each.start {
+                        each.opening = Some(kind);
+                    }
+                    each.closing = Some(kind);
+                }
+                Step::Token(..) | Step::Error(..) => {}
+                Step::Enter(_) => {
+                    each.depth = Count::from(usize::from(each.depth).saturating_add(1));
+                    each.closing = None;
+                }
+                Step::Exit => {
+                    each.depth = Count::from(usize::from(each.depth).saturating_sub(1));
+                }
+            }
+            if usize::from(each.depth) == 0
+                && let Some(done) = walker.held.take()
+            {
+                walker.open.truncate(walker.open.len().saturating_sub(1));
+                if let Some(arguments) = self.called(&done, walker, text, cursor.position)
+                    && !arguments.is_empty()
+                {
+                    walker.found.push(Expansion {
+                        host: done.host,
+                        arguments,
+                    });
+                }
+            }
+            return;
+        }
+        match step {
+            Step::Token(SyntaxKind::IDENT, length) => {
+                walker.name_from = cursor.position;
+                walker.name_to = offset(Count::from(
+                    usize::from(index(cursor.position)).saturating_add(usize::from(*length)),
+                ));
+                walker.armed = Flag::Lowered;
+            }
+            Step::Token(SyntaxKind::BANG, _) => {
+                let call = walker
+                    .open
+                    .last()
+                    .is_some_and(|each| each.kind == SyntaxKind::MACRO_CALL);
+                walker.armed = if call { Flag::Raised } else { Flag::Lowered };
+            }
+            Step::Token(SyntaxKind::WHITESPACE | SyntaxKind::COMMENT, _) | Step::Exit => {}
+            Step::Enter(SyntaxKind::TOKEN_TREE) if walker.armed == Flag::Raised => {
+                walker.armed = Flag::Lowered;
+                let name = text
+                    .0
+                    .get(usize::from(index(walker.name_from))..usize::from(index(walker.name_to)));
+                walker.held = Some(HeldMacro {
+                    // A missing spelling still permits the generic argument grammar,
+                    // but cannot select a named built-in such as vec! or matches!.
+                    name: match name {
+                        Some(spelling) => MacroName(spelling.into()),
+                        None => MacroName::default(),
+                    },
+                    host: walker
+                        .open
+                        .last()
+                        .map_or(Position::from(0_u32), |each| each.at),
+                    start: cursor.position,
+                    depth: Count::from(1_usize),
+                    opening: None,
+                    closing: None,
+                });
+                walker.open.push(Open {
+                    at: cursor.next,
+                    kind: SyntaxKind::TOKEN_TREE,
+                });
+                self.emitter.emit(builder, text, step, cursor);
+                return;
+            }
+            Step::Enter(_) | Step::Token(..) | Step::Error(..) => walker.armed = Flag::Lowered,
+        }
+        match step {
+            Step::Enter(kind) => walker.open.push(Open {
+                at: cursor.next,
+                kind: *kind,
+            }),
+            Step::Exit => walker.open.truncate(walker.open.len().saturating_sub(1)),
+            Step::Token(..) | Step::Error(..) => {}
+        }
+        self.emitter.emit(builder, text, step, cursor);
+    }
+
     fn expand_arguments(
         &self,
         whole: RustText<'_>,
@@ -290,7 +404,7 @@ impl<I: ryo_language::Instruments> ArgumentExpansion for RustPasses<I> {
                 walker.armed = Flag::Lowered;
                 walker.held = None;
                 for step in argument.steps {
-                    walker.feed(builder, whole, &step, cursor);
+                    self.feed(walker, builder, whole, &step, cursor);
                 }
             }
             builder.release();
@@ -298,4 +412,9 @@ impl<I: ryo_language::Instruments> ArgumentExpansion for RustPasses<I> {
         }
         self.instruments.leave(mark, &[]);
     }
+}
+/// Write one parser step at the cursor.
+pub(crate) trait Emit {
+    /// Write one node, token or diagnostic and advance the cursor.
+    fn emit(&self, builder: &mut impl Output, text: RustText<'_>, step: &Step, cursor: &mut Cursor);
 }

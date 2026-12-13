@@ -190,18 +190,21 @@ fn gap_file(files: &[FilePath], gap: &Unfollowed) -> ryo_language::FileId {
     place_of(files, file).map_or(ryo_language::FileId::from(u32::MAX), file_id)
 }
 
-/// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests: nothing
-/// is linked when the project has no manifest of the language or no relation of the links was asked for.
-#[must_use = "discarding the returned value drops computed data"]
-fn linked_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
-    input.derived.clone()
+/// Worker-bound service implementing `Links`.
+#[derive(Clone, Debug)]
+pub(crate) struct LinksService<Kit> {
+    /// Recorder selected by the provider.
+    instruments: Kit,
 }
 
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
+impl<Kit: ryo_language::Instruments> LinksService<Kit> {
+    /// Select the provider's links policy.
+    pub(crate) const fn new(instruments: Kit) -> Self {
+        Self { instruments }
+    }
+}
 
-impl super::interface::Links for LinksService {
+impl<Kit: ryo_language::Instruments> super::interface::Links for LinksService<Kit> {
     type Merger<
         I: ryo_language::Instruments,
         N: FactNotes,
@@ -223,11 +226,14 @@ impl super::interface::Links for LinksService {
     }
 
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment> {
-        declared_in(note)
-    }
-
-    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
-        linked_in(input)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinksService.declared_in)
+            )),
+            || declared_in(note),
+        )
     }
 }
 

@@ -1,30 +1,21 @@
-//! Implementation of `Model`: maintains reusable per-file indexes.
-
+//! Build the line index once per file, on the first source-location request.
 use super::interface::Model;
-use super::types::{ReadIndexes, RustLineIndex};
-use ryo_language::{ByteSlice, Offset, Shapes as _, ShapesService};
+use super::types::ReadIndexes;
+use ryo_language::{ByteSlice, Offset};
 
-/// Stateless service implementing `Model`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelService;
-
-impl Model for ModelService {
-    type Lines<'i, I: ryo_language::Instruments + 'i> = RustLineIndex<'i, I>;
-
-    fn lines<'i, I>(&self, instruments: &'i I) -> Self::Lines<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        RustLineIndex { instruments }
-    }
-
-    fn clear(&self, indexes: &mut ReadIndexes) {
-        ShapesService.clear_shapes(&mut indexes.shapes);
-        indexes.line_starts.clear();
+/// Read the current file's model with the owning walk's recorder.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelService<I> {
+    /// Record the cold line scan.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments> ModelService<I> {
+    /// Select the worker for source-location reads.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
-
-impl<I: ryo_language::Instruments> super::interface::ReadLines for RustLineIndex<'_, I> {
+impl<I: ryo_language::Instruments> Model for ModelService<I> {
     fn line_starts<'a>(&self, source: ByteSlice<'_>, indexes: &'a mut ReadIndexes) -> &'a [Offset] {
         let starts = &mut indexes.line_starts;
         if starts.is_empty() {

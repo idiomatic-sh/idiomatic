@@ -3,7 +3,7 @@
 //! and the vocabulary Rust states for the whole run.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{WalkFile, WalkPorts};
+use super::use_case::{Hydrate as _, Hydration, WalkFile, WalkPorts};
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 use crate::domain::file_view::types::{FileParts, RustWalk};
@@ -116,14 +116,13 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, R, V, D, L, A> Fillers
-    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>>
+impl<S, N, I, F, H, M, B, X, R, V, L, A> Fillers
+    for RustWalk<WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>>
 where
     B: ryo_language::Builders + Send + Sync + 'static,
-    X: ryo_language::ExpansionMarks + Send + Sync + 'static,
-    R: crate::domain::labels::interface::Vocabulary + Send + Sync + 'static,
+    X: Hydration + Send + Sync + 'static,
+    R: crate::inbound::use_cases::walk::use_case::WalkNames + Send + Sync + 'static,
     V: RustRelations + Send + Sync + 'static,
-    D: crate::domain::model::interface::Model + Send + Sync + 'static,
     L: crate::domain::language::interface::Language + Send + Sync + 'static,
     A: crate::domain::fields::interface::ClassifyFields + Send + Sync + 'static,
     F: crate::domain::fact_extraction::interface::FactExtraction + Send + Sync + 'static,
@@ -135,7 +134,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
+        = WalkFile<'f, WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>, I, H>
     where
         Self: 'f;
 
@@ -366,10 +365,49 @@ where
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: self.ports.files.syntax().kind_names(),
-            fields: self.ports.vocabulary.names(),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
+        self.ports.vocabulary.vocabulary()
+    }
+}
+
+/// Assemble names from the selected file grammar and field classifier.
+#[derive(Debug)]
+pub(crate) struct RustVocabularyService<V, L, I> {
+    /// Recorder for the assembled vocabulary.
+    instruments: I,
+    /// The same measured traversal used by the relation readers.
+    syntax: V,
+    /// The labels used for field classification.
+    labels: L,
+}
+impl<
+    I: ryo_language::Instruments,
+    V: crate::domain::rust_syntax::interface::RustSyntax,
+    L: crate::domain::labels::interface::Vocabulary,
+> RustVocabularyService<V, L, I>
+{
+    /// Bind both vocabularies together.
+    pub(crate) const fn new(instruments: I, syntax: V, labels: L) -> Self {
+        Self {
+            instruments,
+            syntax,
+            labels,
         }
+    }
+}
+impl<
+    I: ryo_language::Instruments,
+    V: crate::domain::rust_syntax::interface::RustSyntax,
+    L: crate::domain::labels::interface::Vocabulary,
+> crate::inbound::use_cases::walk::use_case::WalkNames for RustVocabularyService<V, L, I>
+{
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::vocabulary)).into(),
+            || WalkVocabulary {
+                kinds: self.syntax.kind_names(),
+                fields: self.labels.names(),
+                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            },
+        )
     }
 }

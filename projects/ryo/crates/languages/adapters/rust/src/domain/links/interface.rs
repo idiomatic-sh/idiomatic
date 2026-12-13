@@ -39,9 +39,6 @@ pub(crate) trait Links {
 
     /// The names the modules declared in one file bear, from the notes the parse left of it.
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment>;
-
-    /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests.
-    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked;
 }
 
 /// Combines completed per-file work into one project result.

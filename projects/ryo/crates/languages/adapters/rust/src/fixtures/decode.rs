@@ -166,10 +166,11 @@ impl ryo_language::Decoded for RewrittenText<'_> {
     }
     fn binary64_text<'b>(
         &self,
-        bits: ryo_language::FloatBits,
-        buffer: &'b mut ryo_language::FloatBuffer,
+        _bits: ryo_language::FloatBits,
+        _buffer: &'b mut ryo_language::FloatBuffer,
     ) -> ryo_language::NameText<'b> {
-        ryo_language::DecodedService.binary64_text(bits, buffer)
+        let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        ryo_language::NameText::from("42.5")
     }
     fn exact_digits(
         &self,

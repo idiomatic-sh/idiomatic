@@ -64,12 +64,12 @@ fn subject(scenario: Input) -> Value {
     );
     match scenario {
         Scenario::Binary => Answer::Text(
-            PathsService
+            PathsService::new(crate::fixtures::contract::QuietKit)
                 .present(adapter.text(&RepoPath("binary".into())))
                 .map(|text| &*Box::leak(text.0)),
         ),
         Scenario::Missing => Answer::Text(
-            PathsService
+            PathsService::new(crate::fixtures::contract::QuietKit)
                 .present(adapter.text(&RepoPath("missing".into())))
                 .map(|text| &*Box::leak(text.0)),
         ),

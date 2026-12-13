@@ -182,11 +182,21 @@ fn exactness(requirement: &Section<Version>) -> Flag {
     if pinned { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Stateless service implementing `Dependencies`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DependenciesService;
+/// Worker-bound service implementing `Dependencies`.
+#[derive(Clone, Debug)]
+pub(crate) struct DependenciesService<Kit> {
+    /// Recorder selected by the provider.
+    instruments: Kit,
+}
 
-impl super::interface::Dependencies for DependenciesService {
+impl<Kit: ryo_language::Instruments> DependenciesService<Kit> {
+    /// Select the provider's dependencies policy.
+    pub(crate) const fn new(instruments: Kit) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<Kit: ryo_language::Instruments> super::interface::Dependencies for DependenciesService<Kit> {
     type Reader<
         P: crate::domain::paths::interface::Paths,
         C: crate::domain::conditions::interface::Conditions,
@@ -210,7 +220,14 @@ impl super::interface::Dependencies for DependenciesService {
     }
 
     fn exactness(&self, requirement: &Section<Version>) -> Flag {
-        exactness(requirement)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DependenciesService.exactness)
+            )),
+            || exactness(requirement),
+        )
     }
 }
 

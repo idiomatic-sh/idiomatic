@@ -146,7 +146,7 @@ fn subject(scenario: Input) -> Value {
             .into_boxed_slice(),
     );
     let found = answering(held, |looking| {
-        TargetDiscovery::new(PathsService).targets_of(
+        TargetDiscovery::new(PathsService::new(crate::fixtures::contract::QuietKit)).targets_of(
             &RepoPath(directory.into()),
             &manifest,
             &package,
@@ -249,7 +249,7 @@ fn retained() -> Value {
     ]);
     let mut visited = Vec::new();
     super::types::TargetBatch::new(
-        RestrictedPaths(PathsService),
+        RestrictedPaths(PathsService::new(crate::fixtures::contract::QuietKit)),
         crate::fixtures::contract::QuietKit,
     )
     .visit_roots(&files, &roots, |directory, targets| {
@@ -265,16 +265,19 @@ fn retained() -> Value {
     let package = package("app");
     let mut entries = crate::domain::paths::types::Asked::default();
     assert_eq!(
-        TargetDiscovery::new(PathsService).library_of(&app, &explicit, &package, &mut entries),
-        Some(path("app/explicit.rs"))
-    );
-    assert_eq!(
-        TargetDiscovery::new(RestrictedPaths(PathsService)).library_of(
+        TargetDiscovery::new(PathsService::new(crate::fixtures::contract::QuietKit)).library_of(
             &app,
             &explicit,
             &package,
             &mut entries
         ),
+        Some(path("app/explicit.rs"))
+    );
+    assert_eq!(
+        TargetDiscovery::new(RestrictedPaths(PathsService::new(
+            crate::fixtures::contract::QuietKit
+        )))
+        .library_of(&app, &explicit, &package, &mut entries),
         None
     );
     let mut actual = Vec::new();

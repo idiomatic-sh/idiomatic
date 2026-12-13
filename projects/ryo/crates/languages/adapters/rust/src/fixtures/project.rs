@@ -2,7 +2,7 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::links::service::LinksService;
+use crate::domain::manifests::interface::RowReaders;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
@@ -34,9 +34,9 @@ pub(crate) struct Wrote {
 }
 
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
-pub(crate) struct FakeProjectPorts<M, P, C, N> {
+pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
     /// Cargo manifest classification.
-    manifest_roles: crate::CargoManifests<QuietKit>,
+    manifest_roles: crate::CargoManifests<QuietKit, R>,
     /// Indexes retained repository files before linking.
     indexer: crate::CargoIndex<QuietKit>,
     /// Decides which project phases the request requires.
@@ -44,9 +44,8 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     /// Reads packages once per workspace discovery round.
     package_reader: crate::CargoReader<QuietKit>,
     /// Repository path semantics.
-    paths: PathsService,
-    /// Project link analysis.
-    links: LinksService,
+    paths: PathsService<QuietKit>,
+
     /// Cargo platform batches.
     platforms: crate::CargoPlatforms<QuietKit>,
     /// Project receipt construction.
@@ -69,7 +68,7 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     pub(crate) instruments: QuietKit,
 }
 
-impl<M, P, C, N> ProjectPorts for FakeProjectPorts<M, P, C, N>
+impl<M, P, C, N, R: RowReaders> ProjectPorts for FakeProjectPorts<M, P, C, N, R>
 where
     M: ManifestPort,
     P: PatternMatchingPort,
@@ -117,18 +116,16 @@ where
         &self.selector
     }
 
-    type ManifestRoles = crate::CargoManifests<QuietKit>;
+    type ManifestRoles = crate::CargoManifests<QuietKit, R>;
     fn manifest_roles(&self) -> &Self::ManifestRoles {
         &self.manifest_roles
     }
-    type Paths = PathsService;
+    type Paths = PathsService<QuietKit>;
     fn paths(&self) -> &Self::Paths {
         &self.paths
     }
-    type Links = LinksService;
-    fn links(&self) -> &Self::Links {
-        &self.links
-    }
+    type Rows = R;
+
     type Platforms = crate::CargoPlatforms<QuietKit>;
     fn platforms(&self) -> &Self::Platforms {
         &self.platforms
@@ -397,7 +394,10 @@ pub(crate) fn with_request<R>(
 /// The contract over a repository holding these files, read by the real manifest and matching adapters.
 pub(crate) fn use_case(
     held: Vec<(&'static str, &'static str)>,
-) -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
+) -> ProjectContract<
+    impl ProjectPorts<Rows = FixtureReaders>,
+    impl crate::domain::link_state::interface::LinkState,
+> {
     ProjectContract::new(
         project_ports(held),
         crate::domain::link_state::service::LinkStateService::new(QuietKit),
@@ -405,7 +405,20 @@ pub(crate) fn use_case(
 }
 
 /// Supply the same repository and selected domain workers to alternative numbering policies.
-pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl ProjectPorts {
+pub(crate) fn project_ports(
+    held: Vec<(&'static str, &'static str)>,
+) -> impl ProjectPorts<Rows = FixtureReaders> {
+    project_ports_with_rows(held, crate::cargo_rows(QuietKit))
+}
+
+/// Select a custom set of row collaborators without changing project resolution.
+pub(crate) fn project_ports_with_rows<R>(
+    held: Vec<(&'static str, &'static str)>,
+    rows: R,
+) -> impl ProjectPorts<Rows = R>
+where
+    R: RowReaders,
+{
     let mut files: Vec<(String, String)> = held
         .into_iter()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
@@ -414,11 +427,10 @@ pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl Pro
         files.push((source.to_owned(), String::new()));
     }
     FakeProjectPorts {
-        manifest_roles: crate::cargo_manifests(QuietKit),
+        manifest_roles: crate::cargo_manifests(QuietKit, rows),
         indexer: crate::package_index(QuietKit),
         selector: crate::CargoSelection::new(QuietKit),
-        paths: PathsService,
-        links: LinksService,
+        paths: PathsService::new(QuietKit),
         platforms: crate::platform_batch(QuietKit),
         context: ProjectContextService,
         package_reader: crate::package_reader(QuietKit),
@@ -451,7 +463,10 @@ pub(crate) fn check_links<Item>(
     subject: &Item,
     cases: &[crate::cases::Case<RepositoryCase, Wrote, ryo_language::ProjectError>],
 ) where
-    Item: ryo_language::ManifestItem<QuietKit, Derived = crate::domain::links::types::Linked>,
+    Item: ryo_language::ManifestItem<
+            QuietKit,
+            Derived = crate::domain::links::types::ProjectRows<FixtureReaders>,
+        >,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -505,7 +520,10 @@ pub(crate) fn check_links<Item>(
 /// Resolve the repository, then call the selected item's own typed reader and decode every row.
 pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ryo_language::ProjectError>
 where
-    Item: ryo_language::ManifestItem<QuietKit, Derived = crate::domain::links::types::Linked>,
+    Item: ryo_language::ManifestItem<
+            QuietKit,
+            Derived = crate::domain::links::types::ProjectRows<FixtureReaders>,
+        >,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -524,7 +542,10 @@ pub(super) fn read_inventory<Item>(
     inventory: Inventory,
 ) -> Result<Wrote, ryo_language::ProjectError>
 where
-    Item: ryo_language::ManifestItem<QuietKit, Derived = crate::domain::links::types::Linked>,
+    Item: ryo_language::ManifestItem<
+            QuietKit,
+            Derived = crate::domain::links::types::ProjectRows<FixtureReaders>,
+        >,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -607,7 +628,7 @@ where
 }
 
 /// Retain the repository layout but deny resolution of relative paths and pending answers.
-pub(crate) struct RestrictedPaths(pub(crate) PathsService);
+pub(crate) struct RestrictedPaths(pub(crate) PathsService<QuietKit>);
 
 use crate::domain::paths::types::{
     Asked, Entry, EntryName, Height, Lying, Ownership, Relative, RepoPath, Settlement,
@@ -712,3 +733,6 @@ impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations
         Vec::new()
     }
 }
+
+/// The real manifest readers selected for these in-memory repositories.
+pub(crate) type FixtureReaders = crate::CargoRows<QuietKit>;

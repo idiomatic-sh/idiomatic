@@ -362,7 +362,11 @@ fn link(
             merger.examine(run, &packages, &trees, externs, ListIndex(place), file)
         })
         .collect();
-    merger.merged(run, LinksService.gaps_in(&trees), examined)
+    merger.merged(
+        run,
+        LinksService::new(crate::fixtures::contract::QuietKit).gaps_in(&trees),
+        examined,
+    )
 }
 
 #[cfg(test)]

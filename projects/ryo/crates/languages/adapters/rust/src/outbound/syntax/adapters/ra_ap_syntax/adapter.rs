@@ -2,13 +2,12 @@
 //! the caller's [`Output`] sink with no syntax tree retained. The library's names stop here; what
 //! leaves is the language's own `Kind`.
 
-use super::arguments::service::ArgumentExpansion as _;
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
 use super::schemas::repaired;
-use super::types::{ArgumentList, Cursor, RustPasses, RustText, Walker};
-use super::writer::service::SourceStream as _;
+use super::types::{ArgumentList, Cursor, RustText, Walker};
+use super::writer::service::SourceStream;
 use crate::outbound::syntax::interface::{Output, SyntaxPort};
-use crate::outbound::syntax::types::{OpaqueMacros, SyntaxSource};
+use crate::outbound::syntax::types::SyntaxSource;
 use ra_ap_syntax::Edition;
 use ryo_language::{
     Flag, IdentifierTest, NameText, Offset, Position, SourceWords, WalkError, WordForm,
@@ -31,24 +30,22 @@ impl IdentifierTest for RustIdentifierTest {
 
 /// The `ra_ap_syntax` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxRaApSyntaxAdapter<I> {
-    /// The instrument kit supplied by the language composition root.
-    passes: RustPasses<I>,
-    /// The built-in macros whose arguments are never read again.
-    opaque: OpaqueMacros<'static>,
+pub(crate) struct SyntaxRaApSyntaxAdapter<I, W> {
+    /// Adapter-level measurements.
+    instruments: I,
+    /// Source and expansion passes selected at the adapter factory.
+    writer: W,
 }
-
-impl<I: ryo_language::Instruments> SyntaxRaApSyntaxAdapter<I> {
-    /// The adapter, reading again the arguments of every macro call but those of the macros `opaque` names.
-    pub(crate) const fn new(opaque: OpaqueMacros<'static>, instruments: I) -> Self {
+impl<I: ryo_language::Instruments, W: SourceStream> SyntaxRaApSyntaxAdapter<I, W> {
+    /// Bind the parser stream to its provider.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
         Self {
-            passes: RustPasses { instruments },
-            opaque,
+            instruments,
+            writer,
         }
     }
-
     /// Walks Rust source text into any concrete `Output` writer without dynamic dispatch.
-    pub(crate) fn walk_into(&self, text: SyntaxSource<'_>, builder: &mut impl Output) {
+    fn walk_into(&self, text: SyntaxSource<'_>, builder: &mut impl Output) {
         let repaired = repaired(text);
         let whole = RustText(&repaired.0);
         let mut cursor = Cursor {
@@ -57,7 +54,6 @@ impl<I: ryo_language::Instruments> SyntaxRaApSyntaxAdapter<I> {
             literal: Flag::Lowered,
         };
         let mut walker = Walker {
-            opaque: self.opaque,
             name_from: Offset::from(0_u32),
             name_to: Offset::from(0_u32),
             armed: Flag::Lowered,
@@ -66,16 +62,13 @@ impl<I: ryo_language::Instruments> SyntaxRaApSyntaxAdapter<I> {
             found: Vec::new(),
             buffer: ArgumentList::default(),
         };
-        self.passes
+        self.writer
             .stream_file(whole, builder, &mut walker, &mut cursor);
-        if !walker.found.is_empty() {
-            self.passes
-                .expand_arguments(whole, builder, &mut walker, &mut cursor);
-        }
     }
 }
-
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
+impl<I: ryo_language::Instruments, W: SourceStream + Send + Sync> SyntaxPort
+    for SyntaxRaApSyntaxAdapter<I, W>
+{
     fn source_words(&self) -> SourceWords {
         const IDENTIFIER: RustIdentifierTest = RustIdentifierTest;
         SourceWords::Declared {
@@ -86,7 +79,6 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
 
     fn read(&self, text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
         let mark = self
-            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -94,7 +86,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxRaApSyntaxAdapter<I> {
                 stringify!(SyntaxRaApSyntaxAdapter.read)
             )));
         self.walk_into(text, out);
-        self.passes.instruments.leave(mark, &[]);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 }

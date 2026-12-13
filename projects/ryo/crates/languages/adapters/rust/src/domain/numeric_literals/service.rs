@@ -20,8 +20,18 @@ use ryo_language::{DecodedText, Flag, FloatBits, NameText, Position, Tree};
 use std::borrow::Cow;
 
 /// Pure decoder shared by the syntax adapter and file reader.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NumericLiteralsService;
+#[derive(Clone, Debug)]
+pub(crate) struct NumericLiteralsService<Kit> {
+    /// Recorder selected by the provider.
+    instruments: Kit,
+}
+
+impl<Kit: ryo_language::Instruments> NumericLiteralsService<Kit> {
+    /// Select the provider's numeric literals policy.
+    pub(crate) const fn new(instruments: Kit) -> Self {
+        Self { instruments }
+    }
+}
 
 impl<
     V: ReadFile,
@@ -147,7 +157,7 @@ impl<
         }
     }
 }
-impl NumericLiterals for NumericLiteralsService {
+impl<Kit: ryo_language::Instruments> NumericLiterals for NumericLiteralsService<Kit> {
     type Writer<
         V: ReadFile,
         I: ryo_language::Instruments,
@@ -155,39 +165,50 @@ impl NumericLiterals for NumericLiteralsService {
         T: ryo_language::SymbolTable,
     > = super::types::NumberWriter<V, I, L, T>;
     fn decoded<'a>(&self, written: LexemeText<'a>) -> Option<DecodedNumber<'a>> {
-        let text = written.0;
-        let (suffix, value) = if let Some((rest, radix)) = BASES
-            .iter()
-            .find_map(|(prefix, radix)| Some((text.strip_prefix(prefix)?, Radix(*radix))))
-        {
-            let end_idx = rest
-                .char_indices()
-                .find(|(_, character)| *character != '_' && !character.is_digit(radix.0.max(10)))
-                .map_or(rest.len(), |(at, _)| at);
-            let (digits, suffix) = rest.split_at(end_idx);
-            if !suffix.is_empty() && !INTEGER_SUFFIXES.contains(&suffix) {
-                return None;
-            }
-            (
-                suffix,
-                NumberValue::Integer(integer(LexemeText(digits), radix)?),
-            )
-        } else {
-            let decimal = decimal_end(written);
-            let (digits, suffix) = text.split_at(decimal.end.0);
-            let value = if decimal.notation == Notation::Integer
-                && (suffix.is_empty() || INTEGER_SUFFIXES.contains(&suffix))
-            {
-                NumberValue::Integer(integer(LexemeText(digits), DECIMAL)?)
-            } else {
-                NumberValue::Float(float(LexemeText(digits), LexemeText(suffix))?)
-            };
-            (suffix, value)
-        };
-        Some(DecodedNumber {
-            value,
-            suffix: (!suffix.is_empty()).then_some(NameText::from(suffix)),
-        })
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NumericLiteralsService.decoded)
+            )),
+            || {
+                let text = written.0;
+                let (suffix, value) = if let Some((rest, radix)) = BASES
+                    .iter()
+                    .find_map(|(prefix, radix)| Some((text.strip_prefix(prefix)?, Radix(*radix))))
+                {
+                    let end_idx = rest
+                        .char_indices()
+                        .find(|(_, character)| {
+                            *character != '_' && !character.is_digit(radix.0.max(10))
+                        })
+                        .map_or(rest.len(), |(at, _)| at);
+                    let (digits, suffix) = rest.split_at(end_idx);
+                    if !suffix.is_empty() && !INTEGER_SUFFIXES.contains(&suffix) {
+                        return None;
+                    }
+                    (
+                        suffix,
+                        NumberValue::Integer(integer(LexemeText(digits), radix)?),
+                    )
+                } else {
+                    let decimal = decimal_end(written);
+                    let (digits, suffix) = text.split_at(decimal.end.0);
+                    let value = if decimal.notation == Notation::Integer
+                        && (suffix.is_empty() || INTEGER_SUFFIXES.contains(&suffix))
+                    {
+                        NumberValue::Integer(integer(LexemeText(digits), DECIMAL)?)
+                    } else {
+                        NumberValue::Float(float(LexemeText(digits), LexemeText(suffix))?)
+                    };
+                    (suffix, value)
+                };
+                Some(DecodedNumber {
+                    value,
+                    suffix: (!suffix.is_empty()).then_some(NameText::from(suffix)),
+                })
+            },
+        )
     }
 }
 

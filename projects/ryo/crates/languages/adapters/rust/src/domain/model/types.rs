@@ -11,10 +11,3 @@ pub(crate) struct ReadIndexes {
     /// Byte offsets where each line of the current file starts, reused across files.
     pub line_starts: Vec<Offset>,
 }
-
-/// Builds the line index only when a source location is requested.
-#[derive(Debug)]
-pub(crate) struct RustLineIndex<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

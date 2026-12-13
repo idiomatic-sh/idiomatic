@@ -105,7 +105,7 @@ impl RepositoryPort for RepositoryFake {
         if written.0.starts_with('/') {
             return Placement::Outside;
         }
-        PathsService
+        PathsService::new(crate::fixtures::contract::QuietKit)
             .join(&RepoPath(at.join("/").into()), &Relative(written.0.clone()))
             .map_or(Placement::Outside, Placement::Inside)
     }

@@ -7,9 +7,26 @@ use super::types::OpaqueMacros;
 
 /// The `ra_ap_syntax` syntax adapter: rust-analyzer's parser, reading again the arguments of every macro call but those `opaque` names.
 #[must_use = "a syntax adapter built by the factory must be wired into a use case"]
-pub(crate) fn ra_ap_syntax(
+pub(crate) fn ra_ap_syntax<I, N, D, G>(
     opaque: OpaqueMacros<'static>,
-    instruments: impl ryo_language::Instruments,
-) -> impl crate::outbound::syntax::interface::SyntaxPort {
-    super::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter::new(opaque, instruments)
+    instruments: I,
+    numbers: N,
+    decoded: D,
+    grammar: G,
+) -> impl crate::outbound::syntax::interface::SyntaxPort
+where
+    I: ryo_language::Instruments,
+    N: crate::domain::numeric_literals::interface::NumericLiterals + Send + Sync,
+    D: ryo_language::Decoded + Send + Sync,
+    G: crate::domain::syntax::interface::Syntax + Send + Sync,
+{
+    use super::adapters::ra_ap_syntax::{
+        adapter::SyntaxRaApSyntaxAdapter,
+        arguments::service::RustArgumentsService,
+        writer::service::{RustStreamService, TokenWriterService},
+    };
+    let tokens = TokenWriterService::new(instruments.clone(), numbers, decoded, grammar);
+    let arguments = RustArgumentsService::new(opaque, tokens, instruments.clone());
+    let writer = RustStreamService::new(instruments.clone(), arguments);
+    SyntaxRaApSyntaxAdapter::new(instruments, writer)
 }

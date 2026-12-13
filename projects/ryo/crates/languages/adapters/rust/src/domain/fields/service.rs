@@ -5,7 +5,7 @@ use super::types::{TokenBitWord, WrittenFieldTree};
 use crate::domain::labels::interface::Labels;
 use crate::domain::labels::types::{Category, Closing, Field, Following, Precedence};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_of;
+use crate::domain::syntax::interface::Syntax;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -15,18 +15,21 @@ use ryo_language::{
 
 /// Assign field roles using the selected grammar labels.
 #[derive(Debug)]
-pub(crate) struct FieldsService<I, L> {
+pub(crate) struct FieldsService<I, L, G> {
+    /// Kind decoder selected with the parser.
+    grammar: G,
     /// Recorder for each classification pass.
     instruments: I,
     /// Grammar categories and kind-specific defaults.
     labels: L,
 }
 
-impl<I: ryo_language::Instruments, L: Labels> FieldsService<I, L> {
+impl<I: ryo_language::Instruments, L: Labels, G: Syntax> FieldsService<I, L, G> {
     /// Select the field grammar and recorder for this walk.
     #[must_use = "use the field classifier for the selected grammar"]
-    pub(crate) const fn new(labels: L, instruments: I) -> Self {
+    pub(crate) const fn new(labels: L, grammar: G, instruments: I) -> Self {
         Self {
+            grammar,
             instruments,
             labels,
         }
@@ -112,7 +115,7 @@ field_codes! {
     Keyword = 64_u16,
 }
 
-impl<I: ryo_language::Instruments, L: Labels> Fields for FieldsService<I, L> {
+impl<I: ryo_language::Instruments, L: Labels, G: Syntax> Fields for FieldsService<I, L, G> {
     fn field_bits(&self, field: Field) -> FieldCode {
         field_code_of(field)
     }
@@ -554,13 +557,13 @@ fn is_token_bit(token_bits: &[TokenBitWord], at: Position) -> Leaf {
     if set { Leaf::Token } else { Leaf::Node }
 }
 
-impl<I: ryo_language::Instruments> FieldTree for WrittenFieldTree<'_, I> {
+impl<I: ryo_language::Instruments, G: Syntax> FieldTree for WrittenFieldTree<'_, I, G> {
     fn parent(&self, at: Position) -> Position {
         self.tree.parent_of(at)
     }
 
     fn kind(&self, at: Position) -> Kind {
-        kind_of(self.tree.kind_of(at))
+        self.grammar.kind(self.tree.kind_of(at))
     }
 
     fn leaf(&self, at: Position) -> Leaf {
@@ -572,7 +575,7 @@ impl<I: ryo_language::Instruments> FieldTree for WrittenFieldTree<'_, I> {
     }
 }
 
-impl<I: ryo_language::Instruments, L: Labels> ClassifyFields for FieldsService<I, L> {
+impl<I: ryo_language::Instruments, L: Labels, G: Syntax> ClassifyFields for FieldsService<I, L, G> {
     fn leaf_at(&self, token_bits: &[TokenBitWord], at: Position) -> Leaf {
         is_token_bit(token_bits, at)
     }
@@ -593,6 +596,7 @@ impl<I: ryo_language::Instruments, L: Labels> ClassifyFields for FieldsService<I
             self.field_bits(self.field_of(
                 &WrittenFieldTree {
                     tree: table,
+                    grammar: &self.grammar,
                     token_bits,
                 },
                 at,

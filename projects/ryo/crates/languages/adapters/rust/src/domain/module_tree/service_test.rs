@@ -245,7 +245,7 @@ fn subject(made: Fixture) -> Value {
         .map(|(path, each)| (RepoPath(path.into()), each))
         .collect();
     let drawn = ModuleTreeService::new(
-        crate::domain::paths::service::PathsService,
+        crate::domain::paths::service::PathsService::new(crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     )
     .tree(
@@ -293,7 +293,7 @@ fn succeeds() {
 
 fn directory_lookup_uses_the_module_workers_paths() -> Value {
     use crate::fixtures::contract::QuietKit;
-    let ordinary = crate::domain::paths::service::PathsService;
+    let ordinary = crate::domain::paths::service::PathsService::new(QuietKit);
     let root = RepoPath("p/src/lib.rs".into());
     let child = RepoPath("p/src/leaf.rs".into());
     let files = BTreeSet::from([root.clone(), child.clone()]);
@@ -301,7 +301,7 @@ fn directory_lookup_uses_the_module_workers_paths() -> Value {
     let known = facts(declares(&["leaf"]), Vec::new());
     let lookup = |file: &RepoPath| (file == &root).then_some(&known);
     let complete =
-        ModuleTreeService::new(ordinary, QuietKit).tree(&files, &package, &root, &lookup);
+        ModuleTreeService::new(ordinary.clone(), QuietKit).tree(&files, &package, &root, &lookup);
     let missing = ModuleTreeService::new(
         crate::fixtures::project::RestrictedPaths(ordinary),
         QuietKit,

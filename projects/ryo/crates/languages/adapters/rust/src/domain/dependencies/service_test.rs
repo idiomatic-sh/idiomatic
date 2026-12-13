@@ -102,6 +102,7 @@ fn shared_fixtures() -> ([WorkspaceDependency; 1], [Patch; 3]) {
 
 /// Evaluates one dependency scenario.
 fn subject(scenario: Input) -> Value {
+    let dependencies = DependenciesService::new(crate::fixtures::contract::QuietKit);
     if let Scenario::Externs = scenario {
         return externs();
     }
@@ -111,7 +112,7 @@ fn subject(scenario: Input) -> Value {
         } else {
             Section::Present(Version(written.into()))
         };
-        return if DependenciesService.exactness(&requirement) == ryo_language::Flag::Raised {
+        return if dependencies.exactness(&requirement) == ryo_language::Flag::Raised {
             "exact"
         } else {
             "a range"
@@ -162,7 +163,7 @@ fn subject(scenario: Input) -> Value {
         );
     }
     let found = answering(&[], |looking| {
-        crate::declarations().declared_of(
+        crate::declarations(crate::fixtures::contract::QuietKit).declared_of(
             &directory,
             &manifest,
             Shared {
@@ -186,11 +187,11 @@ fn subject(scenario: Input) -> Value {
                     each.kind,
                     each.condition,
                     (each.optional == Optionality::Optional),
-                    <&str>::from(DependenciesService.catalog_text(each.inheritance)),
-                    <&str>::from(DependenciesService.replacement_text(&each.replacement)),
-                    <&str>::from(DependenciesService.revision_text(&each.checkout.branch)),
-                    <&str>::from(DependenciesService.revision_text(&each.checkout.tag)),
-                    <&str>::from(DependenciesService.revision_text(&each.checkout.rev)),
+                    <&str>::from(dependencies.catalog_text(each.inheritance)),
+                    <&str>::from(dependencies.replacement_text(&each.replacement)),
+                    <&str>::from(dependencies.revision_text(&each.checkout.branch)),
+                    <&str>::from(dependencies.revision_text(&each.checkout.tag)),
+                    <&str>::from(dependencies.revision_text(&each.checkout.rev)),
                 )
             })
             .collect::<Vec<_>>()
@@ -386,7 +387,9 @@ impl crate::domain::rust_targets::interface::RustTargets for RenamedTargets {
 /// Verify both dependencies against the inherited path declaration.
 fn verify_selection(directory: &RepoPath, manifest: &Manifest, shared: Shared<'_>) {
     let reader = super::types::DeclarationReader::new(
-        crate::fixtures::project::RestrictedPaths(crate::domain::paths::service::PathsService),
+        crate::fixtures::project::RestrictedPaths(
+            crate::domain::paths::service::PathsService::new(crate::fixtures::contract::QuietKit),
+        ),
         AlternateConditions,
     );
     let found = reader.declared_of(

@@ -121,7 +121,7 @@ fn selected_targets_extend_ownership_to_their_directories() -> Value {
     let original = baseline.build(&files, &[], &BTreeMap::new());
     assert_eq!(baseline.package_of(&original.owners, &file), None);
     let selected = super::service::PackageIndexService::new(
-        crate::domain::paths::service::PathsService,
+        crate::domain::paths::service::PathsService::new(QuietKit),
         ExternalTarget,
         QuietKit,
     );

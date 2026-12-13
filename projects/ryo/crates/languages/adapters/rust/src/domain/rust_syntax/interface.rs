@@ -10,6 +10,19 @@ use ryo_language::{
 pub(crate) trait RustSyntax {
     /// The preorder table underlying all navigation, including file-level iteration.
     fn elements(&self) -> &impl ryo_language::ElementReads;
+    /// Resolve a file-local symbol for a dictionary column.
+    fn symbol_text<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ryo_language::ByteSlice<'a>,
+        symbol: Symbol,
+    ) -> ryo_language::SymbolText<'a>;
+    /// Build or reuse the measured line index for this source.
+    fn line_starts<'a>(
+        &self,
+        source: ryo_language::ByteSlice<'_>,
+        indexes: &'a mut crate::domain::model::types::ReadIndexes,
+    ) -> &'a [Offset];
     /// Read a function name under the worker's token lookup measurement.
     fn first_token_text(&self, tree: &Tree<'_>, at: Position) -> ryo_language::FirstToken;
     /// Encode a mention column using the same cell representation as node identities.

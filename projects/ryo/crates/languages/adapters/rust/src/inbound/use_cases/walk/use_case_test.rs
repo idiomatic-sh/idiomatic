@@ -40,6 +40,8 @@ enum Given {
     DemandColumns,
     /// The structural index is requested only for shape rows.
     ShapeDemand,
+    /// Lazy table, expansion and index workers use the owning walk recorder.
+    WorkerKit,
     /// Verifies `Demand::Exists` fills `function` and answers `Answered(Asked)`.
     DemandExists,
     /// Verifies requesting an unknown named relation returns `WalkError::Unsupported`.
@@ -65,6 +67,12 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("lazy_workers_record_on_the_walk_and_leave_the_caller_untouched"),
+        word: Word::Succeeds,
+        input: || Given::WorkerKit,
+        expect: Expect::Value("measured"),
+    },
     Case {
         name: CaseName("relation_rows_use_the_selected_reader_after_splitting"),
         word: Word::Succeeds,
@@ -189,7 +197,9 @@ fn probe_unsupported_named<W>(
 where
     W: WalkUseCase<
             Instruments = crate::fixtures::contract::QuietKit,
-            Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
+            Scratch = crate::inbound::use_cases::walk::use_case::RustScratch<
+                crate::composition::ScratchReset,
+            >,
         >,
 {
     let request = WalkRequest {
@@ -371,6 +381,54 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
     Ok("ok")
 }
 
+/// Exercise leaves under a real semantic fill using independent caller and provider kits.
+fn probe_worker_kit() -> Result<Value, WalkError> {
+    for (relation, point) in [
+        (
+            Relation::SourceLocation,
+            "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder",
+        ),
+        (
+            Relation::SourceLocation,
+            "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt",
+        ),
+        (
+            Relation::SourceLocation,
+            "ryo_rust::domain::model::service::RustLineIndex.line_starts",
+        ),
+        (Relation::ExpressionShape, "language.shapes.index"),
+    ] {
+        let kit = CountingKit {
+            point: Some(point.into()),
+            ..CountingKit::default()
+        };
+        let caller = CountingKit {
+            point: Some(point.into()),
+            ..CountingKit::default()
+        };
+        let summary = FillProbe::new(&walk_with(kit.clone()), caller.clone()).fill(
+            SourcePath::from("sample.rs"),
+            SyntaxSource(b"fn f() {\r\n m!(x + 1);\n }"),
+            relation,
+            Demand::Exists,
+        )?;
+        assert!(usize::from(summary.rows) > 0, "rows for {relation:?}");
+        assert_eq!(kit.enters.load(Ordering::Relaxed), 1, "enter {point}");
+        assert_eq!(kit.leaves.load(Ordering::Relaxed), 1, "leave {point}");
+        assert_eq!(
+            caller.enters.load(Ordering::Relaxed),
+            0,
+            "caller entered {point}"
+        );
+        assert_eq!(
+            caller.leaves.load(Ordering::Relaxed),
+            0,
+            "caller left {point}"
+        );
+    }
+    Ok("measured")
+}
+
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
@@ -426,6 +484,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             Ok(label)
         }
         Given::ShapeDemand => probe_shape_demand(),
+        Given::WorkerKit => probe_worker_kit(),
         Given::DemandColumns => probe_demand_columns(),
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(

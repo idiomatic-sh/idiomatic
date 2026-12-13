@@ -242,11 +242,21 @@ fn linking_of(wanted: &[ryo_language::Relation]) -> PathLinking {
     }
 }
 
-/// Stateless service implementing `Paths`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PathsService;
+/// Worker-bound service implementing `Paths`.
+#[derive(Clone, Debug)]
+pub(crate) struct PathsService<Kit> {
+    /// Recorder selected by the provider.
+    instruments: Kit,
+}
 
-impl super::interface::Paths for PathsService {
+impl<Kit: ryo_language::Instruments> PathsService<Kit> {
+    /// Select the provider's paths policy.
+    pub(crate) const fn new(instruments: Kit) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<Kit: ryo_language::Instruments> super::interface::Paths for PathsService<Kit> {
     type Selector<I: ryo_language::Instruments> = ProjectSelector<I>;
     fn present<T>(&self, section: Section<T>) -> Option<T> {
         present(section)
@@ -313,7 +323,14 @@ impl super::interface::Paths for PathsService {
         supplied: &[ryo_language::ManifestFile],
         directory: &RepoPath,
     ) -> Vec<Entry> {
-        entries_among(files, supplied, directory)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.entries_among)
+            )),
+            || entries_among(files, supplied, directory),
+        )
     }
 
     fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, answer: impl FnMut(&K) -> V)

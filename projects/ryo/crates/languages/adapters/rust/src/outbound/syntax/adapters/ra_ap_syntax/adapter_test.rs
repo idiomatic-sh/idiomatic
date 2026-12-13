@@ -1,7 +1,6 @@
 //! The `ra_ap_syntax` adapter of the syntax port: runs the port's contract and holds the adapter's
 //! trees against every `.rast` dump pinned under `tests/fixtures/standard/`.
 
-use super::adapter::SyntaxRaApSyntaxAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::domain::syntax::service::{kind_name, kind_of};
@@ -103,6 +102,8 @@ impl RustPassLog {
 enum Scenario {
     /// Only nonopaque macro calls start the expansion pass, once per file.
     StreamPasses,
+    /// Both passes must write float properties with the selected decoder.
+    SelectedDecoder,
     /// Compares every pinned `.rast` tree under `tests/fixtures/standard/` against our walk.
     Pinned,
     /// Negative control: comparing a source against a different standard dump reports a difference.
@@ -120,6 +121,12 @@ type Value = &'static str;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("selected_formatter_writes_native_and_reparsed_float_properties"),
+        word: Word::Succeeds,
+        input: || Scenario::SelectedDecoder,
+        expect: Expect::Value("selected"),
+    },
     Case {
         name: CaseName("stream_once_and_expand_nested_macro_arguments_as_a_single_batch"),
         word: Word::Succeeds,
@@ -154,7 +161,7 @@ fn own_tree(source: &str) -> Elements {
 /// Feed the real streamed adapter with the kit selected by the test.
 fn recorded_tree(source: &str, kit: impl Instruments) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let adapter = SyntaxRaApSyntaxAdapter::new(OpaqueMacros(&OPAQUE_MACROS), kit);
+    let adapter = crate::parser(OpaqueMacros(&OPAQUE_MACROS), kit);
     {
         let mut builder = BuildersService.table_builder(
             &mut elements,
@@ -330,6 +337,7 @@ fn subject(scenario: Scenario) -> &'static str {
             assert_eq!(log.completed(), [stream, expand, read]);
             "ok"
         }
+        Scenario::SelectedDecoder => selected_decoder(),
         Scenario::Pinned => {
             let diff = check_pinned_standard();
             Box::leak(diff.into_boxed_str())
@@ -369,6 +377,52 @@ fn subject(scenario: Scenario) -> &'static str {
 
 #[test]
 fn succeeds() {
-    check(|opaque| SyntaxRaApSyntaxAdapter::new(opaque, crate::fixtures::contract::QuietKit));
+    check(|opaque| crate::parser(opaque, crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Check the properties recorded by both passes, including a nested expansion.
+fn selected_decoder() -> Value {
+    use crate::fixtures::{contract::QuietKit, decode::RewrittenText};
+    use ryo_language::{Decoded as _, DecodedService, DecodedText};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let calls = AtomicUsize::new(0);
+    let adapter = crate::outbound::syntax::factory::ra_ap_syntax(
+        OpaqueMacros(&OPAQUE_MACROS),
+        QuietKit,
+        crate::domain::numeric_literals::service::NumericLiteralsService::new(QuietKit),
+        RewrittenText(&calls),
+        crate::domain::syntax::service::SyntaxService::new(QuietKit),
+    );
+    let source = b"fn run() { let x = 1.5; m!(inner!(2.5)); stringify!(3.5); }";
+    let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
+    let mut builder = BuildersService.table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(source.as_slice()),
+    );
+    adapter
+        .read(
+            SyntaxSource(source),
+            &mut TableOutput {
+                elements: &mut builder,
+            },
+        )
+        .expect("stream Rust");
+    let values: Vec<_> = (0..u32::from(ElementReadsService.end_of(&elements)))
+        .filter_map(|pos| {
+            if let DecodedText::Text(text) = DecodedService.property_at(
+                &elements,
+                Position::from(pos),
+                crate::domain::syntax::constants::NUMERIC_VALUE,
+            ) {
+                Some(<&str>::from(text))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(values, ["42.5", "42.5"]);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    "selected"
 }

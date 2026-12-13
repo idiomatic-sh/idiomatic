@@ -43,7 +43,9 @@ fn subject(scenario: Scenario) -> &'static str {
     let text = match scenario {
         Scenario::HexWithSuffix(raw) | Scenario::Float(raw) => raw,
     };
-    let Some(decoded) = NumericLiteralsService.decoded(LexemeText(text)) else {
+    let Some(decoded) =
+        NumericLiteralsService::new(crate::fixtures::contract::QuietKit).decoded(LexemeText(text))
+    else {
         return "none";
     };
     let suffix = decoded.suffix.map_or("", <&str>::from);

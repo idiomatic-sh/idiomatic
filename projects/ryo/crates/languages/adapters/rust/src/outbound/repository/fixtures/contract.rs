@@ -100,7 +100,7 @@ fn shown(adapter: &impl RepositoryPort, scenario: Scenario) -> &'static str {
             Placement::Inside(path) => path.to_string(),
             Placement::Outside => "outside".to_owned(),
         },
-        Scenario::Text(path) => PathsService
+        Scenario::Text(path) => PathsService::new(crate::fixtures::contract::QuietKit)
             .present(adapter.text(&RepoPath(path.into())))
             .map_or_else(String::new, |text| text.to_string()),
         Scenario::Entries(directory) => {

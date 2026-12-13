@@ -1,12 +1,15 @@
 //! Worker-bound Rust syntax traversal, spelling and diagnostics.
 
 use super::interface::RustSyntax;
+use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{
     BLOCK_CLOSE, BLOCK_OPEN, EMPTY_BLOCK, INNER_BLOCK_DOC, INNER_LINE_DOC, LINE_OPEN,
     OUTER_BLOCK_DOC, OUTER_LINE_DOC, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX, SPACE,
 };
-use crate::domain::syntax::service::{kind_bits, kind_names, kind_of};
+use crate::domain::syntax::interface::Syntax;
+
+use super::types::SyntaxReaders;
 use crate::domain::syntax::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -16,7 +19,7 @@ use ryo_language::{
 
 /// Syntax collaborators chosen together by the Rust provider.
 #[derive(Debug, Clone)]
-pub(crate) struct RustSyntaxService<E, N, T, C, I, P> {
+pub(crate) struct RustSyntaxService<E, N, T, C, I, P, G, M> {
     /// Preorder table access.
     elements: E,
     /// Name assembly.
@@ -25,8 +28,8 @@ pub(crate) struct RustSyntaxService<E, N, T, C, I, P> {
     symbols: T,
     /// Diagnostic identities.
     cells: C,
-    /// Measured first-token lookup over the selected traversal.
-    tokens: P,
+    /// Measured lookups over the selected traversal.
+    readers: SyntaxReaders<P, G, M>,
     /// Grammar vocabulary measurements.
     instruments: I,
 }
@@ -37,7 +40,9 @@ impl<
     C: Cells,
     I: ryo_language::Instruments,
     P: ryo_language::FirstTokens,
-> RustSyntaxService<E, N, T, C, I, P>
+    G: Syntax,
+    M: Model,
+> RustSyntaxService<E, N, T, C, I, P, G, M>
 {
     /// Bind syntax operations for this worker.
     #[must_use = "retain the bound syntax reader"]
@@ -47,14 +52,14 @@ impl<
         symbols: T,
         cells: C,
         instruments: I,
-        tokens: P,
+        readers: SyntaxReaders<P, G, M>,
     ) -> Self {
         Self {
             elements,
             names,
             symbols,
             cells,
-            tokens,
+            readers,
             instruments,
         }
     }
@@ -81,22 +86,39 @@ impl<
     C: Cells,
     I: ryo_language::Instruments,
     P: ryo_language::FirstTokens,
-> RustSyntax for RustSyntaxService<E, N, T, C, I, P>
+    G: Syntax,
+    M: Model,
+> RustSyntax for RustSyntaxService<E, N, T, C, I, P, G, M>
 {
     fn elements(&self) -> &impl ElementReads {
         &self.elements
     }
+    fn symbol_text<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ryo_language::ByteSlice<'a>,
+        symbol: Symbol,
+    ) -> ryo_language::SymbolText<'a> {
+        self.symbols.text_of(symbols, source, symbol)
+    }
+    fn line_starts<'a>(
+        &self,
+        source: ryo_language::ByteSlice<'_>,
+        indexes: &'a mut crate::domain::model::types::ReadIndexes,
+    ) -> &'a [Offset] {
+        self.readers.lines.line_starts(source, indexes)
+    }
     fn first_token_text(&self, tree: &Tree<'_>, at: Position) -> ryo_language::FirstToken {
-        self.tokens.first_token_text(tree.elements, at)
+        self.readers.tokens.first_token_text(tree.elements, at)
     }
     fn to_bits(&self, value: ryo_language::Value) -> ryo_language::CellWord {
         self.cells.to_bits(value)
     }
     fn kind_bits(&self, kind: Kind) -> ryo_language::KindBits {
-        kind_bits(kind)
+        self.readers.grammar.bits(kind)
     }
     fn kind_of(&self, bits: ryo_language::KindBits) -> Kind {
-        kind_of(bits)
+        self.readers.grammar.kind(bits)
     }
     // This inclusive span measures the reader request. The generated kind_names span
     // measures grammar collection within it and preserves the original replay point.
@@ -108,7 +130,7 @@ impl<
                 stringify!(::),
                 stringify!(RustSyntaxService.kind_names)
             )));
-        let vocabulary = kind_names(&self.instruments);
+        let vocabulary = self.readers.grammar.names();
         self.instruments.leave(start, &[]);
         vocabulary
     }

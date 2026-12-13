@@ -36,7 +36,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
             return result;
         }
         for path in std::mem::take(&mut looking.manifests.wanted) {
-            let told = PathsService
+            let told = PathsService::new(crate::fixtures::contract::QuietKit)
                 .present(fake.text(&path))
                 .ok_or_else(|| Reason(path.0.clone()))
                 .and_then(|text| {

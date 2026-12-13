@@ -4,11 +4,8 @@
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
-use crate::domain::model::interface::{Model as _, ReadLines as _};
-use crate::domain::model::service::ModelService;
-use ryo_language::{
-    Cells as _, CellsService, Dictionary, Integer, Offset, RelationsItem, Rows, SourceLocation,
-};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use ryo_language::{Dictionary, Integer, Offset, RelationsItem, Rows, SourceLocation};
 
 /// Fills the `source-location` rows of one Rust file from its elements.
 pub(crate) struct SourceLocationItem;
@@ -46,7 +43,7 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<SourceLocationIt
     for FileViewService<I, V, W>
 {
     ryo_language::fills! {
-        method SourceLocationItem, kit => view;
+        method SourceLocationItem => view;
         fn fill(
             file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
             _words: &mut Dictionary<impl ryo_language::Instruments>,
@@ -59,7 +56,7 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<SourceLocationIt
             } = view.split(file);
             let tree = &owned;
             let source_bytes: &[u8] = tree.source.into();
-            let starts = ModelService.lines(kit).line_starts(tree.source, model);
+            let starts = view.syntax().line_starts(tree.source, model);
             for position in view.visited(tree.elements, VisitScope::WithExpansions) {
                 let span = view.element_span(tree.elements, position);
                 if span.start > span.end
@@ -70,7 +67,7 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<SourceLocationIt
                 let begin = place(starts, span.start);
                 let finish = place(starts, span.end);
                 rows.write(Row {
-                    id: CellsService.node_id(tree.file, position),
+                    id: view.syntax().node_id(tree, position),
                     file: tree.file,
                     span,
                     start_line: begin.line,

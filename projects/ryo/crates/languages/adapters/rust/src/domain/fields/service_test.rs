@@ -50,7 +50,11 @@ fn subject(scenario: Scenario) -> &'static str {
                 file: FileId::from(0_u32),
             };
             let labels = LabelsService::new(QuietKit);
-            let fields = FieldsService::new(labels.clone(), QuietKit);
+            let fields = FieldsService::new(
+                labels.clone(),
+                crate::domain::syntax::service::SyntaxService::new(QuietKit),
+                QuietKit,
+            );
             let has_name = ElementReadsService
                 .positions(&elements)
                 .any(|pos| fields.field_of(&tree, pos) == Field::Name);

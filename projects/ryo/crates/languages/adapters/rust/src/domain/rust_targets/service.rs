@@ -194,14 +194,31 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
 }
 
 /// Cargo crate naming and target discovery for `RustTargets`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RustTargetsService;
+#[derive(Clone, Debug)]
+pub(crate) struct RustTargetsService<Kit> {
+    /// Recorder selected by the provider.
+    instruments: Kit,
+}
 
-impl super::interface::RustTargets for RustTargetsService {
+impl<Kit: ryo_language::Instruments> RustTargetsService<Kit> {
+    /// Select the provider's rust targets policy.
+    pub(crate) const fn new(instruments: Kit) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<Kit: ryo_language::Instruments> super::interface::RustTargets for RustTargetsService<Kit> {
     type Discovery<P: Paths> = TargetDiscovery<P>;
     type Batch<I: ryo_language::Instruments, P: Paths> = super::types::TargetBatch<I, P>;
     fn crate_name(&self, name: &PackageName) -> TargetName {
-        crate_name(name)
+        self.instruments.measure_leaf(
+            ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustTargetsService.crate_name)
+            )),
+            || crate_name(name),
+        )
     }
 }
 

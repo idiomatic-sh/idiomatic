@@ -4,7 +4,9 @@
 pub(crate) mod inbound;
 pub(crate) mod outbound;
 
+mod composition;
 mod domain;
+use composition::{HydrationWorker, ShapeWorker};
 mod types;
 
 pub use types::RustPoint;
@@ -60,6 +62,8 @@ type RustReader<I, E> = domain::rust_syntax::service::RustSyntaxService<
     ryo_language::CellsService,
     I,
     FirstTokenService<E, I>,
+    domain::syntax::service::SyntaxService<I>,
+    domain::model::service::ModelService<I>,
 >;
 /// Bind every operation on the syntax tree to the same selected traversal.
 fn rust_reader<I, E>(elements: E, kit: I) -> RustReader<I, E>
@@ -73,8 +77,12 @@ where
         ryo_language::NamesService,
         ryo_language::SymbolTableService,
         ryo_language::CellsService,
-        kit,
-        tokens,
+        kit.clone(),
+        domain::rust_syntax::types::SyntaxReaders {
+            tokens,
+            grammar: domain::syntax::service::SyntaxService::new(kit.clone()),
+            lines: domain::model::service::ModelService::new(kit),
+        },
     )
 }
 
@@ -131,7 +139,7 @@ where
     )
 }
 /// Stored number reader for the parser's literal encoding.
-type RustNumbers<I, V> = <NumericLiteralsService as NumericLiterals>::Writer<
+type RustNumbers<I, V> = <NumericLiteralsService<I> as NumericLiterals>::Writer<
     V,
     I,
     ryo_language::DecodedService,
@@ -266,12 +274,11 @@ type WalkAssembly<S, N, I, E> = WalkPorts<
     RustShapeReader<I, E>,
     RustMentions<I, RustReader<I, E>>,
     ryo_language::BuildersService,
-    ryo_language::ExpansionMarksService,
-    LabelsService<I>,
+    HydrationWorker<I>,
+    inbound::use_cases::walk::service::RustVocabularyService<RustReader<I, E>, LabelsService<I>, I>,
     RustFiles<I, RustReader<I, E>, domain::refinements::service::RefinementsService<I>>,
-    domain::model::service::ModelService,
     domain::language::service::LanguageService<I>,
-    FieldsService<I, LabelsService<I>>,
+    FieldsService<I, LabelsService<I>, domain::syntax::service::SyntaxService<I>>,
 >;
 /// Macro mention readers for one worker.
 type RustMentions<I, V> = domain::mention::service::MentionService<I, V, RustScopes<I, V>>;
@@ -281,11 +288,16 @@ type RustShapeReader<I, E> = domain::rust_shapes::service::RustShapesService<
     E,
     ryo_language::DecodedService,
     ryo_language::SymbolTableService,
-    ryo_language::ShapesService,
+    ShapeWorker<I>,
+    domain::syntax::service::SyntaxService<I>,
 >;
 /// Note readers for one worker.
-type RustExtractor<I, E> =
-    domain::fact_extraction::service::FactExtractionService<I, E, ryo_language::DecodedService>;
+type RustExtractor<I, E> = domain::fact_extraction::service::FactExtractionService<
+    I,
+    E,
+    ryo_language::DecodedService,
+    domain::syntax::service::SyntaxService<I>,
+>;
 
 /// Bind mention extraction and its enclosing scope lookup to one selected reader.
 fn mentions<I, V>(reader: V, kit: I) -> RustMentions<I, V>
@@ -305,7 +317,8 @@ where
         elements,
         ryo_language::DecodedService,
         ryo_language::SymbolTableService,
-        ryo_language::ShapesService,
+        ShapeWorker(kit.clone()),
+        domain::syntax::service::SyntaxService::new(kit.clone()),
         kit,
     )
 }
@@ -315,27 +328,73 @@ where
     I: Instruments,
     E: ryo_language::ElementReads,
 {
-    RustExtractor::new(elements, ryo_language::DecodedService, kit)
+    RustExtractor::new(
+        elements,
+        ryo_language::DecodedService,
+        domain::syntax::service::SyntaxService::new(kit.clone()),
+        kit,
+    )
+}
+
+/// Operations bound to the Rust manifest plan.
+#[derive(Clone, Debug)]
+struct CargoRows<I> {
+    /// Link identifiers.
+    links: LinksService<I>,
+    /// Diagnostic policy and derived names.
+    packages: PackagesService<I, ryo_language::SymbolTableService>,
+    /// Cargo requirement and checkout formatting.
+    dependencies: domain::dependencies::service::DependenciesService<I>,
+}
+
+impl<I: Instruments> domain::manifests::interface::RowReaders for CargoRows<I> {
+    fn links(&self) -> &impl domain::links::interface::Links {
+        &self.links
+    }
+    fn packages(&self) -> &impl domain::packages::interface::Packages {
+        &self.packages
+    }
+    fn dependencies(&self) -> &impl domain::dependencies::interface::Dependencies {
+        &self.dependencies
+    }
+}
+
+/// Use the same link policy for resolution and for the emitted rows.
+fn cargo_rows<I>(kit: I) -> CargoRows<I>
+where
+    I: Instruments,
+{
+    CargoRows {
+        links: LinksService::new(kit.clone()),
+        packages: PackagesService::new(kit.clone(), ryo_language::SymbolTableService),
+        dependencies: domain::dependencies::service::DependenciesService::new(kit),
+    }
 }
 
 /// Manifest dependency resolution selected by the Rust provider.
-type CargoDeclarations =
-    <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Reader<PathsService, ConditionsService>;
+type CargoDeclarations<I> =
+    <domain::dependencies::service::DependenciesService<I> as domain::dependencies::interface::Dependencies>::Reader<PathsService<I>, ConditionsService<I>>;
 /// Workspace resolver bound to the project worker.
 type CargoWorkspaces<I> =
-    domain::workspaces::service::WorkspacesService<PathsService, CargoDeclarations, I>;
+    domain::workspaces::service::WorkspacesService<PathsService<I>, CargoDeclarations<I>, I>;
 /// A complete Cargo package reader selected at the provider root.
-type CargoReader<I> = <PackagesService as domain::packages::interface::Packages>::Reader<
+type CargoReader<I> = <PackagesService<I, ryo_language::SymbolTableService> as domain::packages::interface::Packages>::Reader<
     I,
-    PathsService,
+    PathsService<I>,
     CargoWorkspaces<I>,
-    <domain::rust_targets::service::RustTargetsService as domain::rust_targets::interface::RustTargets>::Discovery<PathsService>,
-    CargoDeclarations,
+    <domain::rust_targets::service::RustTargetsService<I> as domain::rust_targets::interface::RustTargets>::Discovery<PathsService<I>>,
+    CargoDeclarations<I>,
 >;
 
 /// Bind manifest dependency discovery.
-fn declarations() -> CargoDeclarations {
-    domain::dependencies::types::DeclarationReader::new(PathsService, ConditionsService)
+fn declarations<I>(kit: I) -> CargoDeclarations<I>
+where
+    I: Instruments,
+{
+    domain::dependencies::types::DeclarationReader::new(
+        PathsService::new(kit.clone()),
+        ConditionsService::new(kit),
+    )
 }
 
 /// Bind Cargo workspace membership and input selection.
@@ -343,7 +402,11 @@ fn workspaces<I>(kit: I) -> CargoWorkspaces<I>
 where
     I: Instruments,
 {
-    domain::workspaces::service::WorkspacesService::new(PathsService, declarations(), kit)
+    domain::workspaces::service::WorkspacesService::new(
+        PathsService::new(kit.clone()),
+        declarations(kit.clone()),
+        kit,
+    )
 }
 
 /// Bind the worker and its package discovery collaborators.
@@ -353,27 +416,27 @@ where
 {
     PackageReader::new(
         kit.clone(),
-        PathsService,
-        workspaces(kit),
-        domain::rust_targets::types::TargetDiscovery::new(PathsService),
-        declarations(),
+        PathsService::new(kit.clone()),
+        workspaces(kit.clone()),
+        domain::rust_targets::types::TargetDiscovery::new(PathsService::new(kit.clone())),
+        declarations(kit),
     )
 }
 
 /// Platform requests fulfilled on the project worker.
 type CargoPlatforms<I> =
-    <ConditionsService as domain::conditions::interface::Conditions>::Batch<I, PathsService>;
+    <ConditionsService<I> as domain::conditions::interface::Conditions>::Batch<I, PathsService<I>>;
 /// Bind Cargo platform lookup to the project's path and measurement services.
 fn platform_batch<I>(kit: I) -> CargoPlatforms<I>
 where
     I: Instruments,
 {
     use domain::conditions::interface::Batch as _;
-    CargoPlatforms::new(PathsService, kit)
+    CargoPlatforms::new(PathsService::new(kit.clone()), kit)
 }
 
 /// External dependency bindings for the project worker.
-type CargoBatch<I> = <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Batch<I, domain::rust_targets::service::RustTargetsService>;
+type CargoBatch<I> = <domain::dependencies::service::DependenciesService<I> as domain::dependencies::interface::Dependencies>::Batch<I, domain::rust_targets::service::RustTargetsService<I>>;
 
 /// Resolve Cargo renames with the same crate naming rules as target discovery.
 fn dependency_batch<I>(kit: I) -> CargoBatch<I>
@@ -381,40 +444,47 @@ where
     I: Instruments,
 {
     use domain::dependencies::interface::Batch as _;
-    CargoBatch::new(domain::rust_targets::service::RustTargetsService, kit)
+    CargoBatch::new(
+        domain::rust_targets::service::RustTargetsService::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Project request selector for the provider's repository path conventions.
-type CargoSelection<I> = <PathsService as domain::paths::interface::Paths>::Selector<I>;
+type CargoSelection<I> = <PathsService<I> as domain::paths::interface::Paths>::Selector<I>;
 
 /// Provider-owned enumeration of retained Cargo targets.
-type CargoTargets<I> = <domain::rust_targets::service::RustTargetsService as domain::rust_targets::interface::RustTargets>::Batch<I, PathsService>;
+type CargoTargets<I> = <domain::rust_targets::service::RustTargetsService<I> as domain::rust_targets::interface::RustTargets>::Batch<I, PathsService<I>>;
 /// Bind Cargo target enumeration to the repository path conventions.
 fn target_batch<I>(kit: I) -> CargoTargets<I>
 where
     I: Instruments,
 {
     use domain::rust_targets::interface::Batch as _;
-    CargoTargets::new(PathsService, kit)
+    CargoTargets::new(PathsService::new(kit.clone()), kit)
 }
 /// Package ownership for a resolved project.
-type CargoIndex<I> = PackageIndexService<I, PathsService, CargoTargets<I>>;
+type CargoIndex<I> = PackageIndexService<I, PathsService<I>, CargoTargets<I>>;
 /// Choose repository paths and target enumeration once per indexer.
 fn package_index<I>(kit: I) -> CargoIndex<I>
 where
     I: Instruments,
 {
-    PackageIndexService::new(PathsService, target_batch(kit.clone()), kit)
+    PackageIndexService::new(
+        PathsService::new(kit.clone()),
+        target_batch(kit.clone()),
+        kit,
+    )
 }
 
 /// Per-project module traversal and link resolution selected for Rust.
-type CargoLinker<I> = <LinksService as domain::links::interface::Links>::Merger<
+type CargoLinker<I> = <LinksService<I> as domain::links::interface::Links>::Merger<
     I,
     domain::fact_notes::service::FactNotesService<I>,
-    PathsService,
+    PathsService<I>,
     CargoBatch<I>,
     CargoIndex<I>,
-    domain::module_tree::service::ModuleTreeService<I, PathsService>,
+    domain::module_tree::service::ModuleTreeService<I, PathsService<I>>,
 >;
 
 /// Share the project worker's measuring kit across module traversal and link resolution.
@@ -423,27 +493,32 @@ where
     I: Instruments,
 {
     LinkMerger::new(
-        PathsService,
+        PathsService::new(kit.clone()),
         dependency_batch(kit.clone()),
         package_index(kit.clone()),
-        domain::module_tree::service::ModuleTreeService::new(PathsService, kit.clone()),
+        domain::module_tree::service::ModuleTreeService::new(
+            PathsService::new(kit.clone()),
+            kit.clone(),
+        ),
         domain::fact_notes::service::FactNotesService::new(kit.clone()),
         kit,
     )
 }
 
 /// Manifest roles selected for the Cargo worker.
-type CargoManifests<I> =
-    domain::manifests::service::ManifestsService<I, ryo_language::FilesService<I>>;
+type CargoManifests<I, R> =
+    domain::manifests::service::ManifestsService<I, ryo_language::FilesService<I>, R>;
 
 /// Keep file classification and manifest inspection on the project worker.
-fn cargo_manifests<I>(instruments: I) -> CargoManifests<I>
+fn cargo_manifests<I, R>(instruments: I, readers: R) -> CargoManifests<I, R>
 where
+    R: domain::manifests::interface::RowReaders,
     I: Instruments,
 {
     domain::manifests::service::ManifestsService::new(
         instruments.clone(),
         ryo_language::FilesService::new(instruments),
+        readers,
     )
 }
 
@@ -454,7 +529,7 @@ where
     I: Instruments,
 {
     /// Cargo manifest classification.
-    manifest_roles: CargoManifests<I>,
+    manifest_roles: CargoManifests<I, CargoRows<I>>,
     /// Indexes retained repository files before linking.
     indexer: CargoIndex<I>,
     /// Decides which project phases the request requires.
@@ -462,9 +537,8 @@ where
     /// Reads packages once per workspace discovery round.
     package_reader: CargoReader<I>,
     /// Repository path semantics.
-    paths: PathsService,
-    /// Project link analysis.
-    links: LinksService,
+    paths: PathsService<I>,
+
     /// Cargo platform batches.
     platforms: CargoPlatforms<I>,
     /// Project receipt construction.
@@ -533,18 +607,16 @@ where
         &self.selector
     }
 
-    type ManifestRoles = CargoManifests<I>;
+    type ManifestRoles = CargoManifests<I, CargoRows<I>>;
     fn manifest_roles(&self) -> &Self::ManifestRoles {
         &self.manifest_roles
     }
-    type Paths = PathsService;
+    type Paths = PathsService<I>;
     fn paths(&self) -> &Self::Paths {
         &self.paths
     }
-    type Links = LinksService;
-    fn links(&self) -> &Self::Links {
-        &self.links
-    }
+    type Rows = CargoRows<I>;
+
     type Platforms = CargoPlatforms<I>;
     fn platforms(&self) -> &Self::Platforms {
         &self.platforms
@@ -570,6 +642,20 @@ where
     }
 }
 
+/// Bind both parser passes to the grammar, literal policy and recorder.
+fn parser<I>(opaque: OpaqueMacros<'static>, kit: I) -> impl SyntaxPort
+where
+    I: Instruments,
+{
+    ra_ap_syntax(
+        opaque,
+        kit.clone(),
+        NumericLiteralsService::new(kit.clone()),
+        ryo_language::DecodedService,
+        domain::syntax::service::SyntaxService::new(kit),
+    )
+}
+
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
 fn build_walk<I>(instruments: I) -> RustWalk<RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
 where
@@ -591,19 +677,26 @@ where
     RustWalk {
         ports: WalkPorts {
             builders: ryo_language::BuildersService,
-            expansion_marks: ryo_language::ExpansionMarksService,
-            vocabulary: labels.clone(),
+            hydration: HydrationWorker(instruments.clone()),
+            vocabulary: inbound::use_cases::walk::service::RustVocabularyService::new(
+                instruments.clone(),
+                reader.clone(),
+                labels.clone(),
+            ),
             files: build_files(
                 reader.clone(),
                 instruments.clone(),
                 domain::refinements::service::RefinementsService::new(instruments.clone()),
             ),
-            model: domain::model::service::ModelService,
-            fields: FieldsService::new(labels, instruments.clone()),
+            fields: FieldsService::new(
+                labels,
+                domain::syntax::service::SyntaxService::new(instruments.clone()),
+                instruments.clone(),
+            ),
             mentions: mentions(reader, instruments.clone()),
             shapes: rust_shapes(elements.clone(), instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
+            syntax: parser(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
                 facts: note_extractor(elements, instruments.clone()),
                 codec: postcard(instruments.clone()),
@@ -623,11 +716,11 @@ where
     let listing = domain::link_state::service::LinkStateService::new(instruments.clone());
     ProjectContract::new(
         RustProjectPorts {
-            manifest_roles: cargo_manifests(instruments.clone()),
+            manifest_roles: cargo_manifests(instruments.clone(), cargo_rows(instruments.clone())),
             indexer: package_index(instruments.clone()),
             selector: CargoSelection::new(instruments.clone()),
-            paths: PathsService,
-            links: LinksService,
+            paths: PathsService::new(instruments.clone()),
+
             platforms: platform_batch(instruments.clone()),
             context: ProjectContextService,
             package_reader: package_reader(instruments.clone()),
