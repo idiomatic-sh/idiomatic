@@ -1,3 +1,7 @@
+# cargo-workspace 0.14.3
+
+- Pin Serde 1.0.230 for fresh Cargo installs of Tastemaker and its Ryo dependencies.
+
 # cargo-workspace 0.14.1
 
 - Set `[profile.dev] opt-level = 0` while keeping `[profile.dev.package."*"] opt-level = 1` for fast PR compiles.
