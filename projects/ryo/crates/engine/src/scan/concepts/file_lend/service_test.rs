@@ -277,7 +277,7 @@ fn make_test_lend_svc() -> FileLendService<
     FileLendService::new(
         pass,
         StubRunner,
-        crate::scan::service_test::test_catalog(),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         SymbolTableService,
         Off,
     )

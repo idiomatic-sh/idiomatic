@@ -8,7 +8,9 @@ use crate::compare::service::ScalarFunctions;
 use crate::compare::service::{
     compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
-use crate::compare::types::{Function, Membership, PredicateOutcome, Scalar};
+use crate::compare::types::{
+    BoundComparison, Function, LiteralText, Membership, PredicateOutcome, Scalar,
+};
 use crate::kernels::concepts::band::interface::PairKernel as _;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::execute::interface::StandardKernels as _;
@@ -395,13 +397,10 @@ impl<C: Compare, I, Ops, Fns> Compare for KernelsService<C, I, Ops, Fns> {
         &self,
         function: Function,
         right: ryo_symbols::TextBytes<'_>,
-    ) -> Result<crate::BoundComparison, OperatorFault> {
+    ) -> Result<BoundComparison, OperatorFault> {
         self.compare.bind(function, right)
     }
-    fn bind_globs(
-        &self,
-        patterns: &[crate::LiteralText],
-    ) -> Result<crate::BoundComparison, OperatorFault> {
+    fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
         self.compare.bind_globs(patterns)
     }
 }
