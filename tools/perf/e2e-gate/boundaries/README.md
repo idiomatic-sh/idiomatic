@@ -4,6 +4,8 @@ This is the boundary design for the 24 library crates in the [78cb72a76 snapshot
 
 ## Decide what a consumer can name
 
+Every Ryo crate role publishes construction functions in `src/factory.rs` through `pub mod factory;`. Keep composition helpers private at every depth.
+
 A workflow publishes a use-case interface, the input, report and failures it owns, plus a narrow construction path. CLI and SDK roots select policy, dependencies, lifecycle and instruments. Construction functions in the supplying crate can assemble private types from those choices and return opaque implementations. A private layer must stay private through nested fields, variants, aliases, bounds, associated types and re-exports.
 
 A flat domain has no workflow layer. Its immediate concept contracts serve as its inbound API. In the table example consumers can name the read and write contracts, the row and column vocabulary and the precise failures they handle. A store adapter implements those contracts. Keep its allocation pools, indexes, worker buffers and concrete readers hidden. Return a bound implementation from construction. An adapter that also owns a distinct consumer-facing responsibility (engine or language interface) may publish that concept's own contract. It does not acquire permission to expose every internal concept.
@@ -35,7 +37,7 @@ Map failures at the boundary. Keep machine-readable categories, spans, path and 
 | `item` | Implement the shared item contract and keep the concrete item private. | Replay each hot item with the same inputs and oracle. |
 | `pipeline` | Verify orchestration and lifecycle through the enclosing operation. | Measure stage handoffs, fan-out and retained buffers. |
 | `provider-package` | Keep the provider's registration boundary small. Hide parsing libraries. | Test parse, fill and combined work separately. |
-| `cli` | Expose only the command surface the binary needs. | Stream output and avoid extra document construction. |
+| `cli` | Expose the command surface the binary needs alongside the factory. | Stream output and avoid extra document construction. |
 | `command` | Translate flags to the consumer request at the edge. | Parse once per invocation and move values into the request. |
 | `sdk` | Present stable resources and approved contracts. Audit forwarded dependencies. | Reuse a configured session across operations. |
 | `entry` | Expose the SDK operation and its public request, response and error. | Avoid copies between SDK and workflow. Benchmark the complete call. |
@@ -58,7 +60,7 @@ Map failures at the boundary. Keep machine-readable categories, spans, path and 
 | `relation-catalog` | Expose needed relation vocabulary, keep encoders private. | Check borrowed words, row layout and repeated packing. |
 | `injected-components` | Require consumer-owned contracts, constructor injection and root-selected instruments. | Compare enabled and disabled instrumentation and avoid per-call resolution. |
 | `cli-crate` | Compose concrete implementations behind command resources. | Isolate startup and output costs from the worker loop. |
-| `sdk-crate` | Own the stable embedding surface and composition path. | Check cold construction and warm calls separately. |
+| `sdk-crate` | Own the stable embedding surface and factory. | Check cold construction and warm calls separately. |
 | `compile-fail-suite` | Test forbidden imports, implementation types and valid consumer code. | Compile-only protections add no runtime work. |
 | `collection-contracts` | Require the same behavioral proof for each item. | Use identical inputs and independent expected results across candidates. |
 | `hex-replays` | Capture real service, use-case and adapter operations without exposing a debug API. | Record time and allocations separately for the boundary and component. |
@@ -151,38 +153,38 @@ uv run tools/perf/e2e-gate/boundaries/signatures.py projects/ryo
 
 The probe joins Cargo libraries to the six crate roles in Ryo’s Tastemaker placements. It compiles a separate consumer against each library’s metadata, follows public module aliases, and prints reachable paths outside the proposed contract to stdout. Each stderr row gives the role, crate, candidate paths, compiled paths, paths outside the contract and missing publications. A forbidden import or a missing publication fails the probe. Missing obligations appear on stdout beside the offending crate. Only a Rust privacy error (`E0603`) can remove a candidate from a batch. The remaining imports must compile together. A missing name, unclassified crate, absent artifact or failed build invalidates the check.
 
-The default and all-feature runs against the [production snapshot](https://github.com/idiomatic-sh/idiomatic/commit/fad7afd48) produced identical sorted lists on Linux ARM64. Restricting SDK forwarding to resource contracts closes seven additional routes in the proposed policy.
+The default and all-feature runs against the [production snapshot](https://github.com/idiomatic-sh/idiomatic/commit/fad7afd48) produced identical sorted lists on Linux ARM64. Requiring the provider factory moves 20 existing entry points off crate roots. Restricting SDK forwarding to resource contracts closes seven other routes in the proposed policy.
 
 | Producing role | Libraries | Compiled imports | Outside the proposed contract |
 |---|---:|---:|---:|
 | Domain | 8 | 2,028 | 1,554 |
 | Domain adapter | 3 | 1,621 | 1,446 |
 | Workflow | 2 | 534 | 508 |
-| Language provider | 9 | 31 | 5 |
+| Language provider | 9 | 31 | 25 |
 | SDK | 1 | 158 | 11 |
 | CLI | 1 | 4 | 0 |
-| **Total** | **24** | **4,376** | **3,524** |
+| **Total** | **24** | **4,376** | **3,544** |
 
 The table consumer can import both `ryo_table::IndexBuilder` and `ryo_table::row_lookup::service::IndexBuilder`. The store consumer can import `ryo_store::WorkerWriter` and its nested implementation path. Each route counts once. Moving a declaration behind a private module while retaining a public alias leaves an accessible route. Keep the concept’s interface, caller data and errors public. Publish adapter construction through that interface and keep the implementation private.
 
 ### Minimum public API
 
-The probe joins source declarations to admitted imports that Rust accepted. A private declaration or an unrelated public module cannot satisfy a role. The requirements come from the caller responsibilities above.
+The probe joins source declarations to admitted imports that Rust accepted. A private declaration or an unrelated public module cannot satisfy a role. Every role requires at least one public function in `src/factory.rs`. Each public factory function must return an opaque contract such as `impl Read` or `Result<impl Read, Error>`. Language factories may also return the provider’s `LanguageConnection<I>` or registrar’s `R::Registered`, directly or inside `Result`. The following obligations apply alongside this shared requirement.
 
 | Role | Required publication |
 |---|---|
 | Domain | Each public immediate concept with a service or interface exposes a callable trait. Private concepts are excluded. A data-only domain can publish concept types, failures or schemas. |
-| Domain adapter | A public function returning a value in `composition`. |
-| Workflow | Construction plus a callable trait, caller data and failures for each locally owned inbound interface. The probe does not prescribe type names. |
-| Language | Both `linked` and `register` at the crate root. |
+| Domain adapter | The factory supplies implementations of consumer contracts. |
+| Workflow | A callable trait, caller data and failures for each locally owned inbound interface. The probe does not prescribe type names. |
+| Language | Both `factory::linked` and `factory::register`. Optional `linked_with_settings` and `register_with_settings` also belong in `factory`. The `settings` module stays at the crate root. |
 | SDK | A public function or a published handle with a public receiver method in `entry.rs` or `types.rs` for every discovered resource entry. |
 | CLI | A public command tree and a free runner or a public runner with construction and execution methods. |
 
-The composition file is optional in the shared structural specs. The caller check asks workflows and domain adapters to expose construction because they supply implementations. The historical import counts above exclude missing-publication diagnostics.
+The historical import counts above exclude missing-publication diagnostics.
 
-Rust confirms the import paths. Role discovery uses conventional files and directory modules. Method presence comes from the syntax tree, so inline or remapped modules, conditional compilation, macros and indirect type aliases can limit this evidence. The check does not call methods, verify signatures, prove that a constructor builds the right type or preserve an exact historical API. Keep explicit caller tests for those guarantees.
+Rust confirms the import paths. Role discovery uses conventional files and directory modules. Method presence and factory return syntax come from the syntax tree, so inline or remapped modules, conditional compilation, macros and indirect type aliases can limit this evidence. The check does not call methods, verify complete signatures, prove that a constructor builds the right type or preserve an exact historical API. Keep explicit caller tests for those guarantees.
 
-The scan found eight missing publications. Store, engine, language interface, query and validate lack public composition functions. Query also lacks public input or output types in its inbound types module. The table’s `row_key` and `row_lookup` concepts lack callable public interfaces.
+The scan found 45 missing publications. All 24 library crates lack the public factory path. Nine providers each lack the two required factory operations. Query lacks public types in the inbound types module. The table’s `row_key` and `row_lookup` concepts lack callable public interfaces. One missing module can cause more than one diagnostic.
 
 ### Compiled signatures
 

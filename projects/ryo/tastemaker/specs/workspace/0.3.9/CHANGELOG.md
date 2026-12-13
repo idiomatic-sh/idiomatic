@@ -1,0 +1,68 @@
+## 0.3.9
+
+Expose construction through src/factory.rs and keep implementation choices at the edge.
+
+# workspace 0.3.8
+
+Require the same external relation item contract for every language. A provider-local trait alone cannot satisfy it.
+
+# workspace 0.3.7
+
+Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
+
+# workspace 0.3.6
+
+Classify behavior by architectural role and implementation. Check operation parameters and data records for dependencies, even when no service has stored them yet.
+
+## 0.3.5
+
+Require receivers on executable trait operations across all Ryo production crates. Check generated provider fills in the SDK and all adapters. Keep the sealed relation schema under its declarative checks.
+
+## 0.3.4
+
+Apply the shared check for generic worker data and exposed collaborator arguments in helpers.
+
+## 0.3.3
+
+Check dependencies in consumer types as well as construction. Discover implementations in adapter and use case modules even when neither name indicates the role.
+
+## 0.3.2
+
+Recognize concrete factory, port and use case implementations by role.
+
+## 0.3.1
+
+Check inferred collaborators in trait signatures and implementations.
+
+## 0.3.0
+
+Use the shared collaborator policy for generic defaults. Apply constructor checks through every crate spec. Check use cases, adapters and executable items for role-specific implementations and public bypasses. Keep provider registration and SDK builders at their composition boundaries. Nested factories inherit the recorder.
+
+## 0.2.5
+
+Use the Rust spec that distinguishes local data structs from unrelated collaborator traits.
+
+## 0.2.4
+
+Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
+
+## 0.2.3
+
+- Bump `idiomatic.arch/idiomatic-rust` to `0.2.2` (`no-unwrap-or-default@0.1.0`, `no-ignored-port-params@0.1.0`, `no-conditional-contract-test@0.1.0`).
+- Require pinned artifacts and per-operation oracle comparison names in replay captures.
+
+## 0.2.2
+
+- Bump `idiomatic.arch/rust-product` to `0.2.1` (`cargo-workspace@0.16.1`, `serde = "=1.0.230"`).
+
+## 0.2.1
+
+- Pin tm 0.1.4-compatible child spec and rule versions.
+
+# 0.2.0
+
+- Bump `idiomatic.arch/rust-product` to `0.2.0`.
+
+# 0.1.0
+
+- Initial composite workspace spec for Ryo bundling `idiomatic.arch/rust-product@0.1.0`, `idiomatic.arch/idiomatic-rust@0.2.0`, `idiomatic.arch/idiomatic-project@0.4.0`, workspace scripts, and every workspace-wide Ryo architectural rule.

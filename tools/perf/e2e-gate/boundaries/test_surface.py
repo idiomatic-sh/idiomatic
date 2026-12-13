@@ -55,6 +55,20 @@ class SurfaceTests(unittest.TestCase):
             self.assertEqual(dropped["use"], 1)
             self.assertEqual(dropped["type"], 1)
 
+    def test_sdk_cannot_forward_a_factory_module_or_its_functions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lib.rs").write_text("""
+                pub mod factory;
+                pub use factory as alternate;
+                pub use factory::*;
+                pub use ryo_other::factory::build as build_other;
+            """)
+            (root / "factory.rs").write_text("pub fn build() -> impl Copy { 0 }")
+            before, dropped = surface.scan("sdk", root)
+            self.assertEqual(before["use"], 3)
+            self.assertEqual(dict(dropped), {"use": 3})
+
     def test_roles_and_restricted_declarations(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -71,24 +85,37 @@ class SurfaceTests(unittest.TestCase):
         self.assertFalse(surface.admits("domain", ("x", "types"), "mod", True))
         self.assertFalse(surface.admits("cli", ("resources", "Alias"), "type", True))
 
+    def test_all_roles_share_the_factory_boundary(self):
+        for role in ("domain", "domain-adapter", "workflow", "sdk", "language", "cli"):
+            with self.subTest(role=role):
+                self.assertTrue(surface.admits(role, ("factory",), "mod"))
+                self.assertTrue(surface.admits(role, ("factory", "linked"), "fn"))
+                self.assertFalse(surface.admits(role, ("factory", "Worker"), "type"))
+                self.assertFalse(surface.admits(role, ("composition",), "mod"))
+
     def test_policy(self):
         cases = [
             ("sdk", "resources::query::Thing", "use", True),
             ("sdk", "client::Internal", "type", False),
             ("sdk", "resources::sales::pay::connections::Store", "type", False),
             ("sdk", "resources::sales::pay::types::Receipt", "type", True),
+            ("sdk", "resources::query::composition", "mod", False),
+            ("language", "settings::composition", "mod", False),
             ("sdk", "resources::query::service", "mod", False),
             ("sdk", "resources::query::Hidden", "type", False),
             ("sdk", "resources::query::validate", "mod", True),
             ("cli", "resources::query", "mod", False),
             ("cli", "resources::run", "fn", True),
             ("cli", "output", "mod", False),
-            ("domain-adapter", "composition::create", "fn", True),
+            ("domain-adapter", "composition::create", "fn", False),
             ("domain-adapter", "composition::Store", "type", False),
             ("domain-adapter", "scan::Execute", "trait", False),
             ("workflow", "inbound::Hidden", "type", False),
             ("language", "parse", "fn", False),
-            ("language", "register", "fn", True),
+            ("language", "register", "fn", False),
+            ("language", "factory::register_with_settings", "fn", True),
+            ("language", "factory::linked_with_settings", "fn", True),
+            ("language", "factory::other", "fn", False),
             ("language", "GoPoint", "use", False),
             ("language", "settings::types::Setting", "type", True),
             (

@@ -196,6 +196,20 @@ def admits(role, key, kind, restricted=False):
         return True
     if restricted and kind == "mod" and not (role == "language" and len(key) > 1):
         return False
+    if "composition" in key:
+        return False
+    if key[0] == "factory":
+        if len(key) == 1:
+            return kind == "mod"
+        return len(key) == 2 and kind == "fn" and (
+            role != "language"
+            or key[1] in {
+                "linked",
+                "register",
+                "linked_with_settings",
+                "register_with_settings",
+            }
+        )
     if role == "sdk":
         if len(key) == 1:
             return kind == "use" or (kind == "mod" and key[0] == "resources")
@@ -209,7 +223,6 @@ def admits(role, key, kind, restricted=False):
             and kind == "mod"
             and key[-1]
             not in {
-                "composition",
                 "service",
                 "adapters",
                 "concepts",
@@ -232,14 +245,7 @@ def admits(role, key, kind, restricted=False):
     if kind == "use":
         return False
     if role == "language":
-        return key[0] == "settings" or (
-            len(key) == 1
-            and kind == "fn"
-            and key[0]
-            in {"linked", "register", "linked_with_settings", "register_with_settings"}
-        )
-    if key[0] == "composition":
-        return (len(key) == 1 and kind == "mod") or (len(key) == 2 and kind == "fn")
+        return key[0] == "settings" and (len(key) > 1 or kind == "mod")
     if role == "workflow":
         if key[0] != "inbound" or (len(key) > 1 and key[1] != "use_cases"):
             return False
@@ -264,6 +270,13 @@ def admits(role, key, kind, restricted=False):
     return key[1] in {"interface", "types", "errors", "schema"} and (
         (len(key) == 2 and kind == "mod") or (len(key) == 3 and kind != "mod")
     )
+
+
+def admits_export(role, alias, target):
+    """SDK facades can forward resource contracts, never a crate factory."""
+    if target[0].startswith("ryo_"):
+        target = target[1:]
+    return target[:1] != ("factory",) and admits(role, alias, "use")
 
 
 def reachable(definitions, exports):
@@ -300,7 +313,8 @@ def scan(role, root, details=None, *, crate=None):
         {
             k: target
             for k, target in exports.items()
-            if admits(role, k, "use") and (target not in definitions or target in kept)
+            if admits_export(role, k, target)
+            and (target not in definitions or target in kept)
         },
     )
     for target in sorted(set(bindings.values()) - all_items.keys()):

@@ -38,7 +38,11 @@ def routes(role, source, *, publications=None):
             raise ValueError(f"recursive public module alias at {external}")
         for key, kind, target in children[module]:
             name = external + key[-1:]
-            allowed = valid and surface.admits(role, key, kind, key in restricted)
+            allowed = valid and (
+                surface.admits_export(role, key, target)
+                if kind == "use"
+                else surface.admits(role, key, kind, key in restricted)
+            )
             origin = definitions.get(target)
             if kind == "use" and origin is not None:
                 allowed &= surface.admits(role, target, origin[0], target in restricted)
@@ -56,19 +60,44 @@ def routes(role, source, *, publications=None):
     return result
 
 
+def factory_result(role, operation, result):
+    """Recognize opaque implementations and the provider's named contracts."""
+    if result is None:
+        return False
+    if result.type == "generic_type":
+        outer = result.child_by_field_name("type").text.split(b"::")[-1]
+        if outer == b"Result":
+            args = result.child_by_field_name("type_arguments")
+            result = next(child for child, _ in surface.items(args))
+    while result.type == "bounded_type":
+        result = result.named_children[0]
+    if result.type == "abstract_type":
+        return True
+    if role != "language":
+        return False
+    if operation.startswith("linked"):
+        return (
+            result.type == "generic_type"
+            and result.child_by_field_name("type").text.split(b"::")[-1]
+            == b"LanguageConnection"
+        )
+    return (
+        result.type == "scoped_type_identifier"
+        and result.text.endswith(b"::Registered")
+    )
+
+
 class Publications:
     """Join required caller roles to admitted, rustc-confirmed external names."""
 
     def __init__(self):
         self.origins = {}
         self.methods = defaultdict(set)
-        self.constructors = set()
+        self.results = {}
 
     def observe(self, module, node):
-        if node.type == "function_item" and module == ("composition",):
-            result = node.child_by_field_name("return_type")
-            if result is not None and result.type not in {"unit_type", "never_type"}:
-                self.constructors.add(module + (surface.name(node),))
+        if node.type == "function_item" and module == ("factory",):
+            self.results[surface.name(node)] = node.child_by_field_name("return_type")
             return
         if node.type == "trait_item":
             owner = module + (surface.name(node),)
@@ -109,10 +138,17 @@ class Publications:
         def contract(module):
             return any(has_operation(key) for key in published(module, "trait"))
 
-        if role in {"workflow", "domain-adapter"} and not (
-            self.constructors & published(("composition",), "fn")
-        ):
-            yield "public construction function in composition"
+        # Resource aliases count for SDK entries. Construction needs the direct path.
+        factories = {
+            key
+            for key in published(("factory",), "fn")
+            if "factory" in actual and "::".join(key) in actual
+        }
+        if not (source / "factory.rs").is_file() or not factories:
+            yield "public construction function in src/factory.rs"
+        for _, operation in sorted(factories):
+            if not factory_result(role, operation, self.results[operation]):
+                yield f"contract return type for factory::{operation}"
         if role == "domain":
             concepts = {
                 key[0] for key, kind in public if kind == "mod" and len(key) == 1
@@ -147,8 +183,8 @@ class Publications:
                         yield f"public {part} for {name}"
         elif role == "language":
             for operation in ("linked", "register"):
-                if (operation,) not in published((), "fn"):
-                    yield f"public {operation} function"
+                if ("factory", operation) not in factories:
+                    yield f"public factory::{operation} function"
         elif role == "cli":
             fns = published(("resources",), "fn")
             if ("resources", "command") not in fns:

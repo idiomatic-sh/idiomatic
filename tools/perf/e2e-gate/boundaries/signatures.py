@@ -210,7 +210,9 @@ class Contract:
             if self.paths[target]["crate_id"] == 0:
                 alias = parent[1:] + (name,)
                 self.visit(
-                    target, parent, permitted and admitted(self.role, alias, "use")
+                    target,
+                    parent,
+                    permitted and surface.admits_export(self.role, alias, source[1:]),
                 )
             else:
                 self.edges.add((parent + (name,), source))

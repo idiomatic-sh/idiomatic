@@ -12,12 +12,16 @@ from pathlib import Path
 import consumer
 
 
+FACTORY = "pub fn open() -> impl Iterator<Item=u8> { 0..1 }"
+
+
 class ConsumerTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.lib = self.root / "libexample.rmeta"
+        (self.root / "factory.rs").write_text(FACTORY)
 
     def compile(self, code):
         source = self.root / "lib.rs"
@@ -53,7 +57,7 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(
             self.publication_gaps(
                 "domain",
-                "pub mod stock;",
+                "pub mod factory; pub mod stock;",
                 {
                     "stock/mod.rs": "mod service; pub mod types;",
                     "stock/service/mod.rs": "",
@@ -67,26 +71,28 @@ class ConsumerTests(unittest.TestCase):
         self.compile("pub(crate) fn internal() {}")
         for role in ("domain", "domain-adapter", "workflow", "sdk", "language", "cli"):
             with self.subTest(role=role):
-                self.assertTrue(
-                    list(consumer.Publications().missing(role, self.root, set()))
+                self.assertIn(
+                    "public construction function in src/factory.rs",
+                    list(consumer.Publications().missing(role, self.root, set())),
                 )
 
     def test_data_only_and_behavioral_domains(self):
+        root = "pub mod factory; pub mod color;"
         files = {
             "color.rs": "pub mod types;",
             "color/types.rs": "pub struct Sample<'a>(pub &'a str);",
         }
-        self.assertFalse(self.publication_gaps("domain", "pub mod color;", files))
+        self.assertFalse(self.publication_gaps("domain", root, files))
         files.update(
             {
                 "color.rs": "pub mod types; pub mod interface;",
                 "color/interface.rs": "pub trait Mix { fn mix(&self); }",
             }
         )
-        self.assertFalse(self.publication_gaps("domain", "pub mod color;", files))
+        self.assertFalse(self.publication_gaps("domain", root, files))
         files["color/interface.rs"] = "pub trait Mix { #[cfg(test)] fn mix(&self); }"
-        self.assertTrue(self.publication_gaps("domain", "pub mod color;", files))
-        self.assertTrue(self.publication_gaps("domain", "mod color;"))
+        self.assertTrue(self.publication_gaps("domain", root, files))
+        self.assertTrue(self.publication_gaps("domain", "pub mod factory; mod color;"))
 
     def source_gaps(self, role, files):
         for path, content in files.items():
@@ -99,7 +105,7 @@ class ConsumerTests(unittest.TestCase):
 
     def test_domain_checks_each_public_contract_only(self):
         files = {
-            "lib.rs": "pub mod paint; pub mod draw; mod helper;",
+            "lib.rs": "pub mod factory; pub mod paint; pub mod draw; mod helper;",
             "paint.rs": "pub mod interface;",
             "paint/interface.rs": "pub trait Paint { fn paint(&self); }",
             "helper.rs": "mod service;",
@@ -117,7 +123,7 @@ class ConsumerTests(unittest.TestCase):
 
     def test_sdk_handle_operations_in_entry_or_types(self):
         files = {
-            "lib.rs": "pub mod resources;",
+            "lib.rs": "pub mod factory; pub mod resources;",
             "resources.rs": "pub mod maps;",
             "resources/maps.rs": "mod draw; pub use draw::types::Pen;",
             "resources/maps/draw.rs": "pub(crate) mod types; mod entry;",
@@ -130,21 +136,29 @@ class ConsumerTests(unittest.TestCase):
             change = {path: files[path] + "impl Pen { pub fn ink(&self) {} }"}
             self.assertFalse(self.source_gaps("sdk", files | change))
 
-    def test_adapter_publishes_construction(self):
-        files = {"composition.rs": "pub fn open() -> impl Iterator<Item=u8> { 0..1 }"}
-        self.assertFalse(
-            self.publication_gaps("domain-adapter", "pub mod composition;", files)
-        )
-        files["composition.rs"] = "pub struct Open; pub fn clear() {}"
-        self.assertTrue(
-            self.publication_gaps("domain-adapter", "pub mod composition;", files)
-        )
+    def test_factory_requires_a_public_file_and_contract_results(self):
+        role = "domain-adapter"
+        root = "pub mod factory;"
+        for code in ("", "mod factory;", "pub mod factory {" + FACTORY + "}"):
+            self.assertTrue(self.publication_gaps(role, code))
+        for invalid in (
+            "pub fn clear() {}",
+            "pub fn count() -> usize { 1 }",
+            "pub fn create() -> Result<u8, impl Copy> { Err(0) }",
+        ):
+            files = {"factory.rs": FACTORY + invalid}
+            self.assertTrue(self.publication_gaps(role, root, files))
+        files = {
+            "factory.rs": "pub fn make() -> Result<impl Copy + Send, ()> { Ok(1) }"
+        }
+        self.assertFalse(self.publication_gaps(role, root, files))
+        (self.root / "factory.rs").unlink()
+        self.assertTrue(self.publication_gaps(role, root, {"factory/mod.rs": FACTORY}))
 
     def test_workflow_keeps_the_owned_contract_and_publication(self):
-        root = "pub mod composition; pub mod inbound;"
+        root = "pub mod factory; pub mod inbound;"
         op = "inbound/use_cases/render/"
         files = {
-            "composition.rs": "pub fn create() -> impl Iterator<Item=u8> { 0..1 }",
             "inbound.rs": "pub mod use_cases;",
             "inbound/use_cases.rs": "pub mod render;",
             "inbound/use_cases/render.rs": "pub mod interface; pub mod types; pub mod errors;",
@@ -162,17 +176,44 @@ class ConsumerTests(unittest.TestCase):
                 )
 
     def test_language_needs_both_public_entry_points(self):
-        code = "pub fn linked() {} pub fn register() {}"
-        self.assertFalse(self.publication_gaps("language", code))
+        linked = "pub fn linked<I>() -> Result<LanguageConnection<I>, E> { loop {} }"
+        register = "pub fn register<R: Reg>() -> Result<R::Registered, E> { loop {} }"
+        files = {"lib.rs": "pub mod factory;", "factory.rs": linked + register}
+        self.assertFalse(self.source_gaps("language", files))
+        files["factory.rs"] = linked
+        files["lib.rs"] += register
         self.assertEqual(
-            self.publication_gaps(
-                "language", "pub fn linked() {} pub struct register;"
-            ),
-            ["public register function"],
+            self.source_gaps("language", files), ["public factory::register function"]
         )
 
+    def test_factory_alias_cannot_satisfy_the_direct_import_requirement(self):
+        inventory = consumer.Publications()
+        inventory.origins = {
+            "factory": (("factory",), "mod"),
+            "construct": (("factory", "open"), "fn"),
+        }
+        gaps = list(inventory.missing("sdk", self.root, set(inventory.origins)))
+        self.assertIn("public construction function in src/factory.rs", gaps)
+
+    def test_sdk_requires_direct_factory_and_rejects_extra_aliases(self):
+        for visibility in ("", "pub "):
+            with self.subTest(visibility=visibility):
+                self.compile(
+                    visibility + "mod factory; pub use factory::open as construct;"
+                )
+                inventory = consumer.Publications()
+                routes = consumer.routes("sdk", self.root, publications=inventory)
+                actual = consumer.accessible(self.root, self.lib, [], routes)
+                self.assertIn("construct", actual)
+                self.assertFalse(routes["construct"])
+                gaps = list(inventory.missing("sdk", self.root, actual))
+                self.assertEqual(
+                    "public construction function in src/factory.rs" in gaps,
+                    not visibility,
+                )
+
     def test_sdk_follows_exported_entry_functions_and_handles(self):
-        root = "mod resources; pub use resources::maps as atlas;"
+        root = "pub mod factory; mod resources; pub use resources::maps as atlas;"
         files = {
             "resources.rs": "pub mod maps;",
             "resources/maps.rs": "mod draw; pub use draw::entry::paint;",
@@ -193,7 +234,7 @@ class ConsumerTests(unittest.TestCase):
         self.assertTrue(self.publication_gaps("sdk", root, files))
 
     def test_cli_needs_a_command_tree_and_runner(self):
-        root = "pub mod resources;"
+        root = "pub mod factory; pub mod resources;"
         tree = "pub fn command() {}"
         runner = "pub struct Shell; impl Shell { pub fn new() -> Self { Self } pub fn run(&self) {} }"
         for code in (tree + runner, tree + "pub fn run() {}"):
