@@ -14,6 +14,10 @@ description: Choose and enforce Ryo unit, contract, replay and performance tests
 | Integration | Exercise public workflows end to end. Use compile-fail cases for type restrictions and the pinned native tool for benchmark parity. |
 | Performance | Check allocation and operation counts, then compare CPU, wall time and peak memory on matched workloads. Confirm component gains end to end. |
 
+**Substitutability.** Each port’s `fixtures/contract.rs` exercises every method on every implementation, including generated ones. Use real nonempty inputs, ordering, errors, security, containment and high-water shrink cases. Never branch by adapter to skip assertions. Share the production request constructor. Forbid test-only shortcuts like `needs = &[]` or `Unwanted`.
+
+**Wiring.** Select a distinctive recorder once in the fixture. Verify a real run reaches nested components and disconnecting a child fails. Keep behavior, wiring and timing assertions separate.
+
 **Expected outputs.** Pin reference values or effects in a SHA-256 checked artifact with the `expected` role. Derive them independently of the candidate. In `case.toml`, give each `[operations]` key its complete list of comparison names under `[expected_outputs]`. Check actual values, order and errors where applicable. Implement `Counterexample` on the decoded reference. Run `python3 ci/scripts/checks/replay_audit.py` to verify every capture rejects a wrong answer. Preserve counts where possible.
 
 **Enforcement.** Tastemaker discovers production roles and checks each manifest. The runner rejects missing comparisons before reporting timings. CI compares output coverage to the PR base. A name alone cannot establish that a comparison is meaningful.
