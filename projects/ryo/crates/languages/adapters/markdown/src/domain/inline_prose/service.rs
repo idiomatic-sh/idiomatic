@@ -6,8 +6,7 @@ use super::interface::InlineProse;
 use super::types::{Code, Inline, Spoken, WordGap, Wording};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::{
-    interface::FileView as _,
-    service::FileViewService,
+    interface::FileView,
     types::{MarkdownSyntax, RowText},
 };
 use crate::domain::nodes::types::Node;
@@ -16,17 +15,19 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Instruments, PointName, Position, TreeRead as _};
 
-/// Inline reader borrowing the requesting worker's kit.
+/// Inline reader bound to the provider.
 #[derive(Debug)]
-pub(crate) struct InlineProseService<'i, I> {
+pub(crate) struct InlineProseService<I, V> {
     /// The provider's instrumentation kit.
-    instruments: &'i I,
+    instruments: I,
+    /// Syntax operations selected by the provider.
+    view: V,
 }
 
-impl<'i, I: Instruments> InlineProseService<'i, I> {
-    /// Borrow the kit for one file request.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<I: Instruments, V: FileView> InlineProseService<I, V> {
+    /// Bind the view and kit for all requests.
+    pub(crate) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
     }
     /// Appends the words of the run at `at` to `out`, one space apart.
     fn gather(
@@ -37,8 +38,8 @@ impl<'i, I: Instruments> InlineProseService<'i, I> {
         code: Code,
         out: &mut RowText,
     ) {
-        for child in FileViewService.children(syntax, at) {
-            let of = FileViewService.kind(syntax, child);
+        for child in self.view.children(syntax, at) {
+            let of = self.view.kind(syntax, child);
             let inline = if code == Code::Read && of == Kind::Node(Node::InlineCode) {
                 Inline::Words
             } else {
@@ -46,7 +47,7 @@ impl<'i, I: Instruments> InlineProseService<'i, I> {
             };
             match inline {
                 Inline::Words => {
-                    let text = <&str>::from(FileViewService.written(syntax, child));
+                    let text = <&str>::from(self.view.written(syntax, child));
                     // The code a code span holds: its text inside its backtick strings, one space of padding on each side
                     // left out when both are there and the code is not all spaces (CommonMark 6.1).
                     let text = if of == Kind::Node(Node::InlineCode) {
@@ -84,7 +85,7 @@ impl<'i, I: Instruments> InlineProseService<'i, I> {
         }
     }
 }
-impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
+impl<I: Instruments, V: FileView> InlineProse for InlineProseService<I, V> {
     fn inline_of(&self, of: Kind) -> Inline {
         if of == Kind::Node(Node::Text) {
             Inline::Words
@@ -113,9 +114,9 @@ impl<I: Instruments> InlineProse for InlineProseService<'_, I> {
         }
     }
     fn has_words(&self, syntax: &MarkdownSyntax<'_, impl Instruments>, at: Position) -> Wording {
-        let spoken = FileViewService.children(syntax, at).any(|child| {
-            match self.inline_of(FileViewService.kind(syntax, child)) {
-                Inline::Words => !<&str>::from(FileViewService.written(syntax, child))
+        let spoken = self.view.children(syntax, at).any(|child| {
+            match self.inline_of(self.view.kind(syntax, child)) {
+                Inline::Words => !<&str>::from(self.view.written(syntax, child))
                     .trim()
                     .is_empty(),
                 Inline::Holds => self.has_words(syntax, child) == Wording::Words,

@@ -1,13 +1,13 @@
 //! The `file_view` service's cases: decoded text storage, slice extraction, target resolution, and heading level reads.
 
-use super::super::interface::FileView as _;
+use super::super::interface::{FileView as _, RecordDecoded as _};
 use super::super::types::{Decodings, JoinedTarget, MarkdownSyntax, RowText};
-use super::FileViewService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
+use crate::fixtures::contracts::view;
 use ryo_language::{
     ByteSlice, Count, FileId, FileTree, NameText, Offset, Position, SourcePath, TreeWrite as _,
     finished, writer,
@@ -79,7 +79,7 @@ fn check_heading_level() -> Value {
             Offset::from(0_u32),
             Offset::from(3_u32),
         );
-        FileViewService.record(
+        view().record(
             &mut decodings,
             Offset::from(0_u32),
             Offset::from(3_u32),
@@ -103,10 +103,8 @@ fn check_heading_level() -> Value {
         decodings: &decodings,
     };
     let heading = Position::from(1_u32);
-    let text = <&str>::from(FileViewService.written(&syntax, heading));
-    let level = FileViewService
-        .level_of(&syntax, heading)
-        .map_or(0, |lvl| lvl.0);
+    let text = <&str>::from(view().written(&syntax, heading));
+    let level = view().level_of(&syntax, heading).map_or(0, |lvl| lvl.0);
     Cow::Owned(format!("{text}|{level}"))
 }
 
@@ -129,7 +127,7 @@ fn check_decoded_span() -> Value {
             Offset::from(0_u32),
             Offset::from(5_u32),
         );
-        FileViewService.record(
+        view().record(
             &mut decodings,
             Offset::from(0_u32),
             Offset::from(5_u32),
@@ -146,9 +144,7 @@ fn check_decoded_span() -> Value {
         decodings: &decodings,
     };
     let code = Position::from(1_u32);
-    let value = FileViewService
-        .decoded(&syntax, code)
-        .map_or("", <&str>::from);
+    let value = view().decoded(&syntax, code).map_or("", <&str>::from);
     Cow::Owned(value.to_owned())
 }
 
@@ -161,7 +157,7 @@ fn subject(scenario: Input) -> Value {
             let mut out = RowText::default();
             let mut joined = JoinedTarget::default();
             let mut parts = Vec::new();
-            FileViewService.resolve_target(
+            view().resolve_target(
                 SourcePath::from("docs/a.md"),
                 NameText::from("../guide.md#setup"),
                 &mut out,

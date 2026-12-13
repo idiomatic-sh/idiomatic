@@ -52,7 +52,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies one Markdown syntax kind.
 fn subject(kind: Input) -> Value {
-    InlineProseService::new(&crate::fixtures::contract::QuietKit).inline_of(kind)
+    InlineProseService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::fixtures::contracts::view(),
+    )
+    .inline_of(kind)
 }
 
 #[test]

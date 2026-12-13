@@ -3,10 +3,10 @@
 //! caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
+use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk, PendingCarry};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::interface::Language;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -24,16 +24,13 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the Markdown walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, L, V> {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
+    /// Opens the completed file for relation dispatch.
+    pub(crate) views: V,
 }
 
 /// Maximum decoded-token map capacity retained in `MarkdownScratch` across files.
@@ -94,15 +91,11 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, I, D> WalkUseCase for MarkdownWalk<WalkPorts<S, I>, I, D>
+impl<S, L: Language, V: OpenFile<I>, I, D> WalkUseCase for MarkdownWalk<WalkPorts<S, L, V>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
-            File<'f> = crate::domain::file_view::types::MarkdownFile<
-                'f,
-                crate::domain::file_view::types::FileViews<I>,
-                I,
-            >,
+            File<'f> = crate::domain::file_view::types::MarkdownFile<'f, I>,
         >,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
@@ -244,7 +237,6 @@ where
         let bytes: &[u8] = request.source.into();
         {
             let start = self
-                .ports
                 .instruments
                 .enter(PointName::from(MarkdownPoint::WalkSyntax));
             self.ports.syntax.read(
@@ -253,9 +245,9 @@ where
                 &mut scratch.walk,
                 tree,
             );
-            self.ports.instruments.leave(start, &[]);
+            self.instruments.leave(start, &[]);
         }
-        let mut file = self.views.open(tree, &request, scratch);
+        let mut file = self.ports.views.open(tree, &request, scratch);
         let table = file.syntax.table;
         visit.visit(ParsedFile {
             tree: table,

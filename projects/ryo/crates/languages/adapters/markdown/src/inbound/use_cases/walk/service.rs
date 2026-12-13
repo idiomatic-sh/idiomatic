@@ -3,7 +3,7 @@
 //! vocabulary Markdown states for the whole run (its kinds and fields).
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{FileViews, MarkdownFile, MarkdownWalk};
+use crate::domain::file_view::types::{MarkdownFile, MarkdownWalk};
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, defines::item::DefinesItem, prose::item::ProseItem,
@@ -51,7 +51,7 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let instruments = &self.views.instruments;
+                let instruments = &self.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -88,7 +88,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = MarkdownFile<'f, FileViews<I>, I>
+        = MarkdownFile<'f, I>
     where
         Self: 'f;
 
@@ -322,7 +322,7 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: kind_names(&self.views.instruments),
+            kinds: kind_names(&self.instruments),
             fields: FieldNames(fields().map(field_name).collect()),
             fixed: FixedNames(Vec::new()),
         }

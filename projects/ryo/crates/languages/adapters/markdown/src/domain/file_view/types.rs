@@ -11,8 +11,8 @@ use std::collections::HashMap;
 pub(crate) struct MarkdownWalk<P, I, D> {
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
-    /// Bound file operations shared across visits.
-    pub(crate) views: FileViews<I>,
+    /// Measuring kit shared by walk and relation dispatch.
+    pub(crate) instruments: I,
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -109,9 +109,7 @@ impl<I> Clone for MarkdownSyntax<'_, I> {
 /// One walked file as the fillers read it: its syntax in place, its sections worked out on demand,
 /// and reusable per-worker row, target-resolution, and line-start buffers.
 #[derive(Debug)]
-pub(crate) struct MarkdownFile<'f, V, I> {
-    /// Borrowed file operations for computing the model on first demand.
-    pub(crate) views: &'f V,
+pub(crate) struct MarkdownFile<'f, I> {
     /// The file tree and the text.
     pub(crate) syntax: MarkdownSyntax<'f, I>,
     /// The sections, lent from the worker's buffers.
@@ -199,11 +197,4 @@ pub(crate) struct SectionedFile<'a, I> {
     pub(crate) target_joined: &'a mut JoinedTarget,
     /// Reusable segment range buffer for relative target normalization.
     pub(crate) target_parts: &'a mut Vec<TextSlice>,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }

@@ -57,7 +57,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Comment at "ryo_markdown::inbound::use_cases::walk::service::comment" => ("walk.comment", "comment", "input.md"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        Scope at "ryo_markdown::domain::walked_model::service::FileViews.settle" => ("sections.settle", "scope", "input.md"),
+        Scope at "ryo_markdown::domain::walked_model::service::WalkedModelService.settle" => ("sections.settle", "scope", "input.md"),
         Comment at "ryo_markdown::outbound::syntax::adapters::pulldown_cmark::adapter::SyntaxPulldownCmarkAdapter.read" => ("syntax.read", "comment", "input.md"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

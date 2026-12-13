@@ -7,55 +7,131 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
-use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::MarkdownWalk;
+use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk};
+use crate::domain::inline_prose::service::InlineProseService;
+use crate::domain::labels::{interface::Labels, service::LabelsService};
+use crate::domain::model::{interface::Model, service::ModelService};
+use crate::domain::relations::interface::ReadFile;
+use crate::domain::walked_model::{interface::WalkedModel, service::WalkedModelService};
+use crate::domain::walked_prose::{interface::WalkedProse, service::WalkedProseService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::pulldown_cmark;
-use crate::outbound::syntax::interface::SyntaxPort;
-use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    DiagnosticRows, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
+};
 
-/// File worker and its reader for diagnostics from the parser.
-type ProviderFills<I> = ryo_language::FillService<
-    I,
-    ryo_language::CatalogService,
-    ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
->;
+/// The statically bound readers shared by relation items.
+struct FileReaders<V, S, M, P, D> {
+    /// Syntax and row operations.
+    view: V,
+    /// Section cache and semantic ownership.
+    sections: S,
+    /// Scope enumeration.
+    scopes: M,
+    /// Text and definition extraction.
+    prose: P,
+    /// Parser errors.
+    diagnostics: D,
+}
 
-/// Builds the concrete Markdown walk wired with its parser and measuring kit.
-fn build_walk<I>(
-    instruments: I,
-) -> MarkdownWalk<WalkPorts<impl SyntaxPort<I>, I>, I, ProviderFills<I>>
+impl<V: FileView, S: WalkedModel, M: Model, P: WalkedProse, D: DiagnosticRows> ReadFile
+    for FileReaders<V, S, M, P, D>
+{
+    type View = V;
+    type Sections = S;
+    type Scopes = M;
+    type Prose = P;
+    type Diagnostics = D;
+
+    fn view(&self) -> &V {
+        &self.view
+    }
+    fn sections(&self) -> &S {
+        &self.sections
+    }
+    fn scopes(&self) -> &M {
+        &self.scopes
+    }
+    fn prose(&self) -> &P {
+        &self.prose
+    }
+    fn diagnostics(&self) -> &D {
+        &self.diagnostics
+    }
+}
+
+/// Select the same Markdown readers for linking and registration.
+fn build_walk<I>(instruments: I) -> impl WalkUseCase<Instruments = I, Scratch = MarkdownScratch>
 where
     I: Instruments,
 {
+    bind_walk(instruments.clone(), LabelsService::new(instruments))
+}
+
+/// Wire the parser and all dependent relation readers to one kit.
+fn bind_walk<I>(
+    instruments: I,
+    labels: impl Labels + Send + Sync + 'static,
+) -> impl WalkUseCase<Instruments = I, Scratch = MarkdownScratch>
+where
+    I: Instruments,
+{
+    let view = FileViewService::new(
+        instruments.clone(),
+        ryo_language::CellsService,
+        ryo_language::TargetsService,
+    );
+    let sections = WalkedModelService::new(instruments.clone(), view.clone());
+    let readers = FileReaders {
+        view: view.clone(),
+        prose: WalkedProseService::new(
+            instruments.clone(),
+            view.clone(),
+            sections.clone(),
+            InlineProseService::new(instruments.clone(), view.clone()),
+            labels,
+        ),
+        sections,
+        scopes: ModelService::new(instruments.clone()),
+        diagnostics: ryo_language::DiagnosticRowsService::new(
+            ryo_language::CellsService,
+            instruments.clone(),
+        ),
+    };
     MarkdownWalk {
         fills: ryo_language::FillService::with_readers(
             ryo_language::CatalogService,
             instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(
-                ryo_language::CellsService,
-                instruments.clone(),
-            ),
+            readers,
         ),
-        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: pulldown_cmark(instruments.clone()),
-            instruments,
+            syntax: pulldown_cmark(
+                instruments.clone(),
+                view.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
+            ),
+            views: view,
         },
+        instruments,
     }
 }
 
 /// Bind the project use case for both linking and registration.
-fn build_project<I>(instruments: I) -> ProjectContract<I, ryo_language::FilesService<I>>
+fn build_project<I>(
+    instruments: I,
+) -> ProjectContract<I, ryo_language::FilesService<I>, ryo_language::ProjectContextService>
 where
     I: Instruments,
 {
     ProjectContract::new(
         instruments.clone(),
         ryo_language::FilesService::new(instruments),
+        ryo_language::ProjectContextService,
     )
 }
 

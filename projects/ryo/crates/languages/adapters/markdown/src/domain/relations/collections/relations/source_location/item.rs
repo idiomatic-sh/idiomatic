@@ -1,8 +1,8 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileViews, MarkdownFile};
+use crate::domain::file_view::types::MarkdownFile;
+use crate::domain::relations::interface::ReadFile;
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow, TreeRead as _,
 };
@@ -48,16 +48,16 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, file('f, MarkdownFile<'f, FileViews<I>, I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, MarkdownFile<'f, I>) readers(readers: ReadFile) |file, _words, rows| {
         let syntax = file.syntax;
         fill_line_starts(syntax.text, file.line_starts);
         let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
         for id in (0..count).map(Position::from) {
-            let span = FileViewService.span_at(&syntax, id);
+            let span = readers.view().span_at(&syntax, id);
             let start = place(file.line_starts, span.start);
             let end = place(file.line_starts, span.end);
             rows.write(SourceLocationRow {
-                id: FileViewService.node_cell(&syntax, id),
+                id: readers.view().node_cell(&syntax, id),
                 file: syntax.file,
                 span,
                 start_line: start.line,

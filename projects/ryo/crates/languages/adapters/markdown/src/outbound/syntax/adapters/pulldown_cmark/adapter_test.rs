@@ -1,10 +1,10 @@
 //! The `pulldown_cmark` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
-use super::adapter::SyntaxPulldownCmarkAdapter;
 use super::fixtures::projection::{nesting, projected, walked_table};
 use super::fixtures::walk::{differences, dumped};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
+use crate::fixtures::contracts::parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use ryo_language::Position;
 use std::borrow::Cow;
@@ -199,19 +199,12 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, s
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            check(&SyntaxPulldownCmarkAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-            });
-            let shown = elements_of(
-                &SyntaxPulldownCmarkAdapter {
-                    instruments: crate::fixtures::contract::QuietKit,
-                },
-                text,
-            )
-            .iter()
-            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-            .collect::<Vec<_>>()
-            .join(" ");
+            check(&parser());
+            let shown = elements_of(&parser(), text)
+                .iter()
+                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+                .collect::<Vec<_>>()
+                .join(" ");
             Ok(Seen::Elements(Cow::Owned(shown)))
         }
         Given::Nesting(text) => {
@@ -266,8 +259,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&SyntaxPulldownCmarkAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-    });
+    check(&parser());
     run(CASES, Word::Succeeds, subject);
 }

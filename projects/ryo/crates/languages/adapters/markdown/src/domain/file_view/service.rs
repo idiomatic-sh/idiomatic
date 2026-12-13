@@ -2,35 +2,43 @@
 //! store, link target resolution, and per-file dictionary interning.
 
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
-use super::interface::{FileView, OpenFile};
+use super::interface::{FileView, OpenFile, RecordDecoded};
 use super::types::{
-    Decodings, FileViews, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled,
-    RowText, TextSlice, TokenSpan,
+    Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
+    TextSlice, TokenSpan,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Count, Dictionary, Intern as _, NameText, NodeId, Offset,
-    Position, SourcePath, Symbol, TargetReach, Targets as _, TargetsService, TextBytes,
-    TreeRead as _, WrittenTarget,
+    ByteSpan, Cells, Count, Dictionary, Intern as _, NameText, NodeId, Offset, Position,
+    SourcePath, Symbol, TargetReach, Targets, TextBytes, TreeRead as _, WrittenTarget,
 };
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// File operations bound once at provider composition.
+#[derive(Clone, Debug)]
+pub(crate) struct FileViewService<I, C, T> {
+    /// Measures file completion.
+    instruments: I,
+    /// Encodes syntax positions into row cells.
+    cells: C,
+    /// Classifies link destinations.
+    targets: T,
+}
 
-impl FileView for FileViewService {
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
+impl<I: ryo_language::Instruments, C: Cells, T: Targets> FileViewService<I, C, T> {
+    /// Bind the parser and relation view to the provider's selected policies.
+    pub(crate) const fn new(instruments: I, cells: C, targets: T) -> Self {
+        Self {
+            instruments,
+            cells,
+            targets,
+        }
     }
+}
 
+impl<I: ryo_language::Instruments, C: Cells, T: Targets> FileView for FileViewService<I, C, T> {
     fn kind(
         &self,
         syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
@@ -130,7 +138,7 @@ impl FileView for FileViewService {
         syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+        self.cells.node_id(syntax.file, at)
     }
 
     fn word(
@@ -140,18 +148,6 @@ impl FileView for FileViewService {
     ) -> Symbol {
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
-    }
-
-    fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>) {
-        let from = decodings.text.0.len();
-        decodings.text.0.push_str(<&str>::from(text));
-        let _: Option<TextSlice> = decodings.places.insert(
-            TokenSpan { start, end },
-            TextSlice {
-                start: Count::from(from),
-                end: Count::from(decodings.text.0.len()),
-            },
-        );
     }
 
     fn resolve_target(
@@ -165,7 +161,7 @@ impl FileView for FileViewService {
         let written_str = <&str>::from(written);
         out.0.clear();
         if written_str.is_empty()
-            || TargetsService.reach_of(WrittenTarget(written)) == TargetReach::Outside
+            || self.targets.reach_of(WrittenTarget(written)) == TargetReach::Outside
         {
             out.0.push_str(written_str);
             return;
@@ -232,19 +228,18 @@ impl FileView for FileViewService {
 #[path = "service_test.rs"]
 mod tests;
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
+impl<I: ryo_language::Instruments, C, T> OpenFile<I> for FileViewService<I, C, T> {
     fn open<'f>(
-        &'f self,
+        &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut MarkdownScratch,
-    ) -> MarkdownFile<'f, Self, I> {
+    ) -> MarkdownFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::MarkdownPoint::WalkFinished,
         ));
         let table = ryo_language::finished(writer);
         let view = MarkdownFile {
-            views: self,
             syntax: MarkdownSyntax {
                 table,
                 text: request.source,
@@ -261,5 +256,19 @@ impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
         };
         self.instruments.leave(start, &[]);
         view
+    }
+}
+
+impl<I, C, T> RecordDecoded for FileViewService<I, C, T> {
+    fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>) {
+        let from = decodings.text.0.len();
+        decodings.text.0.push_str(<&str>::from(text));
+        let _: Option<TextSlice> = decodings.places.insert(
+            TokenSpan { start, end },
+            TextSlice {
+                start: Count::from(from),
+                end: Count::from(decodings.text.0.len()),
+            },
+        );
     }
 }

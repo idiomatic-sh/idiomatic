@@ -4,14 +4,10 @@ use super::super::interface::WalkedModel as _;
 use super::WalkedModelService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{Decodings, MarkdownSyntax, WalkBuffers};
-use crate::domain::file_view::{
-    interface::FileView as _,
-    service::FileViewService,
-    types::{MarkdownFile, Modelled},
-};
+use crate::domain::file_view::types::{MarkdownFile, Modelled};
 use crate::domain::model::types::{Scoped, Sections};
 use crate::domain::model::{interface::Model as _, service::ModelService};
-use crate::outbound::syntax::factory::pulldown_cmark;
+use crate::fixtures::contracts::{parser, view};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, FileTree, Position, SourcePath, finished, writer};
@@ -49,7 +45,7 @@ fn subject(text: Input) -> Value {
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
-        pulldown_cmark(crate::fixtures::contract::QuietKit).read(
+        parser().read(
             SyntaxSource(text.as_bytes()),
             &mut decodings,
             &mut walk,
@@ -65,12 +61,9 @@ fn subject(text: Input) -> Value {
         decodings: &decodings,
     };
     let mut sections = Sections::default();
-    let views = CountedReader {
-        reader: FileViewService.opener(crate::fixtures::contract::QuietKit),
-        calls: std::cell::Cell::new(0),
-    };
+    let kit = CountedKit::default();
+    let reader = WalkedModelService::new(kit.clone(), view());
     let mut file = MarkdownFile {
-        views: &views,
         syntax,
         modelled: Modelled::Waiting,
         line_starts: &mut Vec::new(),
@@ -79,13 +72,13 @@ fn subject(text: Input) -> Value {
         target_joined: &mut crate::domain::file_view::types::JoinedTarget::default(),
         target_parts: &mut Vec::new(),
     };
-    assert_eq!(views.calls.get(), 0);
-    let _first = WalkedModelService.sectioned(&mut file);
-    assert_eq!(views.calls.get(), 1);
-    let _again = WalkedModelService.sectioned(&mut file);
-    assert_eq!(views.calls.get(), 1);
+    assert_eq!(kit.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    let _first = reader.sectioned(&mut file);
+    assert_eq!(kit.0.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let _again = reader.sectioned(&mut file);
+    assert_eq!(kit.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     let mut root_scope = "absent";
-    ModelService::new(&crate::fixtures::contract::QuietKit).visit_scopes(
+    ModelService::new(crate::fixtures::contract::QuietKit).visit_scopes(
         &sections,
         &[Position::from(0_u32)],
         &[],
@@ -110,21 +103,24 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |text| Ok(subject(text)));
 }
 
-/// Delegates to the production reader and observes whether repeat fills use the cache.
-struct CountedReader<R> {
-    reader: R,
-    calls: std::cell::Cell<usize>,
-}
+/// Counts section computations across repeated requests for one file.
+#[derive(Clone, Default)]
+struct CountedKit(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
-impl<R: crate::domain::walked_model::interface::SettleSections>
-    crate::domain::walked_model::interface::SettleSections for CountedReader<R>
-{
-    fn settle(
-        &self,
-        syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
-        sections: &mut Sections,
-    ) {
-        self.calls.set(self.calls.get() + 1);
-        self.reader.settle(syntax, sections);
+impl ryo_language::Instruments for CountedKit {
+    type Start = ();
+
+    fn enter(&self, point: ryo_language::PointName) {
+        assert_eq!(
+            point,
+            ryo_language::PointName::from(
+                "ryo_markdown::domain::walked_model::service::WalkedModelService.settle"
+            )
+        );
+        assert_eq!(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 0);
     }
+
+    fn leave(&self, (): Self::Start, _counts: &[ryo_language::MeasurementCount]) {}
+
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
 }

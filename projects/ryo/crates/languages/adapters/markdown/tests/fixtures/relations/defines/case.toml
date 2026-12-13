@@ -35,7 +35,7 @@ counts = {}
 
 [[points]]
 operation = "fill.defines"
-point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
+point = "ryo_markdown::domain::walked_model::service::WalkedModelService.settle"
 calls = 1
 counts = {}
 

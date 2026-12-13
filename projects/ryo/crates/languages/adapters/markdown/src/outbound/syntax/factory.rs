@@ -5,9 +5,13 @@ use super::interface::SyntaxPort;
 
 /// Builds the `pulldown_cmark` syntax adapter.
 #[must_use = "returns the concrete Markdown syntax adapter"]
-pub(crate) fn pulldown_cmark<I>(instruments: I) -> impl SyntaxPort<I>
+pub(crate) fn pulldown_cmark<I>(
+    instruments: I,
+    decoded: impl crate::domain::file_view::interface::RecordDecoded + Send + Sync,
+    source: impl ryo_language::Trees + Send + Sync,
+) -> impl SyntaxPort<I>
 where
     I: ryo_language::Instruments,
 {
-    SyntaxPulldownCmarkAdapter { instruments }
+    SyntaxPulldownCmarkAdapter::new(instruments, decoded, source)
 }

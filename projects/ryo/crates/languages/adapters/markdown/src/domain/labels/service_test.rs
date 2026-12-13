@@ -38,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs anchor extraction over raw HTML.
 fn subject(html: Input) -> Value {
     let mut found = Vec::new();
-    LabelsService::new(&crate::fixtures::contract::QuietKit).visit_anchors(
+    LabelsService::new(crate::fixtures::contract::QuietKit).visit_anchors(
         std::iter::once(HtmlSpan {
             id: ryo_language::Position::from(0_u32),
             html: HtmlText(html),

@@ -242,3 +242,49 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
+
+/// Recognizes an additional anchor attribute for the provider substitution test.
+struct DataLabels;
+
+impl crate::domain::labels::interface::Labels for DataLabels {
+    fn visit_anchors<'a>(
+        &self,
+        spans: impl Iterator<Item = crate::domain::labels::types::HtmlSpan<'a>>,
+        mut visit: impl FnMut(ryo_language::Position, crate::domain::labels::types::AnchorText<'a>),
+    ) {
+        for span in spans {
+            if let Some((_, suffix)) = span.html.0.split_once("data-label=\"")
+                && let Some((anchor, _)) = suffix.split_once('"')
+            {
+                visit(span.id, crate::domain::labels::types::AnchorText(anchor));
+            }
+        }
+    }
+}
+
+#[test]
+fn defines_dispatch_uses_the_bound_html_label_reader() -> Result<(), ryo_language::WalkError> {
+    use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::{Count, Defines, RelationsItem as _, SourcePath};
+
+    let demand = all_columns(Count::from(Defines::columns().len()));
+    let source = b"# Intro\n\n<div data-label=\"example\">text</div>\n";
+    let normal = fill_with(
+        &crate::build_walk(QuietKit),
+        SourcePath::from("page.md"),
+        SyntaxSource(source),
+        Relation::Defines,
+        &demand,
+    )?;
+    let custom = fill_with(
+        &crate::bind_walk(QuietKit, DataLabels),
+        SourcePath::from("page.md"),
+        SyntaxSource(source),
+        Relation::Defines,
+        &demand,
+    )?;
+    assert_eq!(usize::from(normal.rows), 1);
+    assert_eq!(usize::from(custom.rows), 2);
+    Ok(())
+}

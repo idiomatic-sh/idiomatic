@@ -8,7 +8,7 @@ use crate::domain::inline_prose::{interface::InlineProse as _, service::InlinePr
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::factory::pulldown_cmark;
+use crate::fixtures::contracts::{parser, view};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
@@ -65,7 +65,7 @@ fn parse(source: &[u8]) -> (FileTree<crate::fixtures::contract::QuietKit>, Decod
     let mut walk = WalkBuffers::default();
     {
         let mut builder = writer(&mut tree, Count::from(64_usize));
-        pulldown_cmark(crate::fixtures::contract::QuietKit).read(
+        parser().read(
             SyntaxSource(source),
             &mut decodings,
             &mut walk,
@@ -78,8 +78,15 @@ fn parse(source: &[u8]) -> (FileTree<crate::fixtures::contract::QuietKit>, Decod
 
 /// Runs one `WalkedProseService` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let prose = WalkedProseService::new(&crate::fixtures::contract::QuietKit);
-    let inline = InlineProseService::new(&crate::fixtures::contract::QuietKit);
+    let kit = crate::fixtures::contract::QuietKit;
+    let prose = WalkedProseService::new(
+        kit,
+        view(),
+        crate::domain::walked_model::service::WalkedModelService::new(kit, view()),
+        InlineProseService::new(kit, view()),
+        crate::domain::labels::service::LabelsService::new(kit),
+    );
+    let inline = InlineProseService::new(kit, view());
     let mut out = RowText::default();
     match scenario {
         Scenario::ParagraphRun => {

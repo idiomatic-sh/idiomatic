@@ -6,19 +6,19 @@ use ryo_language::{Instruments, PointName, Position};
 
 /// Scope reader bound to the requesting worker.
 #[derive(Debug)]
-pub(crate) struct ModelService<'i, I> {
+pub(crate) struct ModelService<I> {
     /// The provider's instrumentation kit.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I> ModelService<'i, I> {
-    /// Borrow the kit for one document.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<I: Instruments> ModelService<I> {
+    /// Own the kit chosen at provider composition.
+    pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> Model for ModelService<'_, I> {
+impl<I: Instruments> Model for ModelService<I> {
     fn visit_scopes(
         &self,
         sections: &Sections,

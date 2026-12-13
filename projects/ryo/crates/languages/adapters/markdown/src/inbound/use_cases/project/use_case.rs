@@ -8,29 +8,38 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, Files, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
-    ProjectContext as _, ProjectContextService, ProjectError, ProjectNamespaceMembership,
-    ProjectRequest, Resolved, SourceDependency, SourcePath, Support, WorkspaceMember, absent,
+    ProjectContext, ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved,
+    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Clone, Debug)]
-pub(crate) struct ProjectContract<I, F> {
+pub(crate) struct ProjectContract<I, F, C> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// File role policy selected by the provider.
     files: F,
+    /// Computes the receipt for observed entries.
+    context: C,
 }
 
-impl<I, F: Files> ProjectContract<I, F> {
+impl<I, F: Files, C: ProjectContext> ProjectContract<I, F, C> {
     /// Bind file classification at the provider root.
     #[must_use = "returns the Markdown ProjectUseCase implementation"]
-    pub(crate) const fn new(instruments: I, files: F) -> Self {
-        Self { instruments, files }
+    pub(crate) const fn new(instruments: I, files: F, context: C) -> Self {
+        Self {
+            instruments,
+            files,
+            context,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseCase
-    for ProjectContract<I, F>
+impl<
+    I: ryo_language::Instruments,
+    F: Files + Send + Sync + 'static,
+    C: ProjectContext + Send + Sync + 'static,
+> ProjectUseCase for ProjectContract<I, F, C>
 {
     type Derived = ();
     type PerFile = NoPerFileProject;
@@ -62,7 +71,7 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
     }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> {
-        let receipt = ProjectContextService.receipt(request.observed_entries);
+        let receipt = self.context.receipt(request.observed_entries);
         Ok(Resolved {
             observed_entries: receipt,
             refused: Vec::new(),

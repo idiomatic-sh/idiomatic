@@ -49,7 +49,7 @@ fn subject(heading: Input) -> Value {
         },
     ]);
     let mut result = Vec::new();
-    ModelService::new(&crate::fixtures::contract::QuietKit).visit_scopes(
+    ModelService::new(crate::fixtures::contract::QuietKit).visit_scopes(
         &sections,
         &[],
         &[heading],

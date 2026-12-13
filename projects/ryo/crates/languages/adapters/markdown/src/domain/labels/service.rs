@@ -13,14 +13,14 @@ use ryo_language::{Instruments, PointName, Position};
 
 /// HTML label reader bound to the requesting worker.
 #[derive(Debug)]
-pub(crate) struct LabelsService<'i, I> {
+pub(crate) struct LabelsService<I> {
     /// The provider's instrumentation kit.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I> LabelsService<'i, I> {
-    /// Borrow the kit for one document.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+impl<I: Instruments> LabelsService<I> {
+    /// Own the kit chosen at provider composition.
+    pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -118,7 +118,7 @@ fn anchors_in(html: HtmlText<'_>) -> impl Iterator<Item = AnchorText<'_>> {
         })
 }
 
-impl<I: Instruments> Labels for LabelsService<'_, I> {
+impl<I: Instruments> Labels for LabelsService<I> {
     fn visit_anchors<'a>(
         &self,
         spans: impl Iterator<Item = HtmlSpan<'a>>,
