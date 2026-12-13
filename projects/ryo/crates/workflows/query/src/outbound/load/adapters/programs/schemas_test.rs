@@ -28,13 +28,13 @@ use ryo_relations::{
     TermsService,
 };
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxEnv, SyntaxService};
+use ryo_ryoql::{DocumentSyntaxEnv, DocumentSyntaxService, ParseService, QueryText, RuleText};
 use ryo_symbols::Lookup as _;
 
-/// Concrete test `SyntaxEnv` and `LowerEnv` for schema round-trip proofs.
+/// Concrete test `DocumentSyntaxEnv` and `LowerEnv` for schema round-trip proofs.
 struct SchemaTestEnv;
 
-impl SyntaxEnv for SchemaTestEnv {
+impl DocumentSyntaxEnv for SchemaTestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -77,7 +77,7 @@ struct SchemaLoadEnv;
 
 impl LoadEnv for SchemaLoadEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
-    type Parse = ParseService<SyntaxService<SchemaTestEnv>, Off>;
+    type Parse = ParseService<DocumentSyntaxService<SchemaTestEnv>, Off>;
     type Lower = LowerService<SchemaTestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Terms = TermsService;
@@ -114,7 +114,7 @@ type Failure = PackFrameFault;
 
 /// Compiles one valid rule into a real [`Programs`] value.
 fn sample_programs() -> Programs {
-    let syntax = SyntaxService::<SchemaTestEnv>::new(
+    let syntax = DocumentSyntaxService::<SchemaTestEnv>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

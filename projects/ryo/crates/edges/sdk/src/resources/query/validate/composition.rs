@@ -20,7 +20,7 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_ryoql::{CheckService, DocumentSyntaxService};
 use ryo_validate::domain::validation_languages::interface::ValidationLanguages;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::{CheckPort, JudgePort};
@@ -31,7 +31,7 @@ use std::sync::Arc;
 struct SdkCheckEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
-    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
+    type Syntax = SharedSyntax<DocumentSyntaxService<SdkSyntaxEnv<K>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
     type Instruments = K;
@@ -112,7 +112,7 @@ where
     I: Instruments,
 {
     let kit = languages.kit;
-    let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<I>>::new(
+    let syntax = SharedSyntax(Arc::new(DocumentSyntaxService::<SdkSyntaxEnv<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

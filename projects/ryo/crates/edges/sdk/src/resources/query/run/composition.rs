@@ -72,7 +72,7 @@ use ryo_relations::{
     CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
 };
 use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::{CheckService, ParseService, RyoQlQuery, SyntaxService};
+use ryo_ryoql::{CheckService, DocumentSyntaxService, ParseService, RyoQlQuery};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::PackTables;
 use ryo_tree::LocateService;
@@ -84,7 +84,7 @@ use std::sync::Arc;
 pub(super) struct SdkCheckEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
-    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
+    type Syntax = SharedSyntax<DocumentSyntaxService<SdkSyntaxEnv<K>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
     type Instruments = K;
@@ -322,7 +322,7 @@ struct SdkLoadEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> LoadEnv for SdkLoadEnv<K> {
     type Dictionaries = ryo_language::DictionaryFactory<K>;
-    type Parse = ParseService<SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>, K>;
+    type Parse = ParseService<SharedSyntax<DocumentSyntaxService<SdkSyntaxEnv<K>>>, K>;
     type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
     type Prepare = SdkPrepare<K>;
     type Terms = TermsService;
@@ -799,7 +799,7 @@ where
 /// validator, and headings collaborators without duplicate construction.
 struct KernelServices<K: Instruments> {
     /// Shared syntax parser service.
-    syntax: SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>,
+    syntax: SharedSyntax<DocumentSyntaxService<SdkSyntaxEnv<K>>>,
     /// Comparison kernel service.
     compare: CompareService<K>,
     /// Operator catalog service.
@@ -1060,7 +1060,7 @@ impl<K: Instruments> RunComposer<K> {
 
     /// Builds every kernel service once for `self.kit`.
     fn build_kernel_services(&self) -> KernelServices<K> {
-        let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<K>>::new(
+        let syntax = SharedSyntax(Arc::new(DocumentSyntaxService::<SdkSyntaxEnv<K>>::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(
@@ -1642,7 +1642,7 @@ where
     )
 }
 
-impl<K: Instruments> ryo_ryoql::SyntaxEnv for SdkSyntaxEnv<K> {
+impl<K: Instruments> ryo_ryoql::DocumentSyntaxEnv for SdkSyntaxEnv<K> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<

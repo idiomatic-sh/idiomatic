@@ -24,8 +24,8 @@ use ryo_relations::{
     HostedRelation, Relation, Symbol, Term, Terms, TermsService, WordBlock,
 };
 use ryo_ryoql::{
-    Attribution, ByteOffset, ParseService, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
-    QueryView, RuleText, SyntaxService,
+    Attribution, ByteOffset, DocumentSyntaxService, ParseService, QueryOrigin, QuerySourceId,
+    QuerySpan, QueryTrace, QueryView, RuleText,
 };
 use ryo_symbols::{Lookup as _, TextBytes, TextLookup};
 use ryo_table::{ColumnName, NameText};
@@ -71,7 +71,7 @@ impl Terms for SampleTerms {
 struct AssemblyTestEnv;
 impl LoadEnv for AssemblyTestEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Parse = ParseService<DocumentSyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
     type Terms = SampleTerms;
@@ -87,7 +87,7 @@ fn load_with_specs(
 ) -> LoadedRules {
     let loader = LoadService::<AssemblyTestEnv>::new(
         ParseService::new(
-            SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            DocumentSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         MockLower::with_plan(plan_data),

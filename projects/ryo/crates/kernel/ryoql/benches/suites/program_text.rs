@@ -7,19 +7,19 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 use ryo_ryoql::syntax::service::{modules, root, root_id, sources};
 use ryo_ryoql::syntax::service::{type_name_text, written_literal_text, written_relation_text};
 use ryo_ryoql::{
-    Check as _, CheckError, CheckService, CheckedQuery, QueryRequest, Syntax as _, SyntaxError,
-    SyntaxService, WrittenProgram,
+    Check as _, CheckError, CheckService, CheckedQuery, DocumentSyntaxService, QueryRequest,
+    Syntax as _, SyntaxError, WrittenProgram,
 };
 use ryo_ryoql::{
     ColumnReference, Columns, Condition, Expression, Joining, Linking, QuerySource, Renaming,
     SelectedValue, SourceReference, StepIdentified, StepName, WrittenOperand, WrittenTest,
 };
-use ryo_ryoql::{FragmentProgram, QuerySourceId, ReadDocuments as _, SyntaxEnv};
+use ryo_ryoql::{DocumentSyntaxEnv, FragmentProgram, QuerySourceId, ReadDocuments as _};
 use std::marker::PhantomData;
 /// Truncated root and parser with instrumentation retained before timing.
 pub(crate) struct Truncated<I: Instruments> {
     /// Actual root reader.
-    parser: SyntaxService<Environment<I>>,
+    parser: DocumentSyntaxService<Environment<I>>,
     /// The original prefix through the first equals sign.
     source: String,
 }
@@ -51,7 +51,7 @@ impl<I: Instruments> ReplayCase<I> for ProgramTextReplay<I> {
             .to_owned();
         Ok(Preparation {
             prepared: Truncated {
-                parser: SyntaxService::new(grammar(kit.clone()), kit),
+                parser: DocumentSyntaxService::new(grammar(kit.clone()), kit),
                 source: format!("{start}="),
             },
             expected,
@@ -336,7 +336,7 @@ pub(crate) struct RootInput {
     /// Original source bundle.
     request: QueryRequest,
     /// Root-selected document reader.
-    reader: <Environment<ryo_replay::ComponentKit> as SyntaxEnv>::Documents,
+    reader: <Environment<ryo_replay::ComponentKit> as DocumentSyntaxEnv>::Documents,
 }
 
 /// Read the primary catalog's first named module at the production fragment boundary.
@@ -348,7 +348,7 @@ pub(crate) struct ModuleInput {
     /// Original UTF-8 bytes.
     source: String,
     /// Reader selecting just the fragment entry clock.
-    reader: <Environment<ryo_replay::ComponentKit> as SyntaxEnv>::Documents,
+    reader: <Environment<ryo_replay::ComponentKit> as DocumentSyntaxEnv>::Documents,
 }
 impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.module-program");

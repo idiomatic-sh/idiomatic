@@ -9,7 +9,7 @@ use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{
-    Parse as _, ParseService, ParsedModules, QueryRequest, SyntaxService, UnreadFragment,
+    DocumentSyntaxService, Parse as _, ParseService, ParsedModules, QueryRequest, UnreadFragment,
     parse::service::fragments, syntax::service::modules,
 };
 use ryo_ryoql::{RuleText, syntax::service::root};
@@ -20,7 +20,7 @@ pub(crate) struct ParseReplay<I>(PhantomData<I>);
 /// Prepared parser and source bundles.
 pub(crate) struct Catalogs<I: Instruments> {
     /// Parser retained by this workload.
-    parser: ParseService<SyntaxService<Environment<I>>, I>,
+    parser: ParseService<DocumentSyntaxService<Environment<I>>, I>,
     /// Original queries in capture order.
     requests: Vec<QueryRequest>,
 }
@@ -39,7 +39,7 @@ impl<I: Instruments> ReplayCase<I> for ParseReplay<I> {
         Ok(Preparation {
             prepared: Catalogs {
                 parser: ParseService::new(
-                    SyntaxService::new(super::check::grammar(kit.clone()), kit.clone()),
+                    DocumentSyntaxService::new(super::check::grammar(kit.clone()), kit.clone()),
                     kit,
                 ),
                 requests: documents(capture)?,
@@ -117,7 +117,7 @@ pub(crate) fn parse_rules(
 pub(crate) struct RulesInput {
     /// Production batch admission.
     parser: ParseService<
-        SyntaxService<Environment<ryo_replay::ComponentKit>>,
+        DocumentSyntaxService<Environment<ryo_replay::ComponentKit>>,
         ryo_replay::ComponentKit,
     >,
     /// Root source identities from the restored requests.
@@ -156,7 +156,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for RulesReplay {
         Ok(Preparation {
             prepared: RulesInput {
                 parser: ParseService::new(
-                    SyntaxService::new(super::check::grammar(kit.clone()), kit.clone()),
+                    DocumentSyntaxService::new(super::check::grammar(kit.clone()), kit.clone()),
                     kit,
                 ),
                 ids,

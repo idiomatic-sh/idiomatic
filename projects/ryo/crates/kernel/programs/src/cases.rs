@@ -27,7 +27,8 @@ use ryo_relations::{
     LanguageName, Relation, RelationName, TermsService,
 };
 use ryo_ryoql::{
-    CheckedQuery, ParseService, QueryModuleCatalog, RuleText, SyntaxEnv, SyntaxService,
+    CheckedQuery, DocumentSyntaxEnv, DocumentSyntaxService, ParseService, QueryModuleCatalog,
+    RuleText,
 };
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{FrozenDictionary, Intern, TextBytes};
@@ -41,7 +42,7 @@ pub(crate) const SAMPLE_QUERY: &str =
 
 /// Shared test environment implementing syntax, lower, load, and bind environments with `Off`.
 pub(crate) struct TestEnv;
-impl SyntaxEnv for TestEnv {
+impl DocumentSyntaxEnv for TestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -91,7 +92,7 @@ pub(crate) fn expansion(
 }
 impl LoadEnv for TestEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Parse = ParseService<DocumentSyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
     type Terms = TermsService;
@@ -445,7 +446,7 @@ where
 /// Run a single-pack load with a fresh `LoadService` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
     let svc = LoadService::<TestEnv>::new(
-        ParseService::new(SyntaxService::<TestEnv>::new(grammar(), Off), Off),
+        ParseService::new(DocumentSyntaxService::<TestEnv>::new(grammar(), Off), Off),
         MockLower::with_plan(plan),
         MockPrepare::default(),
         TermsService,
@@ -481,7 +482,7 @@ pub(crate) fn bind_with(
 }
 
 /// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <TestEnv as SyntaxEnv>::Documents {
+pub(crate) const fn grammar() -> <TestEnv as DocumentSyntaxEnv>::Documents {
     ryo_ryoql::ProgramTextService::new(
         ryo_ryoql::ProgramLineService::new(
             ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

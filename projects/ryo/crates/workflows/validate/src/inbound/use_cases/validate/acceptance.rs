@@ -44,8 +44,8 @@ use ryo_ryoql::syntax::types::{
     Attribution, ByteOffset, QueryOrigin, QuerySpan, QueryTrace, RyoQlQuery,
 };
 use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, QuerySourceId, QueryView,
-    SyntaxEnv, SyntaxService,
+    Check as _, CheckEnv, CheckService, CheckedQuery, DocumentSyntaxEnv, DocumentSyntaxService,
+    QueryRequest, QuerySourceId, QueryView,
 };
 use ryo_table::{CellKind, ColumnName};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -71,7 +71,7 @@ impl Instruments for BddInstruments {
 
 /// Syntax environment for building real `CheckedQuery` values in BDD steps.
 struct BddSyntaxEnv;
-impl SyntaxEnv for BddSyntaxEnv {
+impl DocumentSyntaxEnv for BddSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -90,7 +90,7 @@ impl SyntaxEnv for BddSyntaxEnv {
 /// Check environment for building real `CheckedQuery` values in BDD steps.
 struct BddCheckEnv;
 impl CheckEnv for BddCheckEnv {
-    type Syntax = SyntaxService<BddSyntaxEnv>;
+    type Syntax = DocumentSyntaxService<BddSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<BddInstruments>;
     type Instruments = BddInstruments;
@@ -133,7 +133,7 @@ impl LowerEnv for BddLowerEnv {
 /// Builds a real `CheckService` for BDD fixture preparation and `locate` verification.
 fn bdd_check_service() -> CheckService<BddCheckEnv> {
     CheckService::new(
-        SyntaxService::new(
+        DocumentSyntaxService::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

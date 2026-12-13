@@ -48,7 +48,8 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::{modules, query_module_catalog_try_new};
 use ryo_ryoql::{
-    ParseService, QueryText, QueryView, RuleText, RyoQlQuery, SyntaxEnv, SyntaxService,
+    DocumentSyntaxEnv, DocumentSyntaxService, ParseService, QueryText, QueryView, RuleText,
+    RyoQlQuery,
 };
 use ryo_table::Count;
 use std::fs::{OpenOptions, metadata, read, read_dir, write};
@@ -99,10 +100,10 @@ impl Load for MockLoad {
     }
 }
 
-/// Concrete `SyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
+/// Concrete `DocumentSyntaxEnv` and `LowerEnv` for real-loader adapter cache tests.
 struct RealTestEnv;
 
-impl SyntaxEnv for RealTestEnv {
+impl DocumentSyntaxEnv for RealTestEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -145,7 +146,7 @@ struct RealLoadEnv;
 
 impl LoadEnv for RealLoadEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
-    type Parse = ParseService<SyntaxService<RealTestEnv>, Off>;
+    type Parse = ParseService<DocumentSyntaxService<RealTestEnv>, Off>;
     type Lower = LowerService<RealTestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Terms = TermsService;
@@ -163,7 +164,7 @@ struct CountingRealLoad {
 impl CountingRealLoad {
     /// Creates a new counting real loader.
     fn new() -> (Self, Arc<AtomicUsize>) {
-        let syntax = SyntaxService::<RealTestEnv>::new(
+        let syntax = DocumentSyntaxService::<RealTestEnv>::new(
             ryo_ryoql::ProgramTextService::new(
                 ryo_ryoql::ProgramLineService::new(
                     ryo_ryoql::QuerySyntaxService::new(

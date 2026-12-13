@@ -38,8 +38,8 @@ use ryo_query::{
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService, RelationName, TermsService};
 use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::syntax::service::SyntaxEnv;
-use ryo_ryoql::{CheckService, NamedRelationSchema, ParseService, SyntaxService};
+use ryo_ryoql::syntax::service::DocumentSyntaxEnv;
+use ryo_ryoql::{CheckService, DocumentSyntaxService, NamedRelationSchema, ParseService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::{ColumnName, ShapeColumn};
 use ryo_tree::LocateService;
@@ -143,11 +143,11 @@ where
     })
 }
 
-/// Static [`SyntaxEnv`] binding the CLI's injected kit `I`.
+/// Static [`DocumentSyntaxEnv`] binding the CLI's injected kit `I`.
 #[derive(Debug)]
 pub(crate) struct CliSyntax<I>(PhantomData<fn() -> I>);
 
-impl<I: Instruments> SyntaxEnv for CliSyntax<I> {
+impl<I: Instruments> DocumentSyntaxEnv for CliSyntax<I> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -168,7 +168,7 @@ impl<I: Instruments> SyntaxEnv for CliSyntax<I> {
 pub(crate) struct CliCheck<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> CheckEnv for CliCheck<I> {
-    type Syntax = SharedSyntax<SyntaxService<CliSyntax<I>>>;
+    type Syntax = SharedSyntax<DocumentSyntaxService<CliSyntax<I>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
@@ -215,7 +215,7 @@ struct CliLoad<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> LoadEnv for CliLoad<I> {
     type Dictionaries = ryo_language::DictionaryFactory<I>;
-    type Parse = ParseService<SharedSyntax<SyntaxService<CliSyntax<I>>>, I>;
+    type Parse = ParseService<SharedSyntax<DocumentSyntaxService<CliSyntax<I>>>, I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
     type Prepare = CliPrepare<I>;
     type Terms = TermsService;
@@ -493,7 +493,7 @@ where
     I: Instruments,
 {
     /// Shared RyoQL syntax service.
-    syntax: SharedSyntax<SyntaxService<CliSyntax<I>>>,
+    syntax: SharedSyntax<DocumentSyntaxService<CliSyntax<I>>>,
     /// Shared RyoQL check service.
     check: SharedCheck<CheckService<CliCheck<I>>>,
     /// Shared plan lowerer.
@@ -513,7 +513,7 @@ fn build_query_tools<I>(kit: &I) -> QueryTools<I>
 where
     I: Instruments,
 {
-    let syntax = SharedSyntax(Arc::new(SyntaxService::<CliSyntax<I>>::new(
+    let syntax = SharedSyntax(Arc::new(DocumentSyntaxService::<CliSyntax<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

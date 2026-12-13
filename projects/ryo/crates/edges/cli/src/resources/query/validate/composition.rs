@@ -15,18 +15,18 @@ use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
 use ryo_ryoql::check::service::CheckEnv;
-use ryo_ryoql::syntax::service::SyntaxEnv;
-use ryo_ryoql::{CheckService, SyntaxService};
+use ryo_ryoql::syntax::service::DocumentSyntaxEnv;
+use ryo_ryoql::{CheckService, DocumentSyntaxService};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 
 use super::command::ValidateCommand;
 
-/// Static [`SyntaxEnv`] binding the CLI's injected measuring kit `I`.
+/// Static [`DocumentSyntaxEnv`] binding the CLI's injected measuring kit `I`.
 #[derive(Debug)]
 struct ValidateSyntax<I>(PhantomData<fn() -> I>);
 
-impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
+impl<I: Instruments> DocumentSyntaxEnv for ValidateSyntax<I> {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -47,7 +47,7 @@ impl<I: Instruments> SyntaxEnv for ValidateSyntax<I> {
 struct ValidateCheck<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> CheckEnv for ValidateCheck<I> {
-    type Syntax = SyntaxService<ValidateSyntax<I>>;
+    type Syntax = DocumentSyntaxService<ValidateSyntax<I>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
@@ -97,7 +97,7 @@ where
     I: Instruments,
 {
     let kit = edge.kit.clone();
-    let syntax = SyntaxService::<ValidateSyntax<I>>::new(
+    let syntax = DocumentSyntaxService::<ValidateSyntax<I>>::new(
         ryo_ryoql::ProgramTextService::new(
             ryo_ryoql::ProgramLineService::new(
                 ryo_ryoql::QuerySyntaxService::new(

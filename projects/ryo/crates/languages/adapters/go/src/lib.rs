@@ -46,7 +46,7 @@ use crate::domain::roles::service::RolesService;
 use crate::domain::siblings::service::SiblingsService;
 use crate::domain::syntax::service::SyntaxService;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::inbound::use_cases::walk::use_case::GoWalk;
+use crate::inbound::use_cases::walk::service::GoWalkService;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::manifest_reading::factory::gomod;
@@ -174,7 +174,7 @@ where
 }
 
 /// Typed walk selected by both registration and linking.
-type ProviderWalk<I, L, S, N, F> = GoWalk<
+type ProviderWalk<I, L, S, N, F> = GoWalkService<
     I,
     WalkPorts<
         S,
@@ -223,9 +223,9 @@ where
     let readers = build_readers(instruments.clone(), literals);
     let views = readers.views.clone();
     let names = readers.names.clone();
-    GoWalk {
-        instruments: instruments.clone(),
-        ports: WalkPorts {
+    GoWalkService::new(
+        instruments.clone(),
+        WalkPorts {
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
@@ -248,7 +248,7 @@ where
             },
             vocabulary: SyntaxService::new(instruments),
         },
-    }
+    )
 }
 
 /// Linked name policy.

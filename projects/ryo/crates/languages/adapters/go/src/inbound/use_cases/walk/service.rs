@@ -2,7 +2,7 @@
 //! fills it from a walked file (its `fills!` item), or why it is absent; and the names Go states for
 //! the whole run: its kinds and its fields. Go's fillers write no fixed name.
 
-use super::use_case::{GoWalk, WalkNotes, WalkPorts};
+use super::use_case::{WalkNotes, WalkPorts};
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::file_view::types::{GoFile, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
@@ -27,6 +27,22 @@ use ryo_language::{
 };
 
 use ryo_language::require_fill_rows;
+
+/// Go walk over its linked provider's reader graph.
+#[derive(Debug)]
+pub(crate) struct GoWalkService<I, P> {
+    /// Instruments shared with the relation dispatcher.
+    pub(super) instruments: I,
+    /// Linked walk dependencies.
+    pub(super) ports: P,
+}
+
+impl<I: ryo_language::Instruments, P> GoWalkService<I, P> {
+    /// Bind this provider's file walker and relation dispatch to the same kit.
+    pub(crate) const fn new(instruments: I, ports: P) -> Self {
+        Self { instruments, ports }
+    }
+}
 
 /// Use the same catalog for the worker bounds and the relation methods.
 macro_rules! relations {
@@ -261,7 +277,8 @@ const fn go_coverage(relation: Relation) -> Coverage {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D, K> Fillers for GoWalk<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
+impl<S, N, I, F, L, M, V, A, D, K> Fillers
+    for GoWalkService<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
 where
     K: Syntax + Send + Sync + 'static,
     D::Readers: Relations,

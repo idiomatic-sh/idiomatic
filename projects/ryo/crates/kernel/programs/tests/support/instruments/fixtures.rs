@@ -16,8 +16,8 @@ use ryo_programs::{
 };
 use ryo_relations::{CatalogService, KindVocabularies, TermsService};
 use ryo_ryoql::{
-    CheckedQuery, ObservationName, Parse, ParseService, ParsedModules, QueryModuleCatalog,
-    QueryText, RuleProgram, RuleText, SyntaxEnv, SyntaxService, UnreadFragment,
+    CheckedQuery, DocumentSyntaxEnv, DocumentSyntaxService, ObservationName, Parse, ParseService,
+    ParsedModules, QueryModuleCatalog, QueryText, RuleProgram, RuleText, UnreadFragment,
 };
 use ryo_symbols::Intern;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, HashMap};
 /// Syntax environment for the contract fixture's real parser.
 struct ContractSyntaxEnv;
 
-impl SyntaxEnv for ContractSyntaxEnv {
+impl DocumentSyntaxEnv for ContractSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -54,7 +54,7 @@ impl Parse for ContractParse {
 
     fn rules(&self, rules: &[&RuleText]) -> Vec<RuleProgram> {
         let parser = ParseService::new(
-            SyntaxService::<ContractSyntaxEnv>::new(
+            DocumentSyntaxService::<ContractSyntaxEnv>::new(
                 ryo_ryoql::ProgramTextService::new(
                     ryo_ryoql::ProgramLineService::new(
                         ryo_ryoql::QuerySyntaxService::new(

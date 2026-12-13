@@ -26,9 +26,9 @@ use ryo_ryoql::syntax::service::{
 };
 use ryo_ryoql::{
     ArgumentValue, BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery,
-    Expression, Joining, NamedRelationSchema, Parse as _, ParseService, ParsedModules,
-    QueryRequest, QuerySourceId, QueryText, QueryView, RuleProgram, RuleText, SourceReference,
-    SyntaxEnv, SyntaxService,
+    DocumentSyntaxEnv, DocumentSyntaxService, Expression, Joining, NamedRelationSchema, Parse as _,
+    ParseService, ParsedModules, QueryRequest, QuerySourceId, QueryText, QueryView, RuleProgram,
+    RuleText, SourceReference,
 };
 use ryo_table::{ColumnName, Count};
 use std::collections::HashMap;
@@ -63,10 +63,10 @@ impl LowerEnv for RecordingEnv {
     type Instruments = TestEventLog;
 }
 
-/// Syntax environment for `ryo_ryoql::SyntaxService` in unit tests.
+/// Syntax environment for `ryo_ryoql::DocumentSyntaxService` in unit tests.
 pub(crate) struct TestSyntaxEnv;
 
-impl SyntaxEnv for TestSyntaxEnv {
+impl DocumentSyntaxEnv for TestSyntaxEnv {
     type Documents = ryo_ryoql::ProgramTextService<
         ryo_ryoql::ProgramLineService<
             ryo_ryoql::QuerySyntaxService<
@@ -86,7 +86,7 @@ impl SyntaxEnv for TestSyntaxEnv {
 pub(crate) struct TestCheckEnv;
 
 impl CheckEnv for TestCheckEnv {
-    type Syntax = SyntaxService<TestSyntaxEnv>;
+    type Syntax = DocumentSyntaxService<TestSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -339,7 +339,10 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
 
 /// Parse one RyoQL rule document.
 pub(crate) fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(grammar(), Off), Off);
+    let parser = ParseService::new(
+        DocumentSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
+        Off,
+    );
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
@@ -350,7 +353,10 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
 
 /// Parse a slice of `(module_id, source)` fragment documents.
 pub(crate) fn parse_modules(modules: &[(&str, &str)]) -> ParsedModules {
-    let parser = ParseService::new(SyntaxService::<TestSyntaxEnv>::new(grammar(), Off), Off);
+    let parser = ParseService::new(
+        DocumentSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
+        Off,
+    );
     let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
         query_module_source_try_new(id.into(), src.into()).expect("valid fixture module")
     }))
@@ -387,7 +393,7 @@ pub(crate) fn check_query_with(
     observations: Vec<BoundObservationInput>,
 ) -> CheckedQuery {
     let checker = CheckService::<TestCheckEnv>::new(
-        SyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
+        DocumentSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         ryo_ryoql::ConditionSitesService::new(Off),
@@ -505,7 +511,7 @@ pub(crate) fn sample_kinds() -> KindVocabularies {
 }
 
 /// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <TestSyntaxEnv as SyntaxEnv>::Documents {
+pub(crate) const fn grammar() -> <TestSyntaxEnv as DocumentSyntaxEnv>::Documents {
     ryo_ryoql::ProgramTextService::new(
         ryo_ryoql::ProgramLineService::new(
             ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),

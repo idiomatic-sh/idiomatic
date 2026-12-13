@@ -3,8 +3,8 @@ use super::{errors::CheckError, interface::Check as _};
 use crate::cases::{Environment, FRAGMENT, IMPORT, ROOT, catalog, checker, request, span};
 use crate::parse::service::{ParseService, fragments};
 use crate::{
-    Attribution, NamedRelationSchema, ParameterType, Parse as _, RefusedQuery, RuleText,
-    SyntaxService,
+    Attribution, DocumentSyntaxService, NamedRelationSchema, ParameterType, Parse as _,
+    RefusedQuery, RuleText,
 };
 use crate::{CheckEnv, CheckService, Conditions, ObservationInputsService, ValidationService};
 use instrumentation::{Off, recording::Recorder};
@@ -15,7 +15,7 @@ use ryo_relations::CatalogService;
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
     let parser = ParseService::new(
-        SyntaxService::<Environment<Recorder>>::new(
+        DocumentSyntaxService::<Environment<Recorder>>::new(
             crate::cases::grammar(kit.clone()),
             kit.clone(),
         ),
@@ -465,7 +465,7 @@ impl Conditions for EmitOriginLocator {
     }
 }
 impl CheckEnv for AlternateCheckEnv {
-    type Syntax = SyntaxService<Environment<Off>>;
+    type Syntax = DocumentSyntaxService<Environment<Off>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Conditions = EmitOriginLocator;
@@ -478,7 +478,7 @@ impl CheckEnv for AlternateCheckEnv {
 fn checker_uses_the_selected_locator_input_and_validation_services() {
     let recording = Recorder::default();
     let check = CheckService::<AlternateCheckEnv>::new(
-        SyntaxService::new(crate::cases::grammar(Off), Off),
+        DocumentSyntaxService::new(crate::cases::grammar(Off), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         EmitOriginLocator,

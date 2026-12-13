@@ -23,7 +23,7 @@ use ryo_plan::{
 };
 use ryo_relations::{CatalogService, DescriptionService, TermsService};
 use ryo_ryoql::syntax::service::query_module_catalog_try_new;
-use ryo_ryoql::{ParseService, QueryText, RuleText, SyntaxService};
+use ryo_ryoql::{DocumentSyntaxService, ParseService, QueryText, RuleText};
 use ryo_symbols::Lookup as _;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::Count;
@@ -34,7 +34,7 @@ struct RealLoadEnv;
 
 impl LoadEnv for RealLoadEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
-    type Parse = ParseService<SyntaxService<TestEnv>, Off>;
+    type Parse = ParseService<DocumentSyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
     type Terms = TermsService;
@@ -54,7 +54,7 @@ impl BindEnv for RealBindEnv {
 
 /// Construct a real [`LoadService`] and [`BindService`] backed by all kernel services.
 fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
-    let syntax = SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
+    let syntax = DocumentSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off);
     let parse = ParseService::new(syntax, Off);
     let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);

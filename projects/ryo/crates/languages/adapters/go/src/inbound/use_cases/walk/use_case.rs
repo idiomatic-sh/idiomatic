@@ -23,14 +23,7 @@ use ryo_language::{
     Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 
-/// Go walk over its linked provider's reader graph.
-#[derive(Debug)]
-pub(crate) struct GoWalk<I, P> {
-    /// Instruments shared with the relation dispatcher.
-    pub(crate) instruments: I,
-    /// Linked walk dependencies.
-    pub(crate) ports: P,
-}
+use super::service::GoWalkService;
 
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
@@ -98,7 +91,8 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D, K> WalkUseCase for GoWalk<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
+impl<S, N, I, F, L, M, V, A, D, K> WalkUseCase
+    for GoWalkService<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

@@ -29,10 +29,10 @@ use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
-    CheckEnv, CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
-    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
-    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, SyntaxEnv, SyntaxService,
-    ValidationService,
+    CheckEnv, CheckService, ConditionSitesService, DocumentSyntaxEnv, DocumentSyntaxService,
+    NamedRelationSchema, ObservationInputsService, ProgramIdentityService, ProgramLineService,
+    ProgramTextService, QueryModuleCatalog, QueryRequest, QuerySyntaxService, QueryTokensService,
+    QueryView, ValidationService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -82,7 +82,7 @@ pub(crate) fn matches_rows(
 /// Uninstrumented parser and checker bindings for the validation replay.
 pub(crate) struct BenchCheckEnv;
 
-impl SyntaxEnv for BenchCheckEnv {
+impl DocumentSyntaxEnv for BenchCheckEnv {
     type Documents = ProgramTextService<
         ProgramLineService<
             QuerySyntaxService<QueryTokensService<Off>, Off>,
@@ -96,7 +96,7 @@ impl SyntaxEnv for BenchCheckEnv {
 }
 
 impl CheckEnv for BenchCheckEnv {
-    type Syntax = SyntaxService<Self>;
+    type Syntax = DocumentSyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -137,7 +137,7 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let lines = ProgramLineService::new(expressions, QueryTokensService::new(Off), Off);
     let documents = ProgramTextService::new(lines, ProgramIdentityService::new(Off), Off);
     CheckService::new(
-        SyntaxService::new(documents, Off),
+        DocumentSyntaxService::new(documents, Off),
         CatalogService,
         operators.clone(),
         ConditionSitesService::new(Off),

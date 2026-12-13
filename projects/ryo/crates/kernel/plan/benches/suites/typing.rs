@@ -8,7 +8,9 @@ use ryo_plan::{JudgedQuery, Lower as _, LowerService, PlanError};
 use ryo_relations::{CatalogService, KindVocabularies};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, with_modules};
-use ryo_ryoql::{Check as _, CheckEnv, CheckService, CheckedQuery, QueryRequest, SyntaxService};
+use ryo_ryoql::{
+    Check as _, CheckEnv, CheckService, CheckedQuery, DocumentSyntaxService, QueryRequest,
+};
 use std::marker::PhantomData;
 
 /// Query with a deliberate type mismatch (`kind` compared to a number) used to verify refusal.
@@ -18,7 +20,7 @@ const TYPE_MISMATCH_QUERY: &str = "let hits = select id, file, span from \"synta
 struct PrepCheckEnv;
 
 impl CheckEnv for PrepCheckEnv {
-    type Syntax = SyntaxService<PrepSyntaxEnv>;
+    type Syntax = DocumentSyntaxService<PrepSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -31,7 +33,7 @@ impl CheckEnv for PrepCheckEnv {
 /// Front-check a single request outside the timed measurement region.
 pub(crate) fn check_one(request: QueryRequest) -> Result<CheckedQuery, ReplayError> {
     let checker = CheckService::<PrepCheckEnv>::new(
-        SyntaxService::new(super::kind_check::grammar(), Off),
+        DocumentSyntaxService::new(super::kind_check::grammar(), Off),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         ryo_ryoql::ConditionSitesService::new(Off),

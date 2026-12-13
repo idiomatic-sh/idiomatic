@@ -70,7 +70,7 @@ impl Instruments for EventKit {
 struct RecordingEnv;
 impl LoadEnv for RecordingEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::DocumentSyntaxService<TestEnv>, Off>;
     type Lower = MockLower;
     type Prepare = MockPrepare;
     type Terms = TermsService;
@@ -87,7 +87,7 @@ impl BindEnv for RecordingEnv {
 /// Construct a [`LoadService`] wired to `TestEnv` with explicit `lower` and `prepare`.
 fn load_svc(lower: MockLower, prepare: MockPrepare) -> LoadService<TestEnv> {
     let parse = ryo_ryoql::ParseService::new(
-        ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+        ryo_ryoql::DocumentSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
         Off,
     );
     LoadService::new(
@@ -289,7 +289,7 @@ fn load_enters_its_points() {
     let dictionaries = DictionaryFactory::new(kit.clone());
     let svc = LoadService::<RecordingEnv>::new(
         ryo_ryoql::ParseService::new(
-            ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            ryo_ryoql::DocumentSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         lower.clone(),
@@ -479,7 +479,7 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
 struct RealPrepareEnv;
 impl LoadEnv for RealPrepareEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
-    type Parse = ryo_ryoql::ParseService<ryo_ryoql::SyntaxService<TestEnv>, Off>;
+    type Parse = ryo_ryoql::ParseService<ryo_ryoql::DocumentSyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, EventKit>;
     type Terms = TermsService;
@@ -518,7 +518,7 @@ fn real_lower() -> LowerService<TestEnv> {
 fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
     LoadService::new(
         ryo_ryoql::ParseService::new(
-            ryo_ryoql::SyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
+            ryo_ryoql::DocumentSyntaxService::<TestEnv>::new(crate::cases::grammar(), Off),
             Off,
         ),
         real_lower(),
