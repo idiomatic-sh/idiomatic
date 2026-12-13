@@ -8,6 +8,13 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 **Active work is the TM release and boundary design. Ryo migration, profiling and optimization are paused.**
 
+### Which executable counts
+
+Use the same pinned GitHub release locally and in CI. Use the repository installer with `--no-build` and a clean install directory when verifying a new release. Confirm the executable on PATH matches the extracted binary. Keep local builds isolated for development tests. A version string alone cannot prove where the executable came from.
+
+- **Published baseline** — [Tastemaker 0.1.4](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.4) remains pinned. Its Linux ARM64 GNU archive passed both GitHub's asset digest and the release's `SHA256SUMS`. The extracted executable and the session default were identical (SHA-256 `2e0f043c8baf2471a4ee708b45c6703af6dbebb3da2baa4b500e2e1da0fa05b9`). The failed 0.1.5 release produced no downloadable binary. On the same frozen Rust snapshot and boundary assets, the downloaded 0.1.4 executable passed 357 fresh definition proofs and reproduced the entire #813 inventory byte for byte, including 6,302 findings and 97 suppressions.
+- **Release acceptance** — Run the competing-template case from [#809](https://github.com/idiomatic-sh/idiomatic/pull/809) through the CLI. In an empty checkout the parent and nested entries both own `src/b/nested/content.txt`, with `src/b/first.txt` planned first. The released 0.1.4 CLI exited successfully and wrote both files. The local #813 wheel exited 2, identified both entries and wrote neither file. Require that rejection and a full Ryo architecture scan on the distributed replacement before changing the pin.
+
 ### Public contract checkpoint
 
 - **Published** — [78cb72a76](https://github.com/idiomatic-sh/idiomatic/commit/78cb72a76) is the unchanged Rust snapshot for both scans. Its earlier migration reduced 5,699 findings to 5,398. The two outstanding component replay placement findings cleared. This does not establish runtime correctness. Follow-up replay checks at `1eb1a5059` remain separate from this comparison.
