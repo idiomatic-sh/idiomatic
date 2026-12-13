@@ -3,7 +3,7 @@
 
 use crate::domain::literal_facts::interface::LiteralValues as _;
 
-use crate::domain::model_view::interface::BuildModel as _;
+use crate::domain::keyed_rows::interface::PrepareLexical;
 
 use crate::domain::node::interface::{NodeIdentity as _, NodeLookup as _};
 use crate::domain::node::interface::{NodePositions as _, NodeRows as _};
@@ -16,8 +16,6 @@ use crate::domain::syntax::types::Kind;
 
 use crate::domain::literal_facts::types::StringValue;
 
-use crate::domain::model_view::types::ModelPart;
-
 use crate::domain::node::types::Numbered;
 use ruff_python_ast::AnyNodeRef;
 
@@ -26,11 +24,11 @@ pub(crate) struct AssignsItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `assigns` from the walked file: the string a single name is bound to, once.
 ryo_language::fills! {
-    AssignsItem<I> => ryo_language::Assigns, file('f, PythonFile<'f, I>) |file, _words, rows| {
+    AssignsItem<I> => ryo_language::Assigns, file('f, PythonFile<'f, I>) readers(readers: PrepareLexical) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Assigns as ryo_language::RelationsItem>::Row;
         let children = file.children;
-        file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+        readers.prepare_lexical((&mut *file).into());
         let scope_of = &file.model.lexical.scope_of;
         // Find the nearest function or lambda for a binding.
         let function_owner = |id| {

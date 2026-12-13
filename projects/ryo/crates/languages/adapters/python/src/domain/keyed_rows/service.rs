@@ -399,3 +399,14 @@ impl<V, F, B, N: ModelNames, T, D, L, E, I> super::interface::ReadNames
         &self.names
     }
 }
+
+impl<V: crate::domain::model_view::interface::ReadModel, F, B, N, T, D, L, E, I>
+    super::interface::PrepareLexical for KeyedRowsService<V, F, B, N, T, D, L, E, I>
+{
+    fn prepare_lexical<K>(&self, input: ModelInput<'_, K>)
+    where
+        K: ryo_language::Instruments,
+    {
+        let _lexical = self.view.read(input, ModelPart::Lexical);
+    }
+}

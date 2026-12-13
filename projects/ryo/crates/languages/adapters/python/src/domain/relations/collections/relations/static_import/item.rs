@@ -2,14 +2,12 @@
 //! dots of a relative import kept; `from m import *` imports the module `m`, its target, and binds names it cannot list: its binding is the
 //! unknown value of a wildcard import.
 
-use crate::domain::model_view::interface::BuildModel as _;
+use crate::domain::keyed_rows::interface::PrepareLexical;
 
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::node::interface::{NodePositions as _, NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-
-use crate::domain::model_view::types::ModelPart;
 
 use crate::domain::unresolved_names::types::Unresolved;
 
@@ -23,11 +21,11 @@ pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-import` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StaticImportItem<I> => ryo_language::StaticImport, file('f, PythonFile<'f, I>) |file, words, rows| {
+    StaticImportItem<I> => ryo_language::StaticImport, file('f, PythonFile<'f, I>) readers(readers: PrepareLexical) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticImport as ryo_language::RelationsItem>::Row;
         // The owner of a node is the scope the model says it is evaluated in.
-        file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
+        readers.prepare_lexical((&mut *file).into());
         let owned = &file.model.lexical.scope_of;
         let names = &mut file.buffers.text;
         for Numbered { id, .. } in file.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::Alias)) {

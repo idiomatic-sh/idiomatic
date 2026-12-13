@@ -174,7 +174,7 @@ fn check_selected_names() {
         ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
     );
     let mut keys = Vec::new();
-    with_parsed(&walk, "x = 1\ny = x\n", |file| {
+    with_parsed(&walk, "x = 'named'\ny = x\n", |file| {
         let sources = WalkFiles::new(&walk, &QuietKit);
         let mut facts = sources.file_source(file);
         for prefix in [None, Some(b"other".as_slice())] {
@@ -185,6 +185,18 @@ fn check_selected_names() {
             if let Some(prefix) = prefix {
                 let _other = words.intern(TextBytes::from(prefix));
             }
+            // The syntax reader prepares the same name table later consumed by the
+            // binding reader, even when the syntax relation runs first.
+            let mut assignments = ColumnSink::default();
+            let prepared = facts.fill(
+                Relation::Assigns,
+                &whole_demand(Relation::Assigns),
+                &mut words,
+                &mut assignments,
+            );
+            assert!(matches!(prepared, FactAnswer::Answered(_)));
+            assert_eq!(assignments.columns.first().map(Vec::len), Some(1));
+            assert!(names.interns.load(Ordering::Relaxed) > 0);
             let mut whole = ColumnSink::default();
             let relation = Relation::BindingRead;
             let before = names.writes.load(Ordering::Relaxed);

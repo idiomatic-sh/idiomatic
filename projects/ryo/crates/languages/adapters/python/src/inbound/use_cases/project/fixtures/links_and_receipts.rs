@@ -420,6 +420,8 @@ impl crate::domain::patterns::interface::MatchWorkspaces for Pair {
         let [member, root] = packages else {
             panic!("expected one member and one workspace root")
         };
+        assert_eq!(member.directory().0, "app");
+        assert_eq!(root.directory().0, "");
         vec![root.membership(member)]
     }
 }
@@ -430,7 +432,7 @@ pub(in super::super) fn selected_workspace() -> String {
     let policies = crate::manifest_policies(Pair, QuietKit);
     let project = crate::project_with(
         policies.clone(),
-        policies,
+        crate::PythonReaderFactory(policies),
         crate::filesystem(QuietKit),
         crate::outbound::notes::factory::postcard(QuietKit),
     );

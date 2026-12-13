@@ -9,8 +9,16 @@ use ryo_language::{
 
 /// Capabilities of the worker selected for the catalog. Each item borrows only its required reader.
 pub(crate) trait KeyedRows:
-    ReadKeys + ReadDiagnostics + ReadLayout + ReadEmbedded + ReadNames
+    PrepareLexical + ReadKeys + ReadDiagnostics + ReadLayout + ReadEmbedded + ReadNames
 {
+}
+
+/// Prepare lexical ownership for syntax-only catalog items.
+pub(crate) trait PrepareLexical {
+    /// Populate scopes once in the file's shared lazy model.
+    fn prepare_lexical<K>(&self, input: ModelInput<'_, K>)
+    where
+        K: ryo_language::Instruments;
 }
 
 /// Semantic model reads shared by whole and keyed dispatch.

@@ -2,9 +2,9 @@
 //! `Generic`); a starred base has the unknown value of a star base, any other the unknown value of a dynamic base. A keyword such as
 //! `metaclass=` is no base.
 
-use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::node::interface::NodeLookup as _;
+
 use crate::domain::node::interface::{IndexNodes as _, NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
@@ -21,11 +21,7 @@ pub(crate) struct InheritsItem<I>(core::marker::PhantomData<I>);
 
 /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
 fn base_row(
-    file: &mut PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &mut PythonFile<'_, impl ryo_language::Instruments>,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
     class: ryo_language::Position,
     expression: &Expr,
@@ -50,15 +46,11 @@ fn base_row(
 /// The class whose arguments hold the node `at` directly, with those arguments' bases: none for a node that stands anywhere
 /// else.
 fn bases_above<'f>(
-    file: &PythonFile<
-        'f,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &PythonFile<'f, impl ryo_language::Instruments>,
     at: ryo_language::Position,
 ) -> Option<Numbered<'f>> {
-    let arguments = file.lexical.parent_of(file.syntax.tree, at);
-    let class = file.lexical.parent_of(file.syntax.tree, arguments);
+    let arguments = file.nodes.parent_of(file.syntax.tree, at);
+    let class = file.nodes.parent_of(file.syntax.tree, arguments);
     let node = file.nodes.node_at(&file.syntax, class)?;
     let held = matches!(
         file.nodes.node_at(&file.syntax, arguments)?,

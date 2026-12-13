@@ -206,7 +206,7 @@ impl From<PipRequirementsSchema> for ManifestRead {
 impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 > super::adapter::ManifestReadingPipAdapter<I, P, D>
 {
     /// The requirement a line of a file in `directory` is: what a path, a URL or a name says, and where it says the package comes from.

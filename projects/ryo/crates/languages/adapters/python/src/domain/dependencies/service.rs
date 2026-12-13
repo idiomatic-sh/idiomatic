@@ -1,13 +1,13 @@
 //! Read package requirements, redirects and workspace overrides.
 
-use super::interface::Dependencies;
+use super::interface::RequirementSyntax;
 use crate::domain::packages::constants::{
     ALTERNATIVES, ARBITRARY_EQUAL, AUTHORITY, CLAUSES, DIRECT, EQUAL, GIT_SCHEME, MARKER, WILDCARD,
 };
 use crate::domain::packages::interface::Packages;
 use crate::domain::packages::types::Specifier;
 use crate::domain::patterns::constants::SEPARATOR;
-use crate::domain::patterns::interface::MatchWorkspaces;
+
 use crate::domain::patterns::types::PatternPart;
 use crate::domain::unresolved_names::{interface::UnresolvedNames, types::Unresolved};
 
@@ -38,25 +38,22 @@ fn checkout_with(requirement: &Checkout, source: Option<&Checkout>) -> Checkout 
 
 /// Project dependencies bound to the provider's policies and recorder.
 #[derive(Clone, Debug)]
-pub(crate) struct DependenciesService<P, M, U, I> {
+pub(crate) struct DependenciesService<P, U, I> {
     /// Manifest paths and package identity.
     packages: P,
-    /// Workspace matching policy.
-    patterns: M,
+
     /// Dictionary symbols for unnamed requirements.
     unresolved: U,
     /// Provider recording kit.
     instruments: I,
 }
-impl<P: Packages, M: MatchWorkspaces, U: UnresolvedNames, I: ryo_language::Instruments>
-    DependenciesService<P, M, U, I>
-{
+impl<P: Packages, U: UnresolvedNames, I: ryo_language::Instruments> DependenciesService<P, U, I> {
     /// Bind project policies once for all requested rows.
     #[must_use = "returns the bound project service"]
-    pub(crate) const fn new(packages: P, patterns: M, unresolved: U, instruments: I) -> Self {
+    pub(crate) const fn new(packages: P, unresolved: U, instruments: I) -> Self {
         Self {
             packages,
-            patterns,
+
             unresolved,
             instruments,
         }
@@ -156,8 +153,8 @@ impl<P: Packages, M: MatchWorkspaces, U: UnresolvedNames, I: ryo_language::Instr
             .map_or_else(Replacement::default, |each| Replacement(each.0.clone()))
     }
 }
-impl<P: Packages, M: MatchWorkspaces, U: UnresolvedNames, I: ryo_language::Instruments> Dependencies
-    for DependenciesService<P, M, U, I>
+impl<P: Packages, U: UnresolvedNames, I: ryo_language::Instruments> RequirementSyntax
+    for DependenciesService<P, U, I>
 {
     fn url_revision(&self, url: PatternPart<'_>) -> Revision {
         let url = url.0.trim();
@@ -225,12 +222,12 @@ impl<P: Packages, M: MatchWorkspaces, U: UnresolvedNames, I: ryo_language::Instr
     }
 }
 
-impl<P: Packages, M: MatchWorkspaces, U: UnresolvedNames, I: ryo_language::Instruments>
-    super::interface::ReadDependencies for DependenciesService<P, M, U, I>
+impl<P: Packages, U: UnresolvedNames, I: ryo_language::Instruments> super::interface::Dependencies
+    for DependenciesService<P, U, I>
 {
     fn dependencies_of(&self, packages: &PackageSet) -> Vec<Dependency> {
         let mut found = Vec::new();
-        let members = self.patterns.members_of(&packages.packages);
+        let members = self.packages.workspace_members(packages);
         for package in &packages.packages {
             for requirement in &package.declared.requirements {
                 let read = self.packages.parsed(&requirement.written);

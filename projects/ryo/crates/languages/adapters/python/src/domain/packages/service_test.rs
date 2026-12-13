@@ -3,7 +3,7 @@
 use super::interface::Packages as _;
 use super::types::{PackageName, Specifier, Written};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::dependencies::interface::Dependencies as _;
+use crate::domain::dependencies::interface::RequirementSyntax as _;
 
 /// What a row asks: which of the service's questions, and its text.
 type Input = (Question, &'static str);

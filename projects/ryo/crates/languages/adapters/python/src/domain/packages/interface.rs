@@ -8,6 +8,9 @@ use crate::domain::patterns::types::{Directory, PatternPart};
 
 /// The `packages` concept interface.
 pub(crate) trait Packages: ReadPackages {
+    /// Membership shared by workspace rows and dependency overrides.
+    #[must_use = "returns the workspace memberships"]
+    fn workspace_members(&self, packages: &PackageSet) -> Vec<super::types::PackageMembership>;
     /// A name as PEP 503 normalizes it.
     #[must_use = "returns a value that should be used by the caller"]
     fn normalized(&self, name: &PackageName) -> Normalized;

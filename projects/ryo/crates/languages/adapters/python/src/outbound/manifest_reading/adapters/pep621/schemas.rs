@@ -113,7 +113,7 @@ fn validation_error(text: NameText<'_>, phase: Phase, error: &toml::de::Error) -
 impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 > super::adapter::ManifestReadingPep621Adapter<I, P, D>
 {
     /// The requirements `texts` are, all of one kind.

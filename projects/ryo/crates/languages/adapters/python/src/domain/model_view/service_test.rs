@@ -533,6 +533,7 @@ fn with_lookups() -> Value {
 
 /// Exercise lookup inside the nonlocal declaration, definition and resolution services.
 fn nested_lookups() -> Value {
+    use crate::domain::model_declarations::interface::ModelDeclarations as _;
     use crate::domain::model_resolution::interface::ModelResolution as _;
     use crate::domain::model_resolution::types::OriginProof;
     let scopes = std::cell::Cell::new(0);
@@ -559,13 +560,13 @@ fn nested_lookups() -> Value {
     let custom = super::service::ModelViewService::new(
         super::types::ModelPasses {
             lexical: passes.lexical,
-            declarations: passes.declarations,
-            definitions: passes.definitions,
+            declarations: declarations.into_pass(),
+            definitions,
             resolution: resolution.into_pass(),
             schedule: passes.schedule,
             flow: passes.flow,
             names: passes.names,
-            routing: passes.routing,
+            routing: definitions,
         },
         QuietKit,
     );

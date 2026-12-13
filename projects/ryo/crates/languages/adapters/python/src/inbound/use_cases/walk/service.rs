@@ -7,7 +7,7 @@ use crate::domain::keyed_rows::interface::ReadNames;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::BuildModel;
+
 use crate::domain::model_view::types::{ModelInput, PythonWalk};
 use crate::domain::node::interface::IndexAst as _;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
@@ -31,17 +31,15 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::types::{PythonSemantics, SemanticProvider};
+
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness,
     FillExtent, Fillers, Instruments, KindBits, Relation, RelationsItem, RenderOutcome,
     RenderRequest, Rows, SyntaxCompleteness, TextCarriage, WalkError, WalkVocabulary,
 };
 
-impl<'v, I: Instruments, M: BuildModel<Instruments = I>> From<&'v mut PythonFile<'_, I, M>>
-    for ModelInput<'v, I>
-{
-    fn from(file: &'v mut PythonFile<'_, I, M>) -> Self {
+impl<'v, I: Instruments> From<&'v mut PythonFile<'_, I>> for ModelInput<'v, I> {
+    fn from(file: &'v mut PythonFile<'_, I>) -> Self {
         Self {
             model: file.model,
             built: &mut file.built,
@@ -53,9 +51,9 @@ impl<'v, I: Instruments, M: BuildModel<Instruments = I>> From<&'v mut PythonFile
     }
 }
 
-impl<N, I: Instruments, M, J> PythonWalkFile<'_, N, I, M, J> {
+impl<N, I: Instruments, J> PythonWalkFile<'_, N, I, J> {
     /// Materialize the typed index once and retain each fill's analysis state.
-    fn with_python_file<R>(&mut self, run: impl FnOnce(&mut PythonFile<'_, I, M>) -> R) -> R {
+    fn with_python_file<R>(&mut self, run: impl FnOnce(&mut PythonFile<'_, I>) -> R) -> R {
         let index = self.typed.get_or_init(|| self.indexer.index_ast(self.ast));
         let own = self
             .ast
@@ -65,11 +63,9 @@ impl<N, I: Instruments, M, J> PythonWalkFile<'_, N, I, M, J> {
                 usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
             });
         let mut view = PythonFile {
-            builder: self.builder,
             nodes: self.nodes,
             children: self.children,
             unresolved: self.unresolved,
-            lexical: self.lexical,
             shape_rows: self.shape_rows,
             type_rows: self.type_rows,
             name_facts: self.name_facts,
@@ -385,9 +381,9 @@ fn vocabulary_of(
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
+impl<S, N, I, B, F, L, D, A, P, C, E, Q, J>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, D, A, P, C, E, Q, J>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, D, A, P, C, E, Q, J>>
 where
     Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
@@ -406,15 +402,12 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: BuildModel<Instruments = I> + Send + Sync + 'static,
-    // Rendering consumes the associated file of this Fillers implementation.
-    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
         &self,
-        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, I, M, J>,
+        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, I, J>,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
@@ -423,8 +416,8 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J> Fillers
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
+impl<S, N, I, B, F, L, D, A, P, C, E, Q, J> Fillers
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, D, A, P, C, E, Q, J>>
 where
     Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
@@ -443,12 +436,10 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: BuildModel<Instruments = I> + Send + Sync + 'static,
-    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Instruments = I;
     type File<'f>
-        = PythonWalkFile<'f, WalkNotes<N, I>, I, M, J>
+        = PythonWalkFile<'f, WalkNotes<N, I>, I, J>
     where
         Self: 'f;
 

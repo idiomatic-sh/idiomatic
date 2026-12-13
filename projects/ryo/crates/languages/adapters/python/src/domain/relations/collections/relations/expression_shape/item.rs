@@ -19,11 +19,7 @@ pub(crate) struct ExpressionShapeItem<I>(core::marker::PhantomData<I>);
 /// Whether the parser read the whole file, so that its shapes can be told; when it did not, the relation is said read only in
 /// part.
 fn told_whole(
-    file: &PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &PythonFile<'_, impl ryo_language::Instruments>,
     rows: &mut impl ryo_language::Rows<ryo_language::ExpressionShapeRow>,
 ) -> ryo_language::SyntaxCompleteness {
     let whole = file.syntax.completeness.syntax;
@@ -39,11 +35,7 @@ fn told_whole(
 /// Finds the shapes of the file's nodes, when no fill of the file has yet: a shape's class is named by a member of it, so the
 /// shapes are found whole, once, by the first fill that asks, whole or by key.
 fn shaped(
-    file: &mut PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &mut PythonFile<'_, impl ryo_language::Instruments>,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {
     if file.analysed.shapes == PartState::Pending {

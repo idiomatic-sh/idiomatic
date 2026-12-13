@@ -110,7 +110,7 @@ struct DependencyTableSchema {
 impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 > super::adapter::ManifestReadingPoetryAdapter<I, P, D>
 {
     /// The requirements a dependency is: one for each table it is written as.

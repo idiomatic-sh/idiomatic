@@ -27,7 +27,7 @@ pub(crate) struct ManifestRead {
 }
 
 /// Selected grammar and instrumentation shared by Python manifest formats.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ManifestPolicies<I, P, D> {
     /// Package path and requirement syntax.
     pub(crate) packages: P,

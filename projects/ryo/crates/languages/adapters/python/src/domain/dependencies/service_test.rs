@@ -1,7 +1,7 @@
 //! The `dependencies` service's cases: a requirement is found by name, by the directory it names, or by the directory its manifest sends
 //! the name to, and a requirement that names no package of the repository has no target; each says where its package comes from.
 
-use super::interface::ReadDependencies as _;
+use super::interface::Dependencies as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::types::{

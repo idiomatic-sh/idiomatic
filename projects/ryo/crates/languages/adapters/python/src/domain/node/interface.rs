@@ -200,6 +200,10 @@ pub(crate) trait NodeRange {
 
 /// Read typed syntax entries and their enclosing scopes.
 pub(crate) trait NodeLookup {
+    /// Parent position of a typed syntax node, or the position itself at the root.
+    #[must_use = "the syntax parent is returned to the reader"]
+    fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position;
+
     /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
     #[must_use = "returns a value that should be used by the caller"]
     fn keyed_node(

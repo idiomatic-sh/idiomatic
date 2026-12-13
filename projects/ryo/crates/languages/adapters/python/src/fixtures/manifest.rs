@@ -31,6 +31,17 @@ pub(crate) fn check<Item>(
             "exercise a refused manifest"
         );
     }
+    if matches!(
+        relation,
+        Relation::FilePackage | Relation::PackageDependency | Relation::WorkspaceMember
+    ) {
+        let omitted = read_requested::<Item>(super::projects::WORKSPACE, &[]);
+        assert_eq!(omitted.rows.len(), 0);
+        assert_eq!(
+            omitted.causes,
+            &["Manifest projection was not requested during project resolution"]
+        );
+    }
     let mut emitted = false;
     for case in cases {
         assert_eq!(case.word, Word::Succeeds);

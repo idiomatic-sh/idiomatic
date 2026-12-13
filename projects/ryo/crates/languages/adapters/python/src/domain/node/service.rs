@@ -464,6 +464,13 @@ impl super::interface::NodeRange for NodeService {
 }
 
 impl super::interface::NodeLookup for NodeService {
+    fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
+        tree.parents
+            .get(usize::from(self.index_of(at)))
+            .copied()
+            .unwrap_or(at)
+    }
+
     fn keyed_node(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,

@@ -9,21 +9,13 @@ use ryo_language::{FileId, FileTree};
 /// One walked file as the fillers read it: its syntax in place, the language version it is read under, and its semantic model,
 /// built by the first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct PythonFile<
-    'f,
-    I: ryo_language::Instruments,
-    M = <PythonSemantics as SemanticProvider<I>>::Builder,
-> {
-    /// Lazy semantic builder lent by the linked walk.
-    pub(crate) builder: &'f M,
+pub(crate) struct PythonFile<'f, I: ryo_language::Instruments> {
     /// Syntax row projections.
     pub(crate) nodes: &'f <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: &'f <PythonSemantics as SemanticProvider<I>>::Children,
     /// Unknown syntax values.
     pub(crate) unresolved: &'f <PythonSemantics as SemanticProvider<I>>::Unresolved,
-    /// Lexical tree navigation.
-    pub(crate) lexical: &'f <PythonSemantics as SemanticProvider<I>>::Lexical,
     /// Project expression shapes.
     pub(crate) shape_rows: &'f <PythonSemantics as SemanticProvider<I>>::ExpressionShapes,
     /// Project expression types.
@@ -64,9 +56,7 @@ pub(crate) struct PythonFile<
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M, J> {
-    /// Lazy semantic builder lent by the linked walk.
-    pub(crate) builder: &'f M,
+pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, J> {
     /// Lazy indexer selected by the walk.
     pub(crate) indexer: &'f <PythonSemantics as SemanticProvider<I>>::Indexer,
     /// Named regions lent by the linked walk.
@@ -77,8 +67,6 @@ pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M, J> {
     pub(crate) children: &'f <PythonSemantics as SemanticProvider<I>>::Children,
     /// Unknown syntax values.
     pub(crate) unresolved: &'f <PythonSemantics as SemanticProvider<I>>::Unresolved,
-    /// Lexical tree navigation.
-    pub(crate) lexical: &'f <PythonSemantics as SemanticProvider<I>>::Lexical,
     /// Project expression shapes.
     pub(crate) shape_rows: &'f <PythonSemantics as SemanticProvider<I>>::ExpressionShapes,
     /// Project expression types.

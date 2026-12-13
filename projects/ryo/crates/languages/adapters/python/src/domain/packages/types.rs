@@ -338,3 +338,12 @@ pub(crate) struct ManifestValidations {
     /// Missing validators or unrepresentable file identities cannot imply known absence.
     pub incomplete: Vec<Reason>,
 }
+
+/// Manifest data projected with the package reader's selected directory policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WorkspacePackage<'a> {
+    /// Manifest and its declared workspace rules.
+    pub package: &'a Package,
+    /// Base for relative include and exclude patterns.
+    pub directory: crate::domain::patterns::types::Directory<'a>,
+}

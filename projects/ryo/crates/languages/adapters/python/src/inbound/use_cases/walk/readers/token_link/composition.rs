@@ -18,11 +18,7 @@ impl<L: crate::domain::layout_facts::interface::LayoutFacts> IndexedLinks<'_, L>
     /// partly read when the pairing of the brackets was lost, for a key that names no element of this file.
     fn indexed(
         &self,
-        file: &mut PythonFile<
-            '_,
-            impl ryo_language::Instruments,
-            impl crate::domain::model_view::interface::BuildModel,
-        >,
+        file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         key: ryo_language::CellWord,
         rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,
     ) -> Option<ryo_language::Position> {

@@ -72,7 +72,7 @@ struct PackageTableSchema {
 impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 > super::adapter::ManifestReadingPipenvAdapter<I, P, D>
 {
     /// The requirements of one table, all of one kind.

@@ -19,9 +19,9 @@ use crate::outbound::manifest_reading::types::{
     AvailableManifests, Claim, ManifestPolicies, ManifestRead,
 };
 use composition::{
-    format_syntax, indent_region, layout_facts, lexical_reader, literal_expression_parsing,
-    model_builder, model_names, name_facts, resolution, selected_declarations,
-    selected_definitions, selected_lexical, selected_model, semantic_syntax, standard, unresolved,
+    format_syntax, indent_region, layout_facts, literal_expression_parsing, model_names,
+    name_facts, resolution, selected_declarations, selected_definitions, selected_lexical,
+    selected_model, semantic_syntax, standard, unresolved,
 };
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::binding_facts::interface::BindingFacts;
@@ -52,7 +52,7 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 mod lib_test;
 #[cfg(test)]
-use composition::{declarations, definitions, model_passes};
+use composition::{declarations, definitions, lexical_reader, model_builder, model_passes};
 
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::model_view::types::PythonWalk;
@@ -120,7 +120,7 @@ where
         names.clone(),
         selected_lexical(names.clone(), &instruments),
         selected_declarations(names.clone(), &instruments),
-        selected_definitions(names.clone(), &instruments),
+        selected_definitions(names, &instruments),
         instruments,
     )
 }
@@ -140,7 +140,7 @@ where
         view,
         facts,
         names.clone(),
-        selected_lexical(names.clone(), &instruments),
+        selected_lexical(names, &instruments),
         paths,
         instruments,
     )
@@ -304,7 +304,6 @@ type ProviderWalk<I, S, N, B, F, L, R, A, W, J> = PythonWalk<
         B,
         F,
         L,
-        <PythonSemantics as SemanticProvider<I>>::Builder,
         ryo_language::FillService<I, ryo_language::CatalogService, R>,
         A,
         domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>,
@@ -365,7 +364,6 @@ where
                 instruments.clone(),
             ),
             unresolved: unresolved(&instruments),
-            lexical: lexical_reader(&instruments),
             shape_rows: shape_rows(instruments.clone()),
             type_rows: type_rows(instruments.clone()),
             name_facts: name_facts(instruments.clone()),
@@ -396,13 +394,12 @@ where
             ),
             indentation: indent_region(names.clone(), instruments.clone()),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
-                builder.clone(),
+                builder,
                 lexical,
                 selected_lexical(names.clone(), &instruments),
                 semantic_syntax(names.clone(), instruments.clone()),
                 instruments.clone(),
             ),
-            builder: model_builder(instruments.clone()),
             language: language(instruments.clone()),
             settings,
             syntax: ruff_python_parser(
@@ -531,11 +528,14 @@ impl types::ManifestSymbols for PythonSemantics {
     const TABLE: Self::Table = ryo_language::SymbolTableService;
 }
 
+/// Register every manifest format against the same provider policies.
+struct PythonReaderFactory<P>(P);
+
 impl<
     I: Instruments,
     P: domain::packages::interface::Packages + Clone + Send + Sync,
-    D: domain::dependencies::interface::Dependencies + Clone + Send + Sync,
-> ReaderFactory for ManifestPolicies<I, P, D>
+    D: domain::dependencies::interface::RequirementSyntax + Clone + Send + Sync,
+> ReaderFactory for PythonReaderFactory<ManifestPolicies<I, P, D>>
 {
     fn manifests(&self) -> &'static [ManifestName] {
         PYTHON_MANIFESTS
@@ -547,16 +547,16 @@ impl<
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let pep621_reader = pep621(self.clone());
-        let uv_reader = uv(self.packages.clone(), self.instruments.clone());
-        let poetry_reader = poetry(self.clone());
+        let pep621_reader = pep621(self.0.clone());
+        let uv_reader = uv(self.0.packages.clone(), self.0.instruments.clone());
+        let poetry_reader = poetry(self.0.clone());
         let pip_reader = pip(
-            self.packages.clone(),
-            self.dependencies.clone(),
-            self.instruments.clone(),
+            self.0.packages.clone(),
+            self.0.dependencies.clone(),
+            self.0.instruments.clone(),
             AvailableManifests(available.to_vec()),
         );
-        let pipenv_reader = pipenv(self.clone());
+        let pipenv_reader = pipenv(self.0.clone());
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
@@ -587,7 +587,6 @@ type Packages<I, W> = domain::packages::service::PackagesService<W, I>;
 /// Dependencies bound to the same matcher and package policies.
 type Dependencies<I, W> = domain::dependencies::service::DependenciesService<
     Packages<I, W>,
-    W,
     <PythonSemantics as SemanticProvider<I>>::Unresolved,
     I,
 >;
@@ -615,10 +614,9 @@ where
     I: Instruments,
     W: domain::patterns::interface::MatchWorkspaces + Clone,
 {
-    let packages = Packages::new(matcher.clone(), instruments.clone());
+    let packages = Packages::new(matcher, instruments.clone());
     let dependencies = Dependencies::new(
         packages.clone(),
-        matcher,
         unresolved(&instruments),
         instruments.clone(),
     );
@@ -700,7 +698,7 @@ where
     let policies = manifest_policies(Patterns::new(instruments.clone()), instruments.clone());
     project_with(
         policies.clone(),
-        policies,
+        PythonReaderFactory(policies),
         filesystem(instruments.clone()),
         postcard(instruments),
     )

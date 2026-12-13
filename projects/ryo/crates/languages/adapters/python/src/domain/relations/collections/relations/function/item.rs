@@ -15,11 +15,7 @@ pub(crate) struct FunctionItem<I>(core::marker::PhantomData<I>);
 
 /// The row of the function definition `node` at `id`; none for any other node and for a definition the parser gave no name.
 fn function_row(
-    file: &PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &PythonFile<'_, impl ryo_language::Instruments>,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
     Numbered { id, node }: Numbered<'_>,
 ) -> Option<ryo_language::FunctionRow> {

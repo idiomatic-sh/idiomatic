@@ -11,7 +11,7 @@ pub(crate) fn pep621<I, P, D>(
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 {
     super::adapters::pep621::adapter::ManifestReadingPep621Adapter { policies }
 }
@@ -40,7 +40,7 @@ pub(crate) fn poetry<I, P, D>(
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 {
     super::adapters::poetry::adapter::ManifestReadingPoetryAdapter { policies }
 }
@@ -56,7 +56,7 @@ pub(crate) fn pip<I, P, D>(
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 {
     super::adapters::pip::adapter::ManifestReadingPipAdapter::new(
         packages,
@@ -74,7 +74,7 @@ pub(crate) fn pipenv<I, P, D>(
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 {
     super::adapters::pipenv::adapter::ManifestReadingPipenvAdapter { policies }
 }

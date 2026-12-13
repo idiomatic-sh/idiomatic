@@ -46,7 +46,7 @@ impl<I, P, D> ManifestReadingPipAdapter<I, P, D> {
 impl<
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
-    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+    D: crate::domain::dependencies::interface::RequirementSyntax + Send + Sync,
 > ManifestReadingPort for ManifestReadingPipAdapter<I, P, D>
 {
     fn manifests(&self) -> &'static [ManifestName] {

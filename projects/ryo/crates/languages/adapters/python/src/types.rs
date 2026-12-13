@@ -73,8 +73,6 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + 'static;
     /// Vocabulary used to build the file model.
     type Names: crate::domain::model_names::interface::ModelNames;
-    /// Lexical tree navigation.
-    type Lexical: crate::domain::model_lexical::interface::ModelLexical + Send + Sync + 'static;
     /// Project expression shapes.
     type ExpressionShapes: crate::domain::expression_shapes::interface::ExpressionShapes
         + Send
@@ -105,7 +103,7 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     type LiteralFacts: crate::domain::literal_facts::interface::LiteralFacts + Send + Sync + 'static;
     /// Passes selected at the provider root for this recording kit.
     type Passes;
-    /// Builder stored on the walk and lent to file views.
+    /// Builder used by focused model fixtures for the default vocabulary.
     type Builder: crate::domain::model_view::interface::ModelView<Instruments = I>;
 }
 

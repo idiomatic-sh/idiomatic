@@ -18,11 +18,7 @@ pub(crate) struct ConstantKeyItem<I>(core::marker::PhantomData<I>);
 
 /// Says the relation is read only in part when the parser did not read the whole file: a constant may be missing.
 fn told_incomplete(
-    file: &PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &PythonFile<'_, impl ryo_language::Instruments>,
     rows: &mut impl ryo_language::Rows<ryo_language::ConstantKeyRow>,
 ) {
     if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
@@ -35,11 +31,7 @@ fn told_incomplete(
 
 /// The row of the constant `id`, whose value's class is `class`.
 fn key_row(
-    file: &PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &PythonFile<'_, impl ryo_language::Instruments>,
     id: ryo_language::Position,
     class: KeyClass,
 ) -> ryo_language::ConstantKeyRow {
@@ -59,11 +51,7 @@ fn key_row(
 /// Keys the constants of the file, when no fill of the file has yet: a value's class is named by a member of it, so the
 /// constants are keyed whole, once, by the first fill that asks, whole or by key.
 pub(crate) fn keyed_constants(
-    file: &mut PythonFile<
-        '_,
-        impl ryo_language::Instruments,
-        impl crate::domain::model_view::interface::BuildModel,
-    >,
+    file: &mut PythonFile<'_, impl ryo_language::Instruments>,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {
     if file.analysed.keys == PartState::Pending {

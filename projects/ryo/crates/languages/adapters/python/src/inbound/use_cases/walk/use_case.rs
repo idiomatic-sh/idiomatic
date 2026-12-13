@@ -101,11 +101,9 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, Q, J> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, D, A, P, C, E, Q, J> {
     /// Catalog dispatch bound to the worker's recording kit.
     pub(crate) fills: D,
-    /// Lazy semantic stages selected by the provider.
-    pub(crate) builder: M,
     /// Lazy syntax indexing.
     pub(crate) indexer: <PythonSemantics as SemanticProvider<I>>::Indexer,
     /// Syntax row projections.
@@ -114,8 +112,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, Q, 
     pub(crate) children: <PythonSemantics as SemanticProvider<I>>::Children,
     /// Unknown syntax values.
     pub(crate) unresolved: <PythonSemantics as SemanticProvider<I>>::Unresolved,
-    /// Lexical tree navigation.
-    pub(crate) lexical: <PythonSemantics as SemanticProvider<I>>::Lexical,
     /// Project expression shapes.
     pub(crate) shape_rows: <PythonSemantics as SemanticProvider<I>>::ExpressionShapes,
     /// Project expression types.
@@ -288,8 +284,8 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J> WalkUseCase
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
+impl<S, N, I, B, F, L, D, A, P, C, E, Q, J> WalkUseCase
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, D, A, P, C, E, Q, J>>
 where
     Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
@@ -306,11 +302,10 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
     // The visit borrows exactly the file state consumed by this walk's fillers.
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
-            File<'f> = PythonWalkFile<'f, WalkNotes<N, I>, I, M, J>,
+            File<'f> = PythonWalkFile<'f, WalkNotes<N, I>, I, J>,
         >,
 {
     type Scratch = PythonWalkScratch;
@@ -485,12 +480,10 @@ where
                     analysed: Analysed::default(),
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
-                    builder: &self.ports.builder,
                     indexer: &self.ports.indexer,
                     nodes: &self.ports.nodes,
                     children: &self.ports.children,
                     unresolved: &self.ports.unresolved,
-                    lexical: &self.ports.lexical,
                     shape_rows: &self.ports.shape_rows,
                     type_rows: &self.ports.type_rows,
                     name_facts: &self.ports.name_facts,
@@ -585,8 +578,8 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>
-    PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
+impl<S, N, I, B, F, L, D, A, P, C, E, Q, J>
+    PythonWalk<WalkPorts<S, N, I, B, F, L, D, A, P, C, E, Q, J>>
 where
     Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
@@ -603,7 +596,6 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
-    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
 {
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
     fn type_hosts(

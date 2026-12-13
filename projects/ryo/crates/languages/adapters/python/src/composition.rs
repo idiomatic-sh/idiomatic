@@ -168,7 +168,7 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type Children = domain::node_categories::service::NodeCategoriesService<I>;
     type Unresolved = Unresolved<I>;
     type Names = Names<I>;
-    type Lexical = Lexical<I, Names<I>>;
+
     type ExpressionShapes = ExpressionShapesService<I, NodeService>;
     type ExpressionTypes = ExpressionTypesService<I, NodeService, Names<I>>;
     type NameFacts = NameFactsService<I, NodeService>;
@@ -241,6 +241,7 @@ type Passes<I, N> = ModelPasses<
     Definitions<I, N>,
 >;
 /// Lexical policy selected for the file relation catalog.
+#[cfg(test)]
 pub(crate) fn lexical_reader<I>(kit: &I) -> Lexical<I, Names<I>>
 where
     I: Instruments,
@@ -287,7 +288,7 @@ where
     I: Instruments,
     N: ModelNames + Clone,
 {
-    ModelDeclarationsService::new(selected_lexical(names.clone(), kit), kit.clone())
+    ModelDeclarationsService::new(selected_lexical(names, kit), kit.clone())
 }
 
 /// Bind the definition index to the shared scoping rules.
@@ -320,6 +321,7 @@ where
 }
 
 /// Bind all semantic stages once when linking a Python provider.
+#[cfg(test)]
 pub(crate) fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
 where
     I: Instruments,

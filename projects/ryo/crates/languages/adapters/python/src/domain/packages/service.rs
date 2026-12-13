@@ -9,22 +9,13 @@ use super::types::{
     Cause, FilePlacement, ManifestPath, Marker, Normalized, PackageLocation, PackageName,
     PackageSet, Parsed, Reference, Specifier, Wired, WorkspaceMembership, Written,
 };
-use super::types::{Package, PackageMembership};
+use super::types::{PackageMembership, WorkspacePackage};
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
 use crate::domain::patterns::interface::MatchWorkspaces;
 use crate::domain::patterns::types::Pattern;
 
 use crate::domain::patterns::types::{Directory, PatternPart};
 
-/// Directory shared by package lookup and workspace entry projections.
-fn manifest_directory(manifest: &ManifestPath) -> Directory<'_> {
-    Directory(
-        manifest
-            .0
-            .rsplit_once(SEPARATOR)
-            .map_or(ROOT, |(directory, _)| directory),
-    )
-}
 /// The directory above `directory`; the root above the root.
 fn above(directory: Directory<'_>) -> Directory<'_> {
     Directory(
@@ -54,6 +45,17 @@ impl<M: MatchWorkspaces, I: ryo_language::Instruments> PackagesService<M, I> {
     }
 }
 impl<M: MatchWorkspaces, I: ryo_language::Instruments> Packages for PackagesService<M, I> {
+    fn workspace_members(&self, packages: &PackageSet) -> Vec<PackageMembership> {
+        let entries: Vec<_> = packages
+            .packages
+            .iter()
+            .map(|package| WorkspacePackage {
+                package,
+                directory: self.directory_of(&package.manifest),
+            })
+            .collect();
+        self.patterns.members_of(&entries)
+    }
     fn normalized(&self, name: &PackageName) -> Normalized {
         let mut text = String::with_capacity(name.0.len());
         let mut joined = false;
@@ -139,7 +141,12 @@ impl<M: MatchWorkspaces, I: ryo_language::Instruments> Packages for PackagesServ
     }
 
     fn directory_of<'a>(&self, manifest: &'a ManifestPath) -> Directory<'a> {
-        manifest_directory(manifest)
+        Directory(
+            manifest
+                .0
+                .rsplit_once(SEPARATOR)
+                .map_or(ROOT, |(directory, _)| directory),
+        )
     }
 
     fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference {
@@ -217,8 +224,7 @@ impl<M: MatchWorkspaces, I: ryo_language::Instruments> super::interface::ReadPac
                 stringify!(PackageReader.holdings_in)
             )));
         let rows = self
-            .patterns
-            .members_of(&packages.packages)
+            .workspace_members(packages)
             .into_iter()
             .filter_map(|membership| {
                 Some(WorkspaceMembership {
@@ -282,26 +288,26 @@ impl<M: MatchWorkspaces, I: ryo_language::Instruments> super::interface::ReadPac
     }
 }
 
-impl crate::domain::patterns::interface::WorkspaceEntry for Package {
+impl crate::domain::patterns::interface::WorkspaceEntry for WorkspacePackage<'_> {
     type Manifest = ManifestPath;
     type Membership = PackageMembership;
 
     fn manifest(&self) -> &ManifestPath {
-        &self.manifest
+        &self.package.manifest
     }
     fn directory(&self) -> Directory<'_> {
-        manifest_directory(&self.manifest)
+        self.directory
     }
     fn members(&self) -> &[Pattern] {
-        &self.declared.members
+        &self.package.declared.members
     }
     fn excludes(&self) -> &[Pattern] {
-        &self.declared.excludes
+        &self.package.declared.excludes
     }
     fn membership(&self, member: &Self) -> PackageMembership {
         PackageMembership {
-            workspace: self.manifest.clone(),
-            package: member.manifest.clone(),
+            workspace: self.package.manifest.clone(),
+            package: member.package.manifest.clone(),
         }
     }
 }
