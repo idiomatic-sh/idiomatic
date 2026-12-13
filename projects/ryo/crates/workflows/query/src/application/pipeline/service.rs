@@ -2719,7 +2719,8 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         shards: Vec<Shard>,
         counters: &mut BatchCounters,
-    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store, E::Instruments>, PipelineError> {
+    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store, E::Instruments>, PipelineError>
+    {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
         let scan_languages: Vec<ScanLanguage<'_, E::Instruments>> = ctx
             .connections

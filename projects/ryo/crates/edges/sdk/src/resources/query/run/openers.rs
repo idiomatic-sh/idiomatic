@@ -78,7 +78,16 @@ impl<T: Scan> Scan for SharedScan<T> {
 
     fn visit_file<O, R>(
         &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O, Self::Instruments>,
+        file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            Self::Instruments,
+        >,
         reader: &mut R,
     ) -> ScanResult
     where

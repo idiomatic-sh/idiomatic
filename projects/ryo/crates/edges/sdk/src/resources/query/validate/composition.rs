@@ -50,8 +50,9 @@ where
 
 /// Builds a [`Validator`] wired once with silent instrumentation (`InstrumentsOff`).
 #[must_use = "invoke validate() on the returned Validator"]
-pub(super) fn build_silent_validator(languages: LanguageRegistrations<InstrumentsOff>) -> Validator
-{
+pub(super) fn build_silent_validator(
+    languages: LanguageRegistrations<InstrumentsOff>,
+) -> Validator {
     build_validator(languages, InstrumentsOff)
 }
 

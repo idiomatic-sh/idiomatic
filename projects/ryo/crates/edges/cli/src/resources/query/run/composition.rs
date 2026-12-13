@@ -405,8 +405,13 @@ fn build_scan<I>(inputs: ScanBuildInputs<I>, kit: &I) -> ScanService<CliScanEnv<
 where
     I: Instruments,
 {
-    let bind =
-        BindService::<CliBind<I>>::new(inputs.lower, inputs.prepare, CatalogService, ryo_language::DictionaryFactory::new(kit.clone()), kit.clone());
+    let bind = BindService::<CliBind<I>>::new(
+        inputs.lower,
+        inputs.prepare,
+        CatalogService,
+        ryo_language::DictionaryFactory::new(kit.clone()),
+        kit.clone(),
+    );
     let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I>>::new(
         ScreenParts {
             price: PriceService::new(kit.clone()),

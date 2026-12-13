@@ -38,7 +38,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Builds prepared language metadata from linked [`LanguageConnection`]s.
 #[must_use = "pass prepared languages into key derivation and scan setup"]
-pub fn prepare_languages(connections: &[LanguageConnection<impl instrumentation::Instruments>]) -> Vec<PreparedLanguage> {
+pub fn prepare_languages(
+    connections: &[LanguageConnection<impl instrumentation::Instruments>],
+) -> Vec<PreparedLanguage> {
     let mut prepared = Vec::with_capacity(connections.len());
     for connection in connections {
         let walk = connection.walk();

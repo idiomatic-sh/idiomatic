@@ -396,7 +396,9 @@ pub(crate) struct CliOpeners<I> {
     pub(super) registered: Arc<[LanguageConnection<I>]>,
 }
 
-impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S> for CliOpeners<S::Instruments> {
+impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S>
+    for CliOpeners<S::Instruments>
+{
     type Instruments = S::Instruments;
     type Worker<'s>
         = CliWorker<'s, S>

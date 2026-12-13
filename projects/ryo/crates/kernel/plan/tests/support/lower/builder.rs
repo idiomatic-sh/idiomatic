@@ -210,7 +210,10 @@ pub(crate) fn verify_widening(
         ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),
         Off,
     );
-    let mut dict = ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(Off),
+        &ryo_symbols::FrozenDictionary::default(),
+    );
     let mut found = Vec::new();
     if let Ok(prepared) = prepare.prepare(&program, &[], &mut dict) {
         for index in 0..usize::from(node_count(&prepared)) {
