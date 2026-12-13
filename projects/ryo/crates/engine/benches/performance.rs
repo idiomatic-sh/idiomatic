@@ -106,7 +106,7 @@ fn bench_scan_visit_and_publish(bencher: Bencher<'_, '_>, count: u32) {
     scan::visit_and_publish(bencher, count);
 }
 
-/// Time `CrossFileService` handover receipt, project joins, and repeat memo evaluation.
+/// Time worker scans, handover receipt, project joins, and repeat memo evaluation.
 #[divan::bench(name = "cross_file/receive_and_evaluate", args = [SIZE, 4 * SIZE])]
 fn bench_cross_file_receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
     cross_file::receive_and_evaluate(bencher, count);

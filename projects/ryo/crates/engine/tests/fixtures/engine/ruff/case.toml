@@ -898,13 +898,13 @@ counts = {}
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "symbols.find"
-calls = 2
+calls = 64
 counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "symbols.intern"
-calls = 1
+calls = 80
 counts = {}
 
 [expected_outputs]
@@ -953,3 +953,259 @@ counts = {}
 "engine.scan.rule.coverage" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.scan.facts.fill" = ["scan-files", "scan-published-rows", "scan-certified", "scan-productive", "scan-skipped", "scan-carried-frontiers", "scan-carried-blocks", "scan-projected-rows"]
 "engine.screen.checks.fact_words" = ["screen-files", "screen-verdict-run", "screen-verdict-skip", "screen-verdict-exact", "screen-asked-first", "screen-binding-verdicts", "screen-first-relation"]
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.carry.gather"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.close"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.facts.fill"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open.host_tables"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open.seeded"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.open.tree"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.carry"
+calls = 12
+counts = {}
+outcomes = { complete = 12 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.coverage"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.frame"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.rule.frontier"
+calls = 12
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan"
+calls = 6
+counts = { rows_in = 12, rows_out = 12 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.bind"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.checks"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.clear"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.contents"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.demand"
+calls = 6
+counts = {}
+outcomes = { computed = 1, reused = 5 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.evaluation"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.fill"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.group_entries"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.named"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.next_file"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.project_tables"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.read_parse"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.reset_facts"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share.catalog"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share.crossings"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.share.upfront"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.columns.submit"
+calls = 6
+counts = { rows = 47 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.consume"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.fill.token_link"
+calls = 6
+counts = { rows = 47 }
+outcomes = { written = 6 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.open"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.open.layer"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.token_words"
+calls = 6
+counts = { elements = 185 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.walk"
+calls = 6
+counts = { elements = 185 }
+outcomes = { walked = 6 }
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.walk.clear"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.walk.writer"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.numbering.postings"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "tree.write.present"
+calls = 6
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.vocabulary"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.vocabulary.freeze"
+calls = 2
+counts = { entries = 4 }
