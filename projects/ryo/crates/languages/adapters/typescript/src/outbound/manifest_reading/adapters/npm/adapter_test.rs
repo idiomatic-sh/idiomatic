@@ -1,7 +1,7 @@
 //! The npm adapter runs the manifest reading port's shared cases.
 use super::adapter::ManifestReadingNpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::catalogs::interface::{Catalogs as _, ReadRequirements, ResolveCatalogs as _};
+use crate::domain::catalogs::interface::{ReadRequirements, ResolveCatalogs as _};
 use crate::domain::packages::types::{
     Binding, Containment, Directory, ManifestPath, Package, PackageName, PackageSet,
     RepositoryPath, Requirement, Spec, Version,
@@ -153,11 +153,11 @@ fn succeeds() {
             ],
             refused: Vec::new(),
         };
-        let resolver = crate::domain::catalogs::service::CatalogsService::resolver(
-            crate::fixtures::contract::QuietKit,
-            SharedCatalog,
+        let resolver = crate::domain::catalogs::types::CatalogResolver {
             requirements,
-        );
+            instruments: crate::fixtures::contract::QuietKit,
+            packages: SharedCatalog,
+        };
         let rejected = resolver.resolved(&mut packages);
         assert!(rejected.is_empty(), "{rejected:?}");
         let dependency = packages

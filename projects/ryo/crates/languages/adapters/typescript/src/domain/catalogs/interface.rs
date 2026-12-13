@@ -11,12 +11,6 @@ use std::collections::BTreeMap;
 pub(crate) trait Catalogs {
     /// The project operation bound to its root-selected collaborators.
     type Resolver<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements>: ResolveCatalogs;
-    /// Bind the worker kit and collaborators once for the project.
-    fn resolver<I, P, R>(instruments: I, packages: P, requirements: R) -> Self::Resolver<I, P, R>
-    where
-        I: ryo_language::Instruments,
-        P: PackageLocations,
-        R: ReadRequirements;
 
     /// Extracts the git revision fragment from `spec` when `origin == Git`.
     fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a>;

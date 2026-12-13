@@ -18,7 +18,11 @@ pub(crate) mod fixtures;
 #[cfg(test)]
 mod lib_test;
 
-use crate::domain::catalogs::{interface::Catalogs as _, service::CatalogsService};
+use crate::domain::catalogs::{
+    interface::Catalogs,
+    service::CatalogsService,
+    types::{CatalogResolver, RequirementReader},
+};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
@@ -26,8 +30,8 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
 use crate::domain::packages::constants::SEPARATOR;
-use crate::domain::packages::types::{Fact, ManifestPath};
-use crate::domain::packages::{interface::Packages as _, service::PackagesService};
+use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
+use crate::domain::packages::{interface::Packages, service::PackagesService};
 use crate::domain::syntax::types::Stretch;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
@@ -42,7 +46,7 @@ use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::factory::oxc_parser;
-use domain::links::{interface::Links as _, service::LinksService};
+use domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use ryo_language::{
     ByteSlice, FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
     ManifestFile, ManifestName, NameText, Recognition, Refused, SourcePath, ToolMessage,
@@ -258,16 +262,30 @@ fn build_project<I>(
 where
     I: Instruments,
 {
-    let requirements = domain::catalogs::types::RequirementReader {
+    let requirements = RequirementReader {
+        packages: PackagesService,
+    };
+    let packages: <PackagesService as Packages>::Assembler<I, _> = PackageAssembler {
+        declarations: PackagesService,
+        instruments: instruments.clone(),
+    };
+    let catalogs: <CatalogsService as Catalogs>::Resolver<I, _, _> = CatalogResolver {
+        requirements,
+        instruments: instruments.clone(),
+        packages: PackagesService,
+    };
+    let links: <LinksService as Links>::Resolver<I, _> = LinkResolver {
+        instruments: instruments.clone(),
+        links: LinksService,
         packages: PackagesService,
     };
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
             manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
-            packages: PackagesService::assembler(instruments.clone(), PackagesService),
-            catalogs: CatalogsService::resolver(instruments.clone(), PackagesService, requirements),
-            links: LinksService::resolver(instruments.clone(), LinksService, PackagesService),
+            packages,
+            catalogs,
+            links,
             context: ryo_language::ProjectContextService,
             readers: TypeScriptManifestReaders {
                 npm: npm(

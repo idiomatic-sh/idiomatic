@@ -9,12 +9,7 @@ use ryo_language::{FileId, FilePackageRow, FilePath, Symbol, Symbols, WorkspaceM
 /// Pure operations over TypeScript package manifests and repository files.
 pub(crate) trait Packages: PackageLocations {
     /// The project operation bound to its root-selected collaborators.
-    type Assembler<I: ryo_language::Instruments, P: Packages>: AssemblePackages;
-    /// Bind the worker kit and collaborators once for the project.
-    fn assembler<I, P>(instruments: I, declarations: P) -> Self::Assembler<I, P>
-    where
-        I: ryo_language::Instruments,
-        P: Packages;
+    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations>: AssemblePackages;
 
     /// Resolves `path` relative to `base`, normalizing `.` and `..`.
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath;
@@ -34,14 +29,18 @@ pub(crate) trait Packages: PackageLocations {
     ) -> PackageProjection<Dependency>;
     /// Workspace member rows across all repository manifests.
     fn members(&self, files: &[FilePath], packages: &PackageSet) -> Vec<WorkspaceMemberRow>;
-    /// Merges two declarations for the same package manifest.
-    fn combined(&self, left: Declared, right: Declared) -> Declared;
     /// Nearest-package ownership rows for all files in `files`.
     fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow>;
     /// Interns `name` as a derived symbol in `symbols`.
     fn named(&self, symbols: &mut Symbols, name: &PackageName) -> Symbol;
     /// Wraps `rows` with the refused manifests of `packages`.
     fn projected<Row>(&self, packages: &PackageSet, rows: Vec<Row>) -> PackageProjection<Row>;
+}
+
+/// Reconcile declarations from multiple sources for one manifest.
+pub(crate) trait CombineDeclarations {
+    /// Merges two declarations for the same package manifest.
+    fn combined(&self, left: Declared, right: Declared) -> Declared;
 }
 
 /// Assemble the package facts of a project.

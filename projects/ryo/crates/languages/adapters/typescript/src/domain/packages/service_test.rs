@@ -5,6 +5,14 @@ use super::service::PackagesService;
 use super::types::{Declared, Fact, ManifestPath, Package, PackageName};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
+struct KeepPrimary;
+
+impl super::interface::CombineDeclarations for KeepPrimary {
+    fn combined(&self, left: Declared, _: Declared) -> Declared {
+        left
+    }
+}
+
 type Input = (&'static str, &'static str, &'static str);
 type Value = bool;
 type Failure = ();
@@ -53,8 +61,10 @@ fn succeeds() {
 
     // Secondary configuration can precede its package. A configuration alone
     // must never create a package for a missing manifest.
-    let assembler =
-        PackagesService::assembler(crate::fixtures::contract::QuietKit, PackagesService);
+    let assembler = super::types::PackageAssembler {
+        declarations: PackagesService,
+        instruments: crate::fixtures::contract::QuietKit,
+    };
     let manifest = ManifestPath("app/package.json".into());
     let reference = ManifestPath("lib/tsconfig.json".into());
     let name = PackageName("app".into());
@@ -75,6 +85,17 @@ fn succeeds() {
             ..Declared::default()
         },
     };
+    let primary_only = super::types::PackageAssembler {
+        declarations: KeepPrimary,
+        instruments: crate::fixtures::contract::QuietKit,
+    };
+    assert_eq!(
+        primary_only.assembled(vec![config.clone(), own.clone()]),
+        [Package {
+            manifest: manifest.clone(),
+            declared: own.declared.clone(),
+        }]
+    );
     assert_eq!(
         assembler.assembled(vec![config, own]),
         [Package {

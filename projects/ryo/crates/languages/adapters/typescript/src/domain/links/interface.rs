@@ -11,13 +11,7 @@ use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 /// Operations resolving module specifiers to repository files and building `Linked` models.
 pub(crate) trait Links {
     /// The project operation bound to its root-selected collaborators.
-    type Resolver<I: ryo_language::Instruments, L: Links, P: PackageLocations>: ResolveLinks;
-    /// Bind the worker kit and collaborators once for the project.
-    fn resolver<I, L, P>(instruments: I, links: L, packages: P) -> Self::Resolver<I, L, P>
-    where
-        I: ryo_language::Instruments,
-        L: Links,
-        P: PackageLocations;
+    type Resolver<I: ryo_language::Instruments, P: PackageLocations>: ResolveLinks;
 
     /// Converts `place` to its `FileId`.
     fn file_id(&self, place: FilePlace) -> FileId;

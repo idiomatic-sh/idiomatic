@@ -83,18 +83,6 @@ fn spec_of<'a>(
 impl Catalogs for CatalogsService {
     type Resolver<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> =
         CatalogResolver<I, P, R>;
-    fn resolver<I, P, R>(instruments: I, packages: P, requirements: R) -> Self::Resolver<I, P, R>
-    where
-        I: ryo_language::Instruments,
-        P: PackageLocations,
-        R: ReadRequirements,
-    {
-        CatalogResolver {
-            requirements,
-            instruments,
-            packages,
-        }
-    }
 
     fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
         if origin != DependencyOrigin::Git {

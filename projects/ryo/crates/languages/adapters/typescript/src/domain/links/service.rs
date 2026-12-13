@@ -98,20 +98,7 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
 }
 
 impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments, L: Links, P: PackageLocations> =
-        LinkResolver<I, L, P>;
-    fn resolver<I, L, P>(instruments: I, links: L, packages: P) -> Self::Resolver<I, L, P>
-    where
-        I: ryo_language::Instruments,
-        L: Links,
-        P: PackageLocations,
-    {
-        LinkResolver {
-            instruments,
-            links,
-            packages,
-        }
-    }
+    type Resolver<I: ryo_language::Instruments, P: PackageLocations> = LinkResolver<I, Self, P>;
 
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))

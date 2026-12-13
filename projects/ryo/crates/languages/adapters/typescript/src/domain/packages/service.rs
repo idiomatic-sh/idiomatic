@@ -1,7 +1,7 @@
 //! Implementation of `Packages`: pure repository package edges and nearest-package file ownership.
 
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
-use super::interface::{AssemblePackages, PackageLocations, Packages};
+use super::interface::{AssemblePackages, CombineDeclarations, PackageLocations, Packages};
 use super::types::PackageAssembler;
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
@@ -60,17 +60,7 @@ impl PackageLocations for PackagesService {
 }
 
 impl Packages for PackagesService {
-    type Assembler<I: ryo_language::Instruments, P: Packages> = PackageAssembler<I, P>;
-    fn assembler<I, P>(instruments: I, declarations: P) -> Self::Assembler<I, P>
-    where
-        I: ryo_language::Instruments,
-        P: Packages,
-    {
-        PackageAssembler {
-            declarations,
-            instruments,
-        }
-    }
+    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations> = PackageAssembler<I, D>;
 
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
         if path.0.starts_with(SEPARATOR) {
@@ -265,22 +255,6 @@ impl Packages for PackagesService {
             .collect()
     }
 
-    fn combined(&self, mut left: Declared, right: Declared) -> Declared {
-        left.name = left.name.or(right.name);
-        left.members.extend(right.members);
-        left.members.sort();
-        left.members.dedup();
-        left.requirements.extend(right.requirements);
-        left.references.extend(right.references);
-        left.catalogs.default.0.extend(right.catalogs.default.0);
-        left.catalogs.named.extend(right.catalogs.named);
-        left.base_url = left.base_url.or(right.base_url);
-        left.aliases.extend(right.aliases);
-        left.extends.extend(right.extends);
-        left.overrides.extend(right.overrides);
-        left
-    }
-
     fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow> {
         files
             .iter()
@@ -314,7 +288,27 @@ impl Packages for PackagesService {
     }
 }
 
-impl<I: ryo_language::Instruments, P: Packages> AssemblePackages for PackageAssembler<I, P> {
+impl CombineDeclarations for PackagesService {
+    fn combined(&self, mut left: Declared, right: Declared) -> Declared {
+        left.name = left.name.or(right.name);
+        left.members.extend(right.members);
+        left.members.sort();
+        left.members.dedup();
+        left.requirements.extend(right.requirements);
+        left.references.extend(right.references);
+        left.catalogs.default.0.extend(right.catalogs.default.0);
+        left.catalogs.named.extend(right.catalogs.named);
+        left.base_url = left.base_url.or(right.base_url);
+        left.aliases.extend(right.aliases);
+        left.extends.extend(right.extends);
+        left.overrides.extend(right.overrides);
+        left
+    }
+}
+
+impl<I: ryo_language::Instruments, P: CombineDeclarations> AssemblePackages
+    for PackageAssembler<I, P>
+{
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
         let start = self
             .instruments
