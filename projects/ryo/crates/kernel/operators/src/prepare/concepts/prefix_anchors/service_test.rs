@@ -52,7 +52,6 @@ fn builds_bidirectional_anchor_plans_preferring_upward_parent_hops() {
         mode: PrefixMaterializeMode::Direct,
     };
     let owner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
         crate::test_worker::kernels(instrumentation::Off),
         instrumentation::Off,
     );

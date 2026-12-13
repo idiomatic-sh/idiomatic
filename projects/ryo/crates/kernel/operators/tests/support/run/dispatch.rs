@@ -201,6 +201,9 @@ where
 
 /// Default-independent policy for measuring the decisions made within the frame.
 pub(crate) struct Proceed;
+impl crate::ScalarFamily for Proceed {
+    type Selection = crate::FunctionItems;
+}
 impl<S: ryo_table::Tables> crate::Stops<S> for Proceed {
     fn stopped<P, R>(
         &self,

@@ -515,7 +515,6 @@ fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
         ryo_ryoql::ParseService::new(ryo_ryoql::SyntaxService::<TestEnv>::new(Off), Off),
         real_lower(),
         PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),
@@ -710,7 +709,6 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
     let binder = BindService::<RealPrepareEnv>::new(
         real_lower(),
         PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),

@@ -106,11 +106,7 @@ fn file_package_name() -> RelationName {
 /// Builds a two-rule project-only `Programs` so `SpreadReplay` exercises real multi-shard fan-out.
 fn build_replay_spread_programs() -> Programs {
     let lower = build_spread_lower();
-    let prepare = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
-        build_spread_kernels(),
-        InnerOff,
-    );
+    let prepare = PrepareService::new(build_spread_kernels(), InnerOff);
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(InnerOff),
         &FrozenDictionary::default(),

@@ -403,7 +403,6 @@ impl Load for AllocProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let lower = build_alloc_lower();
         let prepare = PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),

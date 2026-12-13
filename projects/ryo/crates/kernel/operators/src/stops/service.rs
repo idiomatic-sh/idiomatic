@@ -58,6 +58,11 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
         self.functions.instruments()
     }
 }
+impl<I, Fns> crate::compare::collections::functions::interface::ScalarFamily
+    for StopsService<I, Fns>
+{
+    type Selection = Fns;
+}
 impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> StopsService<I, Fns> {
     /// Observe each stop decision through the same worker recorder.
     pub fn new(items: Fns, instruments: I) -> Self {

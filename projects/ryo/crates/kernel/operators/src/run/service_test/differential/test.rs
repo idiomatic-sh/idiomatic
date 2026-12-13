@@ -1251,7 +1251,7 @@ fn prepare_real_plan(
     }
     preparing::emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
-    let plan = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+    let plan = PrepareService::new(builder::kernels(Off), Off)
         .prepare(&logical, &[], dict)
         .expect("generated plan prepares cleanly");
 

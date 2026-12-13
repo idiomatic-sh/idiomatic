@@ -136,7 +136,6 @@ fn sample_filter_call() -> OperatorCall {
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
     let prepare = PrepareService::new(
-        crate::OperatorItems::all(),
         KernelsService::new(
             crate::OperatorItems::all(),
             crate::FunctionItems::all(),

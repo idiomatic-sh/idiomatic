@@ -45,7 +45,6 @@ fn single_crossing_cut(column: u32, keys: Vec<CrossingKey>) -> RuleCut {
 /// Build a `PreparedProgram` with valid dense ordinal 0 and refused dense ordinal 1.
 fn prepared_with_partial_fault_on_second() -> PreparedProgram {
     let real = PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

@@ -91,7 +91,6 @@ where
 /// Builds a real `PrepareService` with `Off` instrumentation.
 pub(crate) fn prepare_service() -> PrepareService<KernelsService<CompareService<Off>, Off>, Off> {
     PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

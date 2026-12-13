@@ -1,6 +1,13 @@
 //! Compile immutable kernel recipes using the supplied dictionary.
 /// Binds a logical operation into the record its worker will execute.
-pub trait KernelPrepare: Clone + Send + Sync {
+pub trait KernelPrepare:
+    Clone
+    + Send
+    + Sync
+    + crate::operator_catalog::collections::operators::interface::OperatorShape<
+        crate::operator_catalog::types::OperatorCall,
+    >
+{
     /// Bind a node’s input ordinals and literals for repeated execution.
     ///
     /// # Errors

@@ -31,7 +31,7 @@ use super::collections::functions::{
     },
 };
 use super::collections::functions::{
-    ends_with, float_text_gte, glob_any, integer_successor, natural_lt, numeric_gte, starts_with,
+    ends_with, float_text_gte, integer_successor, natural_lt, numeric_gte, starts_with,
 };
 use super::types::{BoundComparison, BoundPredicate};
 use crate::compare::interface::Compare;
@@ -121,11 +121,19 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
         &self.instruments
     }
     /// Instantiate the selected callback for the composition root's kit.
-    pub(crate) fn scalar_function(&self, function: Function) -> ScalarFunction<Self>
+    pub(crate) fn scalar_function(
+        &self,
+        function: Function,
+    ) -> Result<ScalarFunction<Self>, OperatorFault>
     where
         I: Instruments,
     {
-        self.items.select(function)
+        let item = self.items.select(function);
+        match (FunctionKind::from(function), &item.operation) {
+            (FunctionKind::Predicate, FunctionOperation::Predicate(_))
+            | (FunctionKind::MakeText, FunctionOperation::MakeText(_)) => Ok(item),
+            _ => Err(OperatorFault::WrongBinding),
+        }
     }
     /// Compile a scalar comparison with a right operand already resolved to bytes.
     pub(crate) fn bind_literal(
@@ -136,7 +144,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
     where
         I: Instruments,
     {
-        self.prepare(&self.scalar_function(function).operation, bytes)
+        self.prepare(&self.scalar_function(function)?.operation, bytes)
     }
     /// Only predicates admit a fixed right operand.
     fn prepare(
@@ -250,7 +258,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                 for argument in arguments {
                     values.push(self.evaluate_file(argument, file, res)?);
                 }
-                let item = self.scalar_function(*function);
+                let item = self.scalar_function(*function)?;
                 match item.operation {
                     FunctionOperation::MakeText(write) => self.make_text(write, &values, res)?,
                     FunctionOperation::Predicate(_) => {
@@ -263,7 +271,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                             return Ok(ScalarCell::from(false));
                         }
                         let test =
-                            self.bind_literal(item.name, spelling(right, res).0.as_ref().into())?;
+                            self.bind_literal(*function, spelling(right, res).0.as_ref().into())?;
                         ScalarCell::from(matched(left, &test, res))
                     }
                 }
@@ -381,7 +389,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                 for argument in arguments {
                     values.push(self.evaluate_row_pure(argument, columns, rows, res)?);
                 }
-                let item = self.scalar_function(*function);
+                let item = self.scalar_function(*function)?;
                 match item.operation {
                     FunctionOperation::MakeText(write) => self.make_text(write, &values, res)?,
                     FunctionOperation::Predicate(_) => {
@@ -394,7 +402,7 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
                             return Ok(ScalarCell::from(false));
                         }
                         let test =
-                            self.bind_literal(item.name, spelling(right, res).0.as_ref().into())?;
+                            self.bind_literal(*function, spelling(right, res).0.as_ref().into())?;
                         ScalarCell::from(matched(left, &test, res))
                     }
                 }
@@ -440,6 +448,9 @@ pub struct CompareService<I, Fns = FunctionItems> {
     /// Root-selected scalar bindings and instrumentation.
     functions: ScalarFunctions<I, Fns>,
 }
+impl<I, Fns> functions::interface::ScalarFamily for CompareService<I, Fns> {
+    type Selection = Fns;
+}
 impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> CompareService<I, Fns> {
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
     pub const fn new(items: Fns, instruments: I) -> Self {
@@ -480,7 +491,7 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
         function: Function,
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
-        let item = self.functions.scalar_function(function);
+        let item = self.functions.scalar_function(function)?;
         let start = self.functions.instruments().enter(item.point.into());
         let result = self.functions.prepare(&item.operation, right);
         self.functions.instruments().leave(start, &[]);
@@ -488,10 +499,11 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
     }
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
         use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
-        let start = self
-            .functions
-            .instruments()
-            .enter(glob_any::item::GlobAnyItem::POINT.into());
+        let item = self.functions.scalar_function(Function::GlobAny)?;
+        if item.name != Function::GlobAny {
+            return Err(OperatorFault::WrongBinding);
+        }
+        let start = self.functions.instruments().enter(item.point.into());
         let bound = self.functions.compile_globs(patterns.iter().map(|pattern| {
             crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())
         }));

@@ -95,8 +95,7 @@ fn trial(rules: u32, repetitions: usize) -> ryo_replay::Elapsed {
         );
     }
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let prepare =
-        service::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off);
+    let prepare = service::PrepareService::new(test_worker::kernels(Off), Off);
     let mut sum = ryo_replay::Elapsed {
         wall: Duration::ZERO,
         cpu: Duration::ZERO,

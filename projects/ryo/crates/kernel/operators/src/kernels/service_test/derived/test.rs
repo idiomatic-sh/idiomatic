@@ -42,10 +42,9 @@ fn prepared_and_refused_metadata() {
     service::emit(&mut program, 1.into(), second, 0.into());
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan =
-        crate::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
-            .prepare(&program, &[], &mut dictionary)
-            .unwrap();
+    let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
+        .prepare(&program, &[], &mut dictionary)
+        .unwrap();
     let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     check(
         PREPARATION,

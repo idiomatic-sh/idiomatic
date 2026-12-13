@@ -17,10 +17,9 @@ fn prepared_program_is_send_sync() {
     }
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan =
-        service::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
-            .prepare(&service::logical_program(), &[], &mut dictionary)
-            .unwrap();
+    let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
+        .prepare(&service::logical_program(), &[], &mut dictionary)
+        .unwrap();
     shared(&plan);
     std::thread::scope(|scope| {
         let plan = &plan;
@@ -49,10 +48,9 @@ fn empty_prepared_program_reads_empty() {
     let captured = service::capture_logical(&logical);
     let lists = service::borrow_owned_lists(&captured);
     let borrowed = service::build_borrowed_logical(&captured, &lists);
-    let plan =
-        service::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
-            .prepare(&borrowed, &[], &mut dictionary)
-            .unwrap();
+    let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
+        .prepare(&borrowed, &[], &mut dictionary)
+        .unwrap();
     assert!(service::demands(&plan).is_empty());
     assert!(service::rule_demands(&plan, 9.into()).is_empty());
     assert!(service::refused(&plan).is_empty());
@@ -143,8 +141,7 @@ fn planned(read: u32, emit: u32) -> Result<crate::PreparedProgram, crate::Operat
     }
     service::emit(&mut logical, u32::MAX.into(), emit.into(), 0.into());
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    service::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
-        .prepare(&logical, &[], &mut words)
+    service::PrepareService::new(test_worker::kernels(Off), Off).prepare(&logical, &[], &mut words)
 }
 
 #[test]
@@ -261,8 +258,7 @@ fn domain_physical_plan_types_frontier_place_value_test_succeeds() {
 fn succeeds() {
     let mut empty = service::logical_program();
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let observer =
-        service::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off);
+    let observer = service::PrepareService::new(test_worker::kernels(Off), Off);
     let first = observer.prepare(&empty, &[], &mut words).unwrap();
     let physical =
         "crates/ryo/crates/operators/src/domain/physical_plan/types/physical_plan/value_test.rs";

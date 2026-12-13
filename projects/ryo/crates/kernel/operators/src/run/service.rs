@@ -1,4 +1,5 @@
 //! Lifetime and access of a worker's table handles.
+use crate::compare::collections::functions::interface::ScalarFamily;
 use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::prepare::types::{PlanNodeId, StepScope};
 use crate::run::concepts::inputs::service::{
@@ -8,7 +9,6 @@ use crate::run::types::{
     FileBuffers, FrameColoring, FrameSlot, FrameSlotEntry, NodeRows, NodeTable, RunCounts,
     SlotDirty, TableHandle,
 };
-
 use ryo_table::{
     CellWord, PackTables, PackedColumn, PopulationEquality, RowCount, Shape, StoreFactory,
     StoredRead, TableColumns, TableError, Tables, WordMap, WorkerShare,
@@ -498,7 +498,11 @@ impl<K, T, I: Instruments> OperationInstruments for RunService<K, T, I> {
 }
 impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
     /// Install the same kernels, early checks and observer for all nested producer calls.
-    pub fn new(kernels: K, stops: T, instruments: I) -> Self {
+    pub fn new(kernels: K, stops: T, instruments: I) -> Self
+    where
+        K: ScalarFamily,
+        T: ScalarFamily<Selection = K::Selection>,
+    {
         Self {
             kernels,
             stops,

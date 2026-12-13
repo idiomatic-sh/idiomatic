@@ -305,7 +305,6 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
     let (lower, prepare) = (
         build_lower(),
         PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),

@@ -53,7 +53,7 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
         },
     );
     let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
+    let prepare = PrepareService::new(kernels, Off);
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(Off),
         &FrozenDictionary::default(),

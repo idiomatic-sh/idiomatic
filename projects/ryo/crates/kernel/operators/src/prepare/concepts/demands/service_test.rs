@@ -197,11 +197,7 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
     use crate::prepare::types::Producer;
     use crate::{OperatorFault, OperatorName};
     let kit = instrumentation::recording::Recorder::default();
-    let planner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
-        crate::test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let planner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
     let mut work =
         crate::test_operations::workload(OperatorName::Words, 2, instrumentation::Off).unwrap();
     let mut logical = logical_program();

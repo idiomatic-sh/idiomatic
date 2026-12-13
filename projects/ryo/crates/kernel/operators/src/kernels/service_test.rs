@@ -75,6 +75,14 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
 
 #[derive(Clone)]
 struct RefusingProject;
+impl crate::OperatorShape<OperatorCall> for RefusingProject {
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        test_worker::kernels(Off).shape_of(call, inputs)
+    }
+}
+impl crate::ScalarFamily for RefusingProject {
+    type Selection = crate::FunctionItems;
+}
 impl KernelPrepare for RefusingProject {
     fn prepare(
         &self,
@@ -136,7 +144,7 @@ fn swapped_kernel_answers_its_operator() {
     let swapped = test_worker::kernels(Off).with(OperatorName::Project, RefusingProject);
     let swapped =
         crate::kernels::service::with(swapped, OperatorName::Rows, test_worker::kernels(Off));
-    let plan = crate::PrepareService::new(crate::OperatorItems::all(), swapped.clone(), Off)
+    let plan = crate::PrepareService::new(swapped.clone(), Off)
         .prepare(&logical, &[], work.context.symbols())
         .unwrap();
     let driver = RunService::new(

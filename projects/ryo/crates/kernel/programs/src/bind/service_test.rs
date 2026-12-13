@@ -274,7 +274,6 @@ impl Prepare for CountingPrepare {
     ) -> Result<PreparedProgram, OperatorFault> {
         *lock(&self.0) += 1_usize;
         ryo_operators::PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             ryo_operators::KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),
@@ -351,7 +350,6 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
         ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
         real_lower_for_test(),
         ryo_operators::PrepareService::new(
-            ryo_operators::OperatorItems::all(),
             ryo_operators::KernelsService::new(
                 ryo_operators::OperatorItems::all(),
                 ryo_operators::FunctionItems::all(),

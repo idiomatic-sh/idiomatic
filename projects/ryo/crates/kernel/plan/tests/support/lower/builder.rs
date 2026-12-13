@@ -207,7 +207,6 @@ pub(crate) fn verify_widening(
     let lists = borrow_owned_lists(graph);
     let program = build_borrowed_logical(graph, &lists);
     let prepare = ryo_operators::PrepareService::new(
-        ryo_operators::OperatorItems::all(),
         ryo_operators::KernelsService::new(
             ryo_operators::OperatorItems::all(),
             ryo_operators::FunctionItems::all(),

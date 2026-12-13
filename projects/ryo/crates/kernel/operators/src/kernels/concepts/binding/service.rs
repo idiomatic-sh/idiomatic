@@ -198,6 +198,25 @@ fn store_cached_globs(
     }
 }
 
+impl<K: KernelPrepare, X: KernelPrepare>
+    crate::operator_catalog::collections::operators::interface::OperatorShape<Call>
+    for Swapped<K, X>
+{
+    fn shape_of(&self, call: &Call, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        if identity(call) == self.as_ref().name {
+            self.as_ref().replacement.shape_of(call, inputs)
+        } else {
+            self.as_ref().primary.shape_of(call, inputs)
+        }
+    }
+}
+impl<
+    K: crate::compare::collections::functions::interface::ScalarFamily,
+    X: crate::compare::collections::functions::interface::ScalarFamily<Selection = K::Selection>,
+> crate::compare::collections::functions::interface::ScalarFamily for Swapped<K, X>
+{
+    type Selection = K::Selection;
+}
 impl<K: KernelPrepare, X: KernelPrepare> KernelPrepare for Swapped<K, X> {
     fn prepare(
         &self,
@@ -272,10 +291,10 @@ impl<
         _kinds: &[CellWord],
         symbols: &mut impl Intern,
     ) -> Result<PreparedStep, OperatorFault> {
+        use crate::compare::collections::functions::interface::KernelBinding as _;
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
         use crate::compare::concepts::binding::service::begin_select;
         use crate::compare::concepts::select_binding::interface::SelectBinding as _;
-        use crate::compare::interface::Compare as _;
         use crate::kernels::concepts::select::interface::SelectionPlanning as _;
         use crate::kernels::concepts::select::service as select_kernel;
         use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;

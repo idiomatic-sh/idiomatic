@@ -72,11 +72,7 @@ fn extend_values_handle_number_flag_text_and_reject_absent() {
 fn register_union_matcher_declines_an_empty_union_without_visiting_branches() {
     use super::interface::UnionRegistration as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
-        crate::test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
     let mut compiler = PrefixCompiler::default();
     let binding = owner.register_union_matcher(&[], &mut compiler, |_, _| {
         panic!("empty union has no branches to bind")

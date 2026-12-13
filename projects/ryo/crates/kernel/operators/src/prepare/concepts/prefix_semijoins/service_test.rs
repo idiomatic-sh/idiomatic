@@ -29,11 +29,7 @@ fn unify_single_reg_probed_declines_missing_registers_or_unsatisfiable_fields() 
     use crate::prepare::concepts::prefix::types::{FieldCondition, PrefixReg};
     use ryo_table::{CellKind, Shape, ShapeColumn};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
-        crate::test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
     let shape = Shape::from(vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Node,

@@ -232,7 +232,7 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     preparing::emit(&mut logical, 0.into(), cnt_id, 0.into());
 
     let kernels = crate::test_worker::kernels(Off);
-    let prepare = PrepareService::new(crate::OperatorItems::all(), kernels, Off);
+    let prepare = PrepareService::new(kernels, Off);
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
     let input_table =
         crate::test_tables::TestTable::from_rows(&tree_shape, &[&[10_u64, path_word]]);
@@ -387,7 +387,7 @@ fn build_group_min_pair_plan(
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let kernels = crate::test_worker::kernels(Off);
-    let prepare = PrepareService::new(crate::OperatorItems::all(), kernels, Off);
+    let prepare = PrepareService::new(kernels, Off);
     let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
     Ok((plan, join_id, dictionary))
 }

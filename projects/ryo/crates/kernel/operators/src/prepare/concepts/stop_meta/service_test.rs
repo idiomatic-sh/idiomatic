@@ -10,11 +10,7 @@ use ryo_tree::Presence;
 fn has_stop_flag_checks_bitmask_membership_and_handles_empty_graph() {
     let mut graph = PreparedProgram::default();
     let kit = instrumentation::recording::Recorder::default();
-    let planner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
-        crate::test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let planner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
     planner.populate_stop_metadata(&mut graph);
     let snapshot = kit.snapshot().expect("empty program closes its span");
     let points = &snapshot.threads[&std::thread::current().id()].points;

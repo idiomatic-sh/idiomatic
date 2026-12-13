@@ -288,7 +288,7 @@ impl<'a> OwnedPlan<'a> {
                 0.into(),
             );
         }
-        PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
+        PrepareService::new(builder::kernels(Off), Off)
             .prepare(&logical, kind_words, dict)
             .expect("prepare multihop")
     }

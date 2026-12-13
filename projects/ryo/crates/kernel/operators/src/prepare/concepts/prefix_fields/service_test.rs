@@ -100,11 +100,7 @@ fn bind_nodes_declines_an_impossible_field_kind_or_residual_without_partial_chec
     use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
     use crate::prepare::concepts::prefix::types::PrefixAtom;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(
-        crate::OperatorItems::all(),
-        crate::test_worker::kernels(kit.clone()),
-        kit.clone(),
-    );
+    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
     let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));
     let reg = |word| RegState {
         expr: kind(word),

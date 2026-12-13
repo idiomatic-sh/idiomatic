@@ -312,10 +312,9 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         service::emit(&mut logical, 3.into(), id, 0.into());
         let mut words =
             DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-        let plan =
-            crate::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
-                .prepare(&logical, &[], &mut words)
-                .unwrap();
+        let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
+            .prepare(&logical, &[], &mut words)
+            .unwrap();
         assert_eq!(service::refused(&plan).len(), 0);
         let mut reads = service::rule_demands(&plan, 3.into())
             .iter()
