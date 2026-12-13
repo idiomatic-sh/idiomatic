@@ -4,6 +4,7 @@ use super::types::{WorkerPieces, WorkerReader};
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
+use crate::tables::concepts::worker_table::interface::TableView as _;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::types_test::{test_node, test_shape};
 use instrumentation::Off;

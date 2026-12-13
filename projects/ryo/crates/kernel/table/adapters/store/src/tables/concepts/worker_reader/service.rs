@@ -7,6 +7,9 @@ use crate::tables::concepts::population::service::{matching_piece_indices, reach
 use crate::tables::concepts::population::types::PieceSelection;
 use crate::tables::concepts::worker_column::service as column_service;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
+use crate::tables::concepts::worker_table::interface::{
+    TableLookup as _, TableSchema as _, TableView as _,
+};
 use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
 use crate::tables::constants::NULL_WORD;
 use instrumentation::Instruments;

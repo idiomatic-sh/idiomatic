@@ -144,9 +144,6 @@ pub(crate) const DEBUG_FIELD_DISTINCT: &str = "distinct";
 /// Debug field name for `Store::writers`.
 pub(crate) const DEBUG_FIELD_WRITERS: &str = "writers";
 
-/// Debug field name for `Store::tables`.
-pub(crate) const DEBUG_FIELD_TABLES: &str = "tables";
-
 /// Debug field name for `Store::packs`.
 pub(crate) const DEBUG_FIELD_PACKS: &str = "packs";
 

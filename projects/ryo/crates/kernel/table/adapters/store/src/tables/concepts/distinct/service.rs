@@ -5,10 +5,10 @@ use crate::column_pool::interface::ColumnPool;
 use crate::tables::concepts::packed_words::service as words_service;
 use crate::tables::concepts::packed_words::types::Words;
 use crate::tables::concepts::worker_column::service::translate_node;
+use crate::tables::concepts::worker_table::interface::{TableHandles as _, TableView as _};
+
 use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::{
-    FilledInner, TableStorage, WorkerContext, WorkerTable,
-};
+use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage, WorkerTable};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
 use instrumentation::Instruments;
@@ -54,7 +54,7 @@ impl DistinctKeys {
 #[derive(Debug)]
 pub(crate) struct DistinctService<P, I> {
     /// Shared worker context supplying pool, room scratch, and population materialization.
-    context: Rc<WorkerContext<P, I>>,
+    context: Rc<TableService<P, I>>,
     /// Select first occurrences for multi-column keys.
     grouping: RowGrouping<I>,
 }
@@ -62,7 +62,7 @@ pub(crate) struct DistinctService<P, I> {
 impl<P, I> DistinctService<P, I> {
     /// Constructs a distinct service over a shared worker context.
     #[must_use = "discarding the distinct service drops its worker context handle"]
-    pub(crate) const fn new(context: Rc<WorkerContext<P, I>>, grouping: RowGrouping<I>) -> Self {
+    pub(crate) const fn new(context: Rc<TableService<P, I>>, grouping: RowGrouping<I>) -> Self {
         Self { context, grouping }
     }
 }
@@ -204,7 +204,7 @@ impl<P: ColumnPool, I: Instruments> DistinctService<P, I> {
             let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
             dst.extend(kept.iter().map(|&row| cell(col_num, row)));
         }
-        TableService::new(Rc::clone(&self.context)).wrap_owned(shape.clone(), out_rows, dst_cols)
+        self.context.wrap_owned(shape.clone(), out_rows, dst_cols)
     }
 
     /// Builds a sorted unique `DistinctKeys` iterator for `column` of `storage`.

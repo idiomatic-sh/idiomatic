@@ -2,7 +2,9 @@
 
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
+use crate::tables::concepts::worker_table::interface::FillColumns as _;
+use crate::tables::concepts::worker_table::service::TableService;
+use crate::tables::concepts::worker_table::types::FilledInner;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Count, RowCount, Shape};
 use std::rc::Rc;
@@ -43,7 +45,7 @@ pub struct WorkerWriter<P: ColumnPool, I> {
     /// Number of rows written so far.
     pub(super) rows: RowCount,
     /// Shared worker context holding pool, instruments, room, index, and table services.
-    pub(super) context: Rc<WorkerContext<P, I>>,
+    pub(super) context: Rc<TableService<P, I>>,
     /// Open vs finished lifecycle state for `Drop`.
     pub(super) state: WriteState,
     /// Pooled vs retained lifecycle policy for column installation, finishing, and drop.
@@ -92,7 +94,7 @@ pub struct WorkerFiller<P: ColumnPool, I> {
     /// Columns submitted via `TableFill::column`.
     pub(super) submitted: Vec<Vec<CellWord>>,
     /// Shared worker context holding the bounded pool and measuring adapter.
-    pub(super) context: Rc<WorkerContext<P, I>>,
+    pub(super) context: Rc<TableService<P, I>>,
 }
 
 impl<P: ColumnPool, I> Drop for WorkerFiller<P, I> {
@@ -115,7 +117,7 @@ pub struct ValidatedFill<P: ColumnPool, I> {
     /// Shared validated filled table payload.
     pub(super) inner: Rc<FilledInner>,
     /// Shared worker context binding tables created from this fill.
-    pub(super) context: Rc<WorkerContext<P, I>>,
+    pub(super) context: Rc<TableService<P, I>>,
 }
 
 impl<P: ColumnPool, I: Instruments> Clone for ValidatedFill<P, I> {

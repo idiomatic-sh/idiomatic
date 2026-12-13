@@ -1,10 +1,11 @@
 //! Unit tests for `WorkerFiller` spare reclamation across failed and successful fills.
 
+use super::interface::Writers as _;
 use super::service::WriterService;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::types::WorkerContext;
+use crate::tables::concepts::worker_table::service::TableService;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
 use ryo_table::{
@@ -43,10 +44,10 @@ fn reset_reclaims_a_local_population_even_if_the_visit_failed_before_index() {
     // 2. A malformed fill refused by `filled` drops its own submitted columns and automatically
     //    returns its unused available spares back to the bounded column pool.
     let room = Rc::new(WorkerRoom::default());
-    let writers = WriterService::new(Rc::new(WorkerContext::new(pool.clone(), Off, room)));
+    let writers = WriterService::new(Rc::new(TableService::new(pool.clone(), Off, room)), Off);
     let mut bad_fill = writers.open_filler(&prepared);
     bad_fill.column(vec![CellWord::from(99_u64)]);
-    let refused = writers.validate_fill(bad_fill.into_parts());
+    let refused = writers.validate_fill(bad_fill);
     assert_eq!(
         refused.err(),
         Some(TableError::WrongColumnCount {

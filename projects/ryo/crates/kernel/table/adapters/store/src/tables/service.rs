@@ -5,12 +5,15 @@ use super::concepts::distinct::service::empty_distinct_keys;
 use super::concepts::distinct::types::DistinctKeys;
 use super::concepts::packed_table::types::PackedTable;
 use super::concepts::population::service::{reach as population_reach, same_population};
+use crate::tables::concepts::worker_table::interface::{
+    TableHandles as _, TableSchema as _, TableView as _,
+};
 
 use super::concepts::prepared_shape::types::PreparedShape;
 use super::concepts::store::types::Store;
 use super::concepts::worker_reader::types::{RawFillReader, WorkerPieces, WorkerReader};
-use super::concepts::worker_table::service::TableService;
 use super::concepts::worker_table::types::{TableStorage, WorkerTable};
+use super::concepts::worker_writer::interface::{FilledSlot as _, Writers as _};
 use super::concepts::worker_writer::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use super::types::{StoreOutcome, StorePoint};
 use crate::column_pool::interface::ColumnPool;
@@ -20,7 +23,6 @@ use ryo_table::{
     CellKind, CellWord, ColumnNumber, FileRenumbering, KeyReach, PopulationEquality, RowCount,
     RowNumber, Shape, StoredRead, TableColumns, TableError, Tables, WordMap, WordRenumbering,
 };
-use std::rc::Rc;
 
 impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     type Reader<'t>
@@ -90,7 +92,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn filled(&mut self, fill: WorkerFiller<P, I>) -> Result<ValidatedFill<P, I>, TableError> {
-        self.writer_service().validate_fill(fill.into_parts())
+        self.writer_service().validate_fill(fill)
     }
 
     fn raw<'t>(
@@ -130,7 +132,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     }
 
     fn bound(&self, slot: &ValidatedFill<P, I>) -> WorkerTable<P, I> {
-        TableService::new(Rc::clone(slot.context())).wrap_filled(Rc::clone(slot.inner()))
+        slot.bound()
     }
 
     fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I> {
@@ -224,7 +226,7 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
                 self.instruments()
                     .outcome(StorePoint::TablesPopulation.into(), StoreOutcome::Ok.into());
                 self.room_service().leave_rows(start, rows, rows);
-                Ok(self.table_service().wrap_population(pop))
+                Ok(self.context.wrap_population(pop))
             }
             Err(error) => {
                 self.instruments().outcome(

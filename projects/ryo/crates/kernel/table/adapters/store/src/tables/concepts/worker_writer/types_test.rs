@@ -4,10 +4,11 @@ use super::types::{ValidatedFill, WorkerFiller, WorkerWriter};
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::worker_column::service::new_cache;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::types::{FilledInner, WorkerContext};
+use crate::tables::concepts::worker_table::service::TableService;
+use crate::tables::concepts::worker_table::types::FilledInner;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
-use ryo_table::{CellKind, Count, RowCount};
+use ryo_table::{CellKind, Count, RowCount, TableFill as _, TableWrite as _};
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -16,18 +17,20 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     let shape = test_shape(&[("x", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
     let room = Rc::new(WorkerRoom::default());
-    let context = Rc::new(WorkerContext::new(pool, Off, room));
+    let context = Rc::new(TableService::new(pool, Off, room));
     let mut writer = WorkerWriter::from_parts(
         shape.clone(),
         Vec::new(),
         RowCount::from(0),
         Rc::clone(&context),
     );
-    assert_eq!(writer.rows(), RowCount::from(0));
-    writer.set_rows(RowCount::from(2));
-    writer.set_filled_columns(Count::from(1));
-    assert_eq!(writer.filled_columns(), Count::from(1));
-    writer.mark_finished();
+    assert_eq!(writer.rows, RowCount::from(0));
+    writer.row(&[1.into()]);
+    writer.row(&[2.into()]);
+    assert_eq!(writer.rows, RowCount::from(2));
+
+    assert_eq!(writer.filled_columns, Count::from(1));
+    drop(writer.finish());
 
     let mut filler: WorkerFiller<ColumnPoolService<Off>, Off> = WorkerFiller::from_parts(
         shape.clone(),
@@ -35,10 +38,9 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
         Count::from(1),
         Rc::clone(&context),
     );
-    let col = filler.pop_available();
-    filler.push_submitted(col);
-    let parts = filler.into_parts();
-    assert_eq!(parts.submitted.len(), 1);
+    let col = filler.take();
+    ryo_table::TableFill::column(&mut filler, col);
+    assert_eq!(filler.submitted.len(), 1);
 
     let validated = ValidatedFill::from_parts(
         Rc::new(FilledInner {
@@ -52,5 +54,5 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
         context,
     );
     let cloned = validated.clone();
-    assert!(Rc::ptr_eq(validated.inner(), cloned.inner()));
+    assert!(Rc::ptr_eq(&validated.inner, &cloned.inner));
 }

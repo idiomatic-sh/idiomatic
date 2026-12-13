@@ -20,7 +20,6 @@ fn store_from_parts_exposes_internal_handles() {
         store.distinct_service(),
         store.writer_service(),
         store.population_service(),
-        store.table_service(),
         store.pack_service(),
     );
 }

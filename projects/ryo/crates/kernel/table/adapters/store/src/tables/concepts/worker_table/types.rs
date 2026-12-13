@@ -1,36 +1,17 @@
 //! `WorkerTable` handle and its internal computed, filled, and population storage forms.
 
+use super::interface::FillColumns as _;
+use super::service::TableService;
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::types::PoolColumns;
-use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
-use crate::tables::concepts::population::service::PopulationService;
 use crate::tables::concepts::population::types::Population;
-use crate::tables::concepts::worker_column::service::ColumnService;
 use crate::tables::concepts::worker_column::types::ColumnCache;
-use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::RoomStamp;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Count, RowCount, Shape, WordMap};
 use std::cell::OnceCell;
 use std::rc::Rc;
-
-/// Shared worker-local context owning the pool, instruments, and constructed sub-concept services once.
-#[derive(Debug)]
-pub(crate) struct WorkerContext<P, I> {
-    /// Column pool acquiring and reclaiming worker buffers.
-    pub pool: P,
-    /// Measuring adapter recording worker store points.
-    pub instruments: I,
-    /// Worker room service managing shared scratch, schema interning, and piece postings.
-    pub rooms: Rc<RoomService<I>>,
-    /// Lazy per-column row index service.
-    pub indexes: Rc<IndexService<I>>,
-    /// Lent-column translation service for filled tables.
-    pub columns: ColumnService<I>,
-    /// Population assembly, routing, and materialization service.
-    pub population: Rc<PopulationService<I>>,
-}
 
 /// Stable domain identifier distinguishing worker tables without pointer identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -87,7 +68,7 @@ pub(crate) struct WorkerTableInner<P: ColumnPool, I> {
     /// Storage representation backing this table.
     pub storage: TableStorage,
     /// Shared worker context holding pool, room, index, column, and population services.
-    pub context: Rc<WorkerContext<P, I>>,
+    pub context: Rc<TableService<P, I>>,
 }
 
 /// A table on its worker (`!Send`). Cloning shares storage without copying cells; dropping

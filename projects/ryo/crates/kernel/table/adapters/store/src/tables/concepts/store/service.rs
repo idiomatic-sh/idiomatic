@@ -14,8 +14,10 @@ use crate::tables::concepts::worker_column::service::translate_node;
 use crate::tables::concepts::worker_reader::types::WorkerReader;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_table::interface::{TableSchema as _, TableView as _};
+
 use crate::tables::concepts::worker_table::service::TableService;
-use crate::tables::concepts::worker_table::types::{TableStorage, WorkerContext, WorkerTable};
+use crate::tables::concepts::worker_table::types::{TableStorage, WorkerTable};
 use crate::tables::concepts::worker_writer::service::WriterService;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
@@ -54,13 +56,13 @@ impl<P: ColumnPool, I> Store<P, I> {
     where
         I: Instruments,
     {
-        let context = Rc::new(WorkerContext::new(pool, instruments, room));
-        let tables = TableService::new(Rc::clone(&context));
+        let context = Rc::new(TableService::new(pool, instruments, room));
+
         let distinct = DistinctService::new(
             Rc::clone(&context),
             ryo_table::row_key::service::RowGrouping::new(context.instruments.clone()),
         );
-        let writers = WriterService::new(Rc::clone(&context));
+        let writers = WriterService::new(Rc::clone(&context), context.instruments.clone());
         let packs = PackService::new(
             words_service::WordEncoder::new(context.instruments.clone()),
             WordTranslator::new(context.instruments.clone()),
@@ -74,7 +76,7 @@ impl<P: ColumnPool, I> Store<P, I> {
             context,
             distinct,
             writers,
-            tables,
+
             packs,
             _share: share,
             _not_send: PhantomData,
@@ -119,11 +121,6 @@ impl<P: ColumnPool, I> Store<P, I> {
     /// Borrows the population assembly and materialization service.
     pub(crate) fn population_service(&self) -> &PopulationService<I> {
         &self.context.population
-    }
-
-    /// Borrows the table constructor service.
-    pub(crate) const fn table_service(&self) -> &TableService<P, I> {
-        &self.tables
     }
 
     /// Borrows the table packing service.
