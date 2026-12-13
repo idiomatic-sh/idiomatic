@@ -1,7 +1,7 @@
 //! The `expression_fields` service's cases: the fields the children of an expression fill, as its typed node says them, in the
 //! order they are written.
 
-use super::interface::{ExpressionFields as _, ProjectExpressions as _};
+use super::interface::ProjectExpressions as _;
 use super::service::ExpressionFieldsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ruff_python_ast::{AnyNodeRef, Stmt};
@@ -41,8 +41,7 @@ fn subject(source: Input) -> Result<Value, Failure> {
         return Err(());
     };
     let mut fields = Vec::new();
-    ExpressionFieldsService
-        .writer(&crate::fixtures::contract::QuietKit)
+    ExpressionFieldsService::new(crate::fixtures::contract::QuietKit)
         .expression_child_fields(AnyNodeRef::from(statement.value.as_ref()), &mut fields);
     let names: Vec<&'static str> = fields.iter().map(|each| each.field.into()).collect();
     Ok(Box::leak(names.join(" ").into_boxed_str()))

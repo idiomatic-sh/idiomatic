@@ -1,9 +1,23 @@
 //! The `ruff_python_parser` adapter of the syntax port: runs the port contract and standard checks.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::node::types::{ChildField, Placed, WalkBuffers, Walked};
+use crate::domain::node_fields::interface::NodeFields;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
+use ruff_python_ast::AnyNodeRef;
+use ryo_language::{Count, FieldRequest, FileTreeFactory, FileTrees as _, writer};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use strum::EnumCount as _;
+
 use super::adapter::SyntaxRuffPythonParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::settings::parser_settings::value::PythonParserSettings;
 use std::path::Path;
 
 /// Adapter test question.
@@ -11,6 +25,8 @@ use std::path::Path;
 enum Ask {
     /// The active target controls unsupported syntax in the parser.
     ConfiguredTargets,
+    /// Both the module and its embedded annotation use the injected field projection.
+    SelectedProjection,
     /// Empty file produces only the `Module` root node.
     EmptyRoot,
     /// One module parse per request, including syntax recovery.
@@ -30,6 +46,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("module_and_embedded_annotation_use_the_selected_field_projection"),
+        word: Word::Succeeds,
+        input: || Ask::SelectedProjection,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("module_options_apply_the_configured_target_to_type_aliases"),
         word: Word::Succeeds,
@@ -74,13 +96,16 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Evaluates one `Ask` case against `SyntaxRuffPythonParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
+    let adapter = SyntaxRuffPythonParserAdapter::new(
+        PythonParserSettings::default(),
+        QuietKit,
+        crate::node_fields(QuietKit),
+    );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::SelectedProjection => check_selected_projection(),
         Ask::ConfiguredTargets => {
             use super::options::service::ModuleOptions as _;
-            use crate::outbound::syntax::types::PythonSourceKind;
-            use crate::settings::parser_settings::value::PythonParserSettings;
             use crate::settings::types::PythonTargetVersion;
             use ruff_python_ast::PythonVersion;
             for (target, expected, unsupported) in [
@@ -89,7 +114,8 @@ fn subject(ask: Input) -> Value {
             ] {
                 let configured = SyntaxRuffPythonParserAdapter::new(
                     PythonParserSettings::new(target),
-                    crate::fixtures::contract::QuietKit,
+                    QuietKit,
+                    crate::node_fields(QuietKit),
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
                     let selected = configured.passes.module_options(kind);
@@ -105,22 +131,10 @@ fn subject(ask: Input) -> Value {
         Ask::RecoveredModule => {
             let parsed = elements_of(&adapter, "def good():\n    pass\n");
             assert!(parsed.iter().any(|(_, text)| text == "good"));
-            assert_eq!(
-                adapter
-                    .passes
-                    .file_parses
-                    .load(std::sync::atomic::Ordering::Relaxed),
-                1
-            );
+            assert_eq!(adapter.passes.file_parses.load(Ordering::Relaxed), 1);
             let recovered = elements_of(&adapter, "x =\ndef kept():\n    pass\n");
             assert!(recovered.iter().any(|(_, text)| text == "kept"));
-            assert_eq!(
-                adapter
-                    .passes
-                    .file_parses
-                    .load(std::sync::atomic::Ordering::Relaxed),
-                2
-            );
+            assert_eq!(adapter.passes.file_parses.load(Ordering::Relaxed), 2);
             String::new()
         }
         Ask::EmptyRoot => {
@@ -163,7 +177,11 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
+    let adapter = SyntaxRuffPythonParserAdapter::new(
+        PythonParserSettings::default(),
+        QuietKit,
+        crate::node_fields(QuietKit),
+    );
     check(&adapter);
     assert_eq!(
         ruff_python_ast::PythonVersion::latest(),
@@ -171,4 +189,67 @@ fn succeeds() {
         "PythonTargetVersion::Latest cache identity (IDENTITY_LATEST) must match ruff's latest()"
     );
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A test projection that records the two kinds that distinguish these walks.
+struct Projection {
+    /// Projected file roots.
+    modules: AtomicUsize,
+    /// Attributes reached only by parsing the annotation.
+    attributes: AtomicUsize,
+}
+
+impl NodeFields for &Projection {
+    fn module_body<'t>(
+        &self,
+        _module: &'t ruff_python_ast::ModModule,
+        _out: &mut Vec<ChildField<'t>>,
+    ) {
+        let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn child_fields<'t>(&self, placed: Placed<'t>, out: &mut Vec<ChildField<'t>>) {
+        if let AnyNodeRef::ModModule(module) = placed.node {
+            self.module_body(module, out);
+        }
+        if let AnyNodeRef::ExprAttribute(_) = placed.node {
+            let _previous = self.attributes.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Only the expanded annotation contains an attribute.
+fn check_selected_projection() -> String {
+    let fields = Projection {
+        modules: AtomicUsize::new(0),
+        attributes: AtomicUsize::new(0),
+    };
+    let parser =
+        SyntaxRuffPythonParserAdapter::new(PythonParserSettings::default(), QuietKit, &fields);
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut builder = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
+    );
+    let _buffers = parser.read(
+        SyntaxSource(b"value: 'pkg.Type'\n"),
+        WalkOptions {
+            source_kind: PythonSourceKind::Python,
+            emit_fields: FieldRequest::Wanted,
+        },
+        &mut builder,
+        WalkBuffers::default(),
+        &mut |walked, hosts| {
+            if let Walked::Strings(walked_tree) = walked {
+                hosts.extend(walked_tree.strings.iter().map(|site| site.at));
+            }
+        },
+    );
+    let modules = fields.modules.load(Ordering::Relaxed);
+    let attributes = fields.attributes.load(Ordering::Relaxed);
+    if (modules, attributes) == (1, 1) {
+        String::new()
+    } else {
+        format!("expected one module and one embedded attribute, saw {modules} and {attributes}")
+    }
 }

@@ -194,7 +194,9 @@ pub(in super::super) trait EmbeddedWriter<I: ryo_language::Instruments> {
     ) -> Vec<ModExpression>;
 }
 
-impl<I: ryo_language::Instruments> EmbeddedWriter<I> for super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
+    EmbeddedWriter<I> for super::super::types::RuffPasses<I, N>
+{
     fn write_segment<'p>(
         &self,
         builder: &mut FileTreeWriter<'_, I>,
@@ -227,9 +229,7 @@ impl<I: ryo_language::Instruments> EmbeddedWriter<I> for super::super::types::Ru
         ));
         open_ends.clear();
         let mut walker = Walker {
-            node_fields: crate::domain::node_fields::service::NodeFieldsService::new(
-                &self.instruments,
-            ),
+            node_fields: &self.node_fields,
             builder,
             tokens,
             next: TokenIndex(0),

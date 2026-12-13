@@ -142,9 +142,9 @@ fn return_bounded<T>(mut buf: Vec<T>) -> Vec<T> {
 }
 
 /// Walker and carried scratch buffers returned from `module_walker`.
-struct ModuleWalkSetup<'b, 'w, 't, I> {
+struct ModuleWalkSetup<'b, 'w, 't, I, N> {
     /// Configured AST walker for the module.
-    walker: Walker<'b, 'w, 't, I>,
+    walker: Walker<'b, 'w, 't, I, N>,
     /// Reusable embedded-site scratch buffer.
     segments: Vec<crate::domain::model_lexical::types::EmbeddedSite>,
     /// Reusable host-position scratch buffer.
@@ -161,7 +161,9 @@ struct StringBuffers<'p> {
     texts: Vec<NameText<'p>>,
 }
 
-impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
+    super::super::types::RuffPasses<I, N>
+{
     /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
     fn module_walker<'b, 'w, 't>(
         &'b self,
@@ -170,7 +172,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
         input: &WalkInput<'_>,
         future_annotations: FutureAnnotations,
         mut buffers: WalkBuffers,
-    ) -> ModuleWalkSetup<'b, 'w, 't, I> {
+    ) -> ModuleWalkSetup<'b, 'w, 't, I, N> {
         buffers.parents.clear();
         buffers.ends.clear();
         buffers.strings.clear();
@@ -184,9 +186,7 @@ impl<I: ryo_language::Instruments> super::super::types::RuffPasses<I> {
             0_usize
         };
         let walker = Walker {
-            node_fields: crate::domain::node_fields::service::NodeFieldsService::new(
-                &self.instruments,
-            ),
+            node_fields: &self.node_fields,
             builder,
             tokens: parsed.tokens(),
             next: TokenIndex(0),

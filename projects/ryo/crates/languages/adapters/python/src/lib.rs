@@ -95,6 +95,17 @@ impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
     }
 }
 
+/// Compose field projections shared by the module and embedded annotation walkers.
+fn node_fields<I>(instruments: I) -> impl domain::node_fields::interface::NodeFields + Send + Sync
+where
+    I: Instruments,
+{
+    domain::node_fields::service::NodeFieldsService::new(
+        instruments.clone(),
+        domain::expression_fields::service::ExpressionFieldsService::new(instruments),
+    )
+}
+
 /// Bind the syntax worker and its semantic passes for both entry points.
 fn build_walk<I>(
     settings: PythonParserSettings,
@@ -142,7 +153,11 @@ where
             builder,
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
-            syntax: ruff_python_parser(settings, instruments.clone()),
+            syntax: ruff_python_parser(
+                settings,
+                instruments.clone(),
+                node_fields(instruments.clone()),
+            ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone()),
                 codec: postcard(instruments.clone()),
