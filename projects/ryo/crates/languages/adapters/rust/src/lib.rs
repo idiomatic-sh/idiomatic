@@ -10,15 +10,21 @@ mod types;
 pub use types::RustPoint;
 
 use crate::domain::conditions::service::ConditionsService;
+use crate::domain::dependencies::interface::ReadDeclarations as _;
+use crate::domain::fact_extraction::interface::ExtractNote as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
+use crate::domain::links::interface::MergeLinks as _;
 use crate::domain::links::{service::LinksService, types::LinkMerger};
+use crate::domain::module_tree::interface::BuildTree as _;
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
+use crate::domain::packages::interface::ReadPackages as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
+use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -63,7 +69,7 @@ type RustShapeReader<I> = domain::rust_shapes::service::RustShapesService<
     ryo_language::ShapesService,
 >;
 /// Note readers for one worker.
-type RustExtractor<I> = domain::fact_extraction::types::NoteExtractor<
+type RustExtractor<I> = <domain::fact_extraction::service::FactExtractionService as domain::fact_extraction::interface::FactExtraction>::Extractor<
     I,
     ryo_language::ElementReadsService,
     ryo_language::DecodedService,
@@ -109,22 +115,22 @@ where
 
 /// Manifest dependency resolution selected by the Rust provider.
 type CargoDeclarations =
-    domain::dependencies::service::DeclarationReader<PathsService, ConditionsService>;
+    <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Reader<PathsService, ConditionsService>;
 /// Workspace resolver bound to the project worker.
 type CargoWorkspaces<I> =
     domain::workspaces::service::WorkspacesService<PathsService, CargoDeclarations, I>;
 /// A complete Cargo package reader selected at the provider root.
-type CargoReader<I> = PackageReader<
+type CargoReader<I> = <PackagesService as domain::packages::interface::Packages>::Reader<
     I,
     PathsService,
     CargoWorkspaces<I>,
-    domain::rust_targets::service::TargetDiscovery<PathsService>,
+    <domain::rust_targets::service::RustTargetsService as domain::rust_targets::interface::RustTargets>::Discovery<PathsService>,
     CargoDeclarations,
 >;
 
 /// Bind manifest dependency discovery.
 fn declarations() -> CargoDeclarations {
-    domain::dependencies::service::DeclarationReader::new(PathsService, ConditionsService)
+    domain::dependencies::types::DeclarationReader::new(PathsService, ConditionsService)
 }
 
 /// Bind Cargo workspace membership and input selection.
@@ -144,15 +150,15 @@ where
         kit.clone(),
         PathsService,
         workspaces(kit),
-        domain::rust_targets::service::TargetDiscovery::new(PathsService),
+        domain::rust_targets::types::TargetDiscovery::new(PathsService),
         declarations(),
     )
 }
 
 /// Per-project module traversal and link resolution selected for Rust.
-type CargoLinker<I> = LinkMerger<
+type CargoLinker<I> = <LinksService as domain::links::interface::Links>::Merger<
     I,
-    domain::module_tree::types::TreeBuilder<I, PathsService>,
+    <domain::module_tree::service::ModuleTreeService as domain::module_tree::interface::ModuleTree>::Builder<I, PathsService>,
     domain::fact_notes::service::FactNotesService<I>,
     PathsService,
     domain::dependencies::service::DependenciesService,
@@ -178,7 +184,10 @@ where
 
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
-struct RustProjectPorts<M, P, S, C, N, I> {
+struct RustProjectPorts<M, P, S, C, N, I>
+where
+    I: Instruments,
+{
     /// Indexes retained repository files before linking.
     indexer: PackageIndexBuilder<I>,
     /// Decides which project phases the request requires.

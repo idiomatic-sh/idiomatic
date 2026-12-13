@@ -19,25 +19,17 @@ use crate::domain::rust_targets::types::Revision;
 use crate::domain::rust_targets::types::Version;
 use ryo_language::{Flag, NameText};
 
-/// Dependency discovery bound to the repository's paths and platform conventions.
-#[derive(Debug)]
-pub(crate) struct DeclarationReader<P, C> {
-    /// Resolve relative manifest locations.
-    paths: P,
-    /// Classify unconditional dependencies.
-    conditions: C,
-}
-
-impl<P, C> DeclarationReader<P, C> {
-    /// Bind declaration discovery at registration.
-    pub(crate) const fn new(paths: P, conditions: C) -> Self {
-        Self { paths, conditions }
-    }
-}
+use super::types::DeclarationReader;
 
 impl<P: crate::domain::paths::interface::Paths, C: crate::domain::conditions::interface::Conditions>
     super::interface::ReadDeclarations for DeclarationReader<P, C>
 {
+    type Paths = P;
+    type Conditions = C;
+    /// Bind declaration discovery at registration.
+    fn new(paths: P, conditions: C) -> Self {
+        Self { paths, conditions }
+    }
     /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
     /// A dependency that takes the rest from the
     /// workspace names the directory the workspace gives it, from the workspace's own; one that names none names the directory the root
@@ -195,6 +187,10 @@ fn exactness(requirement: &Section<Version>) -> Flag {
 pub(crate) struct DependenciesService;
 
 impl super::interface::Dependencies for DependenciesService {
+    type Reader<
+        P: crate::domain::paths::interface::Paths,
+        C: crate::domain::conditions::interface::Conditions,
+    > = DeclarationReader<P, C>;
     type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::DependencyBatch<'i, I>;
     fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
     where

@@ -2,7 +2,7 @@
 
 use super::errors::WorkspacesError;
 use super::fixtures::{Files, answering};
-use crate::domain::workspaces::interface::{Inputs as _, Workspaces as _};
+use crate::domain::workspaces::interface::Workspaces as _;
 
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::paths::types::RepoPath;

@@ -37,10 +37,6 @@ pub(crate) trait Workspaces {
 
     /// Whether a pass met anything it was not told: any of the things it asks about.
     fn settled(&self, looking: &Looking) -> Settlement;
-}
-
-/// Perform the file-wide workspaces operation.
-pub(crate) trait Inputs {
     /// Keep supplied Cargo manifest paths in input order for the workspace pass.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
 }

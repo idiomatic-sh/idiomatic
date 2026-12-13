@@ -104,6 +104,7 @@ fn module_text(module: &ModulePath) -> ModuleText {
 pub(crate) struct ModuleTreeService;
 
 impl super::interface::ModuleTree for ModuleTreeService {
+    type Builder<I: ryo_language::Instruments, P: Paths> = TreeBuilder<I, P>;
     fn resolve<'a>(
         &self,
         tree: &'a ModuleTree,
@@ -118,9 +119,11 @@ impl super::interface::ModuleTree for ModuleTreeService {
     }
 }
 
-impl<I: ryo_language::Instruments, P: Paths> TreeBuilder<I, P> {
+impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for TreeBuilder<I, P> {
+    type Paths = P;
+    type Instruments = I;
     /// Bind the project worker's path conventions and instrumentation.
-    pub(crate) const fn new(paths: P, instruments: I) -> Self {
+    fn new(paths: P, instruments: I) -> Self {
         Self { paths, instruments }
     }
 
@@ -280,9 +283,6 @@ impl<I: ryo_language::Instruments, P: Paths> TreeBuilder<I, P> {
             active.truncate(depth);
         }
     }
-}
-
-impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for TreeBuilder<I, P> {
     fn tree<'f>(
         &self,
         files: &BTreeSet<RepoPath>,

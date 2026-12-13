@@ -24,63 +24,11 @@ pub(crate) struct FactExtractionService;
 impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> ExtractNote
     for NoteExtractor<I, E, D>
 {
-    fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(NoteExtractor.note_of)
-            )));
-        let mut note = Note {
-            clean: NoteFlag(usize::from(self.elements.diagnostic_count(tree.elements)) == 0),
-            declared: Vec::new(),
-            written: Vec::new(),
-        };
-        if self.elements.positions(tree.elements).next().is_some() {
-            self.declarations(
-                tree,
-                Position::from(0_u32),
-                &mut Vec::new(),
-                &mut note.declared,
-            );
-            self.written_paths(tree, &mut note.written);
-        }
-        self.instruments.leave(start, &[]);
-        note
-    }
-}
-
-impl FactExtraction for FactExtractionService {
-    fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag {
-        let meta = parent(tree, at);
-        let loads = kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
-            && child(tree, meta, Kind::Node(Node::Path))
-                .is_some_and(|path| written_text(tree, path).0 == PATH_ATTRIBUTE);
-        if loads { Flag::Raised } else { Flag::Lowered }
-    }
-}
-
-/// The text of the element at `at`, as the file wrote it.
-fn written_text<'a>(tree: &Tree<'a>, at: Position) -> LexemeText<'a> {
-    LexemeText(<&str>::from(
-        tree.source.row_text(start(tree, at), end(tree, at)),
-    ))
-}
-
-/// The text of the element at `at` as the file wrote it, its whitespace left out.
-fn spelled<'a>(tree: &Tree<'a>, at: Position) -> NoteName<'a> {
-    let text = written_text(tree, at).0;
-    if text.contains(char::is_whitespace) {
-        NoteName(Cow::Owned(text.split_whitespace().collect()))
-    } else {
-        NoteName(Cow::Borrowed(text))
-    }
-}
-
-impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> NoteExtractor<I, E, D> {
+    type Elements = E;
+    type Decoded = D;
+    type Instruments = I;
     /// Bind element navigation and decoding for all notes produced on this worker.
-    pub(crate) const fn new(elements: E, decoded: D, instruments: I) -> Self {
+    fn new(elements: E, decoded: D, instruments: I) -> Self {
         Self {
             elements,
             decoded,
@@ -346,5 +294,59 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> NoteExtractor<I,
             })
             .map(|each| written_text(tree, each))
             .filter(|text| [CRATE, SELF, SUPER, SELF_TYPE].contains(&text.0))
+    }
+    fn note_of<'a>(&self, tree: &Tree<'a>) -> Note<'a> {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(NoteExtractor.note_of)
+            )));
+        let mut note = Note {
+            clean: NoteFlag(usize::from(self.elements.diagnostic_count(tree.elements)) == 0),
+            declared: Vec::new(),
+            written: Vec::new(),
+        };
+        if self.elements.positions(tree.elements).next().is_some() {
+            self.declarations(
+                tree,
+                Position::from(0_u32),
+                &mut Vec::new(),
+                &mut note.declared,
+            );
+            self.written_paths(tree, &mut note.written);
+        }
+        self.instruments.leave(start, &[]);
+        note
+    }
+}
+
+impl FactExtraction for FactExtractionService {
+    type Extractor<I: ryo_language::Instruments, E: ElementReads, D: Decoded> =
+        NoteExtractor<I, E, D>;
+    fn specifier(&self, tree: &Tree<'_>, at: Position) -> Flag {
+        let meta = parent(tree, at);
+        let loads = kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
+            && child(tree, meta, Kind::Node(Node::Path))
+                .is_some_and(|path| written_text(tree, path).0 == PATH_ATTRIBUTE);
+        if loads { Flag::Raised } else { Flag::Lowered }
+    }
+}
+
+/// The text of the element at `at`, as the file wrote it.
+fn written_text<'a>(tree: &Tree<'a>, at: Position) -> LexemeText<'a> {
+    LexemeText(<&str>::from(
+        tree.source.row_text(start(tree, at), end(tree, at)),
+    ))
+}
+
+/// The text of the element at `at` as the file wrote it, its whitespace left out.
+fn spelled<'a>(tree: &Tree<'a>, at: Position) -> NoteName<'a> {
+    let text = written_text(tree, at).0;
+    if text.contains(char::is_whitespace) {
+        NoteName(Cow::Owned(text.split_whitespace().collect()))
+    } else {
+        NoteName(Cow::Borrowed(text))
     }
 }

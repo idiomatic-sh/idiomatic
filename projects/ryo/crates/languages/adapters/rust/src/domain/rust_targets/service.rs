@@ -33,16 +33,12 @@ fn crate_name(name: &PackageName) -> TargetName {
     TargetName(name.0.replace(PACKAGE_SEPARATOR, CRATE_SEPARATOR).into())
 }
 
-/// Resolve a package's declared and implicit source locations.
-#[derive(Debug)]
-pub(crate) struct TargetDiscovery<P> {
-    /// Path semantics selected by the Rust provider.
-    paths: P,
-}
+use super::types::TargetDiscovery;
 
-impl<P: Paths> TargetDiscovery<P> {
+impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
+    type Paths = P;
     /// Bind target discovery to the repository's path conventions.
-    pub(crate) const fn new(paths: P) -> Self {
+    fn new(paths: P) -> Self {
         Self { paths }
     }
     /// Whether the pass was told that `source` holds the file `file`.
@@ -145,8 +141,6 @@ impl<P: Paths> TargetDiscovery<P> {
             Section::Absent => TargetName(default_name.0.clone()),
         }
     }
-}
-impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
     fn library_of(
         &self,
         directory: &RepoPath,
@@ -263,6 +257,7 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
 pub(crate) struct RustTargetsService;
 
 impl super::interface::RustTargets for RustTargetsService {
+    type Discovery<P: Paths> = TargetDiscovery<P>;
     type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::TargetBatch<'i, I>;
     fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
     where

@@ -237,6 +237,15 @@ fn linked_in(input: &ryo_language::ManifestInput<'_, Linked>) -> Linked {
 pub(crate) struct LinksService;
 
 impl super::interface::Links for LinksService {
+    type Merger<
+        I: ryo_language::Instruments,
+        T: BuildTree,
+        N: FactNotes,
+        P: Paths,
+        D: Dependencies,
+        X: PackageIndex,
+        M: ResolveModules,
+    > = LinkMerger<I, T, N, P, D, X, M>;
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId {
         file_id(place)
     }
@@ -275,10 +284,17 @@ impl<
     D: Dependencies,
     X: PackageIndex,
     M: ResolveModules,
-> LinkMerger<I, T, N, P, D, X, M>
+> super::interface::MergeLinks for LinkMerger<I, T, N, P, D, X, M>
 {
+    type Paths = P;
+    type Dependencies = D;
+    type Index = X;
+    type Modules = M;
+    type Trees = T;
+    type Notes = N;
+    type Instruments = I;
     /// Assemble one link worker with the project’s readers and resolver.
-    pub(crate) const fn new(
+    fn new(
         paths: P,
         dependencies: D,
         index: X,
@@ -331,17 +347,6 @@ impl<
         from_root.extend(self.modules.exported(tree, rest).iter().cloned());
         self.modules.resolve(tree, &[], &from_root)
     }
-}
-impl<
-    I: ryo_language::Instruments,
-    T: BuildTree,
-    N: FactNotes,
-    P: Paths,
-    D: Dependencies,
-    X: PackageIndex,
-    M: ResolveModules,
-> super::interface::MergeLinks for LinkMerger<I, T, N, P, D, X, M>
-{
     /// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of
     /// each source file, by its place. A path resolves in the file's own crate first, then in the library of a package of the repository
     /// its package depends on (`externs`).

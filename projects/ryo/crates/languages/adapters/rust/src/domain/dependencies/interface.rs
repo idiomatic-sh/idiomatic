@@ -11,6 +11,8 @@ use ryo_language::{Flag, NameText};
 
 /// Operations provided by the `dependencies` domain concept.
 pub(crate) trait Dependencies {
+    /// The reader bound to the collaborators chosen for this provider.
+    type Reader<P: crate::domain::paths::interface::Paths, C: crate::domain::conditions::interface::Conditions>: ReadDeclarations;
     /// The batch operation bound to one worker.
     type Batch<'i, I: ryo_language::Instruments + 'i>: Batch;
     /// Bind the project operation to the requesting worker.
@@ -49,6 +51,12 @@ pub(crate) trait Batch {
 
 /// Resolve manifest declarations against repository paths and platform conditions.
 pub(crate) trait ReadDeclarations {
+    /// Provider selection for paths.
+    type Paths;
+    /// Provider selection for conditions.
+    type Conditions;
+    /// Bind declaration discovery at registration.
+    fn new(paths: Self::Paths, conditions: Self::Conditions) -> Self;
     /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
     fn declared_of(
         &self,

@@ -310,14 +310,6 @@ impl<
             Settlement::Wanting
         }
     }
-}
-
-impl<
-    P: crate::domain::paths::interface::Paths,
-    D: crate::domain::dependencies::interface::ReadDeclarations,
-    I: ryo_language::Instruments,
-> super::interface::Inputs for WorkspacesService<P, D, I>
-{
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(

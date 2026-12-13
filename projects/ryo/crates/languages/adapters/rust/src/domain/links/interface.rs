@@ -1,5 +1,12 @@
 //! Contract for the `links` domain concept.
 
+use super::types::{ExternCrate, TargetRole};
+use crate::domain::dependencies::interface::Dependencies;
+use crate::domain::fact_notes::interface::FactNotes;
+use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
+use crate::domain::package_index::interface::PackageIndex;
+use crate::domain::paths::interface::Paths;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Packaged, SourceDependencyLink};
@@ -12,6 +19,14 @@ use ryo_language::FilePath;
 
 /// Operations provided by the `links` domain concept.
 pub(crate) trait Links {
+    /// The merger bound to the collaborators chosen for this provider.
+    type Merger<I: ryo_language::Instruments,
+    T: BuildTree,
+    N: FactNotes,
+    P: Paths,
+    D: Dependencies,
+    X: PackageIndex,
+    M: ResolveModules>: MergeLinks;
     /// The place of a file among the repository's, as the number the rows hold it by.
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId;
 
@@ -38,6 +53,40 @@ pub(crate) trait Links {
 
 /// Combines completed per-file work into one project result.
 pub(crate) trait MergeLinks {
+    /// Provider selection for paths.
+    type Paths;
+    /// Provider selection for dependencies.
+    type Dependencies;
+    /// Provider selection for index.
+    type Index;
+    /// Provider selection for modules.
+    type Modules;
+    /// Provider selection for trees.
+    type Trees;
+    /// Provider selection for notes.
+    type Notes;
+    /// Provider selection for instruments.
+    type Instruments;
+    /// Assemble one link worker with the project’s readers and resolver.
+    fn new(
+        paths: Self::Paths,
+        dependencies: Self::Dependencies,
+        index: Self::Index,
+        modules: Self::Modules,
+        trees: Self::Trees,
+        notes: Self::Notes,
+        instruments: Self::Instruments,
+    ) -> Self;
+    /// The files a path written in a crate root of `role` names in the library of another package of the repository its package
+    /// depends on: the path's first segment is the name the package's code writes for that library, depended on as a kind the root may
+    /// name, and the rest is resolved from the library's crate root.
+    fn resolve_extern<'a>(
+        &self,
+        externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
+        role: TargetRole,
+        trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
+        written: &[ModuleSegment],
+    ) -> Option<&'a [RepoPath]>;
     /// The dependencies of one file and whether it was analyzed.
     fn examine(
         &self,

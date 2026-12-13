@@ -92,3 +92,12 @@ pub(crate) struct DependencyBatch<'i, I> {
     /// Instruments selected by the provider.
     pub(crate) instruments: &'i I,
 }
+
+/// Dependency discovery bound to the repository's paths and platform conventions.
+#[derive(Debug)]
+pub(crate) struct DeclarationReader<P, C> {
+    /// Resolve relative manifest locations.
+    pub(crate) paths: P,
+    /// Classify unconditional dependencies.
+    pub(crate) conditions: C,
+}
