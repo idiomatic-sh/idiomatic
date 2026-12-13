@@ -125,7 +125,7 @@ impl<V: ValidateUseCase> RefusalPort for SdkRefusal<V> {
 /// Pre-computes deduplicated named relation schemas across `connections`, refusing conflicting
 /// column definitions across languages.
 pub(crate) fn collect_named_declarations(
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> Result<Vec<NamedRelationSchema>, Message> {
     let mut declared: Vec<NamedRelationSchema> = Vec::new();
     for connection in connections {

@@ -133,7 +133,7 @@ pub fn partition_compatible_groups(slot_hosted: &[SlotHosted]) -> Vec<Compatible
 /// Returns [`AdmitError::SourceLanguage`] when a named language is not present in `connections`.
 pub fn resolve_source_language(
     requested: &SourceLanguage,
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl instrumentation::Instruments>],
 ) -> Result<ResolvedSourceLanguage, AdmitError> {
     match requested {
         SourceLanguage::Recognized => Ok(ResolvedSourceLanguage::Recognized),

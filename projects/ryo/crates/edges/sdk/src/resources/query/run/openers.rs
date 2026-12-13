@@ -27,6 +27,7 @@ impl<T> Clone for SharedScan<T> {
 }
 
 impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
+    type Instruments = T::Instruments;
     type Locate = T::Locate;
     type Store = T::Store;
     type Host = T::Host;
@@ -40,7 +41,7 @@ impl<T: ScanWorkers> ScanWorkers for SharedScan<T> {
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -77,12 +78,12 @@ impl<T: Scan> Scan for SharedScan<T> {
 
     fn visit_file<O, R>(
         &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O, Self::Instruments>,
         reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: TypedReader,
+        R: TypedReader<Instruments = Self::Instruments>,
     {
         self.0.visit_file(file, reader)
     }
@@ -95,13 +96,14 @@ impl<T: Scan> Scan for SharedScan<T> {
 /// `WorkerFile` fields are crate-private to `ryo_engine`, so heterogeneous multi-language
 /// dispatch in the SDK crosses `NumberedReader` once per worker open and bridges `FactSource`
 /// inside `visit`.
-struct BorrowedFactSource<'a>(
+struct BorrowedFactSource<'a, I>(
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by NumberedReader::visit
     // ignore: idiomatic.arch/static-domain-interfaces - FactSource is erased across heterogeneous registered languages by NumberedReader::visit
-    &'a mut dyn FactSource,
+    &'a mut dyn FactSource<Instruments = I>,
 );
 
-impl FactSource for BorrowedFactSource<'_> {
+impl<I: instrumentation::Instruments> FactSource for BorrowedFactSource<'_, I> {
+    type Instruments = I;
     fn completeness(&self) -> FileCompleteness {
         self.0.completeness()
     }
@@ -110,7 +112,7 @@ impl FactSource for BorrowedFactSource<'_> {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
         out: &mut dyn TableFill,
     ) -> FactAnswer {
@@ -123,21 +125,21 @@ impl FactSource for BorrowedFactSource<'_> {
 
     fn named(
         &mut self,
-        request: NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_, I>,
         // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         self.0.named(request, out)
     }
 
-    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+    fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
         self.0.notes(tree, bytes, out);
     }
 
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         self.0.render(request, words)
     }
@@ -145,20 +147,21 @@ impl FactSource for BorrowedFactSource<'_> {
 
 /// Reader adapter bridging an opened per-worker [`NumberedReader`] onto [`TypedReader`], retained
 /// for the lifetime of the worker across all files it scans.
-pub(super) struct WorkerReader<'s> {
+pub(super) struct WorkerReader<'s, I> {
     /// Opened per-language reader reused across every file scanned by this worker.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by WalkEngine::open
     // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by WalkEngine::open
-    inner: Option<Box<dyn NumberedReader + 's>>,
+    inner: Option<Box<dyn NumberedReader<Instruments = I> + 's>>,
 }
 
-impl TypedReader for WorkerReader<'_> {
+impl<I: instrumentation::Instruments> TypedReader for WorkerReader<'_, I> {
+    type Instruments = I;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut FileTree,
+        tree: &mut FileTree<I>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
+        consume: &mut impl NumberedConsumer<Instruments = I>,
     ) -> Result<(), WalkError> {
         let Some(reader) = self.inner.as_mut() else {
             return Err(WalkError::Unsupported);
@@ -185,12 +188,13 @@ pub(super) struct RegisteredWorker<'s, E: ScanEnv> {
     /// Borrowed scan service receiving each file visit.
     scan: &'s ScanService<E>,
     /// Retained per-worker language reader.
-    reader: WorkerReader<'s>,
+    reader: WorkerReader<'s, E::Instruments>,
 }
 
 impl<E: ScanEnv> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate, E::Host, E::Project>
     for RegisteredWorker<'_, E>
 {
+    type Instruments = E::Instruments;
     fn scan<O>(
         &mut self,
         file: WorkerFile<
@@ -201,6 +205,7 @@ impl<E: ScanEnv> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate, 
             E::Host,
             E::Project,
             O,
+            E::Instruments,
         >,
     ) -> ScanResult
     where
@@ -212,18 +217,18 @@ impl<E: ScanEnv> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate, 
 
 /// Registry opening one retained per-worker language reader per registered [`LanguageNumber`].
 ///
-/// Shares the exact same `Arc<[LanguageConnection]>` slice as the composed `LanguagePortService`,
+/// Shares the exact same `Arc<[LanguageConnection<I>]>` slice as the composed `LanguagePortService`,
 /// guaranteeing that ordinal indices always agree with registered languages.
 #[derive(Clone, Debug)]
-pub(super) struct RegisteredOpeners {
+pub(super) struct RegisteredOpeners<I> {
     /// Registered language connections indexed by [`LanguageNumber`].
-    registered: Arc<[LanguageConnection]>,
+    registered: Arc<[LanguageConnection<I>]>,
 }
 
-impl RegisteredOpeners {
+impl<I> RegisteredOpeners<I> {
     /// Builds an opener registry over the shared registered language connections in ordinal order.
     #[must_use = "pass RegisteredOpeners into ScanParts"]
-    pub(super) const fn from_shared(registered: Arc<[LanguageConnection]>) -> Self {
+    pub(super) const fn from_shared(registered: Arc<[LanguageConnection<I>]>) -> Self {
         Self { registered }
     }
 }
@@ -235,8 +240,9 @@ impl<E: ScanEnv>
         E::Host,
         E::Project,
         ScanService<E>,
-    > for RegisteredOpeners
+    > for RegisteredOpeners<E::Instruments>
 {
+    type Instruments = E::Instruments;
     type Worker<'s>
         = RegisteredWorker<'s, E>
     where

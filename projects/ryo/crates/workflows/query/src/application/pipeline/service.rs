@@ -179,9 +179,10 @@ fn language_seeds_from(prepared: &[PreparedLanguage]) -> Vec<ScopeLanguageSeed> 
 /// [`PipelineService`].
 pub trait PipelineEnv: Send + Sync {
     /// Cross-file execution engine.
-    type CrossFile: CrossFile<Host = RequestHosts>;
+    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
     /// Per-file scan engine sharing the same table store and project population type.
     type Scan: Scan<
+            Instruments = Self::Instruments,
             Store = <Self::CrossFile as CrossFile>::Store,
             Host = RequestHosts,
             Project = ProjectPopulation<
@@ -192,7 +193,7 @@ pub trait PipelineEnv: Send + Sync {
             >,
         >;
     /// Linked languages port.
-    type Language: LanguagePort;
+    type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Rule-group loading port.
     type Load: LoadPort;
     /// Repository file corpus port.
@@ -470,7 +471,7 @@ pub(super) struct ClosedProjectNeeds {
 pub(super) fn compute_closed_project_needs(
     closed_rules: &[ryo_engine::ClosedRule],
     programs: &Programs,
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> ClosedProjectNeeds {
     if closed_rules.is_empty() {
         return ClosedProjectNeeds::default();
@@ -508,7 +509,7 @@ pub(super) fn compute_closed_project_needs(
 fn wanted_manifest_role(
     path: &FilePath,
     manifest_languages: &BTreeSet<LanguageNumber>,
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> ManifestRole {
     if manifest_languages.is_empty() {
         return ManifestRole::NotManifest;
@@ -550,7 +551,7 @@ fn project_notes_for_file(
     file_lang: FileLanguage,
     path: &FilePath,
     needs: &ClosedProjectNeeds,
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> ProjectNotes {
     let wants_notes = matches!(
         file_lang,
@@ -575,7 +576,7 @@ struct ScanRunContext<'a, E: PipelineEnv + 'a> {
     /// Prepared host tables and bindings.
     plan: &'a SlotExecutionPlan,
     /// Linked language connections.
-    connections: &'a [LanguageConnection],
+    connections: &'a [LanguageConnection<E::Instruments>],
     /// Prepared language metadata.
     prepared_languages: &'a [PreparedLanguage],
     /// Pre-recognized language per file ordinal.
@@ -637,11 +638,11 @@ struct CrossFileContext<'a, E: PipelineEnv> {
 }
 
 /// Mutable per-worker accumulator threaded across files scanned in one worker batch.
-struct WorkerBatchState<S: ryo_table::Tables> {
+struct WorkerBatchState<S: ryo_table::Tables, I> {
     /// Reusable per-file answers scratch buffer.
     file_answers: FileAnswers<S>,
     /// Worker-local handover sealed at batch end.
-    handover: Handover<S>,
+    handover: Handover<S, I>,
     /// Accumulated per-worker scan counters.
     counters: ScanCounters,
     /// Number of physical on-disk reads performed by this worker.
@@ -794,7 +795,7 @@ fn merge_disk_read_failures(
 fn classify_slot_languages(
     files: &[HeldFile],
     source_language: ResolvedSourceLanguage,
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> Vec<FileLanguage> {
     files
         .iter()
@@ -1783,7 +1784,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn admit_slot(
         &self,
         listed: ListedSlot,
-        connections: &[LanguageConnection],
+        connections: &[LanguageConnection<E::Instruments>],
         prepared_languages: &[PreparedLanguage],
     ) -> Result<AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>, PipelineError> {
         let admit_point = PointName::from(QueryPoint::Admit);
@@ -2055,7 +2056,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn execute_pending_slots(
         &self,
         pending: &[AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>],
-        connections: &[LanguageConnection],
+        connections: &[LanguageConnection<E::Instruments>],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
         entries: &mut Vec<KeptEntry>,
@@ -2426,7 +2427,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         &self,
         slot: &AdmittedSlot<<E::PathGlobs as PathGlobsPort>::Compiled>,
         loaded: &LoadedGroupState,
-        connections: &[LanguageConnection],
+        connections: &[LanguageConnection<E::Instruments>],
         prepared_languages: &[PreparedLanguage],
         counters: &mut BatchCounters,
     ) -> Result<ExecutedSlotReport, PipelineError> {
@@ -2718,9 +2719,9 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         shards: Vec<Shard>,
         counters: &mut BatchCounters,
-    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store>, PipelineError> {
+    ) -> Result<ScanShardOutputs<<E::CrossFile as CrossFile>::Store, E::Instruments>, PipelineError> {
         let screen_langs = build_screen_languages(ctx.connections, ctx.prepared_languages);
-        let scan_languages: Vec<ScanLanguage<'_>> = ctx
+        let scan_languages: Vec<ScanLanguage<'_, E::Instruments>> = ctx
             .connections
             .iter()
             .zip(ctx.prepared_languages.iter())
@@ -2815,7 +2816,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         transfer_vocab: &[TransferVocabulary<'_>],
         shard_queue: &Mutex<VecDeque<Shard>>,
         giant_gate: &GiantFileGate,
-    ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store> {
+    ) -> ShardWorkerResult<<E::CrossFile as CrossFile>::Store, E::Instruments> {
         let mut scratch = self.parts.scan.open(
             shared,
             worker_share,
@@ -2824,7 +2825,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         let open_counters = scratch.open_counters();
         let mut state = WorkerBatchState {
             file_answers: FileAnswers::default(),
-            handover: Handover::new(
+            handover: self.parts.cross_file.handover(
                 program_symbols(&ctx.loaded.programs),
                 AbsentWord::Known(absent_word(&ctx.loaded.programs)),
                 transfer_vocab,
@@ -2894,7 +2895,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         file_index: FileIndex,
         giant_gate: &GiantFileGate,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
         per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
     ) -> Count {
         let is_giant = ctx
@@ -2938,7 +2939,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         giant_gate: &GiantFileGate,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
         per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
     ) {
         while let Some(admitted) = giant_gate.wait_take_deferred() {
@@ -2970,7 +2971,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
         per_file_outcomes: &mut Vec<FileOutcomes<<E::CrossFile as CrossFile>::Store>>,
     ) -> Count {
         if let Some(outcome) = self.scan_shard_file(ctx, file_index, scratch, state) {
@@ -2989,7 +2990,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         ctx: &ScanRunContext<'_, E>,
         file_index: FileIndex,
         scratch: &mut <E::Scan as ScanWorkers>::Scratch<'s>,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
     ) -> Option<FileOutcomes<<E::CrossFile as CrossFile>::Store>> {
         let file_idx = usize::from(file_index);
         let held = ctx.slot.files.get(file_idx)?;
@@ -3093,7 +3094,7 @@ impl<E: PipelineEnv> PipelineService<E> {
         held: &HeldFile,
         file_index: FileIndex,
         record_digest: DigestRecording,
-        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store>,
+        state: &mut WorkerBatchState<<E::CrossFile as CrossFile>::Store, E::Instruments>,
     ) -> OnDiskReadOutcome {
         match (&held.source, &held.failure) {
             (HeldSource::OnDisk { entry, .. }, None) => {
@@ -3134,7 +3135,7 @@ impl<E: PipelineEnv> PipelineService<E> {
     fn run_cross_file_phase(
         &self,
         ctx: &CrossFileContext<'_, E>,
-        handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store>>,
+        handovers: Vec<Handover<<E::CrossFile as CrossFile>::Store, E::Instruments>>,
     ) -> Result<Vec<CrossFileAnswer<<E::CrossFile as CrossFile>::Store>>, PipelineError> {
         let cf_start = self
             .parts
@@ -3210,10 +3211,10 @@ enum OnDiskReadOutcome {
 }
 
 /// Merges per-worker scan batch results into sorted file outcomes, handovers, and batch counters.
-fn merge_worker_batch_outputs<S>(
-    worker_results: Vec<ShardWorkerResult<S>>,
+fn merge_worker_batch_outputs<S, I>(
+    worker_results: Vec<ShardWorkerResult<S, I>>,
     counters: &mut BatchCounters,
-) -> ScanShardOutputs<S>
+) -> ScanShardOutputs<S, I>
 where
     S: ryo_table::Tables,
 {

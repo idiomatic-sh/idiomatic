@@ -34,7 +34,7 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         std::fs::create_dir_all(path.parent().expect("a parent directory")).expect("create dir");
         std::fs::write(path, "fn item() {}\n").expect("write source file");
     }
-    let registered = LanguageRegistry::new(Off)
+    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
         .connect()
         .expect("all nine languages link");
     let root = RootPath::from(directory.path().to_string_lossy().into_owned());
@@ -86,7 +86,7 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
 /// The linked set declares the directories of the nine languages it links.
 #[test]
 fn the_linked_languages_declare_their_directories() {
-    let registered = LanguageRegistry::new(Off)
+    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
         .connect()
         .expect("all nine languages link");
     let languages = registered.languages();
@@ -141,7 +141,7 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         SourcePath, Symbols, SyntaxCompleteness, VisitRequest, WalkRequest, WordRequest,
     };
 
-    let registered = LanguageRegistry::new(Off)
+    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
         .connect()
         .expect("all registered languages link");
     let languages = registered.languages();

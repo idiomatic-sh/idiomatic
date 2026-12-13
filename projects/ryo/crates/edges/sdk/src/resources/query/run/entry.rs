@@ -80,14 +80,13 @@ impl Runner {
     /// Builds and wires a tabular query runner once over `languages`, `pool`, and `memory` while
     /// recording instrumentation points on `kit`.
     #[must_use = "invoke run() on the constructed Runner"]
-    pub fn instrumented<L, K, S>(
-        languages: LanguageRegistrations<L>,
+    pub fn instrumented<K, S>(
+        languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory: MemoryBudget,
         kit: K,
     ) -> Self
     where
-        L: Instruments,
         K: Instruments,
         S: SchedulerPort + 'static,
     {

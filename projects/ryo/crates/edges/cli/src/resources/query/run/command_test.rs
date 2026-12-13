@@ -350,7 +350,7 @@ fn resolve_root(root: Option<&str>) -> (String, Option<tempfile::TempDir>) {
 
 /// Builds an [`Edge`] for `root` and `format` over linked languages.
 fn edge_of(root: String, format: Format) -> Edge<Off> {
-    let registered = LanguageRegistry::new(Off)
+    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
         .connect()
         .expect("all nine languages link");
     Edge::new(
@@ -930,7 +930,7 @@ impl crate::output::render::interface::Render for CountingRender {
 /// Proves `query run` executes `rows()` before opening the output stream/pager and never opens
 /// the stream/pager when `rows()` refuses or fails.
 fn query_run_opens_output_stream_only_after_rows_succeeds() {
-    let registered = LanguageRegistry::new(Off)
+    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
         .connect()
         .expect("linked languages register");
     let sample_root = RootPath::from(

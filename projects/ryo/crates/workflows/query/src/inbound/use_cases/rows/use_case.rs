@@ -33,9 +33,10 @@ use ryo_table::PackTables;
 /// checker, and measurement kit for [`RowsUseCaseImpl`].
 pub trait RowsEnv: Send + Sync {
     /// Cross-file execution engine.
-    type CrossFile: CrossFile<Host = RequestHosts>;
+    type CrossFile: CrossFile<Host = RequestHosts, Instruments = Self::Instruments>;
     /// Per-file scan engine sharing store and project population types with `CrossFile`.
     type Scan: Scan<
+            Instruments = Self::Instruments,
             Store = <Self::CrossFile as CrossFile>::Store,
             Host = RequestHosts,
             Project = ProjectPopulation<
@@ -46,7 +47,7 @@ pub trait RowsEnv: Send + Sync {
             >,
         >;
     /// Linked languages port.
-    type Language: LanguagePort;
+    type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Rule-group loader port.
     type Load: LoadPort;
     /// Repository corpus port.

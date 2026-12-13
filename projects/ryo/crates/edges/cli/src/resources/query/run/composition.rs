@@ -186,6 +186,7 @@ impl<I: Instruments> LowerEnv for CliLower<I> {
 struct CliLoad<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> LoadEnv for CliLoad<I> {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
     type Parse = ParseService<SharedSyntax<SyntaxService<CliSyntax<I>>>, I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
     type Prepare = CliPrepare<I>;
@@ -198,6 +199,7 @@ impl<I: Instruments> LoadEnv for CliLoad<I> {
 pub(crate) struct CliBind<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> BindEnv for CliBind<I> {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
     type Lower = SharedLower<LowerService<CliLower<I>>>;
     type Prepare = CliPrepare<I>;
     type Catalog = CatalogService;
@@ -234,11 +236,13 @@ impl<I: Instruments> ScreeningPassEnv for CliPassEnv<I> {
 pub(crate) struct CliScanEnv<I>(PhantomData<fn() -> I>);
 
 impl<I: Instruments> ScanEnv for CliScanEnv<I> {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
     type Project = CliProjectPopulation<I>;
     type Stores = CliStores<I>;
     type Locate = LocateService<I>;
-    type Openers = CliOpeners;
+    type Openers = CliOpeners<I>;
     type ScreeningPass = ScreeningPassService<CliPassEnv<I>>;
     type Run = CliRun<I>;
     type Bind = BindService<CliBind<I>>;
@@ -270,6 +274,8 @@ where
     S: SchedulerPort,
     Co: CorpusPort,
 {
+    type Dictionaries = ryo_language::DictionaryFactory<I>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<I>>;
     type Stores = CliStores<I>;
@@ -341,7 +347,7 @@ where
 
 /// Pre-computes deduplicated named relation schemas across all linked languages.
 fn collect_named_declarations(
-    connections: &[LanguageConnection],
+    connections: &[LanguageConnection<impl Instruments>],
 ) -> Result<Vec<NamedRelationSchema>, Message> {
     let mut declared: Vec<NamedRelationSchema> = Vec::new();
     for connection in connections {
@@ -376,7 +382,7 @@ where
     I: Instruments,
 {
     /// Registered linked language connections.
-    linked: Arc<[LanguageConnection]>,
+    linked: Arc<[LanguageConnection<I>]>,
     /// Shared plan lowerer.
     lower: SharedLower<LowerService<CliLower<I>>>,
     /// Prepared operator builder.
@@ -399,7 +405,7 @@ where
     I: Instruments,
 {
     let bind =
-        BindService::<CliBind<I>>::new(inputs.lower, inputs.prepare, CatalogService, kit.clone());
+        BindService::<CliBind<I>>::new(inputs.lower, inputs.prepare, CatalogService, ryo_language::DictionaryFactory::new(kit.clone()), kit.clone());
     let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I>>::new(
         ScreenParts {
             price: PriceService::new(kit.clone()),
@@ -428,6 +434,8 @@ where
         openers: CliOpeners {
             registered: inputs.linked,
         },
+        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         instruments: kit.clone(),
     })
 }
@@ -507,7 +515,7 @@ where
 /// [`RowsError::Io`] if probing the host memory budget fails.
 pub(crate) fn build_ports<I, S>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered,
+    registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
     kit: I,
 ) -> Result<
@@ -555,6 +563,7 @@ where
         tools.lower.clone(),
         tools.prepare.clone(),
         TermsService,
+        ryo_language::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
@@ -612,6 +621,8 @@ where
             ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
             kit.clone(),
         ),
+        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         instruments: kit.clone(),
     });
 
@@ -644,7 +655,7 @@ where
 /// probed.
 pub(crate) fn build<I, S>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered,
+    registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
     kit: I,
 ) -> Result<impl RowsUseCase, RowsError>
@@ -664,7 +675,7 @@ where
 /// probed.
 pub(crate) fn build_rows<I>(
     settings: &RunSettings,
-    registered: &crate::languages::Registered,
+    registered: &crate::languages::Registered<I>,
     kit: I,
 ) -> Result<impl RowsUseCase, RowsError>
 where

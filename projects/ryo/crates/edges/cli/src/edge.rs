@@ -21,7 +21,7 @@ pub(crate) struct Edge<I> {
     /// How many threads the machine can run at once, read once where the process starts.
     pub(crate) machine: WorkerCount,
     /// Paired language connections registered once at startup.
-    pub(crate) registered: Registered,
+    pub(crate) registered: Registered<I>,
     /// Injected instrumentation kit for the run.
     pub(crate) kit: I,
 }
@@ -32,7 +32,7 @@ impl<I> Edge<I> {
     pub(crate) fn new(
         start: RootPath,
         machine: WorkerCount,
-        registered: Registered,
+        registered: Registered<I>,
         // ignore: idiomatic.arch/no-dyn-trait - CLI Edge carries runtime-selected output Render adapter
         render: Box<dyn Render>,
         kit: I,

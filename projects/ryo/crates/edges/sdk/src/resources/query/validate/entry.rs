@@ -21,9 +21,8 @@ impl Validator {
     /// Builds and wires a validator once over `languages` while recording instrumentation points
     /// on `kit`.
     #[must_use = "invoke validate() on the constructed Validator"]
-    pub fn instrumented<K, I>(languages: LanguageRegistrations<K>, kit: I) -> Self
+    pub fn instrumented<I>(languages: LanguageRegistrations<I>, kit: I) -> Self
     where
-        K: Instruments,
         I: Instruments,
     {
         build_validator(languages, kit)

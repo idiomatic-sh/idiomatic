@@ -207,7 +207,8 @@ impl<T> Clone for SharedLanguage<T> {
 }
 
 impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = T::Instruments;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         self.0.connections()
     }
 
@@ -281,13 +282,14 @@ impl<S: SchedulerPort> SchedulerPort for SharedScheduler<S> {
 
 /// Sized forwarding wrapper allowing a borrowed `&mut dyn FactSource` to satisfy
 /// `NumberedConsumer::consume<F: FactSource>`.
-struct BorrowedFactSource<'a>(
+struct BorrowedFactSource<'a, I>(
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by NumberedReader::visit
     // ignore: idiomatic.arch/static-domain-interfaces - FactSource is erased across heterogeneous registered languages by NumberedReader::visit
-    &'a mut dyn FactSource,
+    &'a mut dyn FactSource<Instruments = I>,
 );
 
-impl FactSource for BorrowedFactSource<'_> {
+impl<I: Instruments> FactSource for BorrowedFactSource<'_, I> {
+    type Instruments = I;
     fn completeness(&self) -> FileCompleteness {
         self.0.completeness()
     }
@@ -296,7 +298,7 @@ impl FactSource for BorrowedFactSource<'_> {
         &mut self,
         relation: ryo_language::Relation,
         demand: &Demand,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
         out: &mut dyn TableFill,
     ) -> FactAnswer {
@@ -309,41 +311,42 @@ impl FactSource for BorrowedFactSource<'_> {
 
     fn named(
         &mut self,
-        request: NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_, I>,
         // ignore: idiomatic.arch/no-dyn-trait - FactSource contract boundary
         out: &mut [&mut dyn TableFill],
     ) -> Vec<Result<FileRows, WalkError>> {
         self.0.named(request, out)
     }
 
-    fn notes(&mut self, tree: &ryo_tree::FileTree, bytes: ByteSlice<'_>, out: &mut Bytes) {
+    fn notes(&mut self, tree: &ryo_tree::FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes) {
         self.0.notes(tree, bytes, out);
     }
 
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
         self.0.render(request, words)
     }
 }
 
 /// Retained per-worker language reader bridging [`NumberedReader`] onto [`TypedReader`].
-struct CliWorkerReader<'s> {
+struct CliWorkerReader<'s, I> {
     /// Opened per-language reader reused across every file scanned by this worker.
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary opened from LanguageConnection::walk
     // ignore: idiomatic.arch/static-domain-interfaces - NumberedReader is erased across heterogeneous registered languages by LanguageConnection::walk
-    inner: Option<Box<dyn NumberedReader + 's>>,
+    inner: Option<Box<dyn NumberedReader<Instruments = I> + 's>>,
 }
 
-impl TypedReader for CliWorkerReader<'_> {
+impl<I: Instruments> TypedReader for CliWorkerReader<'_, I> {
+    type Instruments = I;
     fn visit(
         &mut self,
         visit: VisitRequest<'_>,
-        tree: &mut ryo_tree::FileTree,
+        tree: &mut ryo_tree::FileTree<I>,
         symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
+        consume: &mut impl NumberedConsumer<Instruments = I>,
     ) -> Result<(), WalkError> {
         let Some(reader) = self.inner.as_mut() else {
             return Err(WalkError::Unsupported);
@@ -366,17 +369,18 @@ impl TypedReader for CliWorkerReader<'_> {
 }
 
 /// Opened per-worker handle retaining one language reader across files.
-pub(crate) struct CliWorker<'s, S> {
+pub(crate) struct CliWorker<'s, S: Scan> {
     /// Borrowed scan service receiving each file visit.
     scan: &'s S,
     /// Retained per-worker language reader.
-    reader: CliWorkerReader<'s>,
+    reader: CliWorkerReader<'s, S::Instruments>,
 }
 
 impl<S: Scan> WholeFileWorker<S::Store, S::Locate, S::Host, S::Project> for CliWorker<'_, S> {
+    type Instruments = S::Instruments;
     fn scan<O>(
         &mut self,
-        file: WorkerFile<'_, '_, S::Store, S::Locate, S::Host, S::Project, O>,
+        file: WorkerFile<'_, '_, S::Store, S::Locate, S::Host, S::Project, O, S::Instruments>,
     ) -> ScanResult
     where
         O: FileProject,
@@ -387,12 +391,13 @@ impl<S: Scan> WholeFileWorker<S::Store, S::Locate, S::Host, S::Project> for CliW
 
 /// Opener registry indexing the registered language connections by [`LanguageNumber`].
 #[derive(Clone, Debug)]
-pub(crate) struct CliOpeners {
+pub(crate) struct CliOpeners<I> {
     /// Registered connections in provider order, matching `LanguagePortService`.
-    pub(super) registered: Arc<[LanguageConnection]>,
+    pub(super) registered: Arc<[LanguageConnection<I>]>,
 }
 
-impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S> for CliOpeners {
+impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S> for CliOpeners<S::Instruments> {
+    type Instruments = S::Instruments;
     type Worker<'s>
         = CliWorker<'s, S>
     where

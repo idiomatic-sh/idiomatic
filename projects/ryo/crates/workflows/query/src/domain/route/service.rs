@@ -122,14 +122,15 @@ impl HostTables for RequestHosts {
         self.shapes.as_slice()
     }
 
-    fn fill<W>(
+    fn fill<W, K>(
         &self,
         relation: HostedNumber,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         fill: &mut W,
     ) -> Result<(), FileRefusal>
     where
         W: TableFill,
+        K: instrumentation::Instruments,
     {
         let idx = usize::try_from(u32::from(relation)).unwrap_or(usize::MAX);
         let Some(table) = self.relations.get(idx) else {

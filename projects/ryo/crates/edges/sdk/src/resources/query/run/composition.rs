@@ -259,6 +259,7 @@ type SdkCrossFileService<K, B, CS, M> = CrossFileService<SdkCrossFileEnv<K, B, C
 struct SdkLoadEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> LoadEnv for SdkLoadEnv<K> {
+    type Dictionaries = ryo_language::DictionaryFactory<K>;
     type Parse = ParseService<SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>, K>;
     type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
     type Prepare = SdkPrepare<K>;
@@ -271,6 +272,7 @@ impl<K: Instruments> LoadEnv for SdkLoadEnv<K> {
 pub(super) struct SdkBindEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> BindEnv for SdkBindEnv<K> {
+    type Dictionaries = ryo_language::DictionaryFactory<K>;
     type Lower = SharedLower<LowerService<SdkLowerEnv<K>>>;
     type Prepare = SdkPrepare<K>;
     type Catalog = CatalogService;
@@ -359,11 +361,13 @@ impl<K: Instruments> ScreeningPassEnv for SdkPassEnv<K> {
 pub(super) struct SdkScanEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> ScanEnv for SdkScanEnv<K> {
+    type Dictionaries = ryo_language::DictionaryFactory<K>;
+    type Trees = ryo_tree::FileTreeFactory<K>;
     type Host = RequestHosts;
     type Project = SdkProjectPopulation<K>;
     type Stores = SdkStores<K>;
     type Locate = LocateService<K>;
-    type Openers = RegisteredOpeners;
+    type Openers = RegisteredOpeners<K>;
     type ScreeningPass = ScreeningPassService<SdkPassEnv<K>>;
     type Run = SdkRun<K>;
     type Bind = BindService<SdkBindEnv<K>>;
@@ -396,6 +400,8 @@ where
     CS: SchedulerPort,
     M: MissingContribution,
 {
+    type Dictionaries = ryo_language::DictionaryFactory<K>;
+    type Trees = ryo_tree::FileTreeFactory<K>;
     type Host = RequestHosts;
     type Language = SharedLanguage<LanguagePortService<K>>;
     type Stores = SdkStores<K>;
@@ -446,14 +452,23 @@ impl<T: CrossFile> CrossFile for SharedCrossFile<T> {
         self.0.project_population(programs, selected, inputs)
     }
 
-    fn receive(&self, handover: &mut Handover<Self::Store>) {
+    fn handover(
+        &self,
+        prefix: &ryo_language::FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments> {
+        self.0.handover(prefix, absent, vocabularies)
+    }
+
+    fn receive(&self, handover: &mut Handover<Self::Store, Self::Instruments>) {
         self.0.receive(handover);
     }
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        handed: Handovers<Self::Store>,
+        handed: Handovers<Self::Store, Self::Instruments>,
         retained: &mut ClosedPopulations<<Self::Store as PackTables>::Packed>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -474,7 +489,8 @@ impl<T> Clone for SharedLanguage<T> {
 }
 
 impl<T: LanguagePort> LanguagePort for SharedLanguage<T> {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = T::Instruments;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         self.0.connections()
     }
 
@@ -784,7 +800,7 @@ where
     K: Instruments,
 {
     /// Registered language connections in ordinal order (shared by openers and language port).
-    linked: Arc<[LanguageConnection]>,
+    linked: Arc<[LanguageConnection<K>]>,
     /// Pre-built kernel services reused across scan, cross-file, load, and validate.
     kernels: KernelServices<K>,
     /// Shared store factory.
@@ -840,6 +856,7 @@ where
         kernels.lower,
         kernels.prepare,
         CatalogService,
+        ryo_language::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     );
     let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
@@ -870,6 +887,8 @@ where
         operators: kernels.operators.clone(),
         symbols: SymbolTableService,
         openers,
+        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         instruments: kit.clone(),
     })));
     let closed_scheduler = composer.select_closed_scheduler(parts.closed_workers, &parts.scheduler);
@@ -891,6 +910,8 @@ where
                 ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
+            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
+            trees: ryo_tree::FileTreeFactory::new(kit.clone()),
             instruments: kit.clone(),
         }),
     ));
@@ -909,7 +930,7 @@ where
 }
 
 /// Collects static skipped directory names across all registered languages.
-fn language_skips_of(linked: &[LanguageConnection]) -> Arc<[FilePath]> {
+fn language_skips_of(linked: &[LanguageConnection<impl Instruments>]) -> Arc<[FilePath]> {
     Languages(linked.to_vec())
         .skipped()
         .into_keys()
@@ -1029,6 +1050,7 @@ impl<K: Instruments> RunComposer<K> {
             kernels.lower.clone(),
             kernels.prepare.clone(),
             TermsService,
+            ryo_language::DictionaryFactory::new(self.kit.clone()),
             self.kit.clone(),
         );
         let load = SharedLoad(Arc::new(
@@ -1184,14 +1206,13 @@ impl<K: Instruments> RunComposer<K> {
 
     /// Builds a composed [`Runner`] over an injected [`MemoryPort`] so services are wired once and
     /// `memory.budget()` is probed exactly once per [`Runner::run`] invocation.
-    fn build_runner_with_memory<L, S, M>(
+    fn build_runner_with_memory<S, M>(
         self,
-        languages: LanguageRegistrations<L>,
+        languages: LanguageRegistrations<K>,
         pool: WorkerPool<S>,
         memory_port: M,
     ) -> Runner
     where
-        L: Instruments,
         S: SchedulerPort + 'static,
         M: MemoryPort + 'static,
     {
@@ -1231,6 +1252,7 @@ impl<K: Instruments> RunComposer<K> {
             kernels.lower,
             kernels.prepare,
             CatalogService,
+            ryo_language::DictionaryFactory::new(self.kit.clone()),
             self.kit.clone(),
         );
         let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
@@ -1264,6 +1286,8 @@ impl<K: Instruments> RunComposer<K> {
             operators: kernels.operators.clone(),
             symbols: SymbolTableService,
             openers,
+            dictionaries: ryo_language::DictionaryFactory::new(self.kit.clone()),
+            trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
             instruments: self.kit.clone(),
         })));
         let session_report = SharedSessionReport(Arc::new(
@@ -1396,6 +1420,8 @@ where
                 ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
                 self.kit.clone(),
             ),
+            dictionaries: ryo_language::DictionaryFactory::new(self.kit.clone()),
+            trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
             instruments: self.kit.clone(),
         })));
 
@@ -1482,15 +1508,14 @@ where
 
 /// Builds a full production [`Runner`] over the host `sysinfo` memory probe instrumented with
 /// `kit`.
-pub(super) fn build_runner<L, K, S>(
+pub(super) fn build_runner<K, S>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<L>,
+    languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
     kit: K,
 ) -> Runner
 where
-    L: Instruments,
     K: Instruments,
     S: SchedulerPort + 'static,
 {
@@ -1500,15 +1525,14 @@ where
 
 /// Builds a [`Runner`] over an injected [`MemoryPort`] so tests can verify single-probe and
 /// failure-propagation behavior without touching the host OS probe.
-pub(super) fn build_runner_with_memory<L, K, S, M>(
+pub(super) fn build_runner_with_memory<K, S, M>(
     connections: QueryRunConnections,
-    languages: LanguageRegistrations<L>,
+    languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory_port: M,
     kit: K,
 ) -> Runner
 where
-    L: Instruments,
     K: Instruments,
     S: SchedulerPort + 'static,
     M: MemoryPort + 'static,
