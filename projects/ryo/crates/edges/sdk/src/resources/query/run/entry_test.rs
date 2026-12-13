@@ -1020,12 +1020,15 @@ fn check_worker_pool_over() -> RunVerdict {
 /// Minimal real `WalkUseCase` recognizing `.mini` files and emitting one `FunctionRow` per
 /// whitespace-delimited token.
 #[derive(Clone, Copy, Default)]
-struct MiniWalk;
+struct MiniWalk<K> {
+    /// Measurement kit shared with the runner and worker dictionaries.
+    kit: K,
+}
 
 /// Per-file state lent to `MiniWalk`'s fillers.
-struct MiniFileState<'f> {
+struct MiniFileState<'f, K> {
     /// Finished syntax tree for this file.
-    tree: &'f FileTree,
+    tree: &'f FileTree<K>,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -1033,10 +1036,10 @@ struct MiniFileState<'f> {
 }
 
 /// Filler writing `FunctionRow`s from every token of kind `2`.
-struct MiniFunctionItem;
+struct MiniFunctionItem<K>(core::marker::PhantomData<K>);
 
 ryo_language::fills! {
-    MiniFunctionItem => Function, walk(MiniWalk) |file, words, rows| {
+    MiniFunctionItem<K> => Function, walk(MiniWalk<K>) |file, words, rows| {
         for idx in 0_usize..usize::from(file.tree.element_count()) {
             let at = Position::from(u32::try_from(idx).unwrap_or(u32::MAX));
             if file.tree.form_of(at) == ElementForm::Token
@@ -1071,19 +1074,20 @@ macro_rules! all_but_mini {
     };
 }
 
-impl Fillers for MiniWalk {
-    type File<'f> = MiniFileState<'f>;
+impl<K: Instruments> Fillers for MiniWalk<K> {
+    type Instruments = K;
+    type File<'f> = MiniFileState<'f, K>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_mini);
 
     fn function(
         instruments: &impl Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<K>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ConnectionService.filled::<MiniFunctionItem>(instruments, file, words, demand, rows)
+        ConnectionService.filled::<MiniFunctionItem<K>>(instruments, file, words, demand, rows)
     }
 
     fn completeness(_file: &Self::File<'_>) -> FileCompleteness {
@@ -1141,7 +1145,7 @@ impl Fillers for MiniWalk {
     }
 }
 
-impl WalkUseCase for MiniWalk {
+impl<K: Instruments> WalkUseCase for MiniWalk<K> {
     type Scratch = ();
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
@@ -1191,9 +1195,9 @@ impl WalkUseCase for MiniWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, K>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = K>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -1225,8 +1229,7 @@ impl WalkUseCase for MiniWalk {
             file: request.file,
             source: raw,
         };
-        let mut facts =
-            ConnectionService.file_source::<Self, InstrumentsOff>(&mut state, &InstrumentsOff);
+        let mut facts = ConnectionService.file_source::<Self, K>(&mut state, &self.kit);
         visit.visit(FileFacts {
             file: request.file,
             path: request.path,
@@ -1276,6 +1279,7 @@ struct NamedWalkB;
 macro_rules! impl_named_stub_walk {
     ($ty:ident, $named:ident) => {
         impl Fillers for $ty {
+            type Instruments = InstrumentsOff;
             type File<'f> = ();
             type Renderer = ryo_language::NoSyntaxRenderer;
             ryo_language::each_relation!(ryo_language::no_fillers);
@@ -1347,9 +1351,9 @@ macro_rules! impl_named_stub_walk {
             fn walk(
                 &self,
                 _request: WalkRequest<'_>,
-                _tree: &mut FileTreeWriter<'_>,
+                _tree: &mut FileTreeWriter<'_, InstrumentsOff>,
                 _scratch: &mut Self::Scratch,
-                _visit: &mut impl FileVisit,
+                _visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
             ) -> Result<(), WalkError> {
                 Ok(())
             }
@@ -1417,6 +1421,25 @@ impl ProjectEngine for MiniProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
+/// Registers the disk fixture with the runner's measurement kit.
+fn mini_languages<K: Instruments>(kit: K) -> LanguageRegistrations<K> {
+    let mut languages = LanguageRegistrations::<K>::default();
+    let _ordinal = languages
+        .register_walk(
+            LanguageName::from(String::from("mini")),
+            LanguageBuild::from(String::from("mini-test")),
+            NumberedWalk::new(
+                MiniWalk { kit: kit.clone() },
+                ryo_language::DictionaryFactory::new(kit.clone()),
+                kit,
+            )
+            .expect("valid walk"),
+            MiniProjectEngine,
+        )
+        .expect("unique registration");
+    languages
+}
+
 /// Checks `query::run` and `query::run_instrumented` over a real temporary disk repository.
 fn check_run_over_disk_repo() -> RunVerdict {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1426,22 +1449,11 @@ fn check_run_over_disk_repo() -> RunVerdict {
         "let fns = select name, file, span from \"function\";\nemit fns subject \"file\" key(\"span\");",
     )))
     .expect("valid query");
-    let mut languages = LanguageRegistrations::<InstrumentsOff>::default();
-    let _ordinal = languages
-        .register_walk(
-            LanguageName::from(String::from("mini")),
-            LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(
-                MiniWalk,
-                ryo_language::DictionaryFactory::new(InstrumentsOff),
-                InstrumentsOff,
-            )
-            .expect("valid walk"),
-            MiniProjectEngine,
-        )
-        .expect("unique registration");
-    let pool = WorkerPool::current_thread(InstrumentsOff);
-    let runner = Runner::new(languages.clone(), pool.clone(), MemoryBudget::Unbounded);
+    let runner = Runner::new(
+        mini_languages(InstrumentsOff),
+        WorkerPool::current_thread(InstrumentsOff),
+        MemoryBudget::Unbounded,
+    );
     let report = runner
         .run(RunRequest {
             root: dir.path().to_path_buf(),
@@ -1451,7 +1463,12 @@ fn check_run_over_disk_repo() -> RunVerdict {
         .expect("Runner::run succeeds");
 
     let kit = RecordingKit::default();
-    let inst_runner = Runner::instrumented(languages, pool, MemoryBudget::Unbounded, kit.clone());
+    let inst_runner = Runner::instrumented(
+        mini_languages(kit.clone()),
+        WorkerPool::current_thread(kit.clone()),
+        MemoryBudget::Unbounded,
+        kit.clone(),
+    );
     let inst_report = inst_runner
         .run(RunRequest {
             root: dir.path().to_path_buf(),

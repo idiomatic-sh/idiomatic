@@ -43,7 +43,7 @@ struct AllocDemoWalk;
 /// Per-file state lent to `AllocDemoWalk` fillers.
 struct AllocFileState<'f> {
     /// Finished syntax tree.
-    tree: &'f FileTree,
+    tree: &'f FileTree<InstrumentsOff>,
     /// Stable file identifier.
     file: FileId,
     /// Raw source bytes.
@@ -90,6 +90,7 @@ macro_rules! all_but_alloc {
 }
 
 impl Fillers for AllocDemoWalk {
+    type Instruments = InstrumentsOff;
     type File<'f> = AllocFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_alloc);
@@ -97,7 +98,7 @@ impl Fillers for AllocDemoWalk {
     fn function(
         instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<InstrumentsOff>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -209,9 +210,9 @@ impl WalkUseCase for AllocDemoWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, InstrumentsOff>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = InstrumentsOff>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
