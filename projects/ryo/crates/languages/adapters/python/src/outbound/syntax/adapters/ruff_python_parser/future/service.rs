@@ -11,10 +11,9 @@ use super::super::types::{
 };
 use crate::outbound::syntax::types::PythonSourceKind;
 use ruff_python_ast::Stmt;
-use ruff_python_ast::token::{TokenKind, Tokens};
+use ruff_python_ast::StmtImportFrom;
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
-use ruff_python_ast::{StmtImportFrom, StmtTry};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged as _, TextRange};
 use ryo_language::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
 use std::collections::HashSet;
 
@@ -162,23 +161,6 @@ pub(crate) fn module_future_annotations(
         visitor.visit_stmt(statement);
     }
     FutureAnnotations(visitor.enabled.0 && visitor.valid.0)
-}
-
-/// Where `CPython`'s parser refuses a `try` the library reads without an error: an `else` with no `except` before it (`CPython`: "expected
-/// 'except' or 'finally' block", at the `else`). The library refuses a `try` with neither `except` nor `finally`, and nothing else
-/// of this.
-#[must_use = "returns a value that should be used by the caller"]
-pub(crate) fn else_without_except(statement: &StmtTry, tokens: &Tokens) -> Option<TextRange> {
-    if !statement.handlers.is_empty() {
-        return None;
-    }
-    let from = statement.body.last().map_or(statement.start(), Ranged::end);
-    let to = statement.orelse.first()?.start();
-    tokens
-        .in_range(TextRange::new(from, to))
-        .iter()
-        .find(|token| token.kind() == TokenKind::Else)
-        .map(Ranged::range)
 }
 
 /// Where `CPython`'s parser refuses a feature of `from __future__ import ...` it does not know, and what it says: each alias whose

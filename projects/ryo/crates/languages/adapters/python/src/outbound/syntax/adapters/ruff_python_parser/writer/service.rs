@@ -1,7 +1,7 @@
 //! The walker of the engine's node table: one source-order walk of the library's tree that writes every node as it opens, with the
 //! field it fills under its parent, and the tokens between the nodes, and keeps the typed node of each id.
 use super::super::constants::{ELSE_WITHOUT_EXCEPT, ELSE_WITHOUT_EXCEPT_CODE};
-use super::super::future::service::{else_without_except, unknown_futures};
+use super::super::future::service::unknown_futures;
 use super::super::lexical::service::opens;
 use super::super::schemas::{concrete_node_kind, token_kind};
 use super::super::types::{FieldSlotIndex, OpenWalked, ParserRefusal, Said, Strings, Walker};
@@ -24,7 +24,8 @@ use ruff_python_ast::visitor::source_order::{
     SourceOrderVisitor, TraversalSignal, walk_annotation,
 };
 use ruff_python_ast::{AnyNodeRef, Expr, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
-use ruff_text_size::{Ranged as _, TextSize};
+use ruff_python_ast::{StmtTry, token::TokenKind};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 use ryo_language::{
     DiagnosticMetadata, DiagnosticPhase, FieldCode, FieldRequest, NameText, Offset, Position,
     TreeImpact, TreeWrite as _,
@@ -38,6 +39,23 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
 impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
     Walker<'_, '_, '_, I, N>
 {
+    /// Where `CPython`'s parser refuses a `try` the library reads without an error: an `else` with no `except` before it (`CPython`: "expected
+    /// 'except' or 'finally' block", at the `else`). The library refuses a `try` with neither `except` nor `finally`, and nothing else
+    /// of this.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn else_without_except(&self, statement: &StmtTry) -> Option<TextRange> {
+        if !statement.handlers.is_empty() {
+            return None;
+        }
+        let from = statement.body.last().map_or(statement.start(), Ranged::end);
+        let to = statement.orelse.first()?.start();
+        self.parsed_tokens
+            .in_range(TextRange::new(from, to))
+            .iter()
+            .find(|token| token.kind() == TokenKind::Else)
+            .map(Ranged::range)
+    }
+
     /// Where the next token not written starts; the end of the text when every token is written.
     fn next_start(&self) -> Offset {
         self.tokens
@@ -246,7 +264,7 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
             self.strings.push(opened);
         }
         if let AnyNodeRef::StmtTry(statement) = node
-            && let Some(refusal_at) = else_without_except(statement, self.parsed_tokens)
+            && let Some(refusal_at) = self.else_without_except(statement)
         {
             self.refused.push(ParserRefusal {
                 at: refusal_at,
