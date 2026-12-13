@@ -12,7 +12,33 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 2. After that gate passes, finish whole-program profiling and replay verification. Confirm root-selected instruments reach nested components. Verify timing, heap attribution, observer overhead and output equivalence.
 3. Only then run the performance trials below. Keep existing behavior gates active and resume the broader interface test rollout after those trials.
 
-### Language and worker integration
+### Current verified integration
+
+At [`4f53d6337`](https://github.com/idiomatic-sh/idiomatic/commit/4f53d6337), the full workspace check found **4,846 violations across 22 crates**. Compared with the receiver baseline at `cbb067df0`, 107 findings cleared across 15 crates with zero additions. The comparison counts each rule, source path and message with multiplicity. No architecture check was disabled. Profiling remains paused.
+
+| Rule | Removed | Remaining |
+|---|---:|---:|
+| service-operations-on-traits | 16 | 1,957 |
+| component-construction-at-root | 0 | 1,835 |
+| concrete-service-implementation | 3 | 251 |
+| no-collaborator-params | 14 | 211 |
+| service-constructor-kit | 0 | 174 |
+| no-operation-dependency-params | 19 | 172 |
+| role-construction-at-root | 45 | 141 |
+| no-ignored-port-params | 0 | 63 |
+| provider-fill-receivers | 0 | 25 |
+| no-unwrap-or-default | 0 | 9 |
+| contract-operation-receiver | 10 | 8 |
+
+The 107 removals include 42 SDK findings, one CLI finding, 16 in RyoQL, nine in operators, one in the engine, five in the language interface and 33 in the nine providers. The CLI has no remaining findings. All 11 remaining SDK findings concern concrete public return types in cache and report entries. Keep the existing public contract and the checks on consumers while resolving them.
+
+**Local verification.** All 1,774 saved replays passed with wrong-answer controls on this revision, including four new RyoQL validation cases. Formatting, strict workspace Clippy, 2,475 library tests, 24 engine contracts and 22 SDK contracts passed. The engine contract checks two files through one retained reader, with exactly one reader open, one layer open, two walks and independently checked rows. The historical benchmark still opens per file and retains its original measurement scope. The registry regression checks every registered walk without a list of provider names. The TypeScript test separately checks field enumeration at direct link and registration. The SDK checks both cache rounds and agreement between the validation and query roots. Opus passed the latest integrated checker and SDK changes.
+
+**Published evidence.** At 05:27 UTC on December 13, the PR checks for [#789](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069359016) and [#790](https://github.com/idiomatic-sh/idiomatic/actions/runs/49070287076) and manual checks [#787](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069370718) and [#788](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069373063) were running. The latest integration is pushed to `checkpoint/ryo-workers` separately from these PRs.
+
+**Next actions.** Complete the review fixes for shared operator and scalar selection. The language interface still needs the file-dependent receiver conversion and the provider macros still have 25 violations. Check integrated scans for name collisions, import cycles, rule coverage and replay changes. The gate for profiling is a clean full scan.
+
+### Language and worker integration history
 
 | Revision or PR | Verified locally | Still open |
 |---|---|---|
