@@ -44,6 +44,7 @@ use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::{ColumnName, ShapeColumn};
 use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
+use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 
 use super::connections::{
     CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, SharedCheck,
@@ -567,9 +568,7 @@ where
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
-    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
-        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
-    >::new(
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, I>>::new(
         ryo_validate::outbound::check::factory::ryoql(tools.check.clone(), kit.clone()),
         ryo_validate::outbound::judge::factory::plan(tools.lower.clone(), kit.clone()),
         ValidationLanguagesService::new(language.clone(), kit.clone()),
