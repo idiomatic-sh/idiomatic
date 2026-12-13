@@ -226,7 +226,7 @@ command_case!(
     "cli.render.rows",
     "run",
     &["--format", "terminal"],
-    "lines.expected"
+    "lines.expected.capture"
 );
 command_case!(
     RunCommand,

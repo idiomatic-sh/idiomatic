@@ -35,7 +35,7 @@ roles = ["expected"]
 sha256 = "fb41871c4e354016e7d470e855a4738c4f0064ad720fed05f56d4e8eb5d839ee"
 
 [[files]]
-path = "lines.expected"
+path = "lines.expected.capture"
 roles = ["expected"]
 sha256 = "5942bcc6d71df80e791eef902729c4ea576890239b5c2033d7a75042d9f0463a"
 
