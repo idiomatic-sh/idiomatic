@@ -23,7 +23,44 @@ use ryo_language::{
     Relation, SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
 };
 
-use super::service::{GoWalkService, WalkNotes, WalkPorts};
+/// Go walk over its linked provider's reader graph.
+#[derive(Debug)]
+pub(crate) struct GoWalk<I, P> {
+    /// Instruments shared with the relation dispatcher.
+    pub(crate) instruments: I,
+    /// Linked walk dependencies.
+    pub(crate) ports: P,
+}
+
+/// Collaborators lent together when a walk is asked for project notes.
+#[derive(Debug)]
+pub(crate) struct WalkNotes<N, A> {
+    /// Extract the imports from the file view.
+    pub(crate) facts: A,
+    /// Serialize those facts into the project note.
+    pub(crate) codec: N,
+}
+
+/// Collaborators injected into the Go walk use case.
+#[derive(Debug)]
+pub(crate) struct WalkPorts<S, N, F, L, M, V, A, D, K> {
+    /// Dispatch for the relation items of this worker.
+    pub(crate) fills: D,
+    /// Assigns grammar roles once the complete tree is available.
+    pub(crate) fields: F,
+    /// Native file recognition, bound at provider construction.
+    pub(crate) language: L,
+    /// Parser for module manifests.
+    pub(crate) modfile: M,
+    /// Finish the tree and borrow the per-file buffers.
+    pub(crate) views: V,
+    /// Syntax parser adapter.
+    pub(crate) syntax: S,
+    /// Per-file project note collaborators, composed once at link time.
+    pub(crate) notes: WalkNotes<N, A>,
+    /// Grammar kinds for this walk.
+    pub(crate) vocabulary: K,
+}
 
 /// Per-worker scratch buffers kept from file to file by the Go walk.
 #[derive(Debug, Default)]
@@ -61,8 +98,7 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D, K> WalkUseCase
-    for GoWalkService<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
+impl<S, N, I, F, L, M, V, A, D, K> WalkUseCase for GoWalk<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

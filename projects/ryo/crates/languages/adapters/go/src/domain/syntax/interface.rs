@@ -73,3 +73,13 @@ pub(crate) trait Syntax {
     /// Whether a grammar kind carries its own text.
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage;
 }
+
+/// The grammar and field vocabulary exposed by a provider to its walk.
+pub(crate) trait WalkNames {
+    /// Grammar used to classify the same kinds that the vocabulary names.
+    type Grammar: Syntax;
+    /// The selected grammar reader.
+    fn grammar(&self) -> &Self::Grammar;
+    /// All kind, field and fixed names, ordered by their codes.
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary;
+}

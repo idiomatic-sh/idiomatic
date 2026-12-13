@@ -2,6 +2,7 @@
 //! fills it from a walked file (its `fills!` item), or why it is absent; and the names Go states for
 //! the whole run: its kinds and its fields. Go's fillers write no fixed name.
 
+use super::use_case::{GoWalk, WalkNotes, WalkPorts};
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::file_view::types::{GoFile, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
@@ -15,9 +16,9 @@ use crate::domain::relations::collections::relations::{
     static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::relations::interface::{ReadRoles as _, Relations};
-use crate::domain::roles::interface::Roles as _;
-use crate::domain::syntax::interface::Syntax;
+use crate::domain::relations::interface::Relations;
+use crate::domain::roles::interface::Roles;
+use crate::domain::syntax::interface::{Syntax, WalkNames};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -27,49 +28,49 @@ use ryo_language::{
 
 use ryo_language::require_fill_rows;
 
-/// Collaborators lent together when a walk is asked for project notes.
+/// Assemble the walk vocabulary from the selected grammar and field readers.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, A> {
-    /// Extract the imports from the file view.
-    pub(crate) facts: A,
-    /// Serialize those facts into the project note.
-    pub(crate) codec: N,
+pub(crate) struct GoVocabularyService<I, S, R> {
+    /// Instrument the complete vocabulary assembly.
+    instruments: I,
+    /// Classifies grammar elements and produces their ordered names.
+    syntax: S,
+    /// Assigns field codes in the same order as the walk writer.
+    roles: R,
 }
 
-/// Collaborators injected into the Go walk use case.
-#[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, F, L, M, V, A, D, K> {
-    /// Dispatch for the relation items of this worker.
-    pub(crate) fills: D,
-    /// Assigns grammar roles once the complete tree is available.
-    pub(crate) fields: F,
-    /// Native file recognition, bound at provider construction.
-    pub(crate) language: L,
-    /// Parser for module manifests.
-    pub(crate) modfile: M,
-    /// Finish the tree and borrow the per-file buffers.
-    pub(crate) views: V,
-    /// Syntax parser adapter.
-    pub(crate) syntax: S,
-    /// Per-file project note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, A>,
-    /// Grammar kinds for this walk.
-    pub(crate) vocabulary: K,
+impl<I: ryo_language::Instruments, S, R> GoVocabularyService<I, S, R> {
+    /// Bind grammar and field readers at provider construction.
+    pub(crate) const fn new(instruments: I, syntax: S, roles: R) -> Self {
+        Self {
+            instruments,
+            syntax,
+            roles,
+        }
+    }
 }
 
-/// Go walk over its linked provider's reader graph.
-#[derive(Debug)]
-pub(crate) struct GoWalkService<I, P> {
-    /// Instruments shared with the relation dispatcher.
-    pub(super) instruments: I,
-    /// Linked walk dependencies.
-    pub(super) ports: P,
-}
+impl<I: ryo_language::Instruments, S: Syntax, R: Roles> WalkNames for GoVocabularyService<I, S, R> {
+    type Grammar = S;
 
-impl<I: ryo_language::Instruments, P> GoWalkService<I, P> {
-    /// Bind this provider's file walker and relation dispatch to the same kit.
-    pub(crate) const fn new(instruments: I, ports: P) -> Self {
-        Self { instruments, ports }
+    fn grammar(&self) -> &S {
+        &self.syntax
+    }
+
+    fn vocabulary(&self) -> WalkVocabulary {
+        self.instruments.measure(
+            concat!(module_path!(), stringify!(::vocabulary)).into(),
+            || WalkVocabulary {
+                kinds: self.syntax.names(),
+                fields: FieldNames(
+                    self.roles
+                        .fields()
+                        .map(|field| self.roles.field_name(field))
+                        .collect(),
+                ),
+                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            },
+        )
     }
 }
 
@@ -306,10 +307,9 @@ const fn go_coverage(relation: Relation) -> Coverage {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D, K> Fillers
-    for GoWalkService<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
+impl<S, N, I, F, L, M, V, A, D, K> Fillers for GoWalk<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
 where
-    K: Syntax + Send + Sync + 'static,
+    K: WalkNames + Send + Sync + 'static,
     D::Readers: Relations,
     D: ProviderRelations<I> + Send + Sync + 'static,
     S: Send + Sync + 'static,
@@ -337,7 +337,7 @@ where
     each_absent!(absent);
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        self.ports.vocabulary.completeness(file.file.tree)
+        self.ports.vocabulary.grammar().completeness(file.file.tree)
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
@@ -372,23 +372,11 @@ where
     /// Go renders no expression: it has none.
     /// An element that is a leaf holds its text as its word.
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        self.ports.vocabulary.spells(kind)
+        self.ports.vocabulary.grammar().spells(kind)
     }
 
     /// Go's names for the run: every kind at its code and every field at its code, as the walk writes them into the tree.
     fn vocabulary(&self) -> WalkVocabulary {
-        WalkVocabulary {
-            kinds: self.ports.vocabulary.names(),
-            fields: FieldNames(
-                self.ports
-                    .fills
-                    .readers()
-                    .roles()
-                    .fields()
-                    .map(|field| self.ports.fills.readers().roles().field_name(field))
-                    .collect(),
-            ),
-            fixed: FixedNames(Vec::<NameText<'static>>::new()),
-        }
+        self.ports.vocabulary.vocabulary()
     }
 }

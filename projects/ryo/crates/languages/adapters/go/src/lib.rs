@@ -46,7 +46,9 @@ use crate::domain::roles::service::RolesService;
 use crate::domain::siblings::service::SiblingsService;
 use crate::domain::syntax::service::SyntaxService;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::inbound::use_cases::walk::service::{GoWalkService, WalkNotes, WalkPorts};
+use crate::inbound::use_cases::walk::use_case::WalkNotes;
+use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::inbound::use_cases::walk::{service::GoVocabularyService, use_case::GoWalk};
 use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
@@ -172,7 +174,7 @@ where
 }
 
 /// Typed walk selected by both registration and linking.
-type ProviderWalk<I, L, S, N, F> = GoWalkService<
+type ProviderWalk<I, L, S, N, F> = GoWalk<
     I,
     WalkPorts<
         S,
@@ -183,7 +185,7 @@ type ProviderWalk<I, L, S, N, F> = GoWalkService<
         FileViewService<I, ryo_language::CellsService>,
         FactNotesService<I, Names<I, L>>,
         ryo_language::FillService<I, ryo_language::CatalogService, BoundReaders<I, L>>,
-        SyntaxService<I>,
+        GoVocabularyService<I, SyntaxService<I>, RolesService<I>>,
     >,
 >;
 
@@ -221,9 +223,10 @@ where
     let readers = build_readers(instruments.clone(), literals);
     let views = readers.views.clone();
     let names = readers.names.clone();
-    GoWalkService::new(
-        instruments.clone(),
-        WalkPorts {
+    let roles = readers.roles.clone();
+    GoWalk {
+        instruments: instruments.clone(),
+        ports: WalkPorts {
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
@@ -244,9 +247,13 @@ where
                 facts: FactNotesService::new(instruments.clone(), names),
                 codec: postcard(instruments.clone()),
             },
-            vocabulary: SyntaxService::new(instruments),
+            vocabulary: GoVocabularyService::new(
+                instruments.clone(),
+                SyntaxService::new(instruments),
+                roles,
+            ),
         },
-    )
+    }
 }
 
 /// Linked name policy.
