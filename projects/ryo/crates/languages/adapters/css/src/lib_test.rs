@@ -267,10 +267,21 @@ impl crate::domain::syntax::interface::Syntax for RecordingDeclarations {
         }
     }
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
-        self.grammar.spells(kind)
+        if kind
+            == crate::domain::syntax::service::kind_bits(crate::domain::syntax::types::Kind::Node(
+                crate::domain::nodes::types::Node::Stylesheet,
+            ))
+        {
+            ryo_language::TextCarriage::Carries
+        } else {
+            self.grammar.spells(kind)
+        }
     }
     fn completeness(&self, errors: ryo_language::Count) -> ryo_language::FileCompleteness {
-        self.grammar.completeness(errors)
+        ryo_language::FileCompleteness {
+            lexical: ryo_language::SyntaxCompleteness::Incomplete,
+            ..self.grammar.completeness(errors)
+        }
     }
 }
 
@@ -319,6 +330,10 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
         },
         crate::build_parser,
     );
+    let selected = crate::domain::syntax::service::kind_bits(
+        crate::domain::syntax::types::Kind::Node(crate::domain::nodes::types::Node::Stylesheet),
+    );
+    assert_eq!(walk.spells(selected), ryo_language::TextCarriage::Carries);
     let names = walk.vocabulary();
     let expected_kinds = crate::domain::syntax::service::kinds()
         .map(crate::domain::syntax::service::kind_name)
@@ -357,25 +372,39 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
             .expect("recorded token pairs")
             .contains(&Token::RightParenthesis)
     );
-    crate::outbound::syntax::fixtures::contract::with_table(
-        &walk.ports.syntax,
-        "a{color:red}",
-        |tree| {
-            let roles = (0..u32::try_from(usize::from(tree.element_count()))
-                .expect("small stylesheet"))
-                .map(ryo_language::Position::from)
-                .filter_map(|at| {
-                    let code = u16::from(tree.field_of(at));
-                    (code != 0).then(|| (u32::from(tree.span_of(at).start), code))
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(
-                roles,
-                [(2, 2), (8, 1)],
-                "selected name and value codes in the tree"
-            );
-        },
-    );
+    let source = "a{color:red}";
+    crate::outbound::syntax::fixtures::contract::with_table(&walk.ports.syntax, source, |tree| {
+        use crate::domain::file_view::types::{CssFile, Decodings, Syntax};
+        let file = CssFile {
+            syntax: Syntax {
+                table: tree,
+                text: source.as_bytes().into(),
+                file: ryo_language::FileId::from(0_u32),
+                decodings: &Decodings::default(),
+            },
+            line_starts: &mut Vec::new(),
+        };
+        assert_eq!(
+            walk.completeness(&file),
+            ryo_language::FileCompleteness {
+                syntax: ryo_language::SyntaxCompleteness::Complete,
+                lexical: ryo_language::SyntaxCompleteness::Incomplete,
+            }
+        );
+        let roles = (0..u32::try_from(usize::from(tree.element_count()))
+            .expect("small stylesheet"))
+            .map(ryo_language::Position::from)
+            .filter_map(|at| {
+                let code = u16::from(tree.field_of(at));
+                (code != 0).then(|| (u32::from(tree.span_of(at).start), code))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            roles,
+            [(2, 2), (8, 1)],
+            "selected name and value codes in the tree"
+        );
+    });
 }
 
 impl crate::domain::syntax::interface::FieldCodes for RecordingDeclarations {

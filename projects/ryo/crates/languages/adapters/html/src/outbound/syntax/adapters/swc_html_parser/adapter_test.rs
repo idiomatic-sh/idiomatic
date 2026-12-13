@@ -295,7 +295,13 @@ fn selected_last_token() -> Result<String, String> {
         QuietKit,
         crate::SyntaxService::new(QuietKit),
         |kit, grammar| {
-            crate::outbound::syntax::composition::build_syntax_with(kit, grammar, CommentWriter)
+            crate::outbound::syntax::factory::swc_html_parser(
+                kit,
+                CommentWriter,
+                grammar,
+                crate::build_bases(kit),
+                ryo_language::SourceTextService::owned(kit),
+            )
         },
         std::convert::identity,
     );

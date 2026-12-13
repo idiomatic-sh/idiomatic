@@ -18,7 +18,7 @@ use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::service::HtmlVocabularyService;
 use crate::inbound::use_cases::walk::use_case::HtmlWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::composition::build_syntax;
+use crate::outbound::syntax::composition::build_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
@@ -68,6 +68,36 @@ type ProviderWalk<S, I, V, A = SyntaxService<I>> = HtmlWalk<
         >,
     >,
 >;
+
+/// Choose how to resolve the document base and individual attribute URLs.
+fn build_bases<I>(instruments: I) -> impl domain::bases::interface::Bases + Send + Sync
+where
+    I: Instruments,
+{
+    domain::bases::service::BasesService::new(
+        ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
+            instruments.clone(),
+        ),
+        ryo_language::TargetsService,
+        instruments,
+    )
+}
+
+/// Bind the HTML parser to the document resolver and the provider's source reader.
+fn build_syntax<I>(
+    instruments: I,
+    grammar: impl Attributes + Properties + Send + Sync,
+) -> impl SyntaxPort
+where
+    I: Instruments,
+{
+    build_parser(
+        instruments.clone(),
+        grammar,
+        build_bases(instruments.clone()),
+        ryo_language::SourceTextService::owned(instruments),
+    )
+}
 
 /// Build the concrete HTML walk with the selected parser and kit.
 fn build_walk<I>(

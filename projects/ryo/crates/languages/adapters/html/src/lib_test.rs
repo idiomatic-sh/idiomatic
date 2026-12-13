@@ -321,6 +321,69 @@ fn selected_view_reaches_direct_and_nested_relation_reads() {
     );
 }
 
+/// Prefix the URL chosen by each independent resolver.
+struct TaggedTargets(&'static str);
+
+impl ryo_language::Targets for TaggedTargets {
+    fn reach_of(&self, written: ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach {
+        ryo_language::TargetsService.reach_of(written)
+    }
+
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: ryo_language::WrittenTarget<'_>,
+    ) -> ryo_language::ResolvedTarget {
+        let target = ryo_language::TargetsService.resolve_target(located, written);
+        format!("{}{}", self.0, target.as_ref()).into()
+    }
+}
+
+#[test]
+fn selected_source_base_and_attribute_resolvers_reach_reference_rows() {
+    use crate::inbound::use_cases::walk::fixtures::CountingKit;
+    let reads = CountingKit {
+        selected: Some("language.source.prefix".into()),
+        ..CountingKit::default()
+    };
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let walk = crate::walk_with(
+        QuietKit,
+        crate::SyntaxService::new(QuietKit),
+        |kit, grammar| {
+            crate::build_parser(
+                kit,
+                grammar,
+                crate::domain::bases::service::BasesService::new(
+                    TaggedTargets("base/"),
+                    TaggedTargets("attr/"),
+                    kit,
+                ),
+                ryo_language::SourceTextService::owned(reads.clone()),
+            )
+        },
+        |inner| RecordingView {
+            inner,
+            seen: std::sync::Arc::clone(&seen),
+        },
+    );
+    let summary = FillProbe::new(&walk, QuietKit)
+        .fill(
+            SourcePath::from("docs/index.html"),
+            SyntaxSource(br#"<base href="manual/"><a href="guide.html">Guide</a>"#),
+            Relation::Reference,
+            all_columns(Count::from(5_usize)),
+        )
+        .expect("read selected references");
+    assert_eq!(summary.rows, Count::from(2_usize));
+    assert_eq!(reads.enters.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(reads.leaves.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(
+        seen.lock().expect("recorded targets").as_slice(),
+        ["attr/docs/manual", "attr/base/docs/manual/guide.html"]
+    );
+}
+
 /// Treat a custom attribute as the only URL on anchors.
 #[derive(Clone)]
 struct CustomLinks {
@@ -354,10 +417,21 @@ impl crate::domain::syntax::interface::Syntax for CustomLinks {
         }
     }
     fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
-        self.grammar.spells(kind)
+        if kind
+            == crate::domain::syntax::service::kind_bits(Kind::Node(
+                crate::domain::nodes::types::Node::Element,
+            ))
+        {
+            ryo_language::TextCarriage::Carries
+        } else {
+            self.grammar.spells(kind)
+        }
     }
     fn completeness(&self, errors: Count) -> ryo_language::FileCompleteness {
-        self.grammar.completeness(errors)
+        ryo_language::FileCompleteness {
+            lexical: ryo_language::SyntaxCompleteness::Incomplete,
+            ..self.grammar.completeness(errors)
+        }
     }
 }
 
@@ -418,6 +492,10 @@ fn selected_attributes_control_both_dom_targets_and_reference_rows() {
             seen: std::sync::Arc::clone(&seen),
         }
     });
+    let selected = crate::domain::syntax::service::kind_bits(Kind::Node(
+        crate::domain::nodes::types::Node::Element,
+    ));
+    assert_eq!(walk.spells(selected), ryo_language::TextCarriage::Carries);
     let names = walk.vocabulary();
     let expected_kinds = crate::domain::syntax::service::kinds()
         .map(crate::domain::syntax::service::kind_name)
@@ -452,13 +530,31 @@ fn selected_dom_encoding_controls_keys_nodes_and_roles() {
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::service::kind_of;
     use ryo_language::{PropertyText, TreeRead as _, TreeText as _};
-    let parser = crate::build_syntax(
+    let walk = crate::walk_with(
         QuietKit,
         CustomLinks {
             grammar: crate::SyntaxService::new(QuietKit),
         },
+        crate::build_syntax,
+        std::convert::identity,
     );
-    crate::outbound::syntax::fixtures::contract::with_tree(&parser, "<p>x</p>", |tree| {
+    let source = "<!doctype html><p>x</p>";
+    crate::outbound::syntax::fixtures::contract::with_tree(&walk.ports.syntax, source, |tree| {
+        let mut scratch = HtmlScratch::default();
+        let file = HtmlFile {
+            tree,
+            source: source.as_bytes().into(),
+            file: FileId::from(0_u32),
+            line_starts: &mut scratch.line_starts,
+            text_scratch: &mut scratch.text_scratch,
+        };
+        assert_eq!(
+            walk.completeness(&file),
+            ryo_language::FileCompleteness {
+                syntax: ryo_language::SyntaxCompleteness::Complete,
+                lexical: ryo_language::SyntaxCompleteness::Incomplete,
+            }
+        );
         let count = u32::try_from(usize::from(tree.element_count())).expect("small DOM");
         let element = (0..count)
             .map(Position::from)
