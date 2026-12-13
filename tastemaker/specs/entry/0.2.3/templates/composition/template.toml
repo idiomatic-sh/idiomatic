@@ -1,0 +1,57 @@
+description = "Inject the inbound workflow into a single SDK handle."
+why = "Only build selects implementations. Compose passes the supplied workflow unchanged to the constructor."
+content = '''
+//! Wiring for {{ resource }} {{ part }}.
+{% if scaffold | default(false) %}
+use super::entry::{ {{- part | pascal }}Entry, {{ part | pascal }}Inputs};
+compile_error!("TM: import the same {{ part | pascal }}UseCase contract as the entry");
+
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts<U: {{ part | pascal }}UseCase> {
+    pub(crate) workflow: U,
+}
+
+pub(crate) fn compose<U: {{ part | pascal }}UseCase>(
+    parts: {{ resource | pascal }}{{ part | pascal }}Parts<U>,
+) -> {{ part | pascal }}Entry<U> {
+    {{ part | pascal }}Entry::new(parts.workflow)
+}
+
+pub(crate) fn build(
+    inputs: {{ part | pascal }}Inputs,
+) -> {{ part | pascal }}Entry<impl {{ part | pascal }}UseCase> {
+    let workflow = compile_error!("TM: construct the workflow using the supplied inputs");
+    compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow })
+}
+{% else %}
+pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts;
+pub(crate) fn compose(parts: {{ resource | pascal }}{{ part | pascal }}Parts) {}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/composition.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/composition.rs" = '''
+pub(crate) struct MapsLocateParts<U> { pub(crate) workflow: U }
+pub(crate) fn compose<U>(parts: MapsLocateParts<U>) -> LocateEntry<U> {
+    LocateEntry::new(parts.workflow)
+}
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/composition.rs" = '''
+pub(crate) struct MapsLocateParts<U> { pub(crate) workflow: U }
+'''
+then.findings = [
+  { rule = "composition#template", path = "src/resources/maps/locate/composition.rs" },
+]

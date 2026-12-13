@@ -1,0 +1,83 @@
+description = "Bind the provider kit once when constructing the path classifier."
+why = "The walk uses LanguageServicePort::recognizes with one path and the same measuring kit on every call."
+content = '''
+{% if scaffold | default(false) -%}
+//! File recognition for {{ lang }}.
+
+use super::interface::LanguageServicePort;
+compile_error!("TM: bind the instrument, source path and recognition types");
+
+pub(crate) struct LanguageService<I> {
+    instruments: I,
+}
+
+impl<I: Instruments> LanguageService<I> {
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> LanguageServicePort for LanguageService<I> {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        compile_error!("TM: classify the path under the supplied instruments using the provider policy")
+    }
+}
+{% endif -%}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+file = 'src/domain/language/service.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The generated provider declaration satisfies the contract.'
+given.files.'src/domain/language/service.rs' = '''
+//! Native path recognition and file classification.
+
+use super::constants::EXTENSION;
+use super::interface::LanguageServicePort;
+use ryo_language::{Recognition, SourcePath};
+
+fn reads(path: SourcePath<'_>) -> Recognition {
+    if <&str>::from(path).ends_with(EXTENSION) { Recognition::Reads } else { Recognition::Declines }
+}
+
+/// Native file classification measured by the kit bound when linking the provider.
+#[derive(Debug)]
+pub(crate) struct LanguageService<I> {
+    /// The provider's measuring kit.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> LanguageService<I> {
+    /// Binds the kit once for all path queries.
+    #[must_use = "returns the language service"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> LanguageServicePort for LanguageService<I> {
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LanguageService.recognizes)
+            )));
+        let answer = reads(path);
+        self.instruments.leave(start, &[]);
+        answer
+    }
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The provider is missing its recognition component.'
+then.findings = [{ rule = 'language-recognition-service#count', path = '.' }]

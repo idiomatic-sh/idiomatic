@@ -1,0 +1,105 @@
+description = "The fake of one outbound port, in the port's own fixtures directory: what the core's tests stand in for the port with."
+why = "A fake lives beside the port it stands in for, in `outbound/<port>/fixtures/fake.rs`, so the port's contract and its fake are colocated and the crate keeps no fixtures module of its own. The file imports the port's trait and declares `<Port>Fake`, the struct that implements it, and the shared rule `core-fakes` holds it to implementing that trait and no other. It is compiled for the crate's own tests ; the port's module file declares it under that gate (`module-declares`)."
+content = '''
+//! The fake of the `{{ part }}` port: what the core's tests stand in for it with.
+
+use super::super::interface::{{ part | pascal }}OutboundPort;
+
+{% if scaffold | default(false) %}use super::super::errors::{{ part | pascal }}Error;
+use super::super::types::{ {{ part | pascal }}Report, {{ part | pascal }}Request };
+{% endif %}
+/// What the core's tests stand in for `{{ part }}` with.
+pub(crate) struct {{ part | pascal }}Fake;
+
+impl {{ part | pascal }}OutboundPort for {{ part | pascal }}Fake {
+{% if scaffold | default(false) %}
+    fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
+        compile_error!("TM: implement the fake response and failure behavior for request")
+    }
+{% endif %}
+}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The port's directory name: the stem of every name in it." }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.file = 'fixtures/fake.rs'
+given.params = { part = 'names' }
+given.files.'fixtures/fake.rs' = '''
+//! The fake of the `names` port: what the core's tests stand in for it with.
+
+use super::super::interface::NamesOutboundPort;
+
+/// What the core's tests stand in for `names` with.
+pub(crate) struct NamesFake;
+
+impl NamesOutboundPort for NamesFake {}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.file = 'fixtures/fake.rs'
+given.params = { part = 'names' }
+given.files.'fixtures/fake.rs' = '''
+//! The fake of the `names` port: what the core's tests stand in for it with.
+
+use super::super::interface::NamesOutboundPort;
+
+/// A fake.
+pub(crate) struct NamesFake;
+
+impl NamesOutboundPort for NamesFake {
+    fn stored(&self, name: &str) -> Option<&'static str> {
+        (name == "Ada").then_some("hello, Ada")
+    }
+}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+given.file = 'fixtures/fake.rs'
+given.params = { part = 'names' }
+then.findings = [
+  { rule = 'fake#count', path = '.' },
+]
+
+[[scenarios]]
+id = 'fake-struct-named-port'
+scenario = 'The fake struct is not named for the port.'
+given.file = 'fixtures/fake.rs'
+given.params = { part = 'names' }
+given.files.'fixtures/fake.rs' = '''
+//! The fake of the `names` port: what the core's tests stand in for it with.
+
+use super::super::interface::NamesOutboundPort;
+
+/// What the core's tests stand in for `names` with.
+pub(crate) struct StoredNames;
+
+impl NamesOutboundPort for StoredNames {}
+
+#[cfg(test)]
+#[path = "fake_test.rs"]
+mod tests;
+'''
+then.findings = [
+  { rule = 'fake#template', path = 'fixtures/fake.rs' },
+  { rule = 'fake#template', path = 'fixtures/fake.rs' },
+]

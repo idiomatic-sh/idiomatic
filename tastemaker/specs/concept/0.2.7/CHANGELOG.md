@@ -1,0 +1,21 @@
+## 0.2.7
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.2.6
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.2.5
+
+Share concept checks with specialized layouts without placing generic templates over native files.
+
+Scaffold a public ServicePort named for the concept. The kind-suffix rule checks the directory stem and distinguishes executable contracts from markers and associated data.
+
+## 0.2.4
+
+- Rewrite service-shape query for published tm 0.1.4 compatibility.
+
+# concept 0.2.3
+
+Test support stays inside the crate under test.

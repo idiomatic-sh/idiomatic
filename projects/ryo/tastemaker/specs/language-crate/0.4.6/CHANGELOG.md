@@ -1,0 +1,97 @@
+## 0.4.6
+
+Use the updated contracts for independently scaffolded roles.
+
+## 0.4.5
+
+Use the updated contracts for independently scaffolded roles.
+
+# language-crate 0.4.4
+
+Inherit public contract checks from the spec that defines the API.
+
+# language-crate 0.4.3
+
+Compose the same worker and recognition contracts in every provider.
+
+# language-crate 0.4.2
+
+Check provider items against their actual external traits. Bind link readers to ManifestItem and distinguish reader and fill generators.
+
+# language-crate 0.4.1
+
+Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
+
+# language-crate 0.4.0
+
+Expose provider linking and registration. Keep the walk and project implementations private.
+
+# 0.3.7
+
+Place file recognition once through its provider spec with shared concept checks.
+
+Use language 0.5.18 and exercise the ServicePort naming convention in the provider service scenarios.
+
+# 0.3.6
+
+Use language 0.5.17 with the corrected provider entry point documentation.
+
+# 0.3.5
+
+Apply the reader-bound walk contract to each language crate.
+
+# 0.3.4
+
+Require common walk and project builders for both language entry points.
+
+# 0.3.3
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+# 0.3.2
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
+# 0.3.1
+
+Select language 0.5.13 and exercise the shared injection rules on specialized vocabulary and syntax services.
+
+# 0.3.0
+
+Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
+
+# 0.2.8
+
+Use the explicit project entry source in the language contract.
+
+# 0.2.7
+
+Use the language spec with explicit named relation capabilities.
+
+# 0.2.6
+
+Apply the language service ownership contract at provider composition.
+
+# 0.2.5
+
+Require complete port and adapter layouts, including their interfaces and shared contracts.
+
+# 0.2.4
+
+Require every outbound adapter to run its own port contract directly from an active test.
+
+# 0.2.3
+
+Apply language 0.5.9 to every provider. Each executable vocabulary service still needs independent replay coverage.
+
+# 0.2.2
+
+Require independent operation coverage of both entry points of every specialized keyed relation fill.
+
+# 0.2.1
+
+Place constant refinement declarations and admit development-only replay tooling.
+
+# 0.2.0
+
+Require independently runnable captured operations at the executable placements of this crate.

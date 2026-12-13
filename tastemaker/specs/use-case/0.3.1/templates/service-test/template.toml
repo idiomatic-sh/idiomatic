@@ -1,0 +1,38 @@
+description = "Exercise the use case’s service through its application contract."
+why = "A focused proof calls the service through its contract with independently supplied instruments."
+content = '''
+//! Exercise the local service for `{{ part }}`.
+{% if scaffold | default(false) %}
+use super::service::{{ part | pascal }}Service;
+
+#[test]
+fn checks_the_operation_contract() {
+    let kit = compile_error!("TM: supply instruments for the local service proof");
+    let service = {{ part | pascal }}Service::new(kit);
+    compile_error!("TM: exercise the service through its contract and assert success and refusal")
+}
+{% endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case name." }
+
+[given]
+file = 'service_test.rs'
+params = { part = 'greet' }
+
+[[scenarios]]
+id = 'focused-proof'
+scenario = 'The service test exercises a refusal through the operation contract.'
+given.files.'service_test.rs' = '''
+#[test]
+fn blank_name() {
+    let service = GreetService::new(instrumentation::Off);
+    assert!(matches!(service.greet(GreetRequest { text: " ".to_owned() }), Err(GreetError::Empty)));
+}
+'''
+
+[[scenarios]]
+id = 'missing-test'
+scenario = 'A placed service test cannot disappear.'
+then.findings = [{ rule = '#count', path = '.' }]
