@@ -152,6 +152,27 @@ def manifests(directory):
         yield manifest, sha256(raw).hexdigest(), tomllib.loads(raw.decode())
 
 
+def workload_files(manifest, files):
+    """Keep logical artifact names distinct from byte-preserving storage names."""
+    artifacts = []
+    seen = set()
+    for file in files:
+        path = file["path"]
+        # A literal source or answer can be stored as e.g. input.ts.capture.
+        # Preserve its logical extension, directories and complete byte identity.
+        # A native capture such as input.capture has no underlying extension.
+        logical = path
+        if path.endswith(".capture"):
+            original = path.removesuffix(".capture")
+            if Path(original).suffix not in ("", ".capture"):
+                logical = original
+        if logical in seen:
+            raise ValueError(f"{manifest}: ambiguous workload artifact {logical}")
+        seen.add(logical)
+        artifacts.append((logical, file["sha256"], sorted(file["roles"])))
+    return sorted(artifacts)
+
+
 def inventory(directory, selected=None):
     """Separate component captures from workflow answers in one pass over the manifests."""
     workflows = defaultdict(Counter)
@@ -192,10 +213,7 @@ def inventory(directory, selected=None):
             scoped = {
                 "format": capture.get("format", 1),
                 "operations": capture["operations"][operation],
-                "files": sorted(
-                    (f["path"], f["sha256"], sorted(f["roles"]))
-                    for f in capture["files"]
-                ),
+                "files": workload_files(manifest, capture["files"]),
             }
             workload = sha256(
                 json.dumps(scoped, sort_keys=True, default=str).encode()

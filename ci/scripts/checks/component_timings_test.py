@@ -10,6 +10,7 @@ from ci.scripts.checks.component_replays import (
     captures,
     dispatched_key,
     verify_report,
+    workload_files,
 )
 from ci.scripts.checks.component_replays_test import finished, sample
 
@@ -104,6 +105,58 @@ probe = 1
     assert sibling.digest != original.digest and sibling.workload == original.workload
     path.write_text(fixture.replace("pinned", "changed"))
     assert captures(tmp_path)["probe"][FIXTURE].workload != original.workload
+
+
+def test_literal_capture_storage_rename_keeps_only_identical_work_priceable(tmp_path):
+    path = tmp_path / "tests/fixtures" / FIXTURE
+    path.parent.mkdir(parents=True)
+    original = """[[files]]
+path = "source/input.ts"
+roles = ["input"]
+sha256 = "source"
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "answer"
+[components]
+probe = "src/probe/service.rs"
+[operations]
+probe = 1
+"""
+
+    def read(manifest):
+        path.write_text(manifest)
+        return captures(tmp_path)["probe"]
+
+    baseline = read(original)
+    renamed = original.replace("input.ts", "input.ts.capture").replace(
+        "expected.txt", "expected.txt.capture"
+    )
+    candidate = read(renamed)
+    assert baseline[FIXTURE].digest != candidate[FIXTURE].digest
+    assert timings.common_captures(baseline, candidate) == {FIXTURE: FIXTURE}
+
+    for old, new in [
+        ('sha256 = "source"', 'sha256 = "other"'),
+        ('sha256 = "answer"', 'sha256 = "other"'),
+        ('["expected"]', '["input"]'),
+        ("source/", "other/"),
+        ("input.ts", "input.js"),
+        ("expected.txt", "other.txt"),
+        ("input.ts.capture", "input.ts.capture.capture"),
+        ("probe = 1", "probe = 2"),
+    ]:
+        assert not timings.common_captures(baseline, read(renamed.replace(old, new)))
+    with pytest.raises(ValueError, match="ambiguous workload artifact"):
+        read(renamed.replace("expected.txt.capture", "source/input.ts"))
+
+
+def test_native_capture_extension_is_part_of_the_workload():
+    file = {"path": "input.capture", "sha256": "same", "roles": ["input"]}
+    for path in ("input", "input.capture.capture"):
+        assert workload_files(FIXTURE, [file]) != workload_files(
+            FIXTURE, [dict(file, path=path)]
+        )
 
 
 def test_missing_and_unstable_points_fail_closed():
