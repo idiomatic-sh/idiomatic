@@ -255,7 +255,7 @@ fn number(block: BlockNodeId) -> BlockNumber {
 /// Assigns `FileTree` preorder positions from `scratch.arena`, releases arena scratch, remaps
 /// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
 pub(in super::super) fn finalize_flow_positions(
-    input: FlowInput<'_>,
+    input: FlowInput<ryo_language::NameText<'_>>,
     tree: &FileTree<impl ryo_language::Instruments>,
     root: NodeIndex,
     node_count: Count,
@@ -424,7 +424,7 @@ pub(in super::super) trait OxcGraphCollection {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
 }
 
-impl<I: ryo_language::Instruments, F, N, D> OxcGraphCollection for OxcPasses<I, F, N, D> {
+impl<I: ryo_language::Instruments, F, N, D, T> OxcGraphCollection for OxcPasses<I, F, N, D, T> {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
         let mark = self
             .instruments

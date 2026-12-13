@@ -26,7 +26,7 @@ use oxc_regular_expression::{
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
     ByteSlice, ByteSpan, ChildOrdinal, FileTree, Integer, NameText, Offset, Position, ToolMessage,
-    TreeRead as _, Trees as _, TreesService,
+    TreeRead as _,
 };
 
 /// Maps an `oxc_regular_expression` AST node kind onto a domain `PatternNode`.
@@ -418,7 +418,7 @@ impl<'a> Visit<'a> for PatternElementCollector<'_> {
 
 /// Scans `tree` for regex carriers, parses each with `oxc_regular_expression`, and populates `out`.
 fn collect_patterns(
-    bytes: ByteSlice<'_>,
+    source: NameText<'_>,
     tree: &FileTree<impl ryo_language::Instruments>,
     decoded: &TokenSpellings,
     semantics: Option<&SemanticFacts>,
@@ -426,7 +426,6 @@ fn collect_patterns(
 ) {
     out.carriers.clear();
     out.elements.clear();
-    let source = TreesService.readable_text(bytes).0;
     let mut carriers = Vec::new();
     collect_literal_carriers(tree, source, &mut carriers);
     collect_constructor_carriers(tree, source, decoded, semantics, &mut carriers);
@@ -534,7 +533,9 @@ pub(in super::super) trait PatternCollection {
     );
 }
 
-impl<I: ryo_language::Instruments, F, N, D> PatternCollection for OxcPasses<I, F, N, D> {
+impl<I: ryo_language::Instruments, F, N, D, T: ryo_language::Trees> PatternCollection
+    for OxcPasses<I, F, N, D, T>
+{
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,
@@ -550,7 +551,13 @@ impl<I: ryo_language::Instruments, F, N, D> PatternCollection for OxcPasses<I, F
                 stringify!(::),
                 stringify!(OxcPasses.pattern_facts)
             )));
-        collect_patterns(bytes, tree, decoded, semantics, out);
+        collect_patterns(
+            self.trees.readable_text(bytes).0,
+            tree,
+            decoded,
+            semantics,
+            out,
+        );
         self.instruments.leave(mark, &[]);
     }
 }

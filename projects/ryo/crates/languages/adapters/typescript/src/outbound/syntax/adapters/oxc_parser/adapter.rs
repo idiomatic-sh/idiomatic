@@ -48,15 +48,14 @@ use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
 use ryo_language::{
     ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset,
-    SourceTextService, SourceWords, SyntaxAcceptance, Trees as _, TreesService, WalkError,
-    WordForm,
+    SourceTextService, SourceWords, SyntaxAcceptance, Trees as _, WalkError, WordForm,
 };
 
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxOxcParserAdapter<I, F, N, D> {
+pub(crate) struct SyntaxOxcParserAdapter<I, F, N, D, T> {
     /// File-level passes sharing the adapter instrument kit.
-    passes: OxcPasses<I, F, N, D>,
+    passes: OxcPasses<I, F, N, D, T>,
 }
 
 /// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
@@ -292,7 +291,8 @@ impl<
     F: crate::domain::fields::interface::Fields + Send + Sync,
     N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
     D: ryo_language::Decoded + Send + Sync,
-> SyntaxPort<I> for SyntaxOxcParserAdapter<I, F, N, D>
+    T: ryo_language::Trees + Send + Sync,
+> SyntaxPort<I> for SyntaxOxcParserAdapter<I, F, N, D, T>
 {
     type Scratch = OxcWalkScratch;
 
@@ -332,7 +332,7 @@ impl<
 
     fn read_flow(
         &self,
-        input: FlowInput<'_>,
+        input: FlowInput<SyntaxSource<'_>>,
         tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
@@ -436,16 +436,18 @@ impl<
     F: crate::domain::fields::interface::Fields + Send + Sync,
     N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
     D: ryo_language::Decoded + Send + Sync,
-> SyntaxOxcParserAdapter<I, F, N, D>
+    T: ryo_language::Trees + Send + Sync,
+> SyntaxOxcParserAdapter<I, F, N, D, T>
 {
     /// Bind all Oxc passes to the kit supplied by the composition root.
-    pub(crate) const fn new(instruments: I, fields: F, roles: N, decoded: D) -> Self {
+    pub(crate) const fn new(instruments: I, fields: F, roles: N, decoded: D, trees: T) -> Self {
         Self {
             passes: OxcPasses {
                 instruments,
                 fields,
                 roles,
                 decoded,
+                trees,
             },
         }
     }
@@ -520,13 +522,17 @@ impl<
     /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
     fn collect_flow(
         &self,
-        input: FlowInput<'_>,
+        input: FlowInput<SyntaxSource<'_>>,
         tree: &FileTree<impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
     ) {
-        let readable = TreesService.readable_text(ByteSlice::from(input.text.0)).0;
+        let readable = self
+            .passes
+            .trees
+            .readable_text(ByteSlice::from(input.text.0))
+            .0;
         let allocator = take_allocator(scratch);
         let parsed = Parser::new(
             &allocator,
@@ -584,7 +590,11 @@ impl<
         drop(parsed);
         return_allocator(scratch, allocator);
         finalize_flow_positions(
-            input,
+            FlowInput {
+                text: readable,
+                dialect: input.dialect,
+                scope: input.scope,
+            },
             tree,
             root,
             node_count,

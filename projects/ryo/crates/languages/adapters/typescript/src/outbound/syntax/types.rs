@@ -29,9 +29,9 @@ pub(crate) enum FlowScope {
 
 /// Borrowed source input, dialect, and requested granularity for `SyntaxPort::read_flow`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct FlowInput<'a> {
-    /// Borrowed TypeScript/JavaScript source bytes.
-    pub text: SyntaxSource<'a>,
+pub(crate) struct FlowInput<S> {
+    /// Source bytes at the port boundary or the decoded prefix during projection.
+    pub text: S,
     /// Dialect used to parse `text`.
     pub dialect: Dialect,
     /// Control-flow granularity to materialize.

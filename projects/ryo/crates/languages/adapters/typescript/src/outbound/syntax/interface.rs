@@ -43,7 +43,7 @@ pub(crate) trait SyntaxPort<I: ryo_language::Instruments>: Send + Sync {
     /// the same `oxc_semantic` pass.
     fn read_flow(
         &self,
-        input: FlowInput<'_>,
+        input: FlowInput<SyntaxSource<'_>>,
         tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,

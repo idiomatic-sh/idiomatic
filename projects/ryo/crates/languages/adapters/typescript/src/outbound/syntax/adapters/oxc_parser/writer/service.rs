@@ -126,7 +126,9 @@ fn write_leaf(
     }
 }
 
-impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded> OxcPasses<I, F, N, D> {
+impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
+    OxcPasses<I, F, N, D, T>
+{
     /// Writes all linked properties on a node directly into `builder`.
     fn write_properties(
         &self,
@@ -266,8 +268,8 @@ pub(in super::super) trait TreeProjection {
     );
 }
 
-impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded> TreeProjection
-    for OxcPasses<I, F, N, D>
+impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T> TreeProjection
+    for OxcPasses<I, F, N, D, T>
 {
     fn write_tree(
         &self,

@@ -25,10 +25,7 @@ use oxc_ast_visit::Visit;
 use oxc_parser::Parser;
 use oxc_semantic::{Scoping, SemanticBuilderReturn};
 use oxc_span::Span;
-use ryo_language::{
-    ByteSlice, ByteSpan, FileTree, NameText, Offset, Position, TreeRead as _, Trees as _,
-    TreesService,
-};
+use ryo_language::{ByteSlice, ByteSpan, FileTree, NameText, Offset, Position, TreeRead as _};
 
 /// Maps an Oxc `IdentifierReference` or `BindingIdentifier` start offset onto its exact `FileTree`
 /// position, disambiguating shorthand properties/specifiers (`{ x }`, `import { x }`, `export { x }`).
@@ -226,14 +223,13 @@ pub(in super::super) fn populate_semantics_from_return(
 
 /// Lazily computes `oxc_semantic` binding facts and semantic early errors without CFG construction.
 pub(in super::super) fn collect_semantics(
-    text: SyntaxSource<'_>,
+    readable: NameText<'_>,
     dialect: Dialect,
     tree: &FileTree<impl ryo_language::Instruments>,
     allocator: &Allocator,
     sorted_idents: &mut Vec<IdentPlace>,
     out: &mut SemanticFacts,
 ) {
-    let readable = TreesService.readable_text(ByteSlice::from(text.0)).0;
     let source_str = <&str>::from(readable);
     let source_type = source_type_of(dialect);
     let parsed = Parser::new(allocator, source_str, source_type)
@@ -267,7 +263,9 @@ pub(in super::super) trait SemanticAnalysis {
     );
 }
 
-impl<I: ryo_language::Instruments, F, N, D> SemanticAnalysis for OxcPasses<I, F, N, D> {
+impl<I: ryo_language::Instruments, F, N, D, T: ryo_language::Trees> SemanticAnalysis
+    for OxcPasses<I, F, N, D, T>
+{
     fn semantic_facts(
         &self,
         text: SyntaxSource<'_>,
@@ -285,7 +283,7 @@ impl<I: ryo_language::Instruments, F, N, D> SemanticAnalysis for OxcPasses<I, F,
             )));
         let allocator = take_allocator(scratch);
         collect_semantics(
-            text,
+            self.trees.readable_text(ByteSlice::from(text.0)).0,
             dialect,
             tree,
             &allocator,

@@ -664,7 +664,7 @@ pub(in super::super) trait LeafProjection {
         out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
     );
 }
-impl<I: ryo_language::Instruments, F, N, D> LeafProjection for OxcPasses<I, F, N, D> {
+impl<I: ryo_language::Instruments, F, N, D, T> LeafProjection for OxcPasses<I, F, N, D, T> {
     fn attach_leaves(
         &self,
         parsed: &ParserReturn<'_>,

@@ -89,7 +89,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
 
     fn read_flow(
         &self,
-        input: FlowInput<'_>,
+        input: FlowInput<SyntaxSource<'_>>,
         _tree: &FileTree<I>,
         _scratch: &mut Self::Scratch,
         out: &mut FlowFacts,

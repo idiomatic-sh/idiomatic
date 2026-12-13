@@ -440,7 +440,7 @@ where
 
     fn read_flow(
         &self,
-        input: FlowInput<'_>,
+        input: FlowInput<SyntaxSource<'_>>,
         tree: &FileTree<I>,
         scratch: &mut Self::Scratch,
         out: &mut FlowFacts,
@@ -526,6 +526,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             crate::domain::fields::service::FieldsService,
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
+            ryo_language::TreesService,
         ),
         reads: AtomicUsize::new(0_usize),
         semantics: AtomicUsize::new(0_usize),

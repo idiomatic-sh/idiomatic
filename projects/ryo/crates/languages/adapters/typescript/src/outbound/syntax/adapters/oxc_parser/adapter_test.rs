@@ -35,6 +35,8 @@ enum Ask {
     PiggybackedSemanticsMatchesStandalone,
     /// The same injected classifier serves nested holders in both files.
     LinkedClassifier,
+    /// A measured prefix reader is shared by the lazy passes.
+    LinkedPrefixReader,
 }
 
 /// Adapter test input.
@@ -46,6 +48,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_linked_prefix_reader_runs_inside_each_lazy_pass"),
+        word: Word::Succeeds,
+        input: || Ask::LinkedPrefixReader,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("linked_classifier_reaches_nested_holders_across_files"),
         word: Word::Succeeds,
@@ -119,6 +127,7 @@ where
         crate::domain::fields::service::FieldsService,
         crate::numbered_fields(instruments),
         ryo_language::DecodedService,
+        ryo_language::TreesService,
     )
 }
 
@@ -127,6 +136,7 @@ fn subject(ask: Input) -> Value {
     let adapter = parser(crate::fixtures::contract::QuietKit);
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::LinkedPrefixReader => check_linked_prefix(),
         Ask::LinkedClassifier => check_linked_classifier(),
         Ask::EmptyRoot => {
             let elements = elements_of(&adapter, "");
@@ -450,6 +460,7 @@ fn check_linked_classifier() -> String {
         crate::domain::fields::service::FieldsService,
         roles,
         ryo_language::DecodedService,
+        ryo_language::TreesService,
     );
     for text in ["const a = 1;", "const b = 2;"] {
         let _elements = elements_of(&parser, text);
@@ -459,5 +470,94 @@ fn check_linked_classifier() -> String {
         }
         holders.clear();
     }
+    String::new()
+}
+
+/// Supply a measured reader for the lazy passes and check its position in each trace.
+fn check_linked_prefix() -> String {
+    let log = OxcPassLog::default();
+    let adapter = SyntaxOxcParserAdapter::new(
+        log.clone(),
+        crate::domain::fields::service::FieldsService,
+        crate::numbered_fields(log.clone()),
+        ryo_language::DecodedService,
+        ryo_language::SourceTextService::new(&log),
+    );
+    let source = SyntaxSource(b"const pattern = /ab+/;");
+    let dialect = Dialect::TypeScript;
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
+    let mut file_writer = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
+    );
+    let mut buffers = WalkBuffers::default();
+    let mut scratch = super::types::OxcWalkScratch::default();
+    if let Err(error) = adapter.read(
+        source,
+        dialect,
+        &mut file_writer,
+        &mut buffers,
+        &mut scratch,
+    ) {
+        return format!("could not parse source: {error:?}");
+    }
+    let finalized = finished(&mut file_writer);
+    let _initial = log.completed();
+    let prefix = PointName::from("language.source.prefix");
+    adapter.read_semantics(
+        source,
+        dialect,
+        finalized,
+        &mut scratch,
+        &mut buffers.semantics,
+    );
+    assert_eq!(
+        log.completed(),
+        [
+            prefix,
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::semantics::service::OxcPasses.semantic_facts"
+            )
+        ]
+    );
+    adapter.read_patterns(
+        source,
+        finalized,
+        &buffers.decoded,
+        Some(&buffers.semantics),
+        &mut buffers.patterns,
+    );
+    assert_eq!(
+        log.completed(),
+        [
+            prefix,
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::patterns::service::OxcPasses.pattern_facts"
+            )
+        ]
+    );
+    adapter.read_flow(
+        FlowInput {
+            text: source,
+            dialect,
+            scope: FlowScope::Full,
+        },
+        finalized,
+        &mut scratch,
+        &mut buffers.flow,
+        None,
+    );
+    assert_eq!(
+        log.completed(),
+        [
+            prefix,
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::flow::service::OxcPasses.project_graph"
+            ),
+            PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow"
+            )
+        ]
+    );
     String::new()
 }

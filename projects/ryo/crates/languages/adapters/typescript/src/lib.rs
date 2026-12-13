@@ -214,6 +214,7 @@ where
                 domain::fields::service::FieldsService,
                 numbered_fields(instruments.clone()),
                 ryo_language::DecodedService,
+                ryo_language::TreesService,
             ),
             embedded: TypeScriptEmbeddedReaders {
                 vue: vue(instruments.clone()),
