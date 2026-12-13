@@ -2,7 +2,7 @@
 
 ## 0.1.6
 
-Resolve bare and `self::` parameter types against data structs in the same Rust module as the function, trait or implementation. A collaborator trait in another crate can share the name. Require an unconditional declaration as evidence. An import alone, a conditional struct or a declaration outside a nested function’s block cannot establish a local match. Keep explicit trait paths, bounds, collaborator-holding structs and unresolved names subject to the check.
+Resolve bare and `self::` parameter types against data structs in the same Rust module as the function, trait or implementation. A collaborator trait in another crate can share the name. Require an unconditional declaration as evidence. Conditional derives preserve the declaration. Treat imported names, conditional declarations, block-local functions, enums and aliases conservatively. Keep explicit trait paths, bounds, collaborator-holding structs and unresolved names subject to the check.
 
 Follow qualified associated types returned directly or exposed to callbacks, matching both the trait and the associated type. The spec includes composition and factory files as evidence while leaving root functions free to wire dependencies.
 
