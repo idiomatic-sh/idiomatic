@@ -33,7 +33,6 @@ use crate::connection::types::{
     RenderSupport, WalkRequest,
 };
 use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase};
-use crate::project::service::absent;
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use crate::{FileTreeFactory, FileTrees as _};
@@ -220,7 +219,7 @@ macro_rules! absent_manifests {
             fn $module<Worker>(
                 &self,
             ) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-                absent(AbsenceCause::NoSuchConstruct)
+                Support::absent(AbsenceCause::NoSuchConstruct)
             }
         )*
     };

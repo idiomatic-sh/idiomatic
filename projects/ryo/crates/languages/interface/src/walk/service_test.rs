@@ -30,7 +30,6 @@ use crate::connection::types::{
     WordRequest,
 };
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
-use crate::project::service::absent;
 use crate::{Dictionaries as _, DictionaryFactory};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::{Instruments, Off};
@@ -186,7 +185,7 @@ struct StubProjectUseCase;
 macro_rules! absent_unit_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
         $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, (), Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::absent(AbsenceCause::NoManifests)
         })*
     };
 }
