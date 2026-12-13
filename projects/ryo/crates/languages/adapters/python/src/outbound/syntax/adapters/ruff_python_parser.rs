@@ -1,6 +1,6 @@
 //! The `ruff_python_parser` syntax adapter.
 
-mod adapter;
+pub(crate) mod adapter;
 #[cfg(test)]
 mod adapter_test;
 mod annotation;
