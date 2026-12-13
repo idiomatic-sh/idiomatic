@@ -1,5 +1,5 @@
 //! Fixed grammar numbering, unknown codes and vocabulary coverage.
-use super::service::{kind_bits, kind_of, kinds};
+use super::service::{KIND_COUNT, kind_bits, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
@@ -9,6 +9,8 @@ use ryo_language::KindBits;
 
 #[derive(Clone, Copy)]
 enum Question {
+    /// Difference between parser vocabulary size and walk capacity.
+    VocabularySize,
     /// Which kinds of the vocabulary are not the kind their number stands for.
     KindsLostByTheirNumber,
     /// What kind a number nothing stands for is.
@@ -30,6 +32,9 @@ type Failure = ();
 
 fn subject(question: Input) -> Value {
     match question {
+        Question::VocabularySize => {
+            Answer::Count(kinds().count().abs_diff(usize::from(KIND_COUNT)))
+        }
         Question::KindsLostByTheirNumber => Answer::Count(
             kinds()
                 .filter(|each| kind_of(kind_bits(*each)) != *each)
@@ -45,6 +50,12 @@ fn subject(question: Input) -> Value {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("the_walk_admits_every_grammar_slot"),
+        word: Word::Succeeds,
+        input: || Question::VocabularySize,
+        expect: Expect::Value(Answer::Count(0)),
+    },
     Case {
         name: CaseName("every_kind_survives_its_number"),
         word: Word::Succeeds,

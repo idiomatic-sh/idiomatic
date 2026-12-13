@@ -3,7 +3,6 @@
 //! roles when requested, lazily hydrates `Elements` on first semantic fill, and lends the walked
 //! file to the caller's `ParsedVisit`.
 
-use crate::domain::extras::types::Extra;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 use crate::domain::fields::types::TokenBitWord;
@@ -19,7 +18,7 @@ use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
 
 use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::tokens::types::Token;
+
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
@@ -37,7 +36,6 @@ use ryo_language::{
     TreeRead as _, TreeText as _, TreeWrite as _, UnknownName, WalkError, WalkRequest,
 };
 use std::fmt::Write as _;
-use strum::EnumCount as _;
 
 /// Open node frame kept while lazily hydrating `Elements` from `FileTree`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -448,9 +446,7 @@ where
 {
     type Scratch = RustScratch;
 
-    const KIND_COUNT: Count = ryo_language::count_from_le_bytes(
-        (Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes(),
-    );
+    const KIND_COUNT: Count = crate::domain::syntax::service::KIND_COUNT;
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
