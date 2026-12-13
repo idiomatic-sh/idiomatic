@@ -44,10 +44,11 @@ use domain::specs::service::SpecsService;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::roles::service::RolesService;
 use crate::domain::siblings::service::SiblingsService;
+use crate::domain::syntax::service::SyntaxService;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::walk::use_case::GoWalk;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::inbound::use_cases::walk::{service::GoVocabularyService, use_case::GoWalk};
 use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
@@ -184,7 +185,7 @@ type ProviderWalk<I, L, S, N, F> = GoWalk<
         FileViewService<I, ryo_language::CellsService>,
         FactNotesService<I, Names<I, L>>,
         ryo_language::FillService<I, ryo_language::CatalogService, BoundReaders<I, L>>,
-        GoVocabularyService<I>,
+        SyntaxService<I>,
     >,
 >;
 
@@ -245,7 +246,7 @@ where
                 facts: FactNotesService::new(instruments.clone(), names),
                 codec: postcard(instruments.clone()),
             },
-            vocabulary: GoVocabularyService::new(instruments),
+            vocabulary: SyntaxService::new(instruments),
         },
     }
 }

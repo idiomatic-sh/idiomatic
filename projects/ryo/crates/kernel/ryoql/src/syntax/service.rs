@@ -22,15 +22,18 @@ pub trait SyntaxEnv: Send + Sync {
     /// The injected recorder or Off.
     type Instruments: Instruments;
 }
+/// Public name retained for callers of the RyoQL syntax reader.
+pub use DocumentSyntaxService as SyntaxService;
+
 /// RyoQL grammar reader bound to its instrumentation.
 #[derive(Debug)]
-pub struct SyntaxService<E: SyntaxEnv> {
+pub struct DocumentSyntaxService<E: SyntaxEnv> {
     /// Retained document grammar.
     documents: E::Documents,
     /// Recorder supplied when constructing this service.
     instruments: E::Instruments,
 }
-impl<E: SyntaxEnv> SyntaxService<E> {
+impl<E: SyntaxEnv> DocumentSyntaxService<E> {
     /// Bind the grammar and recorder for the lifetime of this service.
     #[must_use = "use the constructed syntax reader to parse the source"]
     pub const fn new(documents: E::Documents, instruments: E::Instruments) -> Self {
@@ -221,7 +224,7 @@ fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxE
     }
 }
 
-impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
+impl<E: SyntaxEnv> Syntax for DocumentSyntaxService<E> {
     ///
     /// # Errors
     ///

@@ -3,7 +3,6 @@
 //! the whole run: its kinds and its fields. Go's fillers write no fixed name.
 
 use super::use_case::{GoWalk, WalkNotes, WalkPorts};
-use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::file_view::types::{GoFile, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
@@ -20,11 +19,6 @@ use crate::domain::relations::collections::relations::{
 use crate::domain::relations::interface::{ReadRoles as _, Relations};
 use crate::domain::roles::interface::Roles as _;
 use crate::domain::syntax::interface::Syntax;
-use crate::domain::syntax::{
-    interface::ReadSyntax,
-    service::{kind_names, kind_of},
-    types::Kind,
-};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -33,55 +27,6 @@ use ryo_language::{
 };
 
 use ryo_language::require_fill_rows;
-
-/// Grammar vocabulary for the linked provider.
-#[derive(Debug)]
-pub(crate) struct GoVocabularyService<I> {
-    /// Instruments used to build the vocabulary.
-    instruments: I,
-}
-
-impl<I: ryo_language::Instruments> GoVocabularyService<I> {
-    /// Bind the vocabulary to the provider's kit.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<I: ryo_language::Instruments> Syntax for GoVocabularyService<I> {
-    fn completeness<'f>(&self, tree: impl ReadSyntax<'f>) -> FileCompleteness {
-        let coverage = if usize::from(tree.errors()) == 0 {
-            SyntaxCompleteness::Complete
-        } else {
-            SyntaxCompleteness::Incomplete
-        };
-        FileCompleteness {
-            syntax: coverage,
-            lexical: coverage,
-        }
-    }
-    fn names(&self) -> ryo_language::WalkKinds {
-        kind_names(&self.instruments)
-    }
-    fn spells(&self, kind: KindBits) -> TextCarriage {
-        if matches!(
-            kind_of(kind),
-            Kind::Token(_)
-                | Kind::Extra(
-                    Extra::Whitespace
-                        | Extra::Error
-                        | Extra::ModWord
-                        | Extra::ModLParen
-                        | Extra::ModRParen
-                        | Extra::ModComment
-                )
-        ) {
-            TextCarriage::Carries
-        } else {
-            TextCarriage::Omitted
-        }
-    }
-}
 
 /// Use the same catalog for the worker bounds and the relation methods.
 macro_rules! relations {
