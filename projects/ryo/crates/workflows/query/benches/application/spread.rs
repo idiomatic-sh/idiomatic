@@ -217,26 +217,30 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Trees = ryo_tree::FileTreeFactory<I>;
-    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
-    type Language = ReplayLanguage<I>;
+    type Trees = ryo_tree::FileTreeFactory<InnerOff>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
+    type Language = ReplayLanguage<InnerOff>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<I>;
+    type Operators = OperatorCatalogService<InnerOff>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
-    type Locate = LocateService<I>;
+    type Run = RunService<
+        KernelsService<CompareService<InnerOff>, InnerOff>,
+        StopsService<InnerOff>,
+        InnerOff,
+    >;
+    type Locate = LocateService<InnerOff>;
     type Spread = SchedulerCrossFileSpread<S, I>;
-    type Budget = UnboundedBudget<I>;
+    type Budget = UnboundedBudget<InnerOff>;
     type Missing = ReplayMissing;
-    type Instruments = I;
+    type Instruments = InnerOff;
 }
 
 /// Prepared state for [`SpreadReplay`].
@@ -352,31 +356,34 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        // This replay owns the scheduler spread, not its engine caller. The enclosing engine
+        // starts receive before spread and finishes cross_file after it. Keep both outside
+        // the component clock. The workflow points test covers the shared recorder path.
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
             language: ReplayLanguage(PhantomData),
-            dictionaries: ryo_symbols::DictionaryFactory::new(state.kit.clone()),
-            trees: ryo_tree::FileTreeFactory::new(state.kit.clone()),
+            dictionaries: ryo_symbols::DictionaryFactory::new(InnerOff),
+            trees: ryo_tree::FileTreeFactory::new(InnerOff),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(state.kit.clone()),
+            operators: OperatorCatalogService::new(InnerOff),
             symbols: SymbolTableService,
             run: RunService::new(
-                KernelsService::new(CompareService::new(state.kit.clone()), state.kit.clone()),
-                StopsService::new(state.kit.clone()),
-                state.kit.clone(),
+                KernelsService::new(CompareService::new(InnerOff), InnerOff),
+                StopsService::new(InnerOff),
+                InnerOff,
             ),
-            locate: LocateService::new(state.kit.clone()),
+            locate: LocateService::new(InnerOff),
             spread: SchedulerCrossFileSpread::new(sched, state.kit.clone()),
-            budget: UnboundedBudget::new(state.kit.clone()),
+            budget: UnboundedBudget::new(InnerOff),
             missing: ReplayMissing,
             projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(state.kit.clone()),
-                ryo_relations::row_writer::service::RowWriterService::new(state.kit.clone()),
-                state.kit.clone(),
+                ryo_relations::cells::service::RowEncoder::new(InnerOff),
+                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+                InnerOff,
             ),
-            instruments: state.kit.clone(),
+            instruments: InnerOff,
         });
         let root = RootPath::from("/repo".to_owned());
         let scope = ProjectSearchScope::Undeclared;
