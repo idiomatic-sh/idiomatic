@@ -64,6 +64,7 @@ impl ManifestReaders for FakeManifestReaders {
 #[must_use = "constructs a fake-backed project use case for unit tests"]
 pub(crate) fn fake_project(
     reader: ManifestReadingFake,
+    files: impl ryo_language::Files + Send + Sync + 'static,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
     Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
@@ -71,7 +72,7 @@ pub(crate) fn fake_project(
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
         ProjectPorts {
-            files: ryo_language::FilesService::new(crate::fixtures::contract::QuietKit),
+            files,
             manifests: crate::domain::manifests::service::ManifestsService::new(
                 crate::fixtures::contract::QuietKit,
             ),
@@ -104,7 +105,10 @@ pub(crate) fn fake_resolve_counts(
     reader: ManifestReadingFake,
     request: &ProjectRequest<'_>,
 ) -> Result<(usize, usize), ryo_language::ProjectError> {
-    let contract = fake_project(reader);
+    let contract = fake_project(
+        reader,
+        ryo_language::FilesService::new(crate::fixtures::contract::QuietKit),
+    );
     let resolved = ryo_language::project::interface::ProjectUseCase::resolve(&contract, request)?;
     Ok((
         resolved.derived.packages.entries.len(),

@@ -1,12 +1,16 @@
 //! Project resolution preserves valid manifests, reports malformed manifests, and links the files only when a relation of the links
 //! is asked for.
 
-use super::fixtures::fake_resolve_counts;
+use super::fixtures::{fake_project, fake_resolve_counts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::projects::{WORKSPACE, project, request};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use ryo_language::Relation;
 use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::{Files, ManifestName, PrimaryFileRole, Relation, SourcePath};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// Whether the run asks for a relation of the links between the files.
 #[derive(Clone, Copy, Debug)]
@@ -65,9 +69,49 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
     ))
 }
 
+/// Classifier that checks the exact manifest list received from the selected reader.
+struct CheckingFiles(Arc<AtomicUsize>);
+
+impl Files for CheckingFiles {
+    fn primary_role_from_manifests(
+        &self,
+        path: SourcePath<'_>,
+        names: impl Iterator<Item = ManifestName>,
+    ) -> PrimaryFileRole {
+        let names: Vec<_> = names.map(<&str>::from).collect();
+        assert_eq!(names, ["package.json"]);
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        if <&str>::from(path)
+            .rsplit('/')
+            .next()
+            .is_some_and(|base| names.contains(&base))
+        {
+            PrimaryFileRole::Configuration
+        } else {
+            PrimaryFileRole::Source
+        }
+    }
+}
+
+/// Classification is independent of the production project's broader manifest list.
+fn check_file_roles() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let contract = fake_project(ManifestReadingFake, CheckingFiles(Arc::clone(&calls)));
+    assert_eq!(
+        contract.primary_role(SourcePath::from("web/package.json")),
+        PrimaryFileRole::Configuration
+    );
+    assert_eq!(
+        contract.primary_role(SourcePath::from("web/tsconfig.json")),
+        PrimaryFileRole::Source
+    );
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+    check_file_roles();
     let owned = request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
     let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake, req));
     assert_eq!(counts, Ok((1, 0)));
