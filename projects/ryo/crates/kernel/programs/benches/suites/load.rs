@@ -188,20 +188,21 @@ fn load_case(
 }
 
 /// The same format checks the captured plan outside the measured operation.
-type ReplaySnapshots = ryo_programs::ProgramSnapshotService<
-    PreparedSnapshotGraph<ryo_replay::ComponentKit>,
-    ryo_replay::ComponentKit,
->;
+type ReplaySnapshots<I> = ryo_programs::ProgramSnapshotService<PreparedSnapshotGraph<I>, I>;
 /// Extract the refusal-free program pool and verify the restored rule projections.
 pub(crate) struct SnapshotReplay;
 
 impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
     const OPERATION: OperationId = OperationId::new("programs.snapshot");
-    type Prepared = (ryo_programs::Programs, ReplaySnapshots);
+    type Prepared = (
+        ryo_programs::Programs,
+        ReplaySnapshots<ryo_replay::ComponentKit>,
+        ReplaySnapshots<Off>,
+    );
     type Expected = LoadExpected;
     type Output<'a> = (
         Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>,
-        &'a ReplaySnapshots,
+        &'a ReplaySnapshots<Off>,
     );
     fn prepare(
         capture: &Capture,
@@ -219,13 +220,17 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
         let service =
             ryo_programs::ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit);
         Ok(Preparation {
-            prepared: (loaded.programs, service),
+            prepared: (
+                loaded.programs,
+                service,
+                ryo_programs::ProgramSnapshotService::new(prepared_snapshots(Off), Off),
+            ),
             expected,
         })
     }
 
-    fn run((programs, encoder): &mut Self::Prepared) -> Self::Output<'_> {
-        (encoder.snapshot_programs(programs), encoder)
+    fn run((programs, encoder, verifier): &mut Self::Prepared) -> Self::Output<'_> {
+        (encoder.snapshot_programs(programs), verifier)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

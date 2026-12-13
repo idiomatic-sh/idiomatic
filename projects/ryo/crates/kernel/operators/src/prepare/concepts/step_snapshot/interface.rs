@@ -18,6 +18,11 @@ pub(crate) trait StepSnapshots {
         pools: &mut PoolEncoder,
     ) -> Vec<BoundNodeSnapshot>;
 
+    /// Compile each distinct regular expression once.
+    fn compile_regex(
+        &self,
+        pattern: &PatternString,
+    ) -> Result<regex::bytes::Regex, PreparedRestoreFault>;
     /// Decode and check the shared compiled glob.
     fn compile_glob_entry(
         &self,
