@@ -30,7 +30,8 @@ use domain::model_resolution::interface::ModelResolution;
 use domain::model_resolution::service::ModelResolutionService;
 use domain::model_resolution::types::ResolutionBuilder;
 use domain::model_schedule::service::ModelScheduleService;
-use domain::model_view::types::ModelBuilder;
+use domain::model_view::service::ModelViewService;
+use domain::model_view::types::ModelPasses;
 use domain::string_annotations::interface::StringAnnotations;
 use domain::unresolved_names::interface::UnresolvedNames as _;
 pub use types::PythonPoint;
@@ -132,7 +133,11 @@ where
 
 /// Share the lexical policies across whole fills, keyed lookups and annotations.
 fn lexical_facts<I>(
-    builder: impl domain::model_view::interface::BuildModel<Instruments = I> + Clone + Send + Sync,
+    view: impl domain::model_view::interface::ModelView
+    + domain::model_view::interface::BuildModel<Instruments = I>
+    + Clone
+    + Send
+    + Sync,
     names: impl ModelNames + Clone + Send + Sync,
     instruments: I,
 ) -> impl LexicalFacts + Clone + Send + Sync
@@ -140,7 +145,7 @@ where
     I: Instruments,
 {
     let ports = domain::lexical_facts::types::LexicalPorts {
-        view: domain::model_view::service::ModelViewService::new(builder),
+        view,
         labels: names.batch(instruments.clone()),
         builtins: domain::qualification::types::BuiltinWriter {
             qualification: domain::qualification::service::QualificationService,
@@ -418,8 +423,8 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type Builder = ModelBuilder<
-        I,
+    type Builder = ModelViewService<Self::Passes, I>;
+    type Passes = ModelPasses<
         <ModelLexicalService as ModelLexical>::Builder<I, ModelLexicalService, ModelNamesService>,
         <ModelDeclarationsService as ModelDeclarations>::Builder<
             I,
@@ -463,6 +468,14 @@ fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>:
 where
     I: Instruments,
 {
+    ModelViewService::new(model_passes(&instruments), instruments)
+}
+
+/// Select all semantic passes for the production worker and its substitution tests.
+fn model_passes<I>(instruments: &I) -> <PythonSemantics as SemanticProvider<I>>::Passes
+where
+    I: Instruments,
+{
     let resolution = ModelResolutionService;
     let lexical = ModelLexicalService;
     let declarations = ModelDeclarationsService;
@@ -490,7 +503,7 @@ where
         resolution,
         instruments: instruments.clone(),
     };
-    ModelBuilder {
+    ModelPasses {
         lexical: lexical_pass,
         declarations: declarations_pass,
         definitions: definitions_pass,
@@ -513,6 +526,5 @@ where
         ),
         names,
         routing: definitions,
-        instruments,
     }
 }

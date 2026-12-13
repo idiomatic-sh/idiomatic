@@ -295,28 +295,29 @@ fn with_schedule(
     action: Option<crate::domain::model::types::BindingAction>,
     expected: crate::domain::model_flow::types::FlowState,
 ) -> Value {
-    use super::types::ModelBuilder;
     use crate::fixtures::contract::QuietKit;
 
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
     let probe = FlowProbe::default();
-    let bound = crate::model_builder(probe.clone());
-    let custom = ModelBuilder {
-        lexical: bound.lexical,
-        declarations: bound.declarations,
-        definitions: bound.definitions,
-        resolution: bound.resolution,
-        schedule: SelectedSchedule {
-            calls: &calls,
-            action,
+    let bound = crate::model_passes(&probe);
+    let custom = super::service::ModelViewService::new(
+        super::types::ModelPasses {
+            lexical: bound.lexical,
+            declarations: bound.declarations,
+            definitions: bound.definitions,
+            resolution: bound.resolution,
+            schedule: SelectedSchedule {
+                calls: &calls,
+                action,
+            },
+            flow: bound.flow,
+            names: bound.names,
+            routing: bound.routing,
         },
-        flow: bound.flow,
-        names: bound.names,
-        routing: bound.routing,
-        instruments: probe.clone(),
-    };
+        probe.clone(),
+    );
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         "x = y\n",
@@ -454,31 +455,33 @@ fn with_lookups() -> Value {
     let declarations = std::cell::Cell::new(0);
     let definitions = std::cell::Cell::new(0);
     let resolution = std::cell::Cell::new(0);
-    let bound = crate::model_builder(QuietKit);
-    let custom = super::types::ModelBuilder {
-        lexical: bound.lexical,
-        declarations: DeclarationsBuilder {
-            lexical: LexicalProbe(&declarations),
-            declarations: SelectedPosition(Position::from(31)),
-            instruments: QuietKit,
+    let bound = crate::model_passes(&QuietKit);
+    let custom = super::service::ModelViewService::new(
+        super::types::ModelPasses {
+            lexical: bound.lexical,
+            declarations: DeclarationsBuilder {
+                lexical: LexicalProbe(&declarations),
+                declarations: SelectedPosition(Position::from(31)),
+                instruments: QuietKit,
+            },
+            definitions: DefinitionsBuilder {
+                lexical: LexicalProbe(&definitions),
+                declarations: SelectedPosition(Position::from(32)),
+                names: ImportHead,
+                instruments: QuietKit,
+            },
+            resolution: ResolutionBuilder {
+                lexical: LexicalProbe(&resolution),
+                resolution: SelectedPosition(Position::from(33)),
+                instruments: QuietKit,
+            },
+            schedule: bound.schedule,
+            flow: bound.flow,
+            names: bound.names,
+            routing: bound.routing,
         },
-        definitions: DefinitionsBuilder {
-            lexical: LexicalProbe(&definitions),
-            declarations: SelectedPosition(Position::from(32)),
-            names: ImportHead,
-            instruments: QuietKit,
-        },
-        resolution: ResolutionBuilder {
-            lexical: LexicalProbe(&resolution),
-            resolution: SelectedPosition(Position::from(33)),
-            instruments: QuietKit,
-        },
-        schedule: bound.schedule,
-        flow: bound.flow,
-        names: bound.names,
-        routing: bound.routing,
-        instruments: QuietKit,
-    };
+        QuietKit,
+    );
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(

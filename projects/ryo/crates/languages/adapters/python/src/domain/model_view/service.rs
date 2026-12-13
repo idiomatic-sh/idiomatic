@@ -1,7 +1,9 @@
 //! Lazily build and read the provider's selected semantic stages.
 
 use super::interface::{BuildModel, ModelView};
-use super::types::{Built, ModelInput, ModelPart, ModelRead, PartState, SemanticModel};
+use super::types::{
+    Built, ModelInput, ModelPart, ModelPasses, ModelRead, PartState, SemanticModel,
+};
 use crate::domain::model_declarations::interface::BuildDeclarations;
 use crate::domain::model_definitions::interface::BuildDefinitions;
 use crate::domain::model_definitions::interface::ModelDefinitions;
@@ -22,27 +24,34 @@ use crate::domain::model_schedule::constants::LAZY_ANNOTATIONS_FROM;
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_schedule::types::ScheduleSource;
 
-/// The semantic passes selected for the worker's relation reads.
+/// Build requested stages lazily for each file on the worker's recorder.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelViewService<M> {
-    /// The provider's lazy model builder.
-    builder: M,
+pub(crate) struct ModelViewService<P, I> {
+    /// Lexical, resolution and flow passes selected at the root.
+    passes: P,
+    /// Recorder shared with the worker's semantic passes.
+    instruments: I,
 }
 
-impl<M: BuildModel> ModelViewService<M> {
-    /// Bind the model builder once at the provider root.
-    pub(crate) const fn new(builder: M) -> Self {
-        Self { builder }
+impl<P, I: ryo_language::Instruments> ModelViewService<P, I> {
+    /// Bind the semantic passes and their recording kit at the provider root.
+    pub(crate) const fn new(passes: P, instruments: I) -> Self {
+        Self {
+            passes,
+            instruments,
+        }
     }
 }
 
-impl<M: BuildModel> ModelView for ModelViewService<M> {
-    fn read<'v, I>(&self, input: ModelInput<'v, I>, part: ModelPart) -> ModelRead<'v, I>
+impl<P, I> ModelView for ModelViewService<P, I>
+where
+    Self: BuildModel<Instruments = I>,
+{
+    fn read<'v, K>(&self, input: ModelInput<'v, K>, part: ModelPart) -> ModelRead<'v, K>
     where
-        I: ryo_language::Instruments,
+        K: ryo_language::Instruments,
     {
-        self.builder
-            .built(input.model, input.built, part, input.tree);
+        self.built(input.model, input.built, part, input.tree);
         ModelRead {
             model: input.model,
             table: input.table,
@@ -63,7 +72,7 @@ impl<
     F: ModelFlow,
     N: ModelNames,
     A: ModelDefinitions,
-> BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>
+> BuildModel for ModelViewService<ModelPasses<L, C, D, R, S, F, N, A>, I>
 {
     type Instruments = I;
     fn built(
@@ -74,6 +83,7 @@ impl<
         tree: TypedTree<'_, '_>,
     ) {
         if part != ModelPart::Nothing && built.lexical == PartState::Pending {
+            // Keep the original model-builder point and source for saved replays.
             let mark = self
                 .instruments
                 .enter(ryo_language::PointName::from(concat!(
@@ -81,25 +91,35 @@ impl<
                     stringify!(::),
                     stringify!(ModelBuilder.prepare_lexical)
                 )));
-            self.names.clear_words(model.words.get_mut());
-            self.lexical
+            self.passes.names.clear_words(model.words.get_mut());
+            self.passes
+                .lexical
                 .build(&mut model.lexical, &mut model.names, tree);
-            self.declarations.build(&mut model.lexical, tree);
-            self.definitions
-                .build(&mut model.definitions, &model.lexical, &model.names, tree);
+            self.passes.declarations.build(&mut model.lexical, tree);
+            self.passes.definitions.build(
+                &mut model.definitions,
+                &model.lexical,
+                &model.names,
+                tree,
+            );
             if self
+                .passes
                 .routing
                 .routed(&mut model.lexical, &model.definitions, tree)
                 == Routing::Moved
             {
-                self.definitions
-                    .build(&mut model.definitions, &model.lexical, &model.names, tree);
+                self.passes.definitions.build(
+                    &mut model.definitions,
+                    &model.lexical,
+                    &model.names,
+                    tree,
+                );
             }
             built.lexical = PartState::Ready;
             self.instruments.leave(mark, &[]);
         }
         if part == ModelPart::Resolution && built.resolution == PartState::Pending {
-            self.resolution.build(
+            self.passes.resolution.build(
                 &mut model.resolution,
                 &model.definitions,
                 &model.lexical,
@@ -122,7 +142,7 @@ impl<
             } else {
                 BindingAnnotationTiming::Immediate
             };
-            self.schedule.build(
+            self.passes.schedule.build(
                 &mut model.schedule,
                 ScheduleSource {
                     lexical: &model.lexical,
@@ -131,7 +151,7 @@ impl<
                     timing,
                 },
             );
-            self.flow.build(
+            self.passes.flow.build(
                 &mut model.flow,
                 FlowSource {
                     names: &model.names,
@@ -144,15 +164,15 @@ impl<
             built.flow = PartState::Ready;
         }
         if part == ModelPart::ReadsByName && built.reads_by_name == PartState::Pending {
-            self.flow.list_reads(&mut model.flow);
+            self.passes.flow.list_reads(&mut model.flow);
             built.reads_by_name = PartState::Ready;
         }
         if part == ModelPart::ShadowsByBinding && built.shadows_by_binding == PartState::Pending {
-            self.flow.list_shadows(&mut model.flow);
+            self.passes.flow.list_shadows(&mut model.flow);
             built.shadows_by_binding = PartState::Ready;
         }
         if part == ModelPart::ReadsByNode && built.reads_by_node == PartState::Pending {
-            self.flow.list_reads_by_node(&mut model.flow);
+            self.passes.flow.list_reads_by_node(&mut model.flow);
             built.reads_by_node = PartState::Ready;
         }
     }

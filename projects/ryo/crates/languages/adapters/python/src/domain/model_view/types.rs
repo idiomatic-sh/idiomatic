@@ -32,6 +32,8 @@ pub(crate) enum ModelPart {
 }
 
 /// Borrowed file data for a lazy request. The linked worker owns the builder.
+/// Here `I` describes the file table alone. Model construction uses the recorder
+/// bound to the worker at the provider root, independent of the table's type.
 #[derive(Debug)]
 pub(crate) struct ModelInput<'v, I> {
     /// Reusable semantic buffers of this file.
@@ -197,9 +199,9 @@ pub(crate) struct FillBuffers {
     pub(crate) format_parses: Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
 }
 
-/// Materializes the file's requested stages once with the provider's bound passes.
+/// Semantic passes bound together for this worker at the provider root.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelBuilder<I, L, C, D, R, S, F, N, A> {
+pub(crate) struct ModelPasses<L, C, D, R, S, F, N, A> {
     /// Lexical operations.
     pub(crate) lexical: L,
     /// Declarations operations.
@@ -216,7 +218,4 @@ pub(crate) struct ModelBuilder<I, L, C, D, R, S, F, N, A> {
     pub(crate) names: N,
     /// Routing operations.
     pub(crate) routing: A,
-
-    /// Provider kit.
-    pub(crate) instruments: I,
 }

@@ -129,7 +129,7 @@ fn subject((source, timing): Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Lexical).model;
-            crate::model_builder(crate::fixtures::contract::QuietKit)
+            crate::model_passes(&crate::fixtures::contract::QuietKit)
                 .schedule
                 .build(
                     &mut schedule,

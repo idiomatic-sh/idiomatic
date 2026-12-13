@@ -46,7 +46,8 @@ pub(crate) trait LexicalFacts:
         at: Position,
     ) -> Option<ReferenceRow>;
 
-    /// Resolve a single keyed name without building the whole-file resolution index.
+    /// Keyed reads only. Resolve this one name by the static rule over the lexical model.
+    /// Whole-file fills instead read the cached resolution index for all names.
     fn resolves_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,

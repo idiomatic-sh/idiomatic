@@ -148,7 +148,7 @@ fn subject((source, visibility): Input) -> Value {
                 tree,
             };
             match visibility {
-                Visibility::Linked => crate::model_builder(QuietKit).flow.build(&mut flow, input),
+                Visibility::Linked => crate::model_passes(&QuietKit).flow.build(&mut flow, input),
                 Visibility::Empty => {
                     let lexical = crate::domain::model_lexical::service::ModelLexicalService;
                     let definitions =
