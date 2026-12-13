@@ -1,6 +1,6 @@
 //! The `node` service: implementation of `Node` over a walked file.
 
-use super::interface::Node;
+use super::interface::{Node, NodeIdentity};
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::interface::Labels as _;
@@ -52,36 +52,7 @@ const fn operator_field(named: Token, field: Field) -> Field {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NodeService;
 
-impl Node for NodeService {
-    type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
-    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NodeCategoriesService::new(instruments)
-    }
-
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::IdentifierWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::IdentifierWriter { instruments }
-    }
-
-    fn index_of(&self, position: Position) -> Count {
-        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
-    }
-
-    fn field_code(&self, field: Field) -> FieldCode {
-        FieldCode::from(u16::from(LabelsService.field_bits(field)))
-    }
-
-    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
-        node.into().node_index().load().as_u32().map(Position::from)
-    }
-
+impl NodeIdentity for NodeService {
     fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position {
         let after = segments.partition_point(|segment| segment.first <= place);
         after
@@ -124,6 +95,37 @@ impl Node for NodeService {
     ) -> Option<Position> {
         let id = self.keyed_id(file, key)?;
         self.place_of_id(tree, id)
+    }
+}
+
+impl Node for NodeService {
+    type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
+    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        NodeCategoriesService::new(instruments)
+    }
+
+    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::IdentifierWriter<'i, I>;
+
+    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        super::types::IdentifierWriter { instruments }
+    }
+
+    fn index_of(&self, position: Position) -> Count {
+        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
+    }
+
+    fn field_code(&self, field: Field) -> FieldCode {
+        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+    }
+
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
+        node.into().node_index().load().as_u32().map(Position::from)
     }
 
     fn keyed_node(

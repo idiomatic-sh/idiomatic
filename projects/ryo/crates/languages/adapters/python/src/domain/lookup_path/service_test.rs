@@ -149,7 +149,11 @@ fn modelled_node(
 /// The same rows from the semantic model: the path of the read at the line and text, each step as the parse side shows it.
 fn subject((source, line, text): Input) -> &'static str {
     let kit = crate::fixtures::contract::QuietKit;
-    let paths = crate::lookup_paths(crate::lexical_facts(kit), kit);
+    let paths = crate::lookup_paths(
+        crate::lexical_facts(crate::domain::model_names::service::ModelNamesService, kit),
+        crate::domain::model_names::service::ModelNamesService,
+        kit,
+    );
     let wanted = format!("{line}:{text}");
     let mut rows: Vec<String> = Vec::new();
     viewed(

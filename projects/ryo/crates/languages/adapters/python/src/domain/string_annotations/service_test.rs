@@ -4,10 +4,14 @@ use super::interface::StringAnnotations as _;
 use super::service::StringAnnotationsService;
 use super::types::{FormImports, FormSource};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::lexical_facts::interface::QualifyName;
+use crate::domain::lexical_facts::types::NameProvenance;
+use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
+use crate::fixtures::contract::QuietKit;
 
 use crate::domain::node::types::{AnnotationSeed, StringSite};
 use crate::fixtures::syntax_files::with_file;
@@ -63,7 +67,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(asked: Input) -> &'static str {
+/// A lexical policy that recognizes no imported typing form.
+struct UnknownForms;
+
+impl QualifyName for UnknownForms {
+    fn qualify(&self, _: &SemanticModel, _: Position, _: &mut QualifiedPath) -> NameProvenance {
+        NameProvenance::Unresolved
+    }
+}
+
+fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
+    let annotations =
+        StringAnnotationsService::new(crate::model_builder(QuietKit), facts, QuietKit);
     let mut shown: Vec<String> = Vec::new();
     with_file(asked.0, &mut |file| {
         let aliases: Vec<Position> = NodeService
@@ -72,11 +87,6 @@ fn subject(asked: Input) -> &'static str {
             .map(|each| each.id)
             .collect();
         let mut imports = FormImports::default();
-        let annotations = StringAnnotationsService::new(
-            crate::model_builder(crate::fixtures::contract::QuietKit),
-            crate::lexical_facts(crate::fixtures::contract::QuietKit),
-            crate::fixtures::contract::QuietKit,
-        );
         annotations.form_imports(file.tree, &aliases, &mut imports);
         let (mut model, mut built) = (SemanticModel::default(), Built::default());
         let mut path = QualifiedPath::default();
@@ -108,5 +118,22 @@ fn subject(asked: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CASES, Word::Succeeds, |input| {
+        Ok(subject(
+            input,
+            crate::lexical_facts(ModelNamesService, QuietKit),
+        ))
+    });
+    let source = "from typing import cast\ncast('A', value)\n";
+    assert_eq!(
+        subject(
+            (source, AnnotationSeed::Candidate),
+            crate::lexical_facts(ModelNamesService, QuietKit)
+        ),
+        "'A'|model built: true"
+    );
+    assert_eq!(
+        subject((source, AnnotationSeed::Candidate), UnknownForms),
+        "model built: true"
+    );
 }

@@ -2,7 +2,7 @@
 
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::Category;

@@ -4,6 +4,7 @@
 //!
 //! The path is walked over each of the two readings of a file: `paths` over today's parse, for the readers, and `stepped`
 //! over the semantic model, for the walk's fillers. The walk's contract holds the two to the same rows.
+//! Replay captures identify these operations by their original `PathWriter.*` point names.
 use super::interface::LookupPath;
 use crate::domain::lexical_facts::interface::LexicalFacts;
 use crate::domain::model_declarations::interface::ModelDeclarations;

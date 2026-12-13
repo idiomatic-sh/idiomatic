@@ -54,13 +54,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Looks up the canonical fixed word for each binding classification.
 fn subject(ask: Input) -> &'static str {
     let kit = crate::fixtures::contract::QuietKit;
-    let facts = crate::lexical_facts(kit);
-    let paths = crate::lookup_paths(facts.clone(), kit);
-    let bindings = crate::binding_facts(facts, paths.clone(), kit);
+    let names = crate::domain::model_names::service::ModelNamesService;
+    let facts = crate::lexical_facts(names, kit);
+    let paths = crate::lookup_paths(facts.clone(), names, kit);
     let text = match ask {
-        Ask::Event(kind) => bindings.event_word(kind),
+        Ask::Event(kind) => crate::binding_facts(facts, paths, names, kit).event_word(kind),
         Ask::Context(context) => paths.context_word(context),
-        Ask::State(state) => bindings.state_word(state),
+        Ask::State(state) => crate::binding_facts(facts, paths, names, kit).state_word(state),
     };
     <&str>::from(text)
 }

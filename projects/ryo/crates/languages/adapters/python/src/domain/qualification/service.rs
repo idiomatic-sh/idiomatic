@@ -1,7 +1,9 @@
 //! Classify Python builtin provenance and emit the versioned names of the builtin catalog.
 use super::constants::{ADDED_BUILTINS, BUILTIN_NAMES, PYTHON_THREE};
-use super::interface::{BuiltinRows, Qualification};
-use super::types::{Builtin, Version};
+use super::interface::Qualification;
+use super::types::Version;
+use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::types::FixedWords;
 use ryo_language::NameText;
 
 /// Whether `name` is one of `BUILTIN_NAMES`, using binary search over the sorted catalog.
@@ -22,14 +24,17 @@ fn is_builtin(name: NameText<'_>) -> ryo_language::Flag {
 pub(crate) struct QualificationService;
 
 impl Qualification for QualificationService {
-    type Writer<I: ryo_language::Instruments> = super::types::BuiltinWriter<Self, I>;
+    type Writer<N: ModelNames, I: ryo_language::Instruments> =
+        super::types::BuiltinWriter<Self, N, I>;
 
-    fn writer<I>(&self, instruments: I) -> Self::Writer<I>
+    fn writer<N, I>(&self, names: N, instruments: I) -> Self::Writer<N, I>
     where
+        N: ModelNames,
         I: ryo_language::Instruments,
     {
         super::types::BuiltinWriter {
             qualification: *self,
+            names,
             instruments,
         }
     }
@@ -46,10 +51,15 @@ impl Qualification for QualificationService {
     }
 }
 
-impl<S: Qualification, I: ryo_language::Instruments> super::interface::WriteQualification
-    for super::types::BuiltinWriter<S, I>
+impl<S: Qualification, N: ModelNames, I: ryo_language::Instruments>
+    super::interface::WriteQualification for super::types::BuiltinWriter<S, N, I>
 {
-    fn builtin_rows(&self, rows: &mut impl BuiltinRows) {
+    fn builtin_rows(
+        &self,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        held: &mut FixedWords,
+        mut emit: impl FnMut(ryo_language::Symbol, Version),
+    ) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -59,7 +69,7 @@ impl<S: Qualification, I: ryo_language::Instruments> super::interface::WriteQual
             )));
         for name in BUILTIN_NAMES {
             if let Some(since) = self.qualification.builtin_named(*name) {
-                rows.write(Builtin { name: *name, since });
+                emit(self.names.fixed_word(words, held, *name), since);
             }
         }
 

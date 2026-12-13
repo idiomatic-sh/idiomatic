@@ -4,7 +4,7 @@ use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 

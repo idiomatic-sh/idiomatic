@@ -7,7 +7,7 @@ use crate::domain::expression_shapes::interface::{
     ExpressionShapes as _, WriteExpressionShapes as _,
 };
 use crate::domain::expression_shapes::service::ExpressionShapesService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;

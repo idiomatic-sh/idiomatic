@@ -3,7 +3,7 @@ use super::constants::TOKEN_LINK_INCOMPLETE;
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 

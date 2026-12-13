@@ -2,10 +2,12 @@
 
 use super::interface::KeyedRows as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_names::interface::FindName;
+use crate::domain::model_names::interface::{FindName, InternNames, ModelNames};
 use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::types::{FactWords, FixedWords, NameCode, NameTable, NameWords};
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
+use crate::domain::qualification::types::Version;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::walking::{whole_demand, with_parsed};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
@@ -16,6 +18,11 @@ use ryo_language::{
 use ryo_language::{
     ColumnNumber, Demand, FactAnswer, FactSource as _, FileSources as _, FillExtent, Relation,
     WalkFiles,
+};
+use ryo_language::{Dictionary, Instruments, NameText, Symbol};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 /// Minimal collector for keyed rows.
@@ -31,55 +38,125 @@ impl<T> Rows<T> for KeyedSink<T> {
     fn partial_at(&mut self, _file: FileId, _cause: ReportText<'_>, _missing: Missing) {}
 }
 
-/// Substitute the name lookup independently of whole-file reading.
-struct NoNames;
-impl FindName for NoNames {
-    fn find(
-        &self,
-        _: &crate::domain::model_names::types::NameTable,
-        _: ryo_language::NameText<'_>,
-    ) -> Option<crate::domain::model_names::types::NameCode> {
-        None
+/// A transparent name policy whose clones observe both dictionary writes and index lookups.
+#[derive(Clone, Default)]
+struct ObservedNames {
+    /// Model name lookups initiated by keyed requests.
+    finds: Arc<AtomicUsize>,
+    /// Name cells written through the selected dictionary policy.
+    writes: Arc<AtomicUsize>,
+}
+
+impl FindName for ObservedNames {
+    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
+        let _before = self.finds.fetch_add(1, Ordering::Relaxed);
+        ModelNamesService.find(table, text)
     }
 }
 
-/// Ask the registered worker for the name just emitted by its whole-file reader.
-fn selected_read_count(names: impl FindName + Send + Sync + 'static) -> usize {
+impl InternNames for ObservedNames {
+    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
+        ModelNamesService.intern(table, text)
+    }
+}
+
+impl ModelNames for ObservedNames {
+    type Batch<I: Instruments> = <ModelNamesService as ModelNames>::Batch<I>;
+    fn batch<I>(&self, instruments: I) -> Self::Batch<I>
+    where
+        I: Instruments,
+    {
+        ModelNamesService.batch(instruments)
+    }
+
+    fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
+        ModelNamesService.text_of(table, code)
+    }
+
+    fn builtin_of(&self, table: &NameTable, code: NameCode) -> Option<Version> {
+        ModelNamesService.builtin_of(table, code)
+    }
+
+    fn word(&self, words: &mut Dictionary<impl Instruments>, text: NameText<'_>) -> Symbol {
+        ModelNamesService.word(words, text)
+    }
+
+    fn name_word(
+        &self,
+        names: &NameTable,
+        words: &mut Dictionary<impl Instruments>,
+        known: &mut NameWords,
+        code: NameCode,
+    ) -> Symbol {
+        let _before = self.writes.fetch_add(1, Ordering::Relaxed);
+        ModelNamesService.name_word(names, words, known, code)
+    }
+
+    fn fixed_word(
+        &self,
+        words: &mut Dictionary<impl Instruments>,
+        known: &mut FixedWords,
+        text: NameText<'static>,
+    ) -> Symbol {
+        ModelNamesService.fixed_word(words, known, text)
+    }
+
+    fn clear_words(&self, known: &mut FactWords) {
+        ModelNamesService.clear_words(known);
+    }
+}
+
+/// The same model name can have different word ids in different demand dictionaries.
+fn check_selected_names() {
+    let names = ObservedNames::default();
     let walk = crate::build_walk(
         crate::settings::parser_settings::value::PythonParserSettings::default(),
         QuietKit,
-        names,
+        names.clone(),
     );
-    let mut count = None;
+    let mut keys = Vec::new();
     with_parsed(&walk, "x = 1\ny = x\n", |file| {
         let sources = WalkFiles::new(&walk, &QuietKit);
         let mut facts = sources.file_source(file);
-        let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
-            &FrozenDictionary::default(),
-        );
-        let mut whole = ColumnSink::default();
-        let relation = Relation::BindingRead;
-        let success = facts.fill(relation, &whole_demand(relation), &mut words, &mut whole);
-        assert!(matches!(success, FactAnswer::Answered(_)));
-        let Some([key]) = whole.columns.get(1).map(Vec::as_slice) else {
-            panic!("expected one name read from the complete file");
-        };
-        let mut keyed = ColumnSink::default();
-        let demand = Demand::Key {
-            column: ColumnNumber::from(1_u32),
-            key: *key,
-        };
-        assert_eq!(
-            facts.fill(relation, &demand, &mut words, &mut keyed),
-            FactAnswer::Answered(FillExtent::Asked)
-        );
-        count = Some(keyed.columns.first().map_or(0, Vec::len));
+        for prefix in [None, Some(b"other".as_slice())] {
+            let mut words = ryo_language::Dictionaries::layer(
+                &ryo_language::DictionaryFactory::new(QuietKit),
+                &FrozenDictionary::default(),
+            );
+            if let Some(prefix) = prefix {
+                let _other = words.intern(TextBytes::from(prefix));
+            }
+            let mut whole = ColumnSink::default();
+            let relation = Relation::BindingRead;
+            let before = names.writes.load(Ordering::Relaxed);
+            let finds = names.finds.load(Ordering::Relaxed);
+            let success = facts.fill(relation, &whole_demand(relation), &mut words, &mut whole);
+            assert!(matches!(success, FactAnswer::Answered(_)));
+            let Some([key]) = whole.columns.get(1).map(Vec::as_slice) else {
+                panic!("expected one name read from the complete file");
+            };
+            assert_eq!(names.finds.load(Ordering::Relaxed), finds);
+            let written = names.writes.load(Ordering::Relaxed);
+            assert!(written > before);
+            keys.push(*key);
+            let mut keyed = ColumnSink::default();
+            let demand = Demand::Key {
+                column: ColumnNumber::from(1_u32),
+                key: *key,
+            };
+            assert_eq!(
+                facts.fill(relation, &demand, &mut words, &mut keyed),
+                FactAnswer::Answered(FillExtent::Asked)
+            );
+            assert_eq!(keyed.columns, whole.columns);
+            assert!(names.writes.load(Ordering::Relaxed) > written);
+            assert!(names.finds.load(Ordering::Relaxed) > finds);
+        }
     });
-    let Some(rows) = count else {
-        panic!("fixture was not visited")
+    let [first, second] = keys.as_slice() else {
+        panic!("expected two demand dictionaries");
     };
-    rows
+    assert_ne!(first, second);
 }
 
 type Input = &'static str;
@@ -104,8 +181,12 @@ fn subject(source: Input) -> usize {
             CellsService.node_id(file_id, Position::from(0_u32)),
         ));
         let mut sink = KeyedSink::<ScopeRow>(Vec::new());
-        crate::semantic_rows(crate::lexical_facts(QuietKit), ModelNamesService, QuietKit)
-            .scope_rows_of(view, key, &mut sink);
+        crate::semantic_rows(
+            crate::lexical_facts(ModelNamesService, QuietKit),
+            ModelNamesService,
+            QuietKit,
+        )
+        .scope_rows_of(view, key, &mut sink);
         count = sink.0.len();
     });
     count
@@ -113,8 +194,7 @@ fn subject(source: Input) -> usize {
 
 #[test]
 fn succeeds() {
-    assert_eq!(selected_read_count(ModelNamesService), 1);
-    assert_eq!(selected_read_count(NoNames), 0);
+    check_selected_names();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -128,8 +208,11 @@ fn succeeds() {
             let key = |id: ryo_language::TextId| CellWord::from(u64::from(u32::from(id)));
             let valid = key(words.intern(TextBytes::from(b"x".as_slice())));
             let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
-            let reader =
-                crate::semantic_rows(crate::lexical_facts(QuietKit), ModelNamesService, QuietKit);
+            let reader = crate::semantic_rows(
+                crate::lexical_facts(ModelNamesService, QuietKit),
+                ModelNamesService,
+                QuietKit,
+            );
             for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
                 let mut rows = KeyedSink::<BindingReadRow>(Vec::new());
                 reader.binding_read_rows_of(view, &mut words, text, &mut rows);

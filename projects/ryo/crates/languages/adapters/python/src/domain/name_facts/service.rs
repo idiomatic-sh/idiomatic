@@ -8,7 +8,7 @@ use crate::domain::name_facts::constants::{
     KEYWORD_ONLY, POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD, VAR_KEYWORD, VAR_POSITIONAL,
 };
 use crate::domain::name_facts::types::{ParameterPlace, Refinement};
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::syntax::constants::EVERYTHING;
 use crate::domain::unresolved_names::constants::DOT;

@@ -23,7 +23,7 @@ use domain::model_frames::service::ModelFramesService;
 use domain::model_lexical::interface::ModelLexical;
 use domain::model_lexical::service::ModelLexicalService;
 use domain::model_lexical::types::LexicalBuilder;
-use domain::model_names::interface::{FindName, ModelNames as _};
+use domain::model_names::interface::ModelNames;
 use domain::model_names::service::ModelNamesService;
 use domain::model_reaching::service::ModelReachingService;
 use domain::model_resolution::interface::ModelResolution;
@@ -132,14 +132,17 @@ where
 }
 
 /// Share the lexical policies across whole fills, keyed lookups and annotations.
-fn lexical_facts<I>(instruments: I) -> impl LexicalFacts + Clone + Send + Sync
+fn lexical_facts<I>(
+    names: impl ModelNames + Clone + Send + Sync,
+    instruments: I,
+) -> impl LexicalFacts + Clone + Send + Sync
 where
     I: Instruments,
 {
-    let names = ModelNamesService;
     let symbols = domain::lexical_facts::types::LexicalSymbols {
         labels: names.batch(instruments.clone()),
-        builtins: domain::qualification::service::QualificationService.writer(instruments.clone()),
+        builtins: domain::qualification::service::QualificationService
+            .writer(names.clone(), instruments.clone()),
         origins: domain::unresolved_names::service::UnresolvedNamesService
             .origins(instruments.clone()),
     };
@@ -156,15 +159,16 @@ where
 
 /// Select the namespace traversal for whole and keyed lookup rows.
 fn lookup_paths<I>(
-    facts: impl LexicalFacts + Clone + Send + Sync,
+    facts: impl LexicalFacts + Send + Sync,
+    names: impl ModelNames + Send + Sync,
     instruments: I,
-) -> impl LookupPath + Clone + Send + Sync
+) -> impl LookupPath + Send + Sync
 where
     I: Instruments,
 {
     domain::lookup_path::service::LookupPathService::new(
         facts,
-        ModelNamesService,
+        names,
         ModelLexicalService,
         ModelDeclarationsService,
         ModelDefinitionsService,
@@ -176,6 +180,7 @@ where
 fn binding_facts<I>(
     facts: impl LexicalFacts + Send + Sync,
     paths: impl LookupPath + Send + Sync,
+    names: impl ModelNames + Send + Sync,
     instruments: I,
 ) -> impl BindingFacts + Send + Sync
 where
@@ -183,7 +188,7 @@ where
 {
     domain::binding_facts::service::BindingFactsService::new(
         facts,
-        ModelNamesService,
+        names,
         ModelLexicalService,
         paths,
         instruments,
@@ -193,20 +198,17 @@ where
 /// Bind both demand modes to the same lexical and flow policies.
 fn semantic_rows<I>(
     lexical: impl LexicalFacts + Clone + Send + Sync,
-    names: impl FindName + Send + Sync,
+    names: impl ModelNames + Clone + Send + Sync,
     instruments: I,
 ) -> impl KeyedRows + Send + Sync
 where
     I: Instruments,
 {
-    let paths = lookup_paths(lexical.clone(), instruments.clone());
-    let bindings = binding_facts(lexical.clone(), paths.clone(), instruments.clone());
+    let paths = lookup_paths(lexical.clone(), names.clone(), instruments.clone());
+    let bindings = binding_facts(lexical.clone(), paths, names.clone(), instruments.clone());
     domain::keyed_rows::service::KeyedRowsService::new(
-        domain::keyed_rows::types::SemanticWriters {
-            lexical,
-            bindings,
-            paths,
-        },
+        lexical,
+        bindings,
         names,
         ModelResolutionService,
         domain::node::service::NodeService,
@@ -234,7 +236,7 @@ type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
 fn build_walk<I>(
     settings: PythonParserSettings,
     instruments: I,
-    names: impl FindName + Send + Sync + 'static,
+    names: impl ModelNames + Clone + Send + Sync + 'static,
 ) -> ProviderWalk<
     I,
     impl outbound::syntax::interface::SyntaxPort<I>,
@@ -249,7 +251,7 @@ where
     I: Instruments,
 {
     let builder = model_builder(instruments.clone());
-    let lexical = lexical_facts(instruments.clone());
+    let lexical = lexical_facts(names.clone(), instruments.clone());
     let readers = semantic_rows(lexical.clone(), names, instruments.clone());
     PythonWalk {
         ports: WalkPorts {

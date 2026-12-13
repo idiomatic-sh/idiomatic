@@ -1,11 +1,14 @@
 //! Rows describing binding events and name resolution in evaluation order.
+//! Replay captures identify these operations by their original `BindingWriter.*` point names.
 
 use super::interface::BindingFacts;
 use crate::domain::binding_facts::constants as vocabulary;
 use crate::domain::lexical_facts::interface::LexicalFacts;
 use crate::domain::lookup_path::interface::LookupPath;
+use crate::domain::model_flow::interface::FlowIndex as _;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::ModelNames;
+use crate::domain::relations::types::PythonFile;
 
 use crate::domain::model_flow::types::{
     FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
@@ -385,6 +388,21 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         Some(read)
     }
 
+    fn lookup_scope_rows_at(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        reference: Position,
+        rows: &mut impl Rows<LookupScopeRow>,
+    ) {
+        let mut known = read.model.words.borrow_mut();
+        for at in read.model.flow.references_of(reference) {
+            if let Some(each) = read.model.flow.reads.get(usize::from(at)) {
+                self.paths.path_rows(read, words, &mut known, each, rows);
+            }
+        }
+    }
+
     fn read_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
@@ -452,13 +470,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
 impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_language::Instruments>
     super::interface::WriteBindingFacts for BindingFactsService<F, N, L, P, I>
 {
-    fn binding_event_rows<V>(
+    fn binding_event_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<BindingEventRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -475,13 +494,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_read_rows<V>(
+    fn binding_read_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -498,13 +518,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_use_rows<V>(
+    fn binding_use_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<BindingUseRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -521,13 +542,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_shadow_rows<V>(
+    fn binding_shadow_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -544,13 +566,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn lookup_scope_rows<V>(
+    fn lookup_scope_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -564,13 +587,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_resolution_rows<V>(
+    fn binding_resolution_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments

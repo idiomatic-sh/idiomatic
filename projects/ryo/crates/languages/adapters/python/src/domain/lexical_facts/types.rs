@@ -54,21 +54,3 @@ pub(crate) struct LexicalSymbols<B, Q, U> {
     /// Unknown values for unresolved qualified names.
     pub(crate) origins: U,
 }
-
-/// Project the versioned catalog into implicit symbols for one module.
-pub(crate) struct ImplicitBuiltins<'a, R, I, N> {
-    /// Intern names using the same dictionary as the remaining entries.
-    pub(crate) names: &'a N,
-    /// The file's top-level scope.
-    pub(crate) scope: ryo_language::NodeId,
-    /// File requesting the inventory.
-    pub(crate) file: ryo_language::FileId,
-    /// Interned builtin label.
-    pub(crate) kind: Symbol,
-    /// Dictionary shared with the remaining implicit entries.
-    pub(crate) words: &'a mut ryo_language::Dictionary<I>,
-    /// Symbols retained by this worker.
-    pub(crate) held: &'a mut crate::domain::model_names::types::FixedWords,
-    /// The actual implicit symbol output.
-    pub(crate) rows: &'a mut R,
-}

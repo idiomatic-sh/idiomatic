@@ -7,7 +7,7 @@
 use super::constants::{GENERIC_BUILTINS, GENERIC_MODULES, TYPING_MODULES};
 use super::interface::StringAnnotations;
 use super::types::{FormImports, FormNaming, FormSource, FormUse};
-use crate::domain::lexical_facts::interface::LexicalFacts;
+use crate::domain::lexical_facts::interface::QualifyName;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_view::interface::BuildModel;
@@ -192,7 +192,7 @@ pub(crate) struct StringAnnotationsService<I, M, F> {
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, M: BuildModel, F: LexicalFacts>
+impl<I: ryo_language::Instruments, M: BuildModel, F: QualifyName>
     StringAnnotationsService<I, M, F>
 {
     /// Bind the provider's kit to whole-batch string classification.
@@ -232,7 +232,7 @@ impl<I: ryo_language::Instruments, M: BuildModel, F: LexicalFacts>
     }
 }
 
-impl<I: ryo_language::Instruments, M: BuildModel, F: LexicalFacts> StringAnnotations
+impl<I: ryo_language::Instruments, M: BuildModel, F: QualifyName> StringAnnotations
     for StringAnnotationsService<I, M, F>
 {
     fn form_imports(

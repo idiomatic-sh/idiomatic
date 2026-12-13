@@ -3,9 +3,10 @@
 //! `resolves` and `qualified-name` keep their present meaning: one static answer per name that is read (the last definition
 //! before it in source order, else the first in a function-like scope; `name_facts::service` states the rule). Whether they
 //! become the reaching set with the selection in the rule pack is an open decision of the product's owner.
+//! Replay captures identify these operations by their original `LexicalWriter.*` point names.
 
-use super::interface::LexicalFacts;
-use super::types::{ImplicitBuiltins, LexicalSymbols};
+use super::interface::{LexicalFacts, QualifyName};
+use super::types::LexicalSymbols;
 use super::types::{NameProvenance, ProvenanceWords};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical;
@@ -13,9 +14,9 @@ use crate::domain::model_names::interface::{BatchNames, ModelNames};
 use crate::domain::model_resolution::interface::ModelResolution;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
-use crate::domain::node::interface::Node;
+use crate::domain::node::interface::NodeIdentity;
 use crate::domain::qualification::interface::WriteQualification;
-use crate::domain::qualification::types::Builtin;
+use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedOrigins;
 
 use crate::domain::model_lexical::constants::MODULE;
@@ -27,7 +28,7 @@ use crate::domain::model_lexical::types::{
 };
 
 use crate::domain::model_names::types::{FactWords, NameCode, NameTable};
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::interface::{BuildModel, SemanticsAccess as _};
 use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
 
 use crate::domain::qualification::constants::{
@@ -96,7 +97,7 @@ impl<
     L: ModelLexical,
     N: ModelNames,
     R: ModelResolution,
-    T: Node,
+    T: NodeIdentity,
     C: Cells,
     B: BatchNames,
     Q: WriteQualification,
@@ -250,7 +251,7 @@ impl<
     L: ModelLexical,
     N: ModelNames,
     R: ModelResolution,
-    T: Node,
+    T: NodeIdentity,
     C: Cells,
     B: BatchNames,
     Q: WriteQualification,
@@ -378,7 +379,20 @@ impl<
             span: self.span_at(read, at),
         })
     }
+}
 
+impl<
+    L: ModelLexical,
+    N: ModelNames,
+    R: ModelResolution,
+    T: NodeIdentity,
+    C: Cells,
+    B: BatchNames,
+    Q: WriteQualification,
+    U: UnresolvedOrigins,
+    I: ryo_language::Instruments,
+> QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
+{
     fn qualify(
         &self,
         model: &SemanticModel,
@@ -434,7 +448,7 @@ impl<
     L: ModelLexical,
     N: ModelNames,
     R: ModelResolution,
-    T: Node,
+    T: NodeIdentity,
     C: Cells,
     B: BatchNames,
     Q: WriteQualification,
@@ -442,9 +456,10 @@ impl<
     I: ryo_language::Instruments,
 > super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
 {
-    fn scope_rows<V>(&self, file: &mut V, rows: &mut impl Rows<ScopeRow>)
+    fn scope_rows<K, M>(&self, file: &mut PythonFile<'_, K, M>, rows: &mut impl Rows<ScopeRow>)
     where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -461,13 +476,14 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn defines_rows<V>(
+    fn defines_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -483,13 +499,14 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn reference_rows<V>(
+    fn reference_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -507,13 +524,14 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn resolves_rows<V>(
+    fn resolves_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -533,13 +551,14 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn qualified_name_rows<V>(
+    fn qualified_name_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -586,13 +605,14 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn implicit_symbol_rows<V>(
+    fn implicit_symbol_rows<K, M>(
         &self,
-        file: &mut V,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        file: &mut PythonFile<'_, K, M>,
+        words: &mut Dictionary<K>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
-        V: SemanticsAccess,
+        K: ryo_language::Instruments,
+        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -607,15 +627,18 @@ impl<
         let builtin = self
             .names
             .fixed_word(words, held, NameText::from(implicit::BUILTIN));
-        self.symbols.builtins.builtin_rows(&mut ImplicitBuiltins {
-            names: &self.names,
-            scope,
-            file: read.file,
-            kind: builtin,
-            words,
-            held,
-            rows,
-        });
+        self.symbols
+            .builtins
+            .builtin_rows(words, held, |name, since| {
+                rows.write(ImplicitSymbolRow {
+                    name,
+                    kind: builtin,
+                    scope,
+                    since_major: since.major,
+                    since_minor: since.minor,
+                    file: read.file,
+                });
+            });
         let module_global =
             self.names
                 .fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));
@@ -647,22 +670,5 @@ impl<
             file: read.file,
         });
         self.instruments.leave(mark, &[]);
-    }
-}
-
-impl<R, I: ryo_language::Instruments, N: ModelNames>
-    crate::domain::qualification::interface::BuiltinRows for ImplicitBuiltins<'_, R, I, N>
-where
-    R: Rows<ImplicitSymbolRow>,
-{
-    fn write(&mut self, builtin: Builtin) {
-        self.rows.write(ImplicitSymbolRow {
-            name: self.names.fixed_word(self.words, self.held, builtin.name),
-            kind: self.kind,
-            scope: self.scope,
-            since_major: builtin.since.major,
-            since_minor: builtin.since.minor,
-            file: self.file,
-        });
     }
 }

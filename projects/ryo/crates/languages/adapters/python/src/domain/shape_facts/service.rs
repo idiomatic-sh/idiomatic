@@ -13,7 +13,7 @@ use crate::domain::labels::service::LabelsService;
 use crate::domain::model::interface::{Model as _, PrepareKeyTable as _};
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 
 use crate::domain::extras::types::Extra;

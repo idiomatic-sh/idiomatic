@@ -15,7 +15,7 @@ use ryo_language::{
 };
 
 /// The `node` concept interface.
-pub(crate) trait Node {
+pub(crate) trait Node: NodeIdentity {
     /// A lazy reader of expression children bound to the requesting worker.
     type Children<'i, I: ryo_language::Instruments + 'i>: ExpressionChildren;
 
@@ -43,27 +43,6 @@ pub(crate) trait Node {
     /// The id the walk gave a typed node; none for a node the walk did not open.
     #[must_use = "returns a value that should be used by the caller"]
     fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
-
-    /// The id the table gave the node at `place`: the place itself in the file's own tree, counted from its segment's root in an
-    /// embedded segment.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position;
-
-    /// The place of the node the table gave the id `id`: what `table_id` is undone by. None for a token and for an id past the
-    /// nodes.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position>;
-
-    /// The id a key cell names in the file `file`: none for a cell that is no element's id of this file (the node of another
-    /// file, a number, a word). The id may still be past the file's elements: no row is written for it.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position>;
-
-    /// The node of the file a key cell names, by its place: none for a cell that is no node of this file (another file's node, a
-    /// token, an id past the nodes).
-    #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord)
-    -> Option<Position>;
 
     /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
     #[must_use = "returns a value that should be used by the caller"]
@@ -211,4 +190,28 @@ pub(crate) trait ExpressionChildren {
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
     ) -> impl Iterator<Item = Position>;
+}
+
+/// Translate between syntax positions, table identifiers and keyed relation cells.
+pub(crate) trait NodeIdentity {
+    /// The id the table gave the node at `place`: the place itself in the file's own tree, counted from its segment's root in an
+    /// embedded segment.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position;
+
+    /// The place of the node the table gave the id `id`: what `table_id` is undone by. None for a token and for an id past the
+    /// nodes.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position>;
+
+    /// The id a key cell names in the file `file`: none for a cell that is no element's id of this file (the node of another
+    /// file, a number, a word). The id may still be past the file's elements: no row is written for it.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position>;
+
+    /// The node of the file a key cell names, by its place: none for a cell that is no node of this file (another file's node, a
+    /// token, an id past the nodes).
+    #[must_use = "returns a value that should be used by the caller"]
+    fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord)
+    -> Option<Position>;
 }

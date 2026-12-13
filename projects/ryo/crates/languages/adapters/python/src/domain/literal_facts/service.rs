@@ -18,7 +18,7 @@ use crate::domain::fact_notes::constants::LOADERS;
 use crate::domain::literal_facts::constants::{NULL, STRING};
 use crate::domain::literal_facts::types::Properties;
 use crate::domain::model::types::TextBuffer;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{Node as _, NodeIdentity as _};
 use crate::domain::node::service::NodeService;
 use ryo_language::TreeRead as _;
 
