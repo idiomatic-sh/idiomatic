@@ -185,6 +185,7 @@ ryo_language::reads! {
 pub(crate) struct ConnProject;
 
 impl ProjectUseCase for ConnProject {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = ();
     type PerFile = ryo_language::NoPerFileProject;
 

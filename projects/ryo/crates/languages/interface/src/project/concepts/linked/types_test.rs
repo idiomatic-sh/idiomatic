@@ -14,6 +14,7 @@ use ryo_relations::AbsenceCause;
 struct EmptyProjectUseCase;
 
 impl ProjectUseCase for EmptyProjectUseCase {
+    type Worker<Kit: instrumentation::Instruments> = Kit;
     type Derived = ();
     type PerFile = NoPerFileProject;
     fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {

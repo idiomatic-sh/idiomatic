@@ -40,6 +40,7 @@ impl<
     C: ProjectContext + Send + Sync + 'static,
 > ProjectUseCase for ProjectContract<I, F, C>
 {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = ();
     type PerFile = NoPerFileProject;
 

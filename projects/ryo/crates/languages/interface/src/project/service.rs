@@ -100,33 +100,41 @@ where
 /// Declares how a language reads a manifest relation from its derived project model.
 /// An optional third binding in `|input, symbols, worker|` borrows the instruments
 /// supplied by the linked project, including while evaluating the model expression.
-/// A declaration such as `Members<R: MemberReaders>` can refer to `R` in the
-/// derived type to borrow readers bound by the owning project.
+/// A declaration such as `Members<R: MemberReaders>` binds the third name
+/// to the provider's row worker, independently of the derived project data.
 #[macro_export]
 macro_rules! reads {
     (
-        $item:ident $(<$reader:ident: $contract:path>)? => $relation:ty, manifests ($derived:ty)
+        $item:ident => $relation:ty, manifests ($derived:ty)
         |$input:ident, $symbols:ident| $($tail:tt)*
     ) => {
         $crate::reads! {
-            $item $(<$reader: $contract>)? => $relation, manifests ($derived)
+            $item => $relation, manifests ($derived)
             |$input, $symbols, _| $($tail)*
         }
     };
+    ($item:ident => $($tail:tt)*) => {
+        $crate::reads!(@item $item [] [] [Kit] [Kit] [Kit] => $($tail)*);
+    };
+    ($item:ident <$reader:ident: $contract:path> => $($tail:tt)*) => {
+        $crate::reads!(@item $item [<$reader>] [<$reader: $contract>] [] [$reader] [Kit, $reader: $contract] => $($tail)*);
+    };
     (
-        $item:ident $(<$reader:ident: $contract:path>)? => $relation:ty, manifests ($derived:ty)
+        @item $item:ident [$($args:tt)*] [$($bounds:tt)*] [$($method:ident)?]
+        [$worker_type:ident] [$kit:ident $(, $reader:ident: $contract:path)?] =>
+        $relation:ty, manifests ($derived:ty)
         |$input:ident, $symbols:ident, $worker:tt|
         model $model:ident : $model_type:ty = ($source:expr)
         { $($body:tt)* }
     ) => {
-        impl $(<$reader: $contract>)? $item $(<$reader>)? {
+        impl $($bounds)* $item $($args)* {
             /// Invokes the declared manifest reader body when `$source` yields a derived model.
-            fn __read<Worker>(
-                $worker: &Worker,
+            fn __read $(<$method>)? (
+                $worker: &$worker_type,
                 $input: &$crate::ManifestInput<'_, $derived>,
                 $symbols: &mut $crate::Symbols,
                 out: &mut dyn $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
-            ) where Worker: $crate::Instruments {
+            ) $(where $method: $crate::Instruments)? {
                 if let ::core::option::Option::Some(model) = $source {
                     let $model: &$model_type = &model;
                     let mut scope = || -> ::core::option::Option<()> {
@@ -138,29 +146,29 @@ macro_rules! reads {
             }
         }
 
-        impl<Kit: $crate::Instruments $(, $reader: $contract)?> $crate::ManifestRoute<$item $(<$reader>)?, $relation, $derived, Kit>
-            for $crate::ManifestDispatcher<Kit>
+        impl<$kit: $crate::Instruments $(, $reader: $contract)?> $crate::ManifestRoute<$item $($args)*, $relation, $derived, $worker_type>
+            for $crate::ManifestDispatcher<$kit>
         {
             #[inline]
             fn emit<Emit>(
                 &self,
-                _registered: &$crate::ManifestReader<$relation, $derived, Kit>,
+                _registered: &$crate::ManifestReader<$relation, $derived, $worker_type>,
                 emit: Emit,
-            ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, Kit>),
+            ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, $worker_type>),
             {
                 self.measure($crate::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
-                )), || emit(&<$item $(<$reader>)? as $crate::ManifestItem<Kit>>::READER));
+                )), || emit(&<$item $($args)* as $crate::ManifestItem<$worker_type>>::READER));
             }
         }
 
-        impl $(<$reader: $contract>)? $crate::declared::Manifest for $item $(<$reader>)? {}
+        impl $($bounds)* $crate::declared::Manifest for $item $($args)* {}
 
-        impl<Kit: $crate::Instruments $(, $reader: $contract)?> $crate::ManifestItem<Kit> for $item $(<$reader>)? {
+        impl $(<$method: $crate::Instruments>)? $($bounds)* $crate::ManifestItem<$worker_type> for $item $($args)* {
             type Relation = $relation;
             type Derived = $derived;
 
-            const READER: $crate::ManifestReader<$relation, $derived, Kit> =
+            const READER: $crate::ManifestReader<$relation, $derived, $worker_type> =
                 $crate::ManifestReader {
                     read: Self::__read,
                     relation: ::core::marker::PhantomData,

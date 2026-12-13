@@ -41,13 +41,13 @@ macro_rules! manifest_readings {
             P: ProjectUseCase,
             I: Instruments,
             D: ManifestPlan<P>,
-            ManifestDispatcher<I>: ManifestRoutes<P, D, I>,
+            ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
-                    if let SupportAnswer::Reads(reader) = language.project.$module().as_answer() {
-                        ManifestRoute::<D::$variant, _, _, I>::emit(&language.dispatcher, reader, |item| {
-                            (item.read)(&language.dispatcher.instruments, input, symbols, out);
+                    if let SupportAnswer::Reads(reader) = language.project.$module::<I>().as_answer() {
+                        ManifestRoute::<D::$variant, _, _, P::Worker<I>>::emit(&language.dispatcher, reader, |item| {
+                            (item.read)(&language.worker, input, symbols, out);
                         });
                     }
                 }
@@ -92,7 +92,7 @@ where
 
 impl<P, I> LinkedProject<P, I>
 where
-    P: ProjectUseCase,
+    P: ProjectUseCase<Worker<I> = I>,
     I: Instruments,
 {
     /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
@@ -135,15 +135,15 @@ impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
     ryo_relations::each_relation!(registered_readers);
 }
 
-impl<R, D, I> ManifestRoute<RegisteredManifest, R, D, I> for ManifestDispatcher<I>
+impl<R, D, I, W> ManifestRoute<RegisteredManifest, R, D, W> for ManifestDispatcher<I>
 where
     R: ryo_relations::RelationsItem,
     ryo_relations::CatalogMembership: From<[R; 0]>,
 {
     #[inline]
-    fn emit<F>(&self, registered: &ManifestReader<R, D, I>, emit: F)
+    fn emit<F>(&self, registered: &ManifestReader<R, D, W>, emit: F)
     where
-        F: FnOnce(&ManifestReader<R, D, I>),
+        F: FnOnce(&ManifestReader<R, D, W>),
     {
         emit(registered);
     }
@@ -154,7 +154,7 @@ where
     P: ProjectUseCase,
     I: Instruments,
     D: ManifestPlan<P>,
-    ManifestDispatcher<I>: ManifestRoutes<P, D, I>,
+    ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
 {
     /// Skip manifest resolution when no requested relation is supported by this project.
     fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
@@ -164,9 +164,19 @@ where
 
     /// Bind the concrete project and its chosen manifest plan to the root kit.
     #[must_use = "discarding the linked project drops its manifest dispatch plan"]
-    pub fn with_manifests(project: P, instruments: I) -> Self {
+    pub fn with_manifests(project: P, instruments: I) -> Self
+    where
+        P: ProjectUseCase<Worker<I> = I>,
+    {
+        Self::with_readers(project, instruments.clone(), instruments)
+    }
+
+    /// Bind all manifest items to one provider-selected worker for the lifetime of the link.
+    #[must_use = "discarding the linked project drops its manifest readers"]
+    pub fn with_readers(project: P, instruments: I, worker: P::Worker<I>) -> Self {
         Self {
             project,
+            worker,
             dispatcher: ManifestDispatcher::new(instruments),
             plan: core::marker::PhantomData,
         }
@@ -176,7 +186,7 @@ where
 impl<P, I, D> ProjectEngine for LinkedProject<P, I, D>
 where
     D: ManifestPlan<P>,
-    ManifestDispatcher<I>: ManifestRoutes<P, D, I>,
+    ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
     P: ProjectUseCase,
     I: Instruments,
 {

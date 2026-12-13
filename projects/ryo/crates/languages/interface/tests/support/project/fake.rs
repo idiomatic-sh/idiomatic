@@ -164,6 +164,7 @@ impl ryo_language::PerFileProject for FixtureProject {
 }
 
 impl ProjectUseCase for FixtureProject {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = Vec<MemberPair>;
     type PerFile = Self;
 

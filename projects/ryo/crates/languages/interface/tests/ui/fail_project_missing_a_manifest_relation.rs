@@ -27,6 +27,7 @@ macro_rules! all_but_package_dependency {
 struct Missing;
 
 impl ProjectUseCase for Missing {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = ();
 
     type PerFile = ryo_language::NoPerFileProject;

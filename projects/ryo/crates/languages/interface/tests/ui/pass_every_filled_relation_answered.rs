@@ -159,6 +159,7 @@ impl WalkUseCase for CompleteLanguage {
 }
 
 impl ProjectUseCase for CompleteLanguage {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = ();
 
     type PerFile = ryo_language::NoPerFileProject;

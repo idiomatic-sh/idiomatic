@@ -256,19 +256,14 @@ impl Members for RelativeMembers {
     }
 }
 
-struct ProjectMembers<R> {
-    workspace: FileId,
-    readers: R,
-}
-
-struct BoundMembers<R>(core::marker::PhantomData<fn() -> R>);
+struct BoundMembers<R>(core::marker::PhantomData<R>);
 
 crate::reads! {
-    BoundMembers<R: Members> => WorkspaceMember, manifests(ProjectMembers<R>) |input, _symbols|
-    model workspace: FileId = (Some(input.derived.workspace)) {
+    BoundMembers<R: Members> => WorkspaceMember, manifests(FileId) |input, _symbols,readers|
+    model workspace: FileId = (Some(*input.derived)) {
         row {
             workspace: value(*workspace),
-            package: value(input.derived.readers.target(*workspace)),
+            package: value(readers.target(*workspace)),
         }
     }
 }
@@ -294,13 +289,10 @@ fn generic_manifest_item_borrows_the_readers_bound_for_this_project() {
     for offset in [3, 7] {
         let input = ManifestInput {
             request: &request,
-            derived: &ProjectMembers {
-                workspace: FileId::from(2_u32),
-                readers: RelativeMembers(offset),
-            },
+            derived: &FileId::from(2_u32),
         };
         (reader.read)(
-            &instrumentation::Off,
+            &RelativeMembers(offset),
             &input,
             &mut Symbols::default(),
             &mut kept,

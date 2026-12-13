@@ -18,11 +18,11 @@ help: the following other types implement trait `ManifestRoute<Item, R, D, I>`
    |
   ::: src/project/concepts/linked/service.rs
    |
-   | / impl<R, D, I> ManifestRoute<RegisteredManifest, R, D, I> for ManifestDispatcher<I>
+   | / impl<R, D, I, W> ManifestRoute<RegisteredManifest, R, D, W> for ManifestDispatcher<I>
    | | where
    | |     R: ryo_relations::RelationsItem,
    | |     ryo_relations::CatalogMembership: From<[R; 0]>,
-   | |___________________________________________________^ `ManifestDispatcher<I>` implements `ManifestRoute<RegisteredManifest, R, D, I>`
+   | |___________________________________________________^ `ManifestDispatcher<I>` implements `ManifestRoute<RegisteredManifest, R, D, W>`
 note: required by a bound in `relation`
   --> tests/ui/fail_manifest_route_mismatch.rs:13:16
    |
@@ -50,11 +50,11 @@ help: the following other types implement trait `ManifestRoute<Item, R, D, I>`
    |
   ::: src/project/concepts/linked/service.rs
    |
-   | / impl<R, D, I> ManifestRoute<RegisteredManifest, R, D, I> for ManifestDispatcher<I>
+   | / impl<R, D, I, W> ManifestRoute<RegisteredManifest, R, D, W> for ManifestDispatcher<I>
    | | where
    | |     R: ryo_relations::RelationsItem,
    | |     ryo_relations::CatalogMembership: From<[R; 0]>,
-   | |___________________________________________________^ `ManifestDispatcher<I>` implements `ManifestRoute<RegisteredManifest, R, D, I>`
+   | |___________________________________________________^ `ManifestDispatcher<I>` implements `ManifestRoute<RegisteredManifest, R, D, W>`
 note: required by a bound in `derived`
   --> tests/ui/fail_manifest_route_mismatch.rs:14:15
    |

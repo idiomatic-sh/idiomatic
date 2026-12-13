@@ -132,6 +132,7 @@ mod private_language {
     struct HiddenProject;
 
     impl ProjectUseCase for HiddenProject {
+        type Worker<Kit: ryo_language::Instruments> = Kit;
         type Derived = ();
 
         type PerFile = ryo_language::NoPerFileProject;

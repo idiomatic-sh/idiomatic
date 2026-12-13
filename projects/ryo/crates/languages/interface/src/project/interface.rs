@@ -19,7 +19,7 @@ macro_rules! manifest_methods {
     ) => {
         $(
             #[doc = stringify!($module)]
-            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
+            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::$module::$variant, Self::Derived, Self::Worker<Worker>>> where Worker: instrumentation::Instruments;
         )*
     };
 }
@@ -89,6 +89,10 @@ pub enum ProjectEntrySource<'p, P: ?Sized> {
 
 /// Repository manifest and cross-file project contract implemented by a language crate.
 pub trait ProjectUseCase: Send + Sync {
+    /// Worker bound to manifest items at registration. A project without
+    /// specialized row policies uses its linked instruments directly.
+    type Worker<Kit: instrumentation::Instruments>: Send + Sync;
+
     /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
     type Derived: Send + Sync + 'static;
 

@@ -105,6 +105,7 @@ macro_rules! absent_readers {
 }
 
 impl ProjectUseCase for MockProjectUseCase {
+    type Worker<Kit: instrumentation::Instruments> = Kit;
     type Derived = Vec<MemberPair>;
     type PerFile = crate::NoPerFileProject;
 
@@ -170,6 +171,7 @@ impl ProjectUseCase for MockProjectUseCase {
 }
 
 impl ProjectUseCase for PerFileMockProjectUseCase {
+    type Worker<Kit: instrumentation::Instruments> = Kit;
     type Derived = Vec<MemberPair>;
     type PerFile = Self;
 

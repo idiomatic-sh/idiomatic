@@ -150,6 +150,7 @@ impl ryo_language::PerFileProject for BenchProject {
 }
 
 impl ProjectUseCase for BenchProject {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = DerivedProject;
     type PerFile = Self;
 

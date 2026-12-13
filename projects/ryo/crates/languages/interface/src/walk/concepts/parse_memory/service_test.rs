@@ -224,6 +224,7 @@ macro_rules! absent_manifests {
 }
 
 impl ProjectUseCase for NoProject {
+    type Worker<Kit: instrumentation::Instruments> = Kit;
     type Derived = ();
     type PerFile = NoPerFileProject;
 

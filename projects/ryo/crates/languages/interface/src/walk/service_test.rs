@@ -189,6 +189,7 @@ macro_rules! absent_unit_readers {
 }
 
 impl ProjectUseCase for StubProjectUseCase {
+    type Worker<Kit: Instruments> = Kit;
     type Derived = ();
     type PerFile = NoPerFileProject;
     compact_methods! {

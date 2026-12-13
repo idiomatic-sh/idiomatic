@@ -319,6 +319,7 @@ where
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
 {
+    type Worker<Kit: Instruments> = Kit;
     type Derived = Linked;
     type PerFile = Self;
 

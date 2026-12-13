@@ -143,6 +143,7 @@ where
     M: Modules + Send + Sync,
     C: ProjectContext + Send + Sync,
 {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = Linked;
     type PerFile = NoPerFileProject;
 

@@ -14,6 +14,8 @@ where
     pub(super) plan: core::marker::PhantomData<fn() -> D>,
     /// Underlying language project use case.
     pub(super) project: P,
+    /// Worker shared by every selected manifest item across project requests.
+    pub(super) worker: P::Worker<I>,
     /// Measuring adapter injected at link time.
     pub(super) dispatcher: ManifestDispatcher<I>,
 }

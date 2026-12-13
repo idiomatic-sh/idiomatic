@@ -318,9 +318,10 @@ ryo_relations::each_relation!(file_source_answers);
 /// Links a language's walk and project engines into a `LanguageConnection` or custom registrar.
 #[macro_export]
 macro_rules! link {
+    (@project $project:expr, $instruments:expr, $plan:ty, $readers:expr) => { $crate::LinkedProject::<_, _, $plan>::with_readers($project, $instruments, $readers) };
     (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
     (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty, $(readers: $readers:expr,)?)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
             let dictionaries = $dictionaries;
             let instruments = $instruments;
@@ -333,13 +334,13 @@ macro_rules! link {
                             $crate::language_crate_version!(),
                         )),
                         walk,
-                        $crate::link!(@project $project, instruments $(, $plan)?),
+                        $crate::link!(@project $project, instruments $(, $plan $(, $readers)?)?),
                     )
                 },
             )
         }
     };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty, $(readers: $readers:expr,)?)? dictionaries: $dictionaries:expr, instruments: $instruments:expr $(,)?) => {
         {
             struct OrdinaryRegistration;
             impl<I: $crate::Instruments> $crate::LanguageRegistration<I> for OrdinaryRegistration {
@@ -364,7 +365,7 @@ macro_rules! link {
                 $name,
                 walk: $walk,
                 project: $project,
-                $(manifests: $plan,)?
+                $(manifests: $plan, $(readers: $readers,)?)?
                 dictionaries: $dictionaries,
                 instruments: $instruments,
                 register: &mut OrdinaryRegistration,

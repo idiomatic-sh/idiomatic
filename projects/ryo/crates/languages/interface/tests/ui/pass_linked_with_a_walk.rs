@@ -126,6 +126,7 @@ impl WalkUseCase for WordsWalk {
 struct WordsProject;
 
 impl ProjectUseCase for WordsProject {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = ();
 
     type PerFile = ryo_language::NoPerFileProject;

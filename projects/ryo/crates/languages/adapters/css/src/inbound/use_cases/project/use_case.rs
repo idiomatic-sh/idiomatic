@@ -31,6 +31,7 @@ impl<I, F: Files> ProjectContract<I, F> {
 impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseCase
     for ProjectContract<I, F>
 {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = ();
     type PerFile = NoPerFileProject;
 

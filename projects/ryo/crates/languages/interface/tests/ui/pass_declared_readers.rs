@@ -59,6 +59,7 @@ macro_rules! all_but_workspace_member {
 struct DeclaredProject;
 
 impl ProjectUseCase for DeclaredProject {
+    type Worker<Kit: ryo_language::Instruments> = Kit;
     type Derived = Vec<MemberEntry>;
 
     type PerFile = ryo_language::NoPerFileProject;
