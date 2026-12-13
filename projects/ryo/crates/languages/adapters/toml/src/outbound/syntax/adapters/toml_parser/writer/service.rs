@@ -4,6 +4,7 @@ use super::super::constants::{DIGIT_SEPARATOR, FALSE_TEXT, NESTING, TRUE_TEXT};
 use super::super::schemas::{event_kind, offset, reports, scalar_kind, string_kind};
 use super::super::types::{DecodeOutcome, Decoding, Opened, TableReadPhase, TokenPart};
 use super::super::types::{ParsedEvents, TomlText};
+use super::super::walk::service::{TreeSink, Walk};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, HeldSpace};
 use crate::domain::file_view::types::{Decodings, ParserScratch};
@@ -20,7 +21,6 @@ use toml_parser::decoder::{Encoding, ScalarKind};
 use toml_parser::parser::{EventKind, EventReceiver, parse_document};
 use toml_parser::{ParseError, Raw, Source, Span};
 
-use super::super::walk::service::{TreeSink, Walk};
 /// Displays a finite `f64` using its shortest decimal round-trip representation (identical to `Debug`).
 struct FloatDisplay(f64);
 
@@ -479,7 +479,7 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
 
 /// The event pass bound to the provider's text reader and numbered tree writer.
 #[derive(Debug)]
-pub(crate) struct WriterService<I, U, W> {
+pub(crate) struct TomlWriterService<I, U, W> {
     /// Kit shared with the syntax adapter.
     instruments: I,
     /// Reads the valid UTF-8 prefix.
@@ -488,7 +488,7 @@ pub(crate) struct WriterService<I, U, W> {
     walk: W,
 }
 
-impl<I: ryo_language::Instruments, U, W> WriterService<I, U, W> {
+impl<I: ryo_language::Instruments, U, W> TomlWriterService<I, U, W> {
     /// Bind all dependencies once, before the first file.
     pub(crate) const fn new(instruments: I, source: U, walk: W) -> Self {
         Self {
@@ -511,7 +511,9 @@ pub(crate) trait ParseEvents<I: ryo_language::Instruments> {
     );
 }
 
-impl<I: ryo_language::Instruments, U: Trees, W: Walk<I>> ParseEvents<I> for WriterService<I, U, W> {
+impl<I: ryo_language::Instruments, U: Trees, W: Walk<I>> ParseEvents<I>
+    for TomlWriterService<I, U, W>
+{
     fn parse_events(
         &self,
         text: SyntaxSource<'_>,
@@ -527,6 +529,7 @@ impl<I: ryo_language::Instruments, U: Trees, W: Walk<I>> ParseEvents<I> for Writ
             numbered_open,
         } = scratch;
         let tree = self.walk.open(builder, decodings, numbered_open);
+        // Keep the original TomlPasses.parse_events point for existing replays and timing series.
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

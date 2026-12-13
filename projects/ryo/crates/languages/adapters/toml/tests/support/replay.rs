@@ -46,6 +46,13 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "toml",
         "ryo_toml::domain::syntax::service::kind_names",
     );
+    ryo_replay::vocabulary_case!(fields;
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/field_names/case.toml"),
+        Provider,
+        "toml",
+        "ryo_toml::inbound::use_cases::walk::service::vocabulary",
+    );
     ryo_replay::recognition_cases!(
         suite,
         Path::new(manifest_dir).join("tests/fixtures/recognition/case.toml"),

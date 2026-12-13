@@ -36,9 +36,8 @@ impl<I: ryo_language::Instruments, G> TomlVocabularyService<I, G> {
     }
 }
 impl<I: ryo_language::Instruments, G: Vocabulary> WalkNames for TomlVocabularyService<I, G> {
-    type Grammar = G;
-    fn grammar(&self) -> &G {
-        &self.grammar
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        self.grammar.spells(kind)
     }
     fn vocabulary(&self) -> WalkVocabulary {
         self.instruments.measure(
@@ -335,7 +334,7 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        self.ports.vocabulary.grammar().spells(kind)
+        self.ports.vocabulary.spells(kind)
     }
     fn vocabulary(&self) -> WalkVocabulary {
         self.ports.vocabulary.vocabulary()

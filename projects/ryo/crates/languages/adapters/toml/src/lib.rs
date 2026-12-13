@@ -24,10 +24,7 @@ use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValue
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::inbound::use_cases::walk::{service::TomlVocabularyService, use_case::TomlWalk};
-use crate::outbound::syntax::adapters::toml_parser::{
-    walk::service::WalkService, writer::service::WriterService,
-};
-use crate::outbound::syntax::factory::toml_parser;
+use crate::outbound::syntax::factory::{numbered_walk, toml_parser, toml_writer};
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::DiagnosticRows;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
@@ -109,7 +106,8 @@ where
     let diagnostics = ryo_language::DiagnosticRowsService::new(cells, instruments.clone());
     let documents = DocumentsService::new(instruments.clone(), view.clone());
     let grammar = SyntaxService::new(instruments.clone());
-    let syntax = build_parser(instruments.clone(), view.clone(), grammar.clone());
+    let recorder = view.clone();
+    let syntax = |kit, selected| build_parser(kit, recorder, selected);
     compose_walk(instruments, view, documents, syntax, diagnostics, grammar)
 }
 
@@ -122,12 +120,9 @@ fn build_parser<I>(
 where
     I: Instruments,
 {
-    let walk = WalkService::new(instruments.clone(), recorder, grammar);
+    let walk = numbered_walk(instruments.clone(), recorder, grammar);
     let source = ryo_language::SourceTextService::owned(instruments.clone());
-    toml_parser(
-        instruments.clone(),
-        WriterService::new(instruments, source, walk),
-    )
+    toml_parser(instruments.clone(), toml_writer(instruments, source, walk))
 }
 
 /// Bind the selected readers and parser to one provider. The parser and documents
@@ -136,7 +131,7 @@ fn compose_walk<I, V, D, S, E, G>(
     instruments: I,
     view: V,
     documents: D,
-    syntax: S,
+    bind_parser: impl FnOnce(I, G) -> S,
     diagnostics: E,
     grammar: G,
 ) -> ProviderWalk<I, S, V, D, E, G>
@@ -148,6 +143,7 @@ where
     G: Values + Vocabulary + Clone + Send + Sync + 'static,
     E: DiagnosticRows + Send + Sync + 'static,
 {
+    let syntax = bind_parser(instruments.clone(), grammar.clone());
     let slots = KeySlotsService::new(instruments.clone());
     let model = ModelService::new(instruments.clone(), slots.clone());
     let readers = FileReaders {

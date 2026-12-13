@@ -72,7 +72,7 @@ where
         instruments.clone(),
         view,
         documents,
-        FailingSyntax,
+        |_, _| FailingSyntax,
         diagnostics,
         crate::domain::syntax::service::SyntaxService::new(instruments),
     )

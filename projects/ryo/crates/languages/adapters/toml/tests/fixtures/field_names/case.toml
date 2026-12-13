@@ -1,0 +1,31 @@
+corpus_revision = "177a371982649bdbff0038c38fcda0a59c189253"
+engine_revision = "177a371982649bdbff0038c38fcda0a59c189253"
+producer = "TOML grammar field codes transcribed in numeric order from the independent syntax contract cases."
+
+[[files]]
+path = "language.txt"
+roles = ["input"]
+sha256 = "d813bc651367bc95a05f2890bfae8b05bfeff3ba81cdca14b4405e7c0ef93ae9"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "ed8813a52de095928d53e1fd893f67a688e6303c1d79f58a46afb74ca3d600fa"
+
+[components]
+"fields.names" = "src/inbound/use_cases/walk/service.rs"
+
+[operations]
+"fields.names" = 1
+
+[entry_clocks]
+"fields.names" = "ryo_toml::inbound::use_cases::walk::service::vocabulary"
+
+[expected_outputs]
+"fields.names" = ["ordered-fields"]
+
+[[points]]
+operation = "fields.names"
+point = "ryo_toml::inbound::use_cases::walk::service::vocabulary"
+calls = 1
+counts = {}

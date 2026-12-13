@@ -1,3 +1,3 @@
 //! Adapters implementing the `syntax` port.
 
-pub(crate) mod toml_parser;
+pub(super) mod toml_parser;

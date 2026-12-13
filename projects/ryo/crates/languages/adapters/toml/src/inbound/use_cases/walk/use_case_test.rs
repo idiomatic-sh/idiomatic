@@ -351,6 +351,7 @@ fn refuses() {
 
 /// Observe real relation dispatch through a replacement reader.
 fn probe_selected_documents() -> Result<&'static str, WalkError> {
+    use crate::domain::syntax::interface::WalkNames as _;
     use crate::fixtures::contract::QuietKit;
     use crate::fixtures::contracts::{CountedReader, view};
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -363,7 +364,12 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         reader: view(),
         calls: std::sync::Arc::clone(&decoded),
     };
-    let syntax = crate::build_parser(QuietKit, recorder, crate::fixtures::contracts::grammar());
+    let grammar = crate::fixtures::contracts::ObservedGrammar {
+        reader: crate::fixtures::contracts::grammar(),
+        roles: std::sync::Arc::default(),
+        values: std::sync::Arc::default(),
+    };
+    let syntax = |kit, selected| crate::build_parser(kit, recorder, selected);
     let diagnostics =
         ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit);
     let instance = crate::compose_walk(
@@ -372,7 +378,18 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         documents,
         syntax,
         diagnostics,
-        crate::fixtures::contracts::grammar(),
+        grammar.clone(),
+    );
+    let vocabulary = super::service::TomlVocabularyService::new(QuietKit, grammar.clone());
+    let names = vocabulary.vocabulary();
+    assert_eq!(
+        names.fields.0,
+        ["none", "key", "selected-value", "simple-key"].map(ryo_language::NameText::from)
+    );
+    assert_eq!(instance.vocabulary(), names);
+    assert_eq!(
+        vocabulary.spells(kind_bits(Kind::Token(Token::Integer))),
+        TextCarriage::Carries
     );
     let summary = FillProbe::new(&instance, QuietKit).fill(
         SourcePath::from("sample.toml"),
@@ -380,6 +397,8 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         Relation::Entry,
         all_columns(Count::from(14_usize)),
     )?;
+    assert_eq!(grammar.roles.load(Ordering::Relaxed), 2);
+    assert!(grammar.values.load(Ordering::Relaxed) > 0);
     Ok(
         match (
             summary.answer,

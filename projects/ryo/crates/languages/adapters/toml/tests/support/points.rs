@@ -15,7 +15,7 @@ const PROVIDER_POINTS: [&str; 3] = [
 ];
 
 /// One recorded enter or leave event.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Event {
     /// Entered `point`.
     Enter(&'static str),
@@ -104,6 +104,7 @@ fn assert_lifo_and_paired(events: &[Event], expected_runs: usize) {
 
 /// Runs the TOML instrumentation points check across valid and declined walks.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
+    check_vocabulary()?;
     check_value_writers()?;
     let log = PointLog::default();
     let linked =
@@ -312,4 +313,25 @@ fn assert_value_order(events: &[Event], source: &str) {
         .filter(|point| *point != RESET || !source.is_empty())
         .collect();
     assert_eq!(measured, expected, "batch order for {source}");
+}
+
+/// The selected grammar records inside vocabulary assembly on the same kit.
+fn check_vocabulary() -> Result<(), String> {
+    const VOCABULARY: &str = "ryo_toml::inbound::use_cases::walk::service::vocabulary";
+    const KINDS: &str = "ryo_toml::domain::syntax::service::kind_names";
+    let log = PointLog::default();
+    let linked = ryo_toml::linked(log.clone()).map_err(|err| err.to_string())?;
+    let before = log.snapshot()?.len();
+    let _names = linked.walk().vocabulary();
+    assert_eq!(
+        log.snapshot()?.into_iter().skip(before).collect::<Vec<_>>(),
+        [
+            Event::Enter(VOCABULARY),
+            Event::Enter(KINDS),
+            Event::Leave(KINDS, 0),
+            Event::Leave(VOCABULARY, 0),
+        ],
+        "the full vocabulary encloses exactly one ordered grammar read"
+    );
+    Ok(())
 }

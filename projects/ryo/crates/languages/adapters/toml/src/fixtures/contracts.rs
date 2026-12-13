@@ -8,7 +8,8 @@ use crate::domain::file_view::{
     service::FileViewService,
     types::{DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice},
 };
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::interface::{Syntax, Values, Vocabulary};
+use crate::domain::syntax::types::{Field, Kind};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::{
     ByteSpan, Dictionary, EntryObservation, FilePath, NameText, NodeId, ObservedEntries,
@@ -171,5 +172,58 @@ impl<R: FileView> FileView for CountedReader<R> {
         scratch: &'f mut TomlScratch,
     ) -> TomlFile<'f, Self::Instruments> {
         self.reader.open(writer, request, scratch)
+    }
+}
+
+/// Observe the grammar used by the provider's writer, vocabulary and readers.
+#[derive(Clone)]
+pub(crate) struct ObservedGrammar<R> {
+    /// Production grammar for the underlying file.
+    pub(crate) reader: R,
+    /// Number of value edges written.
+    pub(crate) roles: Arc<AtomicUsize>,
+    /// Number of value classifications during relation reads.
+    pub(crate) values: Arc<AtomicUsize>,
+}
+
+/// Count the value edges assigned by the numbered tree writer.
+impl<R: Syntax> Syntax for ObservedGrammar<R> {
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        self.reader.field_bits(field)
+    }
+    fn field_between(&self, parent: Kind, element: Kind) -> Field {
+        let field = self.reader.field_between(parent, element);
+        if field == Field::Val {
+            let _previous = self.roles.fetch_add(1, Ordering::Relaxed);
+        }
+        field
+    }
+}
+
+/// Observe the value classifications performed on the finished tree.
+impl<R: Values> Values for ObservedGrammar<R> {
+    fn value_kind(&self, kind: Kind) -> Option<ryo_language::ValueKind> {
+        let _previous = self.values.fetch_add(1, Ordering::Relaxed);
+        self.reader.value_kind(kind)
+    }
+}
+
+/// Supply a distinctive name for the role used by the fixture values.
+impl<R: Vocabulary> Vocabulary for ObservedGrammar<R> {
+    fn names(&self) -> ryo_language::WalkKinds {
+        self.reader.names()
+    }
+    fn fields(&self) -> impl Iterator<Item = Field> {
+        self.reader.fields()
+    }
+    fn field_name(&self, field: Field) -> NameText<'static> {
+        if field == Field::Val {
+            NameText::from("selected-value")
+        } else {
+            self.reader.field_name(field)
+        }
+    }
+    fn spells(&self, kind: ryo_language::KindBits) -> ryo_language::TextCarriage {
+        self.reader.spells(kind)
     }
 }

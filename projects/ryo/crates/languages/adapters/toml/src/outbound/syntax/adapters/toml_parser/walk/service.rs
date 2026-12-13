@@ -175,6 +175,7 @@ impl<I: ryo_language::Instruments, R: FileView, S: Syntax> TreeSink
     }
 
     fn publish(self, parsed: ParsedEvents, bytes: Count) {
+        // Keep the original TomlPasses.publish point for existing replays and timing series.
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
