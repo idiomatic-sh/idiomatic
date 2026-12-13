@@ -10,9 +10,10 @@ use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
 use super::concepts::population::interface::{BuildPopulation, PopulationFactory};
+use super::concepts::population::service::PopulationParts;
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
-    PopulationParts, ProjectPopulation, ProjectPopulationSlot,
+    ProjectPopulation, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::{
     ProjectCollectService, check_observation_freshness,

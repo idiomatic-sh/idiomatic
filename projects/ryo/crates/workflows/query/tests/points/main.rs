@@ -358,7 +358,18 @@ struct PointsCrossFile(TestInstruments);
 /// Worker types for the real population and handover services.
 struct CfEnv;
 impl CrossFileEnv for CfEnv {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Dictionaries = ryo_symbols::DictionaryFactory<TestInstruments>;
     type Trees = ryo_tree::FileTreeFactory<TestInstruments>;
     type Language = PointsLanguage;
@@ -385,7 +396,7 @@ impl PointsCrossFile {
     fn backend(&self) -> CrossFileService<CfEnv> {
         let rec = self.0.clone();
         CrossFileService::new(CrossFileParts::<CfEnv> {
-            populations: ryo_engine::ProjectPopulationFactory,
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: PointsLanguage,
             stores: PointsStore,
             catalog: CatalogService,
@@ -859,7 +870,18 @@ impl ryo_engine::CrossFileSource for EmptyProject {
 struct SpreadEnv<S>(core::marker::PhantomData<S>);
 
 impl<S: ryo_query::SchedulerPort + 'static> CrossFileEnv for SpreadEnv<S> {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Dictionaries = ryo_symbols::DictionaryFactory<TestInstruments>;
     type Trees = ryo_tree::FileTreeFactory<TestInstruments>;
     type Language = PointsLanguage;
@@ -886,7 +908,7 @@ impl<S: ryo_query::SchedulerPort + 'static> CrossFileEnv for SpreadEnv<S> {
 fn exercise_spread_point(kit: &TestInstruments) {
     let sched = rayon_scheduler(WorkersAsked::from(2_u32), kit.clone());
     let service = CrossFileService::new(CrossFileParts::<SpreadEnv<_>> {
-        populations: ryo_engine::ProjectPopulationFactory,
+        populations: ryo_engine::ProjectPopulationFactory::default(),
         language: PointsLanguage,
         stores: PointsStore,
         catalog: CatalogService,

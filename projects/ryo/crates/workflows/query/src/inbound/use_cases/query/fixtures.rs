@@ -233,7 +233,18 @@ pub(crate) struct FakeCrossFile {
 
 struct FakeCrossFileEnv;
 impl ryo_engine::CrossFileEnv for FakeCrossFileEnv {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Trees = ryo_tree::FileTreeFactory<Recorder>;
     type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
     type Language = FakeLanguage;
@@ -269,7 +280,7 @@ impl FakeCrossFile {
     fn backend(&self) -> ryo_engine::CrossFileService<FakeCrossFileEnv> {
         let rec = self.recorder.clone();
         ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<FakeCrossFileEnv> {
-            populations: ryo_engine::ProjectPopulationFactory,
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: FakeLanguage,
             stores: FakeStoreFactory,
             catalog: CatalogService,

@@ -200,7 +200,18 @@ where
     B: RuleBudget,
     I: Instruments + Clone,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = DemoWorkerLanguage<I>;
     type Stores = ProjectStores;
     type Host = DemoHost;
@@ -236,7 +247,7 @@ where
     I: Instruments + Clone,
 {
     CrossFileService::new(CrossFileParts {
-        populations: ryo_engine::ProjectPopulationFactory,
+        populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::DictionaryFactory::new(instruments.clone()),
         trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
         language: DemoWorkerLanguage(port, PhantomData),

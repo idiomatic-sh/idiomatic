@@ -152,7 +152,18 @@ where
     S: SchedulerPort + 'static,
     B: RuleBudget + 'static,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = EmptyLanguage;
     type Stores = MinimalStore;
     type Host = crate::domain::route::types::RequestHosts;
@@ -191,7 +202,7 @@ where
         Off,
     );
     CrossFileService::new(CrossFileParts {
-        populations: ryo_engine::ProjectPopulationFactory,
+        populations: ryo_engine::ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: EmptyLanguage,

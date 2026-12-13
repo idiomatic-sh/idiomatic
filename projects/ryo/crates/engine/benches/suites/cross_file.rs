@@ -138,7 +138,18 @@ impl<I> CrossFileEnv for BenchCrossFileEnv<I>
 where
     I: Instruments + Clone,
 {
-    type Populations = ProjectPopulationFactory;
+    type Populations = ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = BenchLanguagePort<I>;
     type Stores = BenchStores;
     type Host = EmptyHost;
@@ -257,20 +268,21 @@ fn check_population(
     memberships: Vec<(u32, u32)>,
     whole: u64,
 ) -> Result<(), ReplayError> {
-    let builder = ProjectPopulationFactory.create(PopulationParts {
-        language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
-        stores: Arc::new(Store::default()),
-        catalog: Arc::new(CatalogService),
-        description: DescriptionService,
-        symbols: Arc::new(SymbolTableService),
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
-        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
-    });
+    let builder =
+        <BenchCrossFileEnv<Off> as CrossFileEnv>::Populations::default().create(PopulationParts {
+            language: Arc::new(BenchLanguagePort::<Off>(memberships, PhantomData)),
+            stores: Arc::new(Store::default()),
+            catalog: Arc::new(CatalogService),
+            description: DescriptionService,
+            symbols: Arc::new(SymbolTableService),
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(Off),
+                ryo_relations::row_writer::service::RowWriterService::new(Off),
+                Off,
+            ),
+            instruments: Off,
+            dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        });
     if builder.supports_in_visit(inventory, &[ryo_relations::Relation::WorkspaceMember])
         != ryo_tree::Presence::Absent
     {
@@ -327,7 +339,7 @@ where
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
     let svc = CrossFileService::new(CrossFileParts {
-        populations: ProjectPopulationFactory,
+        populations: ProjectPopulationFactory::default(),
         dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         language: BenchLanguagePort(memberships, PhantomData),

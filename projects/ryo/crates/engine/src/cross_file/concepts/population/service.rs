@@ -3,12 +3,12 @@
 //! Per-file `ProjectPopulation` construction, `ClosedPopulations` retention, layout probing,
 //! precollected file slicing, live in-visit `file_rows` reading, and `ProjectTables`.
 
-use super::interface::BuildPopulation;
+use super::interface::{BuildPopulation, PopulationFactory};
 use super::types::{
     CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, PartSource,
-    PopulationBuild, PopulationCatalog, PopulationPart, PopulationParts,
-    PrecollectedProviderOutput, ProjectPopulation, RelationFileSlice, RuleProjectRelations,
-    VisitContext, VisitDrainTarget, VisitReadRequest,
+    PopulationBuild, PopulationCatalog, PopulationPart, PrecollectedProviderOutput,
+    ProjectPopulation, RelationFileSlice, RuleProjectRelations, VisitContext, VisitDrainTarget,
+    VisitReadRequest,
 };
 use crate::cross_file::concepts::joined::service::checked_file_id;
 use crate::cross_file::concepts::project_collect::service::{
@@ -296,6 +296,48 @@ fn fill_empty_visits<W>(
     }
 }
 
+/// Creates the project population builder selected by the composing edge.
+#[derive(Debug)]
+pub struct ProjectPopulationFactory<B>(core::marker::PhantomData<fn() -> B>);
+
+impl<B> Default for ProjectPopulationFactory<B> {
+    fn default() -> Self {
+        Self(core::marker::PhantomData)
+    }
+}
+
+impl<B, SharedParts> PopulationFactory<SharedParts> for ProjectPopulationFactory<B>
+where
+    B: BuildPopulation + From<SharedParts>,
+{
+    type Builder = B;
+
+    fn create(self, inputs: SharedParts) -> Self::Builder {
+        B::from(inputs)
+    }
+}
+
+/// Collaborators shared between project population and cross-file collection.
+#[derive(Debug)]
+pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
+    /// Language provider for project facts.
+    pub language: Arc<L>,
+    /// Worker table factory.
+    pub stores: Arc<F>,
+    /// Relation catalog for this request.
+    pub catalog: Arc<Cat>,
+    /// Relation metadata for project notes.
+    pub description: Desc,
+    /// Language symbol decoder.
+    pub symbols: Arc<Sym>,
+    /// Typed row projector.
+    pub projector: P,
+    /// Measurement adapter for the run.
+    pub instruments: I,
+    /// Factory for worker dictionaries.
+    pub dictionaries: D,
+}
+
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
 pub struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
@@ -325,6 +367,23 @@ impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectPopulationService))
             .finish_non_exhaustive()
+    }
+}
+
+impl<L, F, Cat, Desc, Sym, I, P, D> From<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>>
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+where
+    L: LanguagePort<Instruments = I>,
+    F: StoreFactory,
+    Cat: Catalog,
+    Desc: Description,
+    Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments + Clone,
+{
+    fn from(inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>) -> Self {
+        Self::new(inputs)
     }
 }
 
@@ -364,6 +423,7 @@ where
             dictionaries,
         }
     }
+
     /// Captures relation names and column kinds from this service's injected catalog.
     fn snapshot_catalog(&self) -> PopulationCatalog {
         let mut kinds = FxHashMap::default();

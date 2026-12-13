@@ -212,7 +212,18 @@ impl ryo_engine::MissingContribution for RowsDummyMissing {
 
 struct RowsFakeCrossFileEnv;
 impl ryo_engine::CrossFileEnv for RowsFakeCrossFileEnv {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Trees = ryo_tree::FileTreeFactory<Recorder>;
     type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
     type Language = RowsFakeLanguage;
@@ -239,7 +250,7 @@ impl RowsFakeCrossFile {
     fn backend(&self) -> ryo_engine::CrossFileService<RowsFakeCrossFileEnv> {
         let rec = self.0.clone();
         ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<RowsFakeCrossFileEnv> {
-            populations: ryo_engine::ProjectPopulationFactory,
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: RowsFakeLanguage,
             stores: RowsFakeStore,
             catalog: CatalogService,

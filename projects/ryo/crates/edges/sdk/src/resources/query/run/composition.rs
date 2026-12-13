@@ -400,7 +400,18 @@ where
     CS: SchedulerPort,
     M: MissingContribution,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Dictionaries = ryo_language::DictionaryFactory<K>;
     type Trees = ryo_tree::FileTreeFactory<K>;
     type Host = RequestHosts;
@@ -895,7 +906,7 @@ where
     let closed_scheduler = composer.select_closed_scheduler(parts.closed_workers, &parts.scheduler);
     let cross_file = SharedCrossFile(Arc::new(
         CrossFileService::<SdkCrossFileEnv<K, B, _, M>>::new(CrossFileParts {
-            populations: ryo_engine::ProjectPopulationFactory,
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: parts.language.clone(),
             stores: parts.stores,
             catalog: CatalogService,
@@ -1406,7 +1417,7 @@ where
         let cross_file = SharedCrossFile(Arc::new(CrossFileService::<
             SdkCrossFileEnv<K, ResidentBudget<SharedMemory<M>, K>, SdkClosedScheduler<S, K>, F>,
         >::new(CrossFileParts {
-            populations: ryo_engine::ProjectPopulationFactory,
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: self.language.clone(),
             stores: self.stores.clone(),
             catalog: CatalogService,

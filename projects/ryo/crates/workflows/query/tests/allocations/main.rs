@@ -249,7 +249,18 @@ struct AllocCrossFile;
 /// Worker types for the real population and handover services.
 struct CfEnv;
 impl CrossFileEnv for CfEnv {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Dictionaries = ryo_symbols::DictionaryFactory<AllocOff>;
     type Trees = ryo_tree::FileTreeFactory<AllocOff>;
     type Language = AllocLanguage;
@@ -275,7 +286,7 @@ impl AllocCrossFile {
     /// Uses the same worker factories for population and handover.
     fn backend() -> CrossFileService<CfEnv> {
         CrossFileService::new(CrossFileParts::<CfEnv> {
-            populations: ryo_engine::ProjectPopulationFactory,
+            populations: ryo_engine::ProjectPopulationFactory::default(),
             language: AllocLanguage,
             stores: AllocStore,
             catalog: CatalogService,

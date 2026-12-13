@@ -272,7 +272,18 @@ where
     S: SchedulerPort,
     Co: CorpusPort,
 {
-    type Populations = ryo_engine::ProjectPopulationFactory;
+    type Populations = ryo_engine::ProjectPopulationFactory<
+        ryo_engine::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Dictionaries = ryo_language::DictionaryFactory<I>;
     type Trees = ryo_tree::FileTreeFactory<I>;
     type Host = RequestHosts;
@@ -604,7 +615,7 @@ where
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
     let cross_file = CrossFileService::<CliCrossFileEnv<I, _, S, _>>::new(CrossFileParts {
-        populations: ryo_engine::ProjectPopulationFactory,
+        populations: ryo_engine::ProjectPopulationFactory::default(),
         language: language.clone(),
         stores,
         catalog: CatalogService,

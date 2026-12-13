@@ -153,25 +153,25 @@ impl RuleBudget for RefusingBudget {
     }
 }
 
-#[derive(Default, Clone)]
-struct RecordingFactory(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+struct RecordingFactory<B>(
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    PhantomData<fn() -> B>,
+);
 
 struct RecordingBuilder<T> {
     inner: T,
     builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl<Inputs> crate::PopulationFactory<Inputs> for RecordingFactory
+impl<Inputs, B> crate::PopulationFactory<Inputs> for RecordingFactory<B>
 where
-    crate::ProjectPopulationFactory: crate::PopulationFactory<Inputs>,
+    B: crate::BuildPopulation + From<Inputs>,
 {
-    type Builder = RecordingBuilder<
-        <crate::ProjectPopulationFactory as crate::PopulationFactory<Inputs>>::Builder,
-    >;
+    type Builder = RecordingBuilder<B>;
 
     fn create(self, inputs: Inputs) -> Self::Builder {
         RecordingBuilder {
-            inner: crate::ProjectPopulationFactory.create(inputs),
+            inner: B::from(inputs),
             builds: self.0,
         }
     }
@@ -212,7 +212,18 @@ where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
-    type Populations = RecordingFactory;
+    type Populations = RecordingFactory<
+        crate::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = TestLang;
     type Stores = TestStores;
     type Host = TestHost;
@@ -287,14 +298,14 @@ fn make_binding(rule: u32) -> ScanBinding {
 fn make_service<Sp, B>(
     spread: Sp,
     budget: B,
-    populations: RecordingFactory,
+    populations: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) -> CrossFileService<TestEnv<Sp, B>>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
     CrossFileService::new(CrossFileParts {
-        populations,
+        populations: RecordingFactory(populations, PhantomData),
         dictionaries: DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: TestLang,
@@ -412,11 +423,11 @@ fn handover_with_empty_frontier() -> Handover<TestStore, Off> {
 
 #[test]
 fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budget() {
-    let populations = RecordingFactory::default();
+    let populations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::default());
     let svc = make_service(
         SerialSpread::new(Off),
         UnboundedBudget::new(Off),
-        populations.clone(),
+        std::sync::Arc::clone(&populations),
     );
     let progs = make_programs(2_u32);
     let root = RootPath::from("/repo".to_owned());
@@ -442,7 +453,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         ))),
     );
     assert_eq!(
-        populations.0.load(std::sync::atomic::Ordering::Relaxed),
+        populations.load(std::sync::atomic::Ordering::Relaxed),
         1_usize
     );
     assert_eq!(
@@ -489,7 +500,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     assert_eq!(answers.unread.len(), 1_usize);
 
     // Multi-shard spread restores original rule order; budget refuses only rule 0.
-    let sharded = make_service(TwoShardSpread, RefusingBudget, RecordingFactory::default());
+    let sharded = make_service(TwoShardSpread, RefusingBudget, std::sync::Arc::default());
     let b_ans = sharded
         .cross_file(
             CrossFileRun {
@@ -567,7 +578,18 @@ impl LanguagePort for CountingLang {
 
 struct CountingEnv;
 impl CrossFileEnv for CountingEnv {
-    type Populations = crate::ProjectPopulationFactory;
+    type Populations = crate::ProjectPopulationFactory<
+        crate::ProjectPopulationService<
+            Self::Language,
+            Self::Stores,
+            Self::Catalog,
+            Self::Description,
+            Self::Symbols,
+            Self::Instruments,
+            Self::Projector,
+            Self::Dictionaries,
+        >,
+    >;
     type Language = CountingLang;
     type Stores = TestStores;
     type Host = TestHost;
@@ -665,7 +687,7 @@ fn make_counting_service(
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
-        populations: crate::ProjectPopulationFactory,
+        populations: crate::ProjectPopulationFactory::default(),
         dictionaries: DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: CountingLang {
