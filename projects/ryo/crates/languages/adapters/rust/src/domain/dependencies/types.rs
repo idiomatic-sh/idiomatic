@@ -86,9 +86,20 @@ pub(crate) struct Dependency {
     pub replacement: Section<Replacement>,
 }
 
-/// A project operation borrowing the requesting worker's kit.
+/// A project operation bound to the requesting worker's kit and crate naming rules.
 #[derive(Debug)]
-pub(crate) struct DependencyBatch<'i, I> {
+pub(crate) struct DependencyBatch<I, T> {
+    /// Resolves the crate name of a renamed dependency.
+    pub(crate) targets: T,
     /// Instruments selected by the provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
+}
+
+/// Dependency discovery bound to the repository's paths and platform conventions.
+#[derive(Debug)]
+pub(crate) struct DeclarationReader<P, C> {
+    /// Resolve relative manifest locations.
+    pub(crate) paths: P,
+    /// Classify unconditional dependencies.
+    pub(crate) conditions: C,
 }

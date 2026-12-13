@@ -18,9 +18,11 @@ impl std::fmt::Display for PlatformCondition {
     }
 }
 
-/// A project operation borrowing the requesting worker's kit.
+/// Resolve platforms with the project worker and path request store.
 #[derive(Debug)]
-pub(crate) struct PlatformBatch<'i, I> {
+pub(crate) struct PlatformBatch<I, P> {
+    /// Fulfils pending platform requests.
+    pub(crate) paths: P,
     /// Instruments selected by the provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

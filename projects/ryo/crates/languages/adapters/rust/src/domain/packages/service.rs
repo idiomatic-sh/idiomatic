@@ -1,16 +1,10 @@
 //! The `packages` service: the manifests of a repository read as Cargo reads them, with no IO and no ports: which workspace holds
 //! each package, the source file of each target, the dependencies between packages by path, and where the outputs go.
 
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
 use crate::domain::dependencies::types::Dependency;
 use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
-use crate::domain::rust_targets::interface::RustTargets as _;
-use crate::domain::rust_targets::service::RustTargetsService;
 use crate::domain::rust_targets::types::Library;
-use crate::domain::workspaces::interface::Workspaces as _;
-use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::workspaces::types::Exclusion;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,207 +26,6 @@ use crate::domain::rust_targets::types::Inheritance;
 use crate::domain::rust_targets::types::Manifest;
 
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
-
-/// Where the outputs of the workspace in `directory` go, relative to the root when they go inside it: where the nearest configuration
-/// that names a directory for them says, else `target` in the workspace's directory.
-fn output_of(looking: &mut Looking, directory: &RepoPath) -> Option<RepoPath> {
-    let placed = WorkspacesService
-        .configurations_above(looking, directory)
-        .into_iter()
-        .find_map(|WorkspaceConfiguration { target_dir }| match target_dir {
-            Section::Present(placement) => Some(placement),
-            Section::Absent => None,
-        })
-        .unwrap_or_else(|| {
-            PathsService
-                .lexical_join(directory, &Relative(OUTPUTS.into()))
-                .map_or(Placement::Outside, Placement::Inside)
-        });
-    match placed {
-        Placement::Inside(path) => Some(path),
-        Placement::Outside => None,
-    }
-}
-
-/// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
-///
-/// # Errors
-///
-/// `NotAMember` when a workspace above it neither holds it nor leaves it out, `NoWorkspaceToInheritFrom` when it takes a value from a
-/// workspace it is not in, `Workspaces` when the workspace cannot be read.
-fn root_for(
-    looking: &mut Looking,
-    candidate: &RepoPath,
-    manifest: &Manifest,
-) -> Result<RepoPath, PackagesError> {
-    let mut root = WorkspacesService
-        .root_of(looking, candidate)
-        .unwrap_or_else(|| candidate.clone());
-    if root != *candidate {
-        let workspace = WorkspacesService.members_of(looking, &root)?;
-        if workspace.members.contains(candidate) {
-            return Ok(root);
-        }
-        let left_out = matches!(&workspace.root.workspace,Section::Present(section)
-            if WorkspacesService.excluded(section,&PathsService.directory_of(&root), &PathsService.directory_of(candidate)) == Exclusion::Excluded);
-        if !left_out {
-            return Err(PackagesError::NotAMember);
-        }
-        root = candidate.clone();
-    }
-    if root == *candidate
-        && matches!(manifest.workspace, Section::Absent)
-        && manifest.inherits == Inheritance::Workspace
-    {
-        return Err(PackagesError::NoWorkspaceToInheritFrom);
-    }
-    Ok(root)
-}
-
-/// The dependency a member's manifest declares, as the packages hold it: from the member's manifest.
-fn dependency_of(member: &RepoPath, dependency: DeclaredDependency) -> Dependency {
-    Dependency {
-        source: member.clone(),
-        target: dependency.target,
-        origin: dependency.origin,
-        binding: dependency.binding,
-        package: dependency.package,
-        kind: dependency.kind,
-        condition: dependency.condition,
-        optional: dependency.optional,
-        requirement: dependency.requirement,
-        checkout: dependency.checkout,
-        inheritance: dependency.inheritance,
-        replacement: dependency.replacement,
-    }
-}
-
-/// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
-#[must_use = "discarding the returned value drops computed data"]
-fn read(manifests: &[RepoPath], looking: &mut Looking) -> Packages {
-    let mut candidates: Vec<&RepoPath> = manifests
-        .iter()
-        .filter(|path| *PathsService.name_of(path).0 == *MANIFEST)
-        .collect();
-    candidates.sort_by_key(|path| (path.split(SEPARATOR).count(), (*path).clone()));
-    let mut covered: BTreeSet<RepoPath> = BTreeSet::new();
-    let mut packages = Packages::default();
-    for candidate in candidates {
-        if covered.contains(candidate) {
-            continue;
-        }
-        let refuse = |reason: Reason| PackageRefusal {
-            manifest: candidate.clone(),
-            reason,
-        };
-        let manifest = match WorkspacesService.load(looking, candidate) {
-            Ok(manifest) => manifest,
-            Err(reason) => {
-                packages.refused.push(refuse(reason));
-                continue;
-            }
-        };
-        let root = match root_for(looking, candidate, &manifest) {
-            Ok(root) => root,
-            Err(error) => {
-                packages
-                    .refused
-                    .push(refuse(Reason(error.to_string().into())));
-                continue;
-            }
-        };
-        let workspace = match WorkspacesService.members_of(looking, &root) {
-            Ok(workspace) => workspace,
-            Err(error) => {
-                packages
-                    .refused
-                    .push(refuse(Reason(error.to_string().into())));
-                continue;
-            }
-        };
-        let members = workspace.members;
-        let root_directory = PathsService.directory_of(&root);
-        packages.outputs.extend(output_of(looking, &root_directory));
-        covered.extend(members.iter().cloned());
-        for member in &members {
-            record_member(
-                looking,
-                &root,
-                &root_directory,
-                &workspace.root,
-                member,
-                &mut packages,
-            );
-        }
-        covered.extend([root]);
-    }
-    packages.outputs.sort();
-    packages.outputs.dedup();
-    packages.members.sort();
-    packages.members.dedup();
-    packages.dependencies.sort();
-    packages.dependencies.dedup();
-    packages.refused.sort();
-    packages
-}
-
-/// Records targets, library, membership, and dependencies for one workspace `member`.
-fn record_member(
-    looking: &mut Looking,
-    root: &RepoPath,
-    root_directory: &RepoPath,
-    root_manifest: &Manifest,
-    member: &RepoPath,
-    packages: &mut Packages,
-) {
-    let Ok(each) = WorkspacesService.load(looking, member) else {
-        return;
-    };
-    let Section::Present(package) = &each.package else {
-        return;
-    };
-    let directory = PathsService.directory_of(member);
-    packages
-        .roots
-        .entry(directory.clone())
-        .or_default()
-        .extend(RustTargetsService.targets_of(
-            &directory,
-            &each,
-            package,
-            &mut looking.directories,
-        ));
-    if let Some(lib_root) =
-        RustTargetsService.library_of(&directory, &each, package, &mut looking.directories)
-    {
-        drop(packages.libraries.insert(
-            member.clone(),
-            Library {
-                root: lib_root,
-                name: RustTargetsService.library_name(&each, package),
-            },
-        ));
-    }
-    packages.members.push(WorkspacePackageMembership {
-        workspace: root.clone(),
-        package: member.clone(),
-    });
-    let shared = Shared {
-        directory: root_directory,
-        dependencies: match &root_manifest.workspace {
-            Section::Present(workspace) => &workspace.dependencies,
-            Section::Absent => &[],
-        },
-        patches: &root_manifest.patches,
-    };
-    for dependency in
-        DependenciesService.declared_of(&directory, &each, shared, &mut looking.platforms)
-    {
-        packages
-            .dependencies
-            .push(dependency_of(member, dependency));
-    }
-}
 
 /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
 fn named(
@@ -374,25 +167,13 @@ fn numbered(
 pub(crate) struct PackagesService;
 
 impl super::interface::Packages for PackagesService {
-    #[cfg(test)]
-    fn root_for(
-        &self,
-        looking: &mut Looking,
-        candidate: &RepoPath,
-        manifest: &Manifest,
-    ) -> Result<RepoPath, PackagesError> {
-        root_for(looking, candidate, manifest)
-    }
-
-    type Reader<I: ryo_language::Instruments> = PackageReader<I>;
-
-    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
-    where
+    type Reader<
         I: ryo_language::Instruments,
-    {
-        PackageReader { instruments }
-    }
-
+        P: crate::domain::paths::interface::Paths,
+        W: crate::domain::workspaces::interface::Workspaces,
+        T: crate::domain::rust_targets::interface::DiscoverTargets,
+        D: crate::domain::dependencies::interface::ReadDeclarations,
+    > = PackageReader<I, P, W, T, D>;
     fn named(
         &self,
         symbols: &mut ryo_language::Symbols,
@@ -445,7 +226,73 @@ impl super::interface::Packages for PackagesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ReadPackages for PackageReader<I> {
+impl<
+    I: ryo_language::Instruments,
+    P: crate::domain::paths::interface::Paths,
+    W: crate::domain::workspaces::interface::Workspaces,
+    T: crate::domain::rust_targets::interface::DiscoverTargets,
+    D: crate::domain::dependencies::interface::ReadDeclarations,
+> super::interface::ReadPackages for PackageReader<I, P, W, T, D>
+{
+    type Instruments = I;
+    type Paths = P;
+    type Workspaces = W;
+    type Targets = T;
+    type Dependencies = D;
+    /// Bind a complete Cargo discovery pass at the provider root.
+    fn new(instruments: I, paths: P, workspaces: W, targets: T, dependencies: D) -> Self {
+        Self {
+            paths,
+            workspaces,
+            targets,
+            dependencies,
+            instruments,
+        }
+    }
+    /// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
+    ///
+    /// # Errors
+    ///
+    /// `NotAMember` when a workspace above it neither holds it nor leaves it out, `NoWorkspaceToInheritFrom` when it takes a value from a
+    /// workspace it is not in, `Workspaces` when the workspace cannot be read.
+    fn workspace_root(
+        &self,
+        looking: &mut Looking,
+        candidate: &RepoPath,
+        manifest: &Manifest,
+    ) -> Result<RepoPath, PackagesError> {
+        let mut root = self
+            .workspaces
+            .root_of(looking, candidate)
+            .unwrap_or_else(|| candidate.clone());
+        if root != *candidate {
+            let workspace = self.workspaces.members_of(looking, &root)?;
+            if workspace.members.contains(candidate) {
+                return Ok(root);
+            }
+            let left_out = matches!(&workspace.root.workspace,Section::Present(section)
+            if self.workspaces.excluded(section,&self.paths.directory_of(&root), &self.paths.directory_of(candidate)) == Exclusion::Excluded);
+            if !left_out {
+                return Err(PackagesError::NotAMember);
+            }
+            root = candidate.clone();
+        }
+        if root == *candidate
+            && matches!(manifest.workspace, Section::Absent)
+            && manifest.inherits == Inheritance::Workspace
+        {
+            return Err(PackagesError::NoWorkspaceToInheritFrom);
+        }
+        Ok(root)
+    }
+
+    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
+        self.workspaces.candidates(supplied)
+    }
+    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement {
+        self.workspaces.settled(looking)
+    }
+
     fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
         let start = self
             .instruments
@@ -454,8 +301,169 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages for PackageRea
                 stringify!(::),
                 stringify!(PackageReader.read)
             )));
-        let answer = read(manifests, looking);
+        let mut candidates: Vec<&RepoPath> = manifests
+            .iter()
+            .filter(|path| *self.paths.name_of(path).0 == *MANIFEST)
+            .collect();
+        candidates.sort_by_key(|path| (path.split(SEPARATOR).count(), (*path).clone()));
+        let mut covered: BTreeSet<RepoPath> = BTreeSet::new();
+        let mut packages = Packages::default();
+        for candidate in candidates {
+            if covered.contains(candidate) {
+                continue;
+            }
+            let membership = self
+                .workspaces
+                .load(looking, candidate)
+                .and_then(|manifest| {
+                    let root = self
+                        .workspace_root(looking, candidate, &manifest)
+                        .map_err(|error| Reason(error.to_string().into()))?;
+                    let workspace = self
+                        .workspaces
+                        .members_of(looking, &root)
+                        .map_err(|error| Reason(error.to_string().into()))?;
+                    Ok((root, workspace))
+                });
+            let (root, workspace) = match membership {
+                Ok(pair) => pair,
+                Err(reason) => {
+                    packages.refused.push(PackageRefusal {
+                        manifest: candidate.clone(),
+                        reason,
+                    });
+                    continue;
+                }
+            };
+            let members = workspace.members;
+            let root_directory = self.paths.directory_of(&root);
+            let configurations = self
+                .workspaces
+                .configurations_above(looking, &root_directory);
+            let output = configured_output(configurations).unwrap_or_else(|| {
+                self.paths
+                    .lexical_join(&root_directory, &Relative(OUTPUTS.into()))
+                    .map_or(Placement::Outside, Placement::Inside)
+            });
+            if let Placement::Inside(path) = output {
+                packages.outputs.push(path);
+            }
+            let shared = shared_by(&root_directory, &workspace.root);
+            covered.extend(members.iter().cloned());
+            for member in &members {
+                let Ok(each) = self.workspaces.load(looking, member) else {
+                    continue;
+                };
+                let Section::Present(package) = &each.package else {
+                    continue;
+                };
+                let directory = self.paths.directory_of(member);
+                let targets =
+                    self.targets
+                        .targets_of(&directory, &each, package, &mut looking.directories);
+                let library = self
+                    .targets
+                    .library_of(&directory, &each, package, &mut looking.directories)
+                    .map(|lib_root| Library {
+                        root: lib_root,
+                        name: self.targets.library_name(&each, package),
+                    });
+                let dependencies = self.dependencies.declared_of(
+                    &directory,
+                    &each,
+                    shared,
+                    &mut looking.platforms,
+                );
+                record_member(
+                    &mut packages,
+                    &root,
+                    member,
+                    directory,
+                    targets,
+                    library,
+                    dependencies,
+                );
+            }
+            covered.extend([root]);
+        }
+        canonicalize(&mut packages);
         self.instruments.leave(start, &[]);
-        answer
+        packages
     }
+}
+
+/// Record resolved facts about a member without performing any further repository lookups.
+fn record_member(
+    packages: &mut Packages,
+    root: &RepoPath,
+    member: &RepoPath,
+    directory: RepoPath,
+    targets: BTreeSet<RepoPath>,
+    library: Option<Library>,
+    dependencies: Vec<DeclaredDependency>,
+) {
+    packages.roots.entry(directory).or_default().extend(targets);
+    if let Some(library) = library {
+        drop(packages.libraries.insert(member.clone(), library));
+    }
+    packages.members.push(WorkspacePackageMembership {
+        workspace: root.clone(),
+        package: member.clone(),
+    });
+    packages.dependencies.extend(
+        dependencies
+            .into_iter()
+            .map(|dependency| dependency_of(member, dependency)),
+    );
+}
+
+/// The dependency a member's manifest declares, as the packages hold it: from the member's manifest.
+fn dependency_of(member: &RepoPath, dependency: DeclaredDependency) -> Dependency {
+    Dependency {
+        source: member.clone(),
+        target: dependency.target,
+        origin: dependency.origin,
+        binding: dependency.binding,
+        package: dependency.package,
+        kind: dependency.kind,
+        condition: dependency.condition,
+        optional: dependency.optional,
+        requirement: dependency.requirement,
+        checkout: dependency.checkout,
+        inheritance: dependency.inheritance,
+        replacement: dependency.replacement,
+    }
+}
+
+/// Shared declaration context for members of one Cargo workspace.
+fn shared_by<'a>(directory: &'a RepoPath, manifest: &'a Manifest) -> Shared<'a> {
+    Shared {
+        directory,
+        dependencies: match &manifest.workspace {
+            Section::Present(workspace) => &workspace.dependencies,
+            Section::Absent => &[],
+        },
+        patches: &manifest.patches,
+    }
+}
+
+/// Preserve a single deterministic result for members reached through several manifests.
+fn canonicalize(packages: &mut Packages) {
+    packages.outputs.sort();
+    packages.outputs.dedup();
+    packages.members.sort();
+    packages.members.dedup();
+    packages.dependencies.sort();
+    packages.dependencies.dedup();
+    packages.refused.sort();
+}
+
+/// The nearest explicit workspace output placement, if one was configured.
+fn configured_output(configurations: Vec<WorkspaceConfiguration>) -> Option<Placement> {
+    configurations
+        .into_iter()
+        .find_map(|WorkspaceConfiguration { target_dir }| match target_dir {
+            Section::Present(placement) => Some(placement),
+            Section::Absent => None,
+        })
 }

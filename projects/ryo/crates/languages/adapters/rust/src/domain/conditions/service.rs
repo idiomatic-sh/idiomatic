@@ -8,20 +8,21 @@ use super::types::PlatformCondition;
 pub(crate) struct ConditionsService;
 
 impl Conditions for ConditionsService {
-    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::PlatformBatch<'i, I>;
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::PlatformBatch { instruments }
-    }
-
+    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
+        super::types::PlatformBatch<I, P>;
     fn unconditional(&self) -> PlatformCondition {
         PlatformCondition::default()
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Batch for super::types::PlatformBatch<'_, I> {
+impl<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths>
+    super::interface::Batch for super::types::PlatformBatch<I, P>
+{
+    type Paths = P;
+    type Instruments = I;
+    fn new(paths: P, instruments: I) -> Self {
+        Self { paths, instruments }
+    }
     fn resolve(
         &self,
         pending: &mut crate::domain::paths::types::Asked<
@@ -30,17 +31,17 @@ impl<I: ryo_language::Instruments> super::interface::Batch for super::types::Pla
         >,
         show: impl FnMut(&crate::domain::rust_targets::types::Platform) -> PlatformCondition,
     ) {
-        use crate::domain::paths::{interface::Paths as _, service::PathsService};
         if pending.wanted.is_empty() {
             return;
         }
-        self.instruments.measure(
-            ryo_language::PointName::from(concat!(
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PlatformBatch.resolve)
-            )),
-            || PathsService.fulfil(pending, show),
-        );
+            )));
+        self.paths.fulfil(pending, show);
+        self.instruments.leave(mark, &[]);
     }
 }

@@ -11,21 +11,17 @@ use ryo_language::{Flag, NameText};
 
 /// Operations provided by the `dependencies` domain concept.
 pub(crate) trait Dependencies {
-    /// The batch operation bound to one worker.
-    type Batch<'i, I: ryo_language::Instruments + 'i>: Batch;
-    /// Bind the project operation to the requesting worker.
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments;
+    /// The reader bound to the collaborators chosen for this provider.
+    type Reader<
+        P: crate::domain::paths::interface::Paths,
+        C: crate::domain::conditions::interface::Conditions,
+    >: ReadDeclarations;
 
-    /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
-    fn declared_of(
-        &self,
-        directory: &RepoPath,
-        manifest: &Manifest,
-        shared: Shared<'_>,
-        platforms: &mut Asked<Platform, PlatformCondition>,
-    ) -> Vec<DeclaredDependency>;
+    /// The batch operation bound to one worker.
+    type Batch<
+        I: ryo_language::Instruments,
+        T: crate::domain::rust_targets::interface::RustTargets,
+    >: Batch;
 
     /// The version requirement as the manifest writes it, empty when it writes none.
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a>;
@@ -47,6 +43,12 @@ pub(crate) trait Dependencies {
 
 /// Perform the file-wide dependencies operation.
 pub(crate) trait Batch {
+    /// Crate names for Cargo aliases.
+    type Targets;
+    /// The provider's measurement kit.
+    type Instruments;
+    /// Select naming and measurement once for a link pass.
+    fn new(targets: Self::Targets, instruments: Self::Instruments) -> Self;
     /// Emit the bindings of local, non-self library dependencies, including their insertion into the caller's index.
     fn visit_externs(
         &self,
@@ -54,4 +56,22 @@ pub(crate) trait Batch {
         libraries: &std::collections::BTreeMap<RepoPath, Library>,
         emit: impl FnMut(&super::types::Dependency, &RepoPath, &Library, TargetName),
     );
+}
+
+/// Resolve manifest declarations against repository paths and platform conditions.
+pub(crate) trait ReadDeclarations {
+    /// Resolves repository-relative files and directories.
+    type Paths;
+    /// Interprets platform conditions in Cargo manifests.
+    type Conditions;
+    /// Bind declaration discovery at registration.
+    fn new(paths: Self::Paths, conditions: Self::Conditions) -> Self;
+    /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
+    fn declared_of(
+        &self,
+        directory: &RepoPath,
+        manifest: &Manifest,
+        shared: Shared<'_>,
+        platforms: &mut Asked<Platform, PlatformCondition>,
+    ) -> Vec<DeclaredDependency>;
 }

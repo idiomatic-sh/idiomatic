@@ -5,7 +5,6 @@ use crate::domain::paths::interface::Paths as _;
 use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::Settlement;
 use crate::domain::workspaces::interface::Workspaces as _;
-use crate::domain::workspaces::service::WorkspacesService;
 
 use crate::domain::workspaces::types::{Looking, Reason};
 use crate::outbound::conditions::factory::cargo_platform;
@@ -31,7 +30,9 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
     let mut looking = Looking::default();
     loop {
         let result = pass(&mut looking);
-        if WorkspacesService.settled(&looking) == Settlement::Settled {
+        if crate::workspaces(crate::fixtures::contract::QuietKit).settled(&looking)
+            == Settlement::Settled
+        {
             return result;
         }
         for path in std::mem::take(&mut looking.manifests.wanted) {

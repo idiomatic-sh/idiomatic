@@ -2,7 +2,6 @@
 
 use crate::domain::links::interface::{Links as _, MergeLinks as _};
 use crate::domain::links::service::LinksService;
-use crate::domain::module_tree::interface::ModuleTree as _;
 use crate::domain::package_index::interface::{BuildIndex as _, PackageIndex as _};
 use crate::domain::package_index::service::PackageIndexService;
 use std::collections::{BTreeMap, BTreeSet};
@@ -328,14 +327,7 @@ fn link(
         files,
         facts,
     };
-    let merger = LinksService.merger(
-        crate::fixtures::contract::QuietKit,
-        crate::domain::module_tree::service::ModuleTreeService
-            .builder(crate::fixtures::contract::QuietKit),
-        crate::domain::fact_notes::service::FactNotesService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
-    );
+    let merger = crate::link_merger(crate::fixtures::contract::QuietKit);
     let trees: BTreeMap<_, _> = packages
         .directories
         .iter()
@@ -348,7 +340,7 @@ fn link(
         .iter()
         .enumerate()
         .map(|(place, file)| {
-            LinksService.examine(run, &packages, &trees, externs, ListIndex(place), file)
+            merger.examine(run, &packages, &trees, externs, ListIndex(place), file)
         })
         .collect();
     merger.merged(run, LinksService.gaps_in(&trees), examined)

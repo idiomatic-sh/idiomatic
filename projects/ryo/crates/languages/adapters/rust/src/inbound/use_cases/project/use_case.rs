@@ -3,39 +3,30 @@
 //! `ProjectPorts`, spreads parallel note analysis on the caller's worker pool, and answers every
 //! manifest relation of ryo's catalog.
 
-use crate::domain::conditions::{
-    interface::{Batch as _, Conditions as _},
-    service::ConditionsService,
-};
+use crate::domain::conditions::interface::Batch as _;
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     source_dependency::item::SourceDependencyItem,
 };
 use crate::domain::links::interface::{Links as _, MergeLinks};
-use crate::domain::links::service::LinksService;
 use crate::domain::links::types::{LinkRun, Linked};
 use crate::domain::manifests::collections::manifests::{
     manifest_diagnostic::item::ManifestDiagnosticItem,
     package_dependency::item::PackageDependencyItem, workspace_member::item::WorkspaceMemberItem,
 };
 use crate::domain::manifests::interface::Manifests as _;
-use crate::domain::manifests::service::ManifestsService;
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::interface::BuildIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
 use crate::domain::packages::constants::{CONFIGURATION, LEGACY_CONFIGURATION};
 use crate::domain::packages::interface::{Packages as _, ReadPackages};
-use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{PackageRefusal, Packages};
 use crate::domain::paths::interface::{Paths as _, SelectProject};
-use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{
     EntryName, FileText, ManifestSupply, PathLinking, RepoPath, Section, Settlement,
 };
 use crate::domain::rust_targets::types::Manifest as TargetManifest;
-use crate::domain::workspaces::interface::{Inputs as _, Workspaces as _};
-use crate::domain::workspaces::service::WorkspacesService;
 use crate::domain::workspaces::types::{Looking, Reason, WorkspaceConfiguration};
 use crate::outbound::conditions::interface::ConditionsPort;
 use crate::outbound::job_scheduling::interface::JobSchedulingPort;
@@ -50,10 +41,9 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, CountName, DependencyFingerprint, FilePackage, FilePath,
     Instruments, ManifestDiagnostic, ManifestFile, ManifestName, ManifestReader, MeasurementCount,
     ModuleIdentity, NoPerFileProject, PackageDependency, PointName, PrimaryFileRole,
-    ProjectContext as _, ProjectContextService, ProjectDependency, ProjectDependencyState,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved,
-    RootPath, SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent,
-    reads_manifests,
+    ProjectContext as _, ProjectDependency, ProjectDependencyState, ProjectError,
+    ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved, RootPath,
+    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,6 +73,29 @@ struct ConsultedRead {
 
 /// Collaborator environment injected into `ProjectContract`.
 pub(crate) trait ProjectPorts: Send + Sync {
+    /// Classify manifests using the caller’s measuring kit.
+    fn manifest_roles(&self) -> impl crate::domain::manifests::interface::Manifests;
+    /// Repository path semantics.
+    type Paths: crate::domain::paths::interface::Paths + Send + Sync;
+    /// Repository path semantics.
+    fn paths(&self) -> &Self::Paths;
+    /// Project link analysis.
+    type Links: crate::domain::links::interface::Links + Send + Sync;
+    /// Project link analysis.
+    fn links(&self) -> &Self::Links;
+    /// Package listing and identification.
+    type Packages: crate::domain::packages::interface::Packages + Send + Sync;
+    /// Package listing and identification.
+    fn packages(&self) -> &Self::Packages;
+    /// Cargo platform batches.
+    type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
+    /// Cargo platform batches.
+    fn platforms(&self) -> &Self::Platforms;
+    /// Project receipt construction.
+    type ProjectContext: ryo_language::ProjectContext + Send + Sync;
+    /// Project receipt construction.
+    fn context(&self) -> &Self::ProjectContext;
+
     /// Cargo manifest parser adapter.
     type Manifest: ManifestPort;
     /// Workspace glob matcher adapter.
@@ -193,7 +206,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
                     return Ok(None);
                 }
                 let note = self.env.notes().note_in(*raw)?;
-                Ok(Some(LinksService.declared_in(&note)))
+                Ok(Some(self.env.links().declared_in(&note)))
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
@@ -232,9 +245,9 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .map(|each| (each.directory, each.trees))
             .collect();
         let examined = self.spread(request.files, &|place, file| {
-            LinksService.examine(run, &owners, &trees, &externs, place, file)
+            merger.examine(run, &owners, &trees, &externs, place, file)
         });
-        let gaps = LinksService.gaps_in(&trees);
+        let gaps = self.env.links().gaps_in(&trees);
         drop(trees);
         drop(externs);
         drop(owners);
@@ -250,9 +263,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
         consulted: &mut Vec<ConsultedRead>,
     ) -> Packages {
         let repository = self.env.open_repository(root);
-        let paths = WorkspacesService
-            .inputs(self.env.instruments())
-            .candidates(supplied);
+        let paths = self.env.package_reader().candidates(supplied);
         let mut looking = Looking::default();
         looking
             .manifests
@@ -264,13 +275,14 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 )
             }));
         let mut configurations = CargoConfigurations {
+            paths: self.env.paths(),
             repository: &repository,
             parser: self.env.manifest(),
             refused: Vec::new(),
         };
         loop {
             let mut packages = self.env.package_reader().read(&paths, &mut looking);
-            if WorkspacesService.settled(&looking) == Settlement::Settled {
+            if self.env.package_reader().settled(&looking) == Settlement::Settled {
                 if !configurations.refused.is_empty() {
                     packages.refused.extend(configurations.refused);
                     packages.refused.sort();
@@ -278,7 +290,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 }
                 return packages;
             }
-            PathsService.fulfil(&mut looking.manifests, |path| {
+            self.env.paths().fulfil(&mut looking.manifests, |path| {
                 let text = match given {
                     Section::Present(_) => Section::Absent,
                     Section::Absent => {
@@ -296,22 +308,30 @@ impl<E: ProjectPorts> ProjectContract<E> {
                         read
                     }
                 };
-                let content = PathsService
+                let content = self
+                    .env
+                    .paths()
                     .present(text)
                     .ok_or_else(|| Reason(path.0.clone()))?;
                 self.parsed(&content)
             });
-            PathsService.fulfil(&mut looking.directories, |directory| match given {
-                Section::Present(files) => PathsService.entries_among(files, supplied, directory),
-                Section::Absent => repository.entries(directory).0,
-            });
+            self.env
+                .paths()
+                .fulfil(&mut looking.directories, |directory| match given {
+                    Section::Present(files) => {
+                        self.env.paths().entries_among(files, supplied, directory)
+                    }
+                    Section::Absent => repository.entries(directory).0,
+                });
             self.fulfil_matches(&mut looking);
-            PathsService.fulfil(&mut looking.configurations, |directory| match given {
-                Section::Present(_) => Vec::new(),
-                Section::Absent => configurations.read(directory, consulted),
-            });
-            ConditionsService
-                .batch(self.env.instruments())
+            self.env
+                .paths()
+                .fulfil(&mut looking.configurations, |directory| match given {
+                    Section::Present(_) => Vec::new(),
+                    Section::Absent => configurations.read(directory, consulted),
+                });
+            self.env
+                .platforms()
                 .resolve(&mut looking.platforms, |platform| {
                     self.env.conditions().show(platform)
                 });
@@ -369,7 +389,9 @@ impl<E: ProjectPorts> ProjectContract<E> {
 }
 
 /// Cargo configuration lookup bound to one project request.
-struct CargoConfigurations<'a, R, M> {
+struct CargoConfigurations<'a, R, M, P> {
+    /// Project-relative path operations.
+    paths: &'a P,
     /// The same rooted repository used to discover packages.
     repository: &'a R,
     /// The composition root's manifest and configuration parser.
@@ -378,7 +400,9 @@ struct CargoConfigurations<'a, R, M> {
     refused: Vec<PackageRefusal>,
 }
 
-impl<R: RepositoryPort, M: ManifestPort> CargoConfigurations<'_, R, M> {
+impl<R: RepositoryPort, M: ManifestPort, P: crate::domain::paths::interface::Paths>
+    CargoConfigurations<'_, R, M, P>
+{
     /// Read configurations from the nearest directory upward. At each level Cargo prefers
     /// `.cargo/config` over `.cargo/config.toml`. Record the paths used for that decision.
     fn read(
@@ -402,7 +426,7 @@ impl<R: RepositoryPort, M: ManifestPort> CargoConfigurations<'_, R, M> {
                     (old, LEGACY_CONFIGURATION)
                 } else {
                     consulted.push(ConsultedRead {
-                        path: PathsService.found_above(
+                        path: self.paths.found_above(
                             directory,
                             old.height,
                             &EntryName(LEGACY_CONFIGURATION.into()),
@@ -412,7 +436,8 @@ impl<R: RepositoryPort, M: ManifestPort> CargoConfigurations<'_, R, M> {
                     (modern, CONFIGURATION)
                 };
                 let config_path =
-                    PathsService.found_above(directory, look.height, &EntryName(name.into()));
+                    self.paths
+                        .found_above(directory, look.height, &EntryName(name.into()));
                 let state = match &look.text {
                     Section::Present(content) => {
                         ProjectDependencyState::Present(fingerprint_bytes(content))
@@ -475,7 +500,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        ManifestsService::new(self.env.instruments()).names()
+        self.env.manifest_roles().names()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
@@ -485,7 +510,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
                 stringify!(::),
                 stringify!(ProjectContract.primary_role)
             )),
-            || ManifestsService::new(self.env.instruments()).primary_role(path),
+            || self.env.manifest_roles().primary_role(path),
         )
     }
 
@@ -494,7 +519,7 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
     }
 
     fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
-        let receipt = ProjectContextService.receipt(request.observed_entries);
+        let receipt = self.env.context().receipt(request.observed_entries);
         if self.env.selector().supply_of(request.manifests) == ManifestSupply::NoManifest {
             return Ok(Resolved {
                 observed_entries: receipt,
@@ -533,7 +558,9 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
         } else {
             Linked::default()
         };
-        let unlisted = PackagesService
+        let unlisted = self
+            .env
+            .packages()
             .unlisted_among(request.files, &packages)
             .into_iter()
             .map(|manifest| FilePath::from(manifest.0.into_string()))

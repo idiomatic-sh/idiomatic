@@ -2,8 +2,8 @@
 //! demand handling (`Columns` and `Exists`), and unsupported named relations.
 
 use super::fixtures::{
-    CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns, failing_walk,
-    failing_walk_with,
+    CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor, all_columns, declining_walk,
+    failing_walk, failing_walk_with,
 };
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::mention::constants::MENTION;
@@ -29,6 +29,8 @@ enum Given {
     Spells,
     /// Verifies `.rs` files are recognized while non-Rust files are declined.
     Recognition,
+    /// A selected recognizer can decline a native Rust path.
+    SelectedRecognition,
     /// Verifies `token_link` and `annotation_evaluation` report `Absent(NotYetRead)`.
     CoverageAbsent,
     /// Verifies `Demand::Columns` fills all 4 columns of `function` and answers `Answered(Asked)`.
@@ -77,6 +79,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Given::Recognition,
         expect: Expect::Value("reads,declines,declines"),
+    },
+    Case {
+        name: CaseName("a_selected_recognizer_can_decline_a_rust_path"),
+        word: Word::Succeeds,
+        input: || Given::SelectedRecognition,
+        expect: Expect::Value("declines"),
     },
     Case {
         name: CaseName("token_link_and_annotation_evaluation_are_absent_not_yet_read"),
@@ -355,6 +363,12 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             };
             Ok(label)
         }
+        Given::SelectedRecognition => Ok(
+            match declining_walk().recognizes(SourcePath::from("src/lib.rs")) {
+                Recognition::Declines => "declines",
+                Recognition::Reads => "reads",
+            },
+        ),
         Given::CoverageAbsent => {
             let token_link = coverage_for(&instance, Relation::TokenLink);
             let eval = coverage_for(&instance, Relation::AnnotationEvaluation);

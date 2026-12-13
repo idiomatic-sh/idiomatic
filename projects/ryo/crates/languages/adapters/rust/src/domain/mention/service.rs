@@ -1,36 +1,47 @@
 //! Implementation of the `mention` named relation filler.
 
 use super::interface::Mention;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
-use crate::domain::syntax::service::{kind, kind_bits, parent};
+use crate::domain::scopes::interface::Scopes;
+use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, ElementReads as _, ElementReadsService,
-    FileRows, TableFill, Value,
-};
+use ryo_language::{ByteSpan, Cells, Dictionary, ElementReads, FileRows, TableFill, Value};
 
 /// Fills the named mention relation for one walked Rust file.
 #[derive(Debug)]
-pub(crate) struct MentionService<I> {
+pub(crate) struct MentionService<I, V, E, C, S> {
+    /// Split a walked file and traverse its elements.
+    view: V,
+    /// Read identifiers and source offsets.
+    elements: E,
+    /// Encode mention columns.
+    cells: C,
+    /// Find the owner of each mention.
+    scopes: S,
     /// The provider's measuring kit.
     instruments: I,
 }
 
-impl<I> MentionService<I> {
+impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     /// Binds the measuring kit once at provider construction.
     #[must_use = "returns the mention reader"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(view: V, elements: E, cells: C, scopes: S, instruments: I) -> Self {
+        Self {
+            view,
+            elements,
+            cells,
+            scopes,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> Mention for MentionService<I> {
+impl<I: ryo_language::Instruments, V: FileView, E: ElementReads, C: Cells, S: Scopes> Mention
+    for MentionService<I, V, E, C, S>
+{
     fn fill(
         &self,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
@@ -54,29 +65,31 @@ impl<I: ryo_language::Instruments> Mention for MentionService<I> {
             tree: owned,
             symbols,
             ..
-        } = FileViewService.split(file);
+        } = self.view.split(file);
         let tree = &owned;
         let ident_kind = kind_bits(Kind::Token(Token::Ident));
-        for at in FileViewService.visited(tree.elements, VisitScope::OwnOnly) {
-            if ElementReadsService.kind_at(tree.elements, at) != ident_kind {
+        for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
+            if self.elements.kind_at(tree.elements, at) != ident_kind {
                 continue;
             }
-            if kind(tree, parent(tree, at)) != Kind::Node(Node::TokenTree) {
+            let parent = self.elements.parent_at(tree.elements, at);
+            if kind_of(self.elements.kind_at(tree.elements, parent)) != Kind::Node(Node::TokenTree)
+            {
                 continue;
             }
-            let occurrence = CellsService.node_id(tree.file, at);
-            let enclosing = ScopesService.owner(tree, at);
-            let raw_target = ElementReadsService.text_at(tree.elements, at);
-            let target = FileViewService.cell(raw_target, symbols, tree.source, words);
+            let occurrence = self.cells.node_id(tree.file, at);
+            let enclosing = self.scopes.owner(tree, at);
+            let raw_target = self.elements.text_at(tree.elements, at);
+            let target = self.view.cell(raw_target, symbols, tree.source, words);
             let span = ByteSpan {
-                start: ElementReadsService.start_at(tree.elements, at),
-                end: ElementReadsService.end_at(tree.elements, at),
+                start: self.elements.start_at(tree.elements, at),
+                end: self.elements.end_at(tree.elements, at),
             };
-            occurrence_col.push(CellsService.to_bits(Value::Node(occurrence)));
-            owner_col.push(CellsService.to_bits(Value::Node(enclosing)));
-            target_col.push(CellsService.to_bits(Value::Symbol(target)));
-            file_col.push(CellsService.to_bits(Value::File(tree.file)));
-            span_col.push(CellsService.to_bits(Value::Span(span)));
+            occurrence_col.push(self.cells.to_bits(Value::Node(occurrence)));
+            owner_col.push(self.cells.to_bits(Value::Node(enclosing)));
+            target_col.push(self.cells.to_bits(Value::Symbol(target)));
+            file_col.push(self.cells.to_bits(Value::File(tree.file)));
+            span_col.push(self.cells.to_bits(Value::Span(span)));
         }
 
         sink.column(occurrence_col);

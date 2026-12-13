@@ -2,17 +2,14 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
-use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::links::service::LinksService;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
-use crate::domain::packages::{
-    interface::Packages as _, service::PackagesService, types::PackageReader,
-};
+use crate::domain::packages::service::PackagesService;
 use crate::domain::paths::types::Section;
 use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
 use crate::fixtures::contract::{QuietKit, Reading, want_file, want_flag, want_name};
@@ -28,6 +25,7 @@ use crate::outbound::pattern_matching::factory::globset;
 use crate::outbound::pattern_matching::interface::PatternMatchingPort;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
 use crate::outbound::repository::interface::RepositoryPort;
+use ryo_language::ProjectContextService;
 use ryo_language::RootPath;
 
 /// What the contract wrote for one relation: its rows in full, and the causes for which it read the relation only in part.
@@ -46,9 +44,19 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     /// Decides which project phases the request requires.
     selector: ProjectSelector<QuietKit>,
     /// Reads packages once per workspace discovery round.
-    package_reader: PackageReader<QuietKit>,
+    package_reader: crate::CargoReader<QuietKit>,
+    /// Repository path semantics.
+    paths: PathsService,
+    /// Project link analysis.
+    links: LinksService,
+    /// Package listing and identification.
+    packages: PackagesService,
+    /// Cargo platform batches.
+    platforms: crate::CargoPlatforms<QuietKit>,
+    /// Project receipt construction.
+    context: ProjectContextService,
     /// Serial project link merger.
-    merger: LinkMerger<QuietKit>,
+    merger: crate::CargoLinker<QuietKit>,
     /// Manifest parser adapter.
     pub(crate) manifest: M,
     /// In-memory files served by `RepositoryFake`.
@@ -79,8 +87,8 @@ where
     type Notes = N;
     type Indexer = PackageIndexBuilder<QuietKit>;
     type Selector = ProjectSelector<QuietKit>;
-    type PackageReader = PackageReader<QuietKit>;
-    type Merger = LinkMerger<QuietKit>;
+    type PackageReader = crate::CargoReader<QuietKit>;
+    type Merger = crate::CargoLinker<QuietKit>;
     type Kit = QuietKit;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -113,6 +121,32 @@ where
         &self.selector
     }
 
+    fn manifest_roles(&self) -> impl crate::domain::manifests::interface::Manifests {
+        crate::domain::manifests::service::ManifestsService::new(
+            self.instruments(),
+            ryo_language::FilesService::new(self.instruments()),
+        )
+    }
+    type Paths = PathsService;
+    fn paths(&self) -> &Self::Paths {
+        &self.paths
+    }
+    type Links = LinksService;
+    fn links(&self) -> &Self::Links {
+        &self.links
+    }
+    type Packages = PackagesService;
+    fn packages(&self) -> &Self::Packages {
+        &self.packages
+    }
+    type Platforms = crate::CargoPlatforms<QuietKit>;
+    fn platforms(&self) -> &Self::Platforms {
+        &self.platforms
+    }
+    type ProjectContext = ProjectContextService;
+    fn context(&self) -> &Self::ProjectContext {
+        &self.context
+    }
     fn package_reader(&self) -> &Self::PackageReader {
         &self.package_reader
     }
@@ -384,12 +418,13 @@ pub(crate) fn use_case(
     ProjectContract::new(FakeProjectPorts {
         indexer: PackageIndexService.builder(QuietKit),
         selector: PathsService.selector(QuietKit),
-        package_reader: PackagesService.reader(QuietKit),
-        merger: LinksService.merger(
-            QuietKit,
-            crate::domain::module_tree::service::ModuleTreeService.builder(QuietKit),
-            FactNotesService::new(QuietKit),
-        ),
+        paths: PathsService,
+        links: LinksService,
+        packages: PackagesService,
+        platforms: crate::platform_batch(QuietKit),
+        context: ProjectContextService,
+        package_reader: crate::package_reader(QuietKit),
+        merger: crate::link_merger(QuietKit),
         manifest: toml(QuietKit),
         files,
         matching: globset(QuietKit),

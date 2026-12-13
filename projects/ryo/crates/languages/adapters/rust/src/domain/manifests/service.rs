@@ -2,25 +2,25 @@
 
 use super::interface::Manifests;
 use crate::domain::package_index::constants::MANIFESTS;
-use ryo_language::{
-    Files as _, FilesService, Instruments, ManifestName, PointName, PrimaryFileRole, SourcePath,
-};
+use ryo_language::{Files, Instruments, ManifestName, PointName, PrimaryFileRole, SourcePath};
 
 /// Project manifest recognition bound to the selected worker.
 #[derive(Debug)]
-pub(crate) struct ManifestsService<'i, I> {
+pub(crate) struct ManifestsService<'i, I, F> {
     /// The kit selected by the provider.
     instruments: &'i I,
+    /// Classifier selected by the project root.
+    files: F,
 }
 
-impl<'i, I> ManifestsService<'i, I> {
-    /// Borrow the project reader's instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<'i, I: Instruments, F: Files> ManifestsService<'i, I, F> {
+    /// Bind the project's measurements and the selected manifest file reader.
+    pub(crate) const fn new(instruments: &'i I, files: F) -> Self {
+        Self { instruments, files }
     }
 }
 
-impl<I: Instruments> Manifests for ManifestsService<'_, I> {
+impl<I: Instruments, F: Files> Manifests for ManifestsService<'_, I, F> {
     fn names(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -33,7 +33,7 @@ impl<I: Instruments> Manifests for ManifestsService<'_, I> {
                 stringify!(ManifestsService.primary_role)
             )),
             || {
-                FilesService::new(self.instruments)
+                self.files
                     .primary_role_from_manifests(path, self.names().iter().copied())
             },
         )

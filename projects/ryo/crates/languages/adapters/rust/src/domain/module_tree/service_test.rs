@@ -1,6 +1,6 @@
 //! The `module_tree` service's cases, on values alone.
 
-use crate::domain::module_tree::interface::{BuildTree as _, ModuleTree as _};
+use crate::domain::module_tree::interface::ModuleTree as _;
 use crate::domain::module_tree::service::ModuleTreeService;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -227,14 +227,16 @@ fn subject(made: Input) -> Value {
         .into_iter()
         .map(|(path, each)| (RepoPath(path.into()), each))
         .collect();
-    let drawn = ModuleTreeService
-        .builder(crate::fixtures::contract::QuietKit)
-        .tree(
-            &files,
-            &RepoPath("p".into()),
-            &RepoPath("p/src/lib.rs".into()),
-            &|path| facts.get(path),
-        );
+    let drawn = ModuleTreeService::new(
+        crate::domain::paths::service::PathsService,
+        crate::fixtures::contract::QuietKit,
+    )
+    .tree(
+        &files,
+        &RepoPath("p".into()),
+        &RepoPath("p/src/lib.rs".into()),
+        &|path| facts.get(path),
+    );
     let modules: Vec<String> = drawn
         .modules
         .iter()

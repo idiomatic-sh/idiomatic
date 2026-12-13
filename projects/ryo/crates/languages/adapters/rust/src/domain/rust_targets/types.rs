@@ -355,3 +355,10 @@ pub(crate) struct TargetBatch<'i, I> {
     /// Instruments selected by the provider.
     pub(crate) instruments: &'i I,
 }
+
+/// Resolve a package's declared and implicit source locations.
+#[derive(Debug)]
+pub(crate) struct TargetDiscovery<P> {
+    /// Path semantics selected by the Rust provider.
+    pub(crate) paths: P,
+}

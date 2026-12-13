@@ -50,7 +50,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 .insert(first.clone(), PlatformCondition("unix".into()));
             let _new = pending.wanted.insert(other.clone());
             let mut calls = 0_usize;
-            let batch = ConditionsService.batch(&crate::fixtures::contract::QuietKit);
+            let batch = crate::platform_batch(crate::fixtures::contract::QuietKit);
             for _ in 0..2 {
                 batch.resolve(&mut pending, |platform| {
                     calls += 1;

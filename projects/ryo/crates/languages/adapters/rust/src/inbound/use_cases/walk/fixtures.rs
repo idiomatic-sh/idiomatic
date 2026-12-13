@@ -1,14 +1,9 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
@@ -22,6 +17,37 @@ use ryo_language::{
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// An application that excludes every source from native processing.
+struct DeclineFiles;
+
+impl crate::domain::language::interface::Language for DeclineFiles {
+    fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
+        ryo_language::Recognition::Declines
+    }
+}
+
+/// Keep the production walk's exact collaborators except for the source selection policy.
+pub(crate) fn declining_walk() -> impl WalkUseCase {
+    let selected = crate::build_walk(QuietKit).ports;
+    RustWalk {
+        ports: WalkPorts {
+            language: DeclineFiles,
+            builders: selected.builders,
+            expansion_marks: selected.expansion_marks,
+            roles: selected.roles,
+            files: selected.files,
+            connection: selected.connection,
+            model: selected.model,
+            fields: selected.fields,
+            mentions: selected.mentions,
+            shapes: selected.shapes,
+            syntax: selected.syntax,
+            notes: selected.notes,
+            instruments: selected.instruments,
+        },
+    }
+}
 
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
 #[derive(Clone, Debug, Default)]
@@ -57,24 +83,26 @@ impl Instruments for CountingKit {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, I>>
+) -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, I>>
 where
     I: Instruments,
 {
+    let selected = crate::build_walk(instruments).ports;
     RustWalk {
         ports: WalkPorts {
-            fields: FieldsService.classifier(instruments.clone()),
-            mentions: crate::domain::mention::service::MentionService::new(instruments.clone()),
-            shapes: crate::domain::rust_shapes::service::RustShapesService::new(
-                instruments.clone(),
-            ),
-            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
+            language: selected.language,
+            builders: selected.builders,
+            expansion_marks: selected.expansion_marks,
+            roles: selected.roles,
+            files: selected.files,
+            connection: selected.connection,
+            model: selected.model,
+            fields: selected.fields,
+            mentions: selected.mentions,
+            shapes: selected.shapes,
             syntax: FailingSyntax,
-            notes: WalkNotes {
-                facts: FactExtractionService.extractor(instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments,
+            notes: selected.notes,
+            instruments: selected.instruments,
         },
     }
 }
@@ -94,21 +122,9 @@ impl SyntaxPort for FailingSyntax {
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk() -> RustWalk<WalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
-    RustWalk {
-        ports: WalkPorts {
-            fields: FieldsService.classifier(QuietKit),
-            mentions: crate::domain::mention::service::MentionService::new(QuietKit),
-            shapes: crate::domain::rust_shapes::service::RustShapesService::new(QuietKit),
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
-            syntax: FailingSyntax,
-            notes: WalkNotes {
-                facts: FactExtractionService.extractor(QuietKit),
-                codec: postcard(QuietKit),
-            },
-            instruments: QuietKit,
-        },
-    }
+pub(crate) fn failing_walk()
+-> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
+    failing_walk_with(QuietKit)
 }
 
 /// Summary of one relation fill produced by `FillProbe`.

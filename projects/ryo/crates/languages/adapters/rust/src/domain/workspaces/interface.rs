@@ -7,13 +7,6 @@ use crate::domain::rust_targets::types::{Manifest, WorkspaceSection};
 
 /// Operations provided by the `workspaces` domain concept.
 pub(crate) trait Workspaces {
-    /// The batch operation bound to one worker.
-    type Inputs<'i, I: ryo_language::Instruments + 'i>: Inputs;
-    /// Bind the project operation to the requesting worker.
-    fn inputs<'i, I>(&self, instruments: &'i I) -> Self::Inputs<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// The manifest at `path`, as it was told; why it cannot be read when it could not be, and a stand-in while it is wanted.
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason>;
 
@@ -44,10 +37,6 @@ pub(crate) trait Workspaces {
 
     /// Whether a pass met anything it was not told: any of the things it asks about.
     fn settled(&self, looking: &Looking) -> Settlement;
-}
-
-/// Perform the file-wide workspaces operation.
-pub(crate) trait Inputs {
     /// Keep supplied Cargo manifest paths in input order for the workspace pass.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
 }

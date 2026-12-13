@@ -3,31 +3,22 @@
 use crate::domain::dependencies::types::Dependency;
 use std::collections::BTreeMap;
 
-#[cfg(test)]
 use super::errors::PackagesError;
 use super::types::{Analysis, Cause, Diagnosed, PackageRefusal};
 use crate::domain::paths::types::RepoPath;
-#[cfg(test)]
 use crate::domain::rust_targets::types::Manifest;
 use crate::domain::workspaces::types::Looking;
 
 /// Operations provided by the `packages` domain concept.
 pub(crate) trait Packages {
-    /// The manifest of the workspace the package at `candidate` is in.
-    #[cfg(test)]
-    fn root_for(
-        &self,
-        looking: &mut Looking,
-        candidate: &RepoPath,
-        manifest: &Manifest,
-    ) -> Result<RepoPath, PackagesError>;
-
-    /// Reader for one pass over the available repository answers.
-    type Reader<I: ryo_language::Instruments>: ReadPackages;
-    /// Bind a kit to package discovery.
-    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
-    where
-        I: ryo_language::Instruments;
+    /// The reader bound to the collaborators chosen for this provider.
+    type Reader<
+        I: ryo_language::Instruments,
+        P: crate::domain::paths::interface::Paths,
+        W: crate::domain::workspaces::interface::Workspaces,
+        T: crate::domain::rust_targets::interface::DiscoverTargets,
+        D: crate::domain::dependencies::interface::ReadDeclarations,
+    >: ReadPackages;
 
     /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
     fn named(
@@ -73,6 +64,42 @@ pub(crate) trait Packages {
 
 /// Perform one pass over the supplied paths and the repository answers available so far.
 pub(crate) trait ReadPackages {
+    /// Measures work on the current project worker.
+    type Instruments;
+    /// Resolves repository-relative files and directories.
+    type Paths;
+    /// Resolves workspace membership and inherited settings.
+    type Workspaces;
+    /// Discovers Cargo target roots.
+    type Targets;
+    /// Resolves dependency declarations for this pass.
+    type Dependencies;
+    /// Bind a complete Cargo discovery pass at the provider root.
+    fn new(
+        instruments: Self::Instruments,
+        paths: Self::Paths,
+        workspaces: Self::Workspaces,
+        targets: Self::Targets,
+        dependencies: Self::Dependencies,
+    ) -> Self;
+    /// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
+    ///
+    /// # Errors
+    ///
+    /// `NotAMember` when a workspace above it neither holds it nor leaves it out, `NoWorkspaceToInheritFrom` when it takes a value from a
+    /// workspace it is not in, `Workspaces` when the workspace cannot be read.
+    fn workspace_root(
+        &self,
+        looking: &mut Looking,
+        candidate: &RepoPath,
+        manifest: &Manifest,
+    ) -> Result<RepoPath, PackagesError>;
+    /// Select supplied Cargo manifests in the caller's order.
+    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
+
+    /// Whether discovery can finish without further repository reads.
+    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement;
+
     /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
     fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
 }

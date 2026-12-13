@@ -9,19 +9,20 @@ mod types;
 
 pub use types::RustPoint;
 
-use crate::domain::fact_extraction::interface::FactExtraction as _;
-use crate::domain::fact_extraction::service::FactExtractionService;
+use crate::domain::conditions::service::ConditionsService;
+use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
-use crate::domain::links::{interface::Links as _, service::LinksService, types::LinkMerger};
-use crate::domain::module_tree::interface::ModuleTree as _;
+use crate::domain::links::interface::MergeLinks as _;
+use crate::domain::links::{service::LinksService, types::LinkMerger};
 use crate::domain::package_index::{
     interface::PackageIndex as _, service::PackageIndexService, types::PackageIndexBuilder,
 };
-use crate::domain::packages::{
-    interface::Packages as _, service::PackagesService, types::PackageReader,
-};
+use crate::domain::packages::interface::ReadPackages as _;
+use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::types::PackageReader;
 use crate::domain::paths::{interface::Paths as _, service::PathsService, types::ProjectSelector};
+use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::syntax::constants::OPAQUE_MACROS;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
@@ -41,21 +42,204 @@ use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::syntax::factory::ra_ap_syntax;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::OpaqueMacros;
+use ryo_language::ProjectContextService;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
 };
 
+/// Walk collaborators selected by the Rust provider.
+type RustWalkPorts<S, N, I> = WalkPorts<
+    S,
+    N,
+    I,
+    RustExtractor<I>,
+    RustShapeReader<I>,
+    RustMentions<I>,
+    ryo_language::BuildersService,
+    ryo_language::ExpansionMarksService,
+    FieldsService,
+    domain::file_view::service::FileViewService,
+    ryo_language::ConnectionService,
+    domain::model::service::ModelService,
+    domain::language::service::LanguageService<I>,
+    domain::fields::types::FieldClassifier<I>,
+>;
+/// Macro mention readers for one worker.
+type RustMentions<I> = domain::mention::service::MentionService<
+    I,
+    domain::file_view::service::FileViewService,
+    ryo_language::ElementReadsService,
+    ryo_language::CellsService,
+    domain::scopes::service::ScopesService,
+>;
+/// Structural shape readers for one worker.
+type RustShapeReader<I> = domain::rust_shapes::service::RustShapesService<
+    I,
+    ryo_language::ElementReadsService,
+    ryo_language::DecodedService,
+    ryo_language::SymbolTableService,
+    ryo_language::ShapesService,
+>;
+/// Note readers for one worker.
+type RustExtractor<I> = domain::fact_extraction::service::FactExtractionService<
+    I,
+    ryo_language::ElementReadsService,
+    ryo_language::DecodedService,
+>;
+
+/// Bind the mention traversal to its file and element readers.
+fn mentions<I>(kit: I) -> RustMentions<I>
+where
+    I: Instruments,
+{
+    RustMentions::new(
+        domain::file_view::service::FileViewService,
+        ryo_language::ElementReadsService,
+        ryo_language::CellsService,
+        domain::scopes::service::ScopesService,
+        kit,
+    )
+}
+/// Bind shape preparation and symbol decoding for this worker.
+fn rust_shapes<I>(kit: I) -> RustShapeReader<I>
+where
+    I: Instruments,
+{
+    RustShapeReader::new(
+        ryo_language::ElementReadsService,
+        ryo_language::DecodedService,
+        ryo_language::SymbolTableService,
+        ryo_language::ShapesService,
+        kit,
+    )
+}
+/// Read module notes with the selected syntax and text readers.
+fn note_extractor<I>(kit: I) -> RustExtractor<I>
+where
+    I: Instruments,
+{
+    RustExtractor::new(
+        ryo_language::ElementReadsService,
+        ryo_language::DecodedService,
+        kit,
+    )
+}
+
+/// Manifest dependency resolution selected by the Rust provider.
+type CargoDeclarations =
+    <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Reader<PathsService, ConditionsService>;
+/// Workspace resolver bound to the project worker.
+type CargoWorkspaces<I> =
+    domain::workspaces::service::WorkspacesService<PathsService, CargoDeclarations, I>;
+/// A complete Cargo package reader selected at the provider root.
+type CargoReader<I> = <PackagesService as domain::packages::interface::Packages>::Reader<
+    I,
+    PathsService,
+    CargoWorkspaces<I>,
+    <domain::rust_targets::service::RustTargetsService as domain::rust_targets::interface::RustTargets>::Discovery<PathsService>,
+    CargoDeclarations,
+>;
+
+/// Bind manifest dependency discovery.
+fn declarations() -> CargoDeclarations {
+    domain::dependencies::types::DeclarationReader::new(PathsService, ConditionsService)
+}
+
+/// Bind Cargo workspace membership and input selection.
+fn workspaces<I>(kit: I) -> CargoWorkspaces<I>
+where
+    I: Instruments,
+{
+    domain::workspaces::service::WorkspacesService::new(PathsService, declarations(), kit)
+}
+
+/// Bind the worker and its package discovery collaborators.
+fn package_reader<I>(kit: I) -> CargoReader<I>
+where
+    I: Instruments,
+{
+    PackageReader::new(
+        kit.clone(),
+        PathsService,
+        workspaces(kit),
+        domain::rust_targets::types::TargetDiscovery::new(PathsService),
+        declarations(),
+    )
+}
+
+/// Platform requests fulfilled on the project worker.
+type CargoPlatforms<I> =
+    <ConditionsService as domain::conditions::interface::Conditions>::Batch<I, PathsService>;
+/// Bind Cargo platform lookup to the project's path and measurement services.
+fn platform_batch<I>(kit: I) -> CargoPlatforms<I>
+where
+    I: Instruments,
+{
+    use domain::conditions::interface::Batch as _;
+    CargoPlatforms::new(PathsService, kit)
+}
+
+/// External dependency bindings for the project worker.
+type CargoBatch<I> = <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Batch<I, domain::rust_targets::service::RustTargetsService>;
+
+/// Resolve Cargo renames with the same crate naming rules as target discovery.
+fn dependency_batch<I>(kit: I) -> CargoBatch<I>
+where
+    I: Instruments,
+{
+    use domain::dependencies::interface::Batch as _;
+    CargoBatch::new(domain::rust_targets::service::RustTargetsService, kit)
+}
+
+/// Per-project module traversal and link resolution selected for Rust.
+type CargoLinker<I> = <LinksService as domain::links::interface::Links>::Merger<
+    I,
+    domain::fact_notes::service::FactNotesService<I>,
+    PathsService,
+    CargoBatch<I>,
+    PackageIndexService,
+    domain::module_tree::service::ModuleTreeService<I, PathsService>,
+>;
+
+/// Share the project worker's measuring kit across module traversal and link resolution.
+fn link_merger<I>(kit: I) -> CargoLinker<I>
+where
+    I: Instruments,
+{
+    LinkMerger::new(
+        PathsService,
+        dependency_batch(kit.clone()),
+        PackageIndexService,
+        domain::module_tree::service::ModuleTreeService::new(PathsService, kit.clone()),
+        domain::fact_notes::service::FactNotesService::new(kit.clone()),
+        kit,
+    )
+}
+
 /// Production project environment wiring all Rust outbound adapters and the injected kit.
 #[derive(Debug)]
-struct RustProjectPorts<M, P, S, C, N, I> {
+struct RustProjectPorts<M, P, S, C, N, I>
+where
+    I: Instruments,
+{
     /// Indexes retained repository files before linking.
     indexer: PackageIndexBuilder<I>,
     /// Decides which project phases the request requires.
     selector: ProjectSelector<I>,
     /// Reads packages once per workspace discovery round.
-    package_reader: PackageReader<I>,
+    package_reader: CargoReader<I>,
+    /// Repository path semantics.
+    paths: PathsService,
+    /// Project link analysis.
+    links: LinksService,
+    /// Package listing and identification.
+    packages: PackagesService,
+    /// Cargo platform batches.
+    platforms: CargoPlatforms<I>,
+    /// Project receipt construction.
+    context: ProjectContextService,
     /// Serial project link merger.
-    merger: LinkMerger<I>,
+    merger: CargoLinker<I>,
     /// Cargo manifest parser.
     manifest: M,
     /// Workspace glob matcher.
@@ -86,8 +270,8 @@ where
     type Notes = N;
     type Indexer = PackageIndexBuilder<I>;
     type Selector = ProjectSelector<I>;
-    type PackageReader = PackageReader<I>;
-    type Merger = LinkMerger<I>;
+    type PackageReader = CargoReader<I>;
+    type Merger = CargoLinker<I>;
     type Kit = I;
 
     fn manifest(&self) -> &Self::Manifest {
@@ -118,6 +302,32 @@ where
         &self.selector
     }
 
+    fn manifest_roles(&self) -> impl domain::manifests::interface::Manifests {
+        domain::manifests::service::ManifestsService::new(
+            self.instruments(),
+            ryo_language::FilesService::new(self.instruments()),
+        )
+    }
+    type Paths = PathsService;
+    fn paths(&self) -> &Self::Paths {
+        &self.paths
+    }
+    type Links = LinksService;
+    fn links(&self) -> &Self::Links {
+        &self.links
+    }
+    type Packages = PackagesService;
+    fn packages(&self) -> &Self::Packages {
+        &self.packages
+    }
+    type Platforms = CargoPlatforms<I>;
+    fn platforms(&self) -> &Self::Platforms {
+        &self.platforms
+    }
+    type ProjectContext = ProjectContextService;
+    fn context(&self) -> &Self::ProjectContext {
+        &self.context
+    }
     fn package_reader(&self) -> &Self::PackageReader {
         &self.package_reader
     }
@@ -136,19 +346,25 @@ where
 }
 
 /// Builds the concrete Rust walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> RustWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+fn build_walk<I>(instruments: I) -> RustWalk<RustWalkPorts<impl SyntaxPort, impl NotesPort, I>>
 where
     I: Instruments,
 {
     RustWalk {
         ports: WalkPorts {
+            builders: ryo_language::BuildersService,
+            expansion_marks: ryo_language::ExpansionMarksService,
+            roles: FieldsService,
+            files: domain::file_view::service::FileViewService,
+            connection: ryo_language::ConnectionService,
+            model: domain::model::service::ModelService,
             fields: FieldsService.classifier(instruments.clone()),
-            mentions: domain::mention::service::MentionService::new(instruments.clone()),
-            shapes: domain::rust_shapes::service::RustShapesService::new(instruments.clone()),
+            mentions: mentions(instruments.clone()),
+            shapes: rust_shapes(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             syntax: ra_ap_syntax(OpaqueMacros(&OPAQUE_MACROS), instruments.clone()),
             notes: WalkNotes {
-                facts: FactExtractionService.extractor(instruments.clone()),
+                facts: note_extractor(instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,
@@ -164,12 +380,13 @@ where
     ProjectContract::new(RustProjectPorts {
         indexer: PackageIndexService.builder(instruments.clone()),
         selector: PathsService.selector(instruments.clone()),
-        package_reader: PackagesService.reader(instruments.clone()),
-        merger: LinksService.merger(
-            instruments.clone(),
-            domain::module_tree::service::ModuleTreeService.builder(instruments.clone()),
-            domain::fact_notes::service::FactNotesService::new(instruments.clone()),
-        ),
+        paths: PathsService,
+        links: LinksService,
+        packages: PackagesService,
+        platforms: platform_batch(instruments.clone()),
+        context: ProjectContextService,
+        package_reader: package_reader(instruments.clone()),
+        merger: link_merger(instruments.clone()),
         manifest: toml(instruments.clone()),
         matching: globset(instruments.clone()),
         scheduler: job_scheduler(instruments.clone()),

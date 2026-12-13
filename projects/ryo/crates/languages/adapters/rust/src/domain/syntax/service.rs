@@ -13,7 +13,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, Cells as _, CellsService, ChildOrdinal, Diagnostic, ElementReads as _,
     ElementReadsService, Flag, NameText, Names as _, NamesService, NodeId, Offset, Position,
-    Symbol, SymbolTable as _, SymbolTableService, Symbols, TOKEN, Tree,
+    Symbol, SymbolTable as _, SymbolTableService, Symbols, Tree,
 };
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Other));
@@ -39,11 +39,7 @@ pub(crate) fn end(tree: &Tree<'_>, at: Position) -> Offset {
 /// Whether the element at `at` is a token, a leaf, and not a node.
 #[must_use = "discarding the returned value drops computed data"]
 pub(crate) fn is_token(tree: &Tree<'_>, at: Position) -> Leaf {
-    if u16::from(ElementReadsService.flags_at(tree.elements, at)) & u16::from(TOKEN) == 0 {
-        Leaf::Node
-    } else {
-        Leaf::Token
-    }
+    Leaf::from(ElementReadsService.flags_at(tree.elements, at))
 }
 
 /// The text of the token at `at`, as the name it was interned as.

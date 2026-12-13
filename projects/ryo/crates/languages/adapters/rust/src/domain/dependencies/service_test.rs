@@ -1,6 +1,7 @@
 //! The `dependencies` service's cases, on values alone.
 
 use crate::domain::dependencies::interface::Dependencies as _;
+use crate::domain::dependencies::interface::ReadDeclarations as _;
 use crate::domain::dependencies::service::DependenciesService;
 use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
 
@@ -150,7 +151,7 @@ fn subject(scenario: Input) -> Value {
         ..Manifest::default()
     };
     let found = answering(&[], |looking| {
-        DependenciesService.declared_of(
+        crate::declarations().declared_of(
             &directory,
             &manifest,
             Shared {
@@ -333,10 +334,12 @@ fn externs() -> Value {
         },
     ];
     let mut actual = Vec::new();
-    DependenciesService
-        .batch(&crate::fixtures::contract::QuietKit)
-        .visit_externs(&dependencies, &libraries, |_, _, _, name| {
+    crate::dependency_batch(crate::fixtures::contract::QuietKit).visit_externs(
+        &dependencies,
+        &libraries,
+        |_, _, _, name| {
             actual.push(name.0);
-        });
+        },
+    );
     Box::leak(actual.join(", ").into_boxed_str())
 }

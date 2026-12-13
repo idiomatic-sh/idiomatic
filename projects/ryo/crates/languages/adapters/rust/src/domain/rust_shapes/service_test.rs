@@ -1,7 +1,6 @@
 //! Unit tests for the `shapes` domain service.
 
 use super::interface::RustShapes as _;
-use super::service::RustShapesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::ReadIndexes;
 use crate::outbound::syntax::fixtures::script::table_of;
@@ -43,7 +42,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 file: FileId::from(0_u32),
             };
             let model = ReadIndexes::default();
-            let reader = RustShapesService::new(crate::fixtures::contract::QuietKit);
+            let reader = crate::rust_shapes(crate::fixtures::contract::QuietKit);
             let prepared = reader.prepare(&tree, &model, &mut symbols).is_some();
             if prepared { "prepared" } else { "none" }
         }

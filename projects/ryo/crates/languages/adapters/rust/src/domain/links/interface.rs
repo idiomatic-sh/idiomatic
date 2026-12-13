@@ -1,5 +1,11 @@
 //! Contract for the `links` domain concept.
 
+use crate::domain::dependencies::interface::Batch;
+use crate::domain::fact_notes::interface::FactNotes;
+use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
+use crate::domain::package_index::interface::PackageIndex;
+use crate::domain::paths::interface::Paths;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Packaged, SourceDependencyLink};
@@ -12,18 +18,15 @@ use ryo_language::FilePath;
 
 /// Operations provided by the `links` domain concept.
 pub(crate) trait Links {
-    /// The serial merge that follows per-file examinations.
-    type Merger<I: ryo_language::Instruments>: MergeLinks;
-
-    /// Bind the provider kit for all project merges.
-    fn merger<I>(
-        &self,
-        instruments: I,
-        trees: crate::domain::module_tree::types::TreeBuilder<I>,
-        notes: crate::domain::fact_notes::service::FactNotesService<I>,
-    ) -> Self::Merger<I>
-    where
-        I: ryo_language::Instruments;
+    /// The merger bound to the collaborators chosen for this provider.
+    type Merger<
+        I: ryo_language::Instruments,
+        N: FactNotes,
+        P: Paths,
+        D: Batch,
+        X: PackageIndex,
+        M: ResolveModules,
+    >: MergeLinks;
 
     /// The place of a file among the repository's, as the number the rows hold it by.
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId;
@@ -45,6 +48,33 @@ pub(crate) trait Links {
     /// The names the modules declared in one file bear, from the notes the parse left of it.
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment>;
 
+    /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests.
+    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked;
+}
+
+/// Combines completed per-file work into one project result.
+pub(crate) trait MergeLinks {
+    /// Resolves repository-relative files and directories.
+    type Paths;
+    /// Resolves dependency declarations for this pass.
+    type Dependencies;
+    /// Maps source files to owning packages.
+    type Index;
+    /// Resolves paths within a crate.
+    type Modules;
+    /// Reads module declarations from file notes.
+    type Notes;
+    /// Measures work on the current project worker.
+    type Instruments;
+    /// Assemble one link worker with the project’s readers and resolver.
+    fn new(
+        paths: Self::Paths,
+        dependencies: Self::Dependencies,
+        index: Self::Index,
+        modules: Self::Modules,
+        notes: Self::Notes,
+        instruments: Self::Instruments,
+    ) -> Self;
     /// The dependencies of one file and whether it was analyzed.
     fn examine(
         &self,
@@ -56,12 +86,6 @@ pub(crate) trait Links {
         file: &FilePath,
     ) -> Examination;
 
-    /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests.
-    fn linked_in(&self, input: &ryo_language::ManifestInput<'_, Linked>) -> Linked;
-}
-
-/// Combines completed per-file work into one project result.
-pub(crate) trait MergeLinks {
     /// The libraries of the repository each package depends on, by the name its code writes for each.
     fn externs_in(&self, packages: &Packages) -> Externs;
 
