@@ -17,8 +17,8 @@ sha256 = "0abc3ea787b001eebcef082b86e957fee83d05bb30cfc6e4f2734c17d29997cf"
 
 [components]
 "kernel.bind-projection" = "src/kernels/concepts/columns/service.rs"
-"kernel.merge-keys" = "src/operator_catalog/concepts/ordered_match_keys/service.rs"
-"kernel.ordered-groups" = "src/operator_catalog/concepts/ordered_match_groups/service.rs"
+"kernel.merge-keys" = "src/operator_catalog/collections/operators/ordered_match/item.rs"
+"kernel.ordered-groups" = "src/operator_catalog/collections/operators/ordered_match/item.rs"
 "item.ordered-match" = "src/operator_catalog/collections/operators/ordered_match/item.rs"
 
 [operations]
