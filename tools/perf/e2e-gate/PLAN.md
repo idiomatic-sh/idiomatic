@@ -10,7 +10,7 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Spec work queue
 
-Each row tracks one spec selected by the Ryo lock. Shared Rust designs apply to any project. An integration spec owns the relationship between parts. Its dependencies do not belong in the first scaffold of a reusable part. [Authoring and acceptance criteria](../../../.agents/skills/enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules) apply to every update.
+The six crate designs are the delivery list. Check shared components as part of their parent design. A shared fix applies to every instance. Benchmarks, packaging and replay tools retain their existing gates and do not expand this migration. Follow the [authoring and acceptance criteria](../../../.agents/skills/enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules).
 
 **Evidence at [09877db06](https://github.com/idiomatic-sh/idiomatic/commit/09877db06)** — All 300 repository and 360 Ryo definition proofs passed. Those include templates and rules. They do not prove that a fresh instance starts independently. The six crate specs below remain open. The pre-migration inventory is 6,534 findings with 97 separate suppressions.
 
@@ -20,63 +20,12 @@ Each row tracks one spec selected by the Ryo lock. Shared Rust designs apply to 
 
 | Spec | Status | Evidence and next check |
 |---|---|---|
-| `domain-crate` | Active | Visibility and failure payload scenarios pass for the shared domain. Verify service and nested service scaffolds in the eight placements. |
+| `domain-crate` | Active | Visibility and failure payload scenarios pass for the shared domain. Check concept and nested service scaffolds and the composition root for eight libraries. |
 | `domain-adapter-crate` | Active | Direct visibility scenarios pass. Verify collection discovery and the same service contract in three placements. |
-| `workflow-crate` | Queued | Layer tests pass. Verify construction, inbound contracts and private internals with filled dependencies. |
+| `workflow-crate` | Queued | Layer tests pass. Check inbound use cases, application services, ports, adapters, construction and privacy. |
 | `language-crate` | Queued | Worker construction tests used stand-ins. Prove independent first output and real registration and linking separately. |
-| `cli-crate` | Active | Remove package-based choices from the shared CLI. Exercise the shared design on all three products. |
+| `cli-crate` | Active | Prove one CLI and command design across Ryo, Tastemaker and Asymptote. |
 | `sdk-crate` | Active | API checks moved to the SDK. Verify entries expose the public operation without accessing private workflow modules. |
-
-#### Shared specs
-
-| Spec | Status | Next check |
-|---|---|---|
-| `domain` | Active | Verify flat concept discovery, public contract and construction. |
-| `domain-adapter` | Active | Exercise opaque handles and automatic item discovery without an allowlist. |
-| `concept` | Active | Test both pinned versions for service, interface and proof blanks. |
-| `subconcept` | Active | Prove the same obligations at a nested placement. |
-| `cli` | Active | Remove product detection and implicit dependencies. |
-| `command` | Active | Leave the workflow and connection choices to the composition root. |
-| `sdk` | Active | Exercise a new resource and inspect its exports. |
-| `entry` | Active | Replace invented workflow imports with named bindings. |
-| `nu-hex` | Queued | Exercise inbound and library-only layouts independently. |
-| `application-service` | Queued | Check injected ports and separate runtime request data. |
-| `use-case` | Queued | Check the request, response, error and constructor slots. |
-| `port` | Queued | Check outbound vocabulary and discovery of implementations. |
-| `adapter` | Queued | Require an injected client and shared behavioral proof. |
-| `collection` | Queued | Verify automatic member discovery and removal of one member contract. |
-| `domain-collection` | Queued | Prove an unrelated collection cannot satisfy a missing member. |
-| `item` | Queued | Verify the item contract and colocated proof. |
-| `concept-checks` | Queued | Mutate a second service without editing the manifest. |
-| `pipeline` | Queued | Check stage ownership without supplying a product layout. |
-| `provider-package` | Queued | Isolate package and benchmark structure from provider wiring. |
-| `rust-crate` | Queued | Remove assumptions about sibling templates in the library root and bench. |
-| `rust-product` | Queued | Check generated package defaults and dependency choices. |
-| `idiomatic-project` | Queued | Verify structural discovery of project placements. |
-| `idiomatic-rust` | Queued | Check unresolved placeholders and dummy replacements across Rust sources. |
-| `distribution` | Queued | Check artifact and entry-point generation without product assumptions. |
-
-#### Remaining Ryo integrations
-
-| Spec | Status | Next check |
-|---|---|---|
-| `workspace` | Queued | Verify discovery and dependency direction for all six crate roles. |
-| `injected-components` | Queued | Reject unbound collaborators, concrete defaults and per-call dependencies. |
-| `language` | Queued | Inspect both worker creation paths and all generated roles. |
-| `contract` | Queued | Check both use cases and nested readers. |
-| `file-recognition` | Queued | Separate configurable file policy from the shared design. |
-| `provider-adapter` | Queued | Prove discovery of a new adapter. |
-| `provider-imports` | Queued | Exercise production, fixture and benchmark import restrictions. |
-| `provider-item-units` | Queued | Remove an item proof and verify rejection. |
-| `relation-catalog` | Queued | Check generated vocabulary and its private representation. |
-| `collection-contracts` | Queued | Prove a second item needs the same behavioral checks. |
-| `compile-fail-suite` | Queued | Verify expected compiler diagnostics on a new instance. |
-| `domain-benchmarks` | Queued | Check generated allocation, replay and contract cases. |
-| `hex-replays` | Queued | Verify production entry and expected results for discovered services. |
-| `benchmark` | Queued | Inspect generated workload dependencies and measurement wiring. |
-| `benchmark-linter` | Queued | Isolate the benchmark reference and registration choices. |
-
-The shared CLI proof must also cover the older pins used by Tastemaker and Asymptote. Their additional shared specs are `crate` and `memory-bench`. Both are queued for compatibility checks.
 
 ### Standalone spec ownership
 
