@@ -84,7 +84,7 @@ fn parse_configuration_identity_literal_rejects_invalid_utf8() {
     let _invalid = ParseConfigurationIdentity::literal(&[0xff_u8]);
 }
 
-fn names(entries: [(u16, &'static str); 2]) -> FieldNames {
+fn names<const N: usize>(entries: [(u16, &'static str); N]) -> FieldNames {
     entries
         .into_iter()
         .map(|(code, name)| {
@@ -119,4 +119,10 @@ fn duplicate_field_code_cannot_overwrite_a_name() {
 #[should_panic(expected = "field codes must be dense and unique")]
 fn out_of_range_field_code_cannot_shift_names() {
     drop(names([(0, "none"), (2, "child")]));
+}
+
+#[test]
+#[should_panic(expected = "field codes must be dense and unique")]
+fn missing_field_code_cannot_shorten_the_vocabulary() {
+    drop(names([(0, "none")]));
 }
