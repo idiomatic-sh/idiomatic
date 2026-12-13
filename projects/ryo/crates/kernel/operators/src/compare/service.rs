@@ -129,6 +129,11 @@ impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
         I: Instruments,
     {
         let item = self.items.select(function);
+        // GlobAny accepts a list. Binding, stopping and row evaluation must agree
+        // on that calling convention even when both callbacks yield predicates.
+        if function == Function::GlobAny && item.name != Function::GlobAny {
+            return Err(OperatorFault::WrongBinding);
+        }
         match (FunctionKind::from(function), &item.operation) {
             (FunctionKind::Predicate, FunctionOperation::Predicate(_))
             | (FunctionKind::MakeText, FunctionOperation::MakeText(_)) => Ok(item),
@@ -500,9 +505,6 @@ impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
         use crate::compare::concepts::glob_matching::interface::GlobBinding as _;
         let item = self.functions.scalar_function(Function::GlobAny)?;
-        if item.name != Function::GlobAny {
-            return Err(OperatorFault::WrongBinding);
-        }
         let start = self.functions.instruments().enter(item.point.into());
         let bound = self.functions.compile_globs(patterns.iter().map(|pattern| {
             crate::compare::concepts::glob_pattern::types::GlobText(pattern.as_ref())

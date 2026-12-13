@@ -77,6 +77,9 @@ fn kernel_refuses_a_step_it_did_not_prepare() {
 struct RefusingProject;
 impl crate::OperatorShape<OperatorCall> for RefusingProject {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        if inputs.is_empty() {
+            return Err(OperatorFault::WrongBinding);
+        }
         test_worker::kernels(Off).shape_of(call, inputs)
     }
 }
@@ -111,6 +114,21 @@ impl Kernels<Store> for RefusingProject {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         Err(OperatorFault::WrongBinding)
     }
+}
+
+#[test]
+fn swapped_shape_routes_only_the_selected_operator() {
+    use crate::OperatorShape as _;
+    let (_, project, union) = unary();
+    let primary = test_worker::kernels(Off);
+    let normal_union = primary.shape_of(&union, &[]);
+    assert!(!matches!(normal_union, Err(OperatorFault::WrongBinding)));
+    let swapped = primary.with(OperatorName::Project, RefusingProject);
+    assert!(matches!(
+        swapped.shape_of(&project, &[]),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert_eq!(swapped.shape_of(&union, &[]), normal_union);
 }
 
 #[test]

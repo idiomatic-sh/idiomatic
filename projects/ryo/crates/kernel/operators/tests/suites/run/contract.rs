@@ -523,9 +523,24 @@ where
         + Send
         + Sync,
 {
+    predicate_work(ops::Function::StartsWith, subject, right, items)
+}
+
+fn predicate_work<Fns>(
+    function: ops::Function,
+    subject: ops::PlanExpression,
+    right: ops::PlanExpression,
+    items: Fns,
+) -> builder::Work<Off, Fns>
+where
+    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<Off, Fns>>
+        + Clone
+        + Send
+        + Sync,
+{
     use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _};
     let condition = ops::PlanExpression::Call(ops::FunctionCall {
-        function: ops::Function::StartsWith,
+        function,
         arguments: vec![subject, right],
     });
     let call = ops::OperatorCall::Select(ops::SelectArguments {
@@ -590,6 +605,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
     let items = replacement();
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
     let stops = ops::StopsService::new(items.clone(), Off);
+    let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
         stops.stopped(
             &work.plan,
@@ -600,7 +616,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
         ),
         ops::StopAnswer::Proceed
     );
-    assert!(items.selections.load(Ordering::Relaxed) > 0);
+    assert!(items.selections.load(Ordering::Relaxed) > before);
 }
 
 #[test]
@@ -622,13 +638,15 @@ where
 {
     fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
         use ops::Function;
-        self.0.select(if function == Function::StartsWith {
-            Function::Matches
-        } else if function == Function::Matches {
-            Function::EndsWith
-        } else {
-            function
-        })
+        self.0.select(
+            if matches!(function, Function::StartsWith | Function::GlobAny) {
+                Function::Matches
+            } else if function == Function::Matches {
+                Function::EndsWith
+            } else {
+                function
+            },
+        )
     }
 }
 
@@ -669,6 +687,47 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let mut dynamic = scalar_work(column(), lower("z"), items);
     assert!(matches!(
         builder::execute(&mut dynamic),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+}
+
+#[test]
+fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
+    use ops::Stops as _;
+    let items = PatternChain(ops::FunctionItems::all());
+    let compare = ops::CompareService::new(items.clone(), Off);
+    assert!(matches!(
+        compare.bind_globs(&[]),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+    let mut row = predicate_work(
+        ops::Function::GlobAny,
+        column(),
+        lower("never"),
+        items.clone(),
+    );
+    assert!(matches!(
+        builder::execute(&mut row),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+    let mut file = predicate_work(
+        ops::Function::GlobAny,
+        literal("aZ"),
+        lower("never"),
+        items.clone(),
+    );
+    assert_eq!(
+        ops::StopsService::new(items, Off).stopped(
+            &file.plan,
+            file.node,
+            &mut file.worker,
+            &mut file.input,
+            &mut file.context
+        ),
+        ops::StopAnswer::Proceed
+    );
+    assert!(matches!(
+        compare.bind(ops::Function::GlobAny, b"never".as_slice().into()),
         Err(ops::OperatorFault::WrongBinding)
     ));
 }
