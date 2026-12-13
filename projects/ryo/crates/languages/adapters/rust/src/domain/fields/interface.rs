@@ -2,7 +2,7 @@
 
 use super::types::TokenBitWord;
 use crate::domain::labels::types::Field;
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::Leaf;
 use ryo_language::FileTreeWriter;
 use ryo_language::{FieldCode, Position};
 
@@ -11,8 +11,8 @@ pub(crate) trait FieldTree {
     /// Parent position of `at` (root is self-parented).
     fn parent(&self, at: Position) -> Position;
 
-    /// Language kind of the element at `at`.
-    fn kind(&self, at: Position) -> Kind;
+    /// Grammar code recorded for the element at `at`.
+    fn kind_bits(&self, at: Position) -> ryo_language::KindBits;
 
     /// Whether the element at `at` is a node or token.
     fn leaf(&self, at: Position) -> Leaf;

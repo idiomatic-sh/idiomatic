@@ -3,8 +3,8 @@
 use super::constants::{
     CARGO_MANIFEST, FILE_ORIGIN, INCONSISTENT_WORKSPACE, PARSE, UNREADABLE_MANIFEST, VALIDATION,
 };
-use crate::domain::links::types::ProjectRows;
-use crate::domain::manifests::interface::RowReaders;
+use crate::domain::links::interface::RowReaders;
+use crate::domain::links::types::Linked;
 use crate::domain::packages::interface::Packages as _;
 
 use crate::domain::packages::types::{Diagnosed, Stage};
@@ -15,9 +15,9 @@ pub(crate) struct ManifestDiagnosticItem<R>(pub(crate) core::marker::PhantomData
 // The reader says a refusal as text, with no place in it a byte span could be made of, so the row is at the origin of the file; a
 // manifest the run does not list has no file to say it of.
 ryo_language::reads! {
-    ManifestDiagnosticItem<R: RowReaders> => ryo_language::ManifestDiagnostic, manifests(ProjectRows<R>) |input, symbols|
-    model diagnosed: Vec<Diagnosed> = (input.derived.facts.located.as_ref().map(|located| input.derived.readers.packages().diagnoses_in(input.request.files, &located.packages))) {
-        given packages = input.derived.readers.packages();
+    ManifestDiagnosticItem<R: RowReaders> => ryo_language::ManifestDiagnostic, manifests(Linked) |input, symbols, readers|
+    model diagnosed: Vec<Diagnosed> = (input.derived.located.as_ref().map(|located| readers.packages().diagnoses_in(input.request.files, &located.packages))) {
+        given packages = readers.packages();
         each (diagnosed) as diagnosis {
             row {
                 file: value(diagnosis.file),

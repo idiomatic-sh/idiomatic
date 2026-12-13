@@ -8,7 +8,6 @@ use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
-use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, ByteSlice, ColumnNumber, ColumnSet, Count, Demand, FactAnswer, FactSource,
@@ -16,6 +15,7 @@ use ryo_language::{
     NamedRequest, OutcomeName, PointName, Relation, SourcePath, SourceWords, WalkError,
     WalkRequest,
 };
+use ryo_language::{FileSources as _, TreeText as _};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -30,12 +30,24 @@ impl crate::domain::language::interface::Language for DeclineFiles {
 
 /// Keep the production walk's exact collaborators except for the source selection policy.
 pub(crate) fn declining_walk() -> impl WalkUseCase {
+    selected_walk(DeclineFiles, ryo_language::ExpansionMarksService)
+}
+
+/// Keep the rest of the production assembly fixed while replacing one policy.
+fn selected_walk<L, M>(
+    language: L,
+    marks: M,
+) -> impl WalkUseCase<Instruments = QuietKit, Scratch = super::use_case::RustScratch>
+where
+    L: crate::domain::language::interface::Language + Send + Sync + 'static,
+    M: ryo_language::ExpansionMarks + Send + Sync + 'static,
+{
     let selected = crate::build_walk(QuietKit).ports;
     RustWalk {
         ports: WalkPorts {
-            language: DeclineFiles,
+            language,
             builders: selected.builders,
-            hydration: selected.hydration,
+            hydration: crate::composition::hydration(QuietKit, marks),
             vocabulary: selected.vocabulary,
             files: selected.files,
 
@@ -147,6 +159,8 @@ pub(crate) fn failing_walk()
 /// Summary of one relation fill produced by `FillProbe`.
 #[derive(Clone, Debug)]
 pub(crate) struct FillSummary {
+    /// Number of elements the parser put into embedded segments.
+    pub(crate) embedded: u32,
     /// Answer returned by `FactSource::fill`.
     pub(crate) answer: FactAnswer,
     /// Number of columns written into the sink.
@@ -214,13 +228,24 @@ impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
     }
     /// Run the walk and collect the selected relation.
     pub(crate) fn fill(
-        mut self,
+        self,
         path: SourcePath<'_>,
         source: SyntaxSource<'_>,
         relation: Relation,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
-        let mut scratch = W::Scratch::default();
+        self.fill_into(path, source, relation, demand, &mut W::Scratch::default())
+    }
+
+    /// Inspect the file buffers after a real deferred hydration.
+    fn fill_into(
+        mut self,
+        path: SourcePath<'_>,
+        source: SyntaxSource<'_>,
+        relation: Relation,
+        demand: Demand,
+        scratch: &mut W::Scratch,
+    ) -> Result<FillSummary, WalkError> {
         let mut tree = ryo_language::writer(&mut self.tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             words: self.words,
@@ -239,13 +264,19 @@ impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
         self.walk.walk(
             request,
             &mut tree,
-            &mut scratch,
+            scratch,
             &mut ryo_language::WalkFiles::new(self.walk, &self.kit).bind(&mut visitor),
         )?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
+        let embedded = self
+            .tree
+            .embedded_segments()
+            .map(|segment| u32::from(segment.end).saturating_sub(u32::from(segment.root)))
+            .sum();
         Ok(FillSummary {
+            embedded,
             answer,
             columns: visitor.column_count,
             rows: visitor.row_count,
@@ -512,4 +543,57 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     worker.fill_relation::<SyntaxErrorItem>(&mut file, &mut words, &mut rows);
     assert!(!rows.by_relation.contains_key(&Relation::SyntaxError));
     Some((functions, diagnostics.load(Ordering::Relaxed)))
+}
+
+/// The unmeasured element writer must never adopt or release a segment.
+struct CountMarks(Arc<AtomicUsize>);
+impl ryo_language::ExpansionMarks for CountMarks {
+    fn adopt(&self, _: &mut ryo_language::TableBuilder<'_>, _: Position) {
+        panic!("adoption belongs to the measured worker")
+    }
+    fn mark_expansion(
+        &self,
+        builder: &mut ryo_language::TableBuilder<'_>,
+        element: Position,
+        call_site: Position,
+        expansion: ryo_language::ExpansionId,
+    ) {
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        ryo_language::ExpansionMarksService.mark_expansion(builder, element, call_site, expansion);
+    }
+    fn release(&self, _: &mut ryo_language::TableBuilder<'_>) {
+        panic!("release belongs to the measured worker")
+    }
+}
+
+/// Account for every replayed position, then recycle the complete worker scratch.
+pub(super) fn verify_replay_reset() -> Result<(), WalkError> {
+    let marked = Arc::new(AtomicUsize::new(0));
+    let walk = selected_walk(
+        crate::domain::language::service::LanguageService::new(QuietKit),
+        CountMarks(Arc::clone(&marked)),
+    );
+    let mut scratch = super::use_case::RustScratch::default();
+    let summary = FillProbe::new(&walk, QuietKit).fill_into(
+        SourcePath::from("sample.rs"),
+        SyntaxSource(b"fn f() { m!(x + 1); n!(x); }"),
+        Relation::SourceLocation,
+        Demand::Exists,
+        &mut scratch,
+    )?;
+    assert!(summary.embedded > 1);
+    assert_eq!(
+        u32::try_from(marked.load(Ordering::Relaxed)),
+        Ok(summary.embedded)
+    );
+    assert_ne!(scratch.model.line_starts.len(), 0);
+    assert_ne!(scratch.token_bits.len(), 0);
+    scratch.scratch_text.0.push_str("remaining bytes");
+    scratch.scratch_text.0.reserve(65_536);
+    walk.reset_after_file(&mut scratch);
+    assert_eq!(scratch.model.line_starts.len(), 0);
+    assert_eq!(scratch.token_bits.len(), 0);
+    assert_eq!(scratch.scratch_text.0.len(), 0);
+    assert!(scratch.scratch_text.0.capacity() <= 32 * 1024);
+    Ok(())
 }

@@ -5,20 +5,30 @@ use ryo_language::{ByteSlice, Offset};
 
 /// Read the current file's model with the owning walk's recorder.
 #[derive(Clone, Debug)]
-pub(crate) struct ModelService<I> {
+pub(crate) struct ModelService<I, S> {
     /// Record the cold line scan.
     instruments: I,
+    /// Owner of the retained structural classes.
+    shapes: S,
 }
-impl<I: ryo_language::Instruments> ModelService<I> {
+impl<I: ryo_language::Instruments, S: ryo_language::Shapes> ModelService<I, S> {
     /// Select the worker for source-location reads.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: I, shapes: S) -> Self {
+        Self {
+            instruments,
+            shapes,
+        }
     }
 }
-impl<I: ryo_language::Instruments> Model for ModelService<I> {
+impl<I: ryo_language::Instruments, S: ryo_language::Shapes> Model for ModelService<I, S> {
+    fn clear(&self, indexes: &mut ReadIndexes) {
+        self.shapes.clear_shapes(&mut indexes.shapes);
+        indexes.line_starts.clear();
+    }
     fn line_starts<'a>(&self, source: ByteSlice<'_>, indexes: &'a mut ReadIndexes) -> &'a [Offset] {
         let starts = &mut indexes.line_starts;
         if starts.is_empty() {
+            // Keep the historical RustLineIndex replay ID across the move to ModelService.
             let start = self
                 .instruments
                 .enter(ryo_language::PointName::from(concat!(

@@ -2,7 +2,7 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::manifests::interface::RowReaders;
+use crate::domain::links::interface::RowReaders;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling, WrittenPathRef,
 };
@@ -36,7 +36,9 @@ pub(crate) struct Wrote {
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
 pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
     /// Cargo manifest classification.
-    manifest_roles: crate::CargoManifests<QuietKit, R>,
+    manifest_roles: crate::CargoManifests<QuietKit>,
+    /// Readers selected by the fixture.
+    readers: R,
     /// Indexes retained repository files before linking.
     indexer: crate::CargoIndex<QuietKit>,
     /// Decides which project phases the request requires.
@@ -116,7 +118,7 @@ where
         &self.selector
     }
 
-    type ManifestRoles = crate::CargoManifests<QuietKit, R>;
+    type ManifestRoles = crate::CargoManifests<QuietKit>;
     fn manifest_roles(&self) -> &Self::ManifestRoles {
         &self.manifest_roles
     }
@@ -125,6 +127,9 @@ where
         &self.paths
     }
     type Rows = R;
+    fn readers(&self) -> &Self::Rows {
+        &self.readers
+    }
 
     type Platforms = crate::CargoPlatforms<QuietKit>;
     fn platforms(&self) -> &Self::Platforms {
@@ -427,7 +432,8 @@ where
         files.push((source.to_owned(), String::new()));
     }
     FakeProjectPorts {
-        manifest_roles: crate::cargo_manifests(QuietKit, rows),
+        manifest_roles: crate::cargo_manifests(QuietKit),
+        readers: rows,
         indexer: crate::package_index(QuietKit),
         selector: crate::CargoSelection::new(QuietKit),
         paths: PathsService::new(QuietKit),
@@ -463,10 +469,7 @@ pub(crate) fn check_links<Item>(
     subject: &Item,
     cases: &[crate::cases::Case<RepositoryCase, Wrote, ryo_language::ProjectError>],
 ) where
-    Item: ryo_language::ManifestItem<
-            QuietKit,
-            Derived = crate::domain::links::types::ProjectRows<FixtureReaders>,
-        >,
+    Item: ryo_language::ManifestItem<FixtureReaders, Derived = crate::domain::links::types::Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -520,10 +523,7 @@ pub(crate) fn check_links<Item>(
 /// Resolve the repository, then call the selected item's own typed reader and decode every row.
 pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ryo_language::ProjectError>
 where
-    Item: ryo_language::ManifestItem<
-            QuietKit,
-            Derived = crate::domain::links::types::ProjectRows<FixtureReaders>,
-        >,
+    Item: ryo_language::ManifestItem<FixtureReaders, Derived = crate::domain::links::types::Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -542,10 +542,7 @@ pub(super) fn read_inventory<Item>(
     inventory: Inventory,
 ) -> Result<Wrote, ryo_language::ProjectError>
 where
-    Item: ryo_language::ManifestItem<
-            QuietKit,
-            Derived = crate::domain::links::types::ProjectRows<FixtureReaders>,
-        >,
+    Item: ryo_language::ManifestItem<FixtureReaders, Derived = crate::domain::links::types::Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect:
         ryo_language::Rows<<Item::Relation as ryo_language::RelationsItem>::Row>,
@@ -586,7 +583,7 @@ where
         let mut symbols = ryo_language::Symbols::default();
         let mut out = super::contract::Collect::default();
         (Item::READER.read)(
-            &QuietKit,
+            &crate::cargo_rows(QuietKit),
             &ryo_language::ManifestInput {
                 request,
                 derived: &resolved.derived,
@@ -735,4 +732,4 @@ impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations
 }
 
 /// The real manifest readers selected for these in-memory repositories.
-pub(crate) type FixtureReaders = crate::CargoRows<QuietKit>;
+type FixtureReaders = crate::CargoRows<QuietKit>;

@@ -95,3 +95,13 @@ pub(crate) trait MergeLinks {
     fn merged(&self, run: LinkRun<'_>, gaps: Vec<Unfollowed>, examined: Vec<Examination>)
     -> Linked;
 }
+
+/// Collaborators retained by the manifest readers for a resolved project.
+pub(crate) trait RowReaders: Send + Sync + 'static {
+    /// Cargo diagnostics and symbol interning.
+    fn packages(&self) -> &impl crate::domain::packages::interface::Packages;
+    /// Dependency field formatting.
+    fn dependencies(&self) -> &impl crate::domain::dependencies::interface::Dependencies;
+    /// Project file and span identities.
+    fn links(&self) -> &impl Links;
+}

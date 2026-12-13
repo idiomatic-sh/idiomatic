@@ -130,7 +130,7 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
             "[build]\ntarget-dir = \"modern_out\"\n",
         );
     }
-    let contract = ryo_language::LinkedProject::new(project(), crate::fixtures::contract::QuietKit);
+    let contract = project();
     let search_scope = ryo_language::ProjectSearchScope::default();
     let given_inventory = ryo_language::GivenProjectInventory::default();
     let observed_entries = ryo_language::ObservedEntries::default();

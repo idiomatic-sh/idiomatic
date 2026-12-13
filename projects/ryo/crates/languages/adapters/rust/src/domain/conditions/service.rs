@@ -2,44 +2,31 @@
 
 use super::interface::Conditions;
 use super::types::PlatformCondition;
+use crate::domain::paths::interface::Paths;
 
 /// Worker-bound service implementing `Conditions`.
 #[derive(Clone, Debug)]
-pub(crate) struct ConditionsService<Kit> {
+pub(crate) struct ConditionsService<Kit, P> {
+    /// Fulfils pending platform requests.
+    paths: P,
     /// Recorder selected by the provider.
     instruments: Kit,
 }
 
-impl<Kit: ryo_language::Instruments> ConditionsService<Kit> {
+impl<Kit: ryo_language::Instruments, P: Paths> ConditionsService<Kit, P> {
     /// Select the provider's conditions policy.
-    pub(crate) const fn new(instruments: Kit) -> Self {
-        Self { instruments }
-    }
-}
-
-impl<Kit: ryo_language::Instruments> Conditions for ConditionsService<Kit> {
-    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
-        super::types::PlatformBatch<I, P>;
-    fn unconditional(&self) -> PlatformCondition {
-        self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ConditionsService.unconditional)
-            )),
-            PlatformCondition::default,
-        )
-    }
-}
-
-impl<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths>
-    super::interface::Batch for super::types::PlatformBatch<I, P>
-{
-    type Paths = P;
-    type Instruments = I;
-    fn new(paths: P, instruments: I) -> Self {
+    pub(crate) const fn new(paths: P, instruments: Kit) -> Self {
         Self { paths, instruments }
     }
+}
+
+impl<Kit: ryo_language::Instruments, P: Paths> Conditions for ConditionsService<Kit, P> {
+    fn unconditional(&self) -> PlatformCondition {
+        PlatformCondition::default()
+    }
+}
+
+impl<I: ryo_language::Instruments, P: Paths> super::interface::Batch for ConditionsService<I, P> {
     fn resolve(
         &self,
         pending: &mut crate::domain::paths::types::Asked<
@@ -51,6 +38,7 @@ impl<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths>
         if pending.wanted.is_empty() {
             return;
         }
+        // Preserve the platform batch point across the merger of both condition operations.
         self.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),

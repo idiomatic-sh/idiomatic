@@ -168,7 +168,7 @@ impl<N: NumericLiterals, D: Decoded, G: Syntax, I: ryo_language::Instruments> Em
                     && matches!(kind, SyntaxKind::INT_NUMBER | SyntaxKind::FLOAT_NUMBER)
                     && let Some(written) = text.0.get(from..to)
                 {
-                    self.instruments.measure_leaf(
+                    self.instruments.measure(
                         concat!(module_path!(), stringify!(::TokenWriterService.numeric)).into(),
                         || self.numeric(builder, LexemeText(written)),
                     );

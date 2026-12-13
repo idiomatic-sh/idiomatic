@@ -83,7 +83,7 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
         ryo_language::ElementReadsService,
         RewrittenText(&count),
         ryo_language::SymbolTableService,
-        crate::ShapeWorker(QuietKit),
+        crate::composition::shape_worker(QuietKit),
         crate::domain::syntax::service::SyntaxService::new(QuietKit),
         QuietKit,
     );

@@ -17,12 +17,3 @@ impl std::fmt::Display for PlatformCondition {
         f.write_str(&self.0)
     }
 }
-
-/// Resolve platforms with the project worker and path request store.
-#[derive(Debug)]
-pub(crate) struct PlatformBatch<I, P> {
-    /// Fulfils pending platform requests.
-    pub(crate) paths: P,
-    /// Instruments selected by the provider.
-    pub(crate) instruments: I,
-}

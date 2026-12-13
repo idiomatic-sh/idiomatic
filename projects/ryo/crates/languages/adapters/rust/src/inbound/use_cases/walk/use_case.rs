@@ -60,18 +60,10 @@ pub(crate) trait WalkNames {
     fn vocabulary(&self) -> ryo_language::WalkVocabulary;
 }
 
-/// Reset the worker's retained tables at the end of each file.
-pub(crate) trait ResetTables: Default + Send + 'static {
-    /// Reset retained indexes even when the caller reuses scratch before cleanup.
-    fn clear_model(&self, model: &mut ReadIndexes);
-    /// Clear the element and symbol tables together.
-    fn clear(&self, elements: &mut Elements, symbols: &mut Symbols);
-}
-
 /// Provider-selected table initialization and expansion handling.
 pub(crate) trait Hydration {
-    /// Reset operations selected for the same table representation.
-    type Reset: ResetTables;
+    /// The unmeasured writer for each expanded element.
+    fn marks(&self) -> &impl ryo_language::ExpansionMarks;
     /// Begin a new file on this worker.
     fn table_builder<'a>(
         &self,
@@ -80,7 +72,7 @@ pub(crate) trait Hydration {
         source: ryo_language::ByteSlice<'a>,
     ) -> TableBuilder<'a>;
     /// Borrow the measured expansion operations during the replay.
-    fn marks(&self) -> impl ryo_language::ExpansionMarks;
+    fn adoption(&self) -> impl ryo_language::ExpansionMarks;
 }
 
 /// Materialize semantic tables only on demand.
@@ -91,9 +83,7 @@ pub(super) trait Hydrate {
 
 /// The buffers a worker's walk keeps from file to file: refilled for each file, never reallocated.
 #[derive(Debug, Default)]
-pub(crate) struct RustScratch<C> {
-    /// Clears the worker's grammar-specific tables.
-    reset: C,
+pub(crate) struct RustScratch {
     /// The elements of the file in hand, hydrated lazily when a semantic filler or note runs.
     pub(crate) elements: Elements,
     /// The names of the file in hand, hydrated lazily alongside `elements`.
@@ -120,10 +110,8 @@ const SOFT_CAP_TOKEN_BITS: usize = 1_024;
 /// Maximum hydrate stack capacity retained in `RustScratch` across files.
 const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
 
-impl<C: ResetTables> WalkScratch for RustScratch<C> {
+impl WalkScratch for RustScratch {
     fn reset_after_file(&mut self) {
-        self.reset.clear(&mut self.elements, &mut self.symbols);
-        self.reset.clear_model(&mut self.model);
         if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
             self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
         }
@@ -385,7 +373,7 @@ where
             Position::from(0_u32)..own_end,
             None,
         );
-        let marks = self.ports.hydration.marks();
+        let marks = self.ports.hydration.adoption();
         let mut exp_number = 0_u32;
         let mut last_host: Option<Position> = None;
         for seg in self.tree.embedded_segments() {
@@ -461,7 +449,7 @@ where
     B: ryo_language::Builders + Send + Sync + 'static,
     X: Hydration + Send + Sync + 'static,
     R: WalkNames + Send + Sync + 'static,
-    V: Send + Sync + 'static,
+    V: crate::domain::file_view::interface::ReadFile + Send + Sync + 'static,
     Self: for<'file> ryo_language::Fillers<
             Instruments = I,
             File<'file> = WalkFile<'file, WalkPorts<S, N, I, F, H, M, B, X, R, V, L, A>, I, H>,
@@ -475,7 +463,15 @@ where
     N: NotesPort + 'static,
     I: Instruments,
 {
-    type Scratch = RustScratch<X::Reset>;
+    type Scratch = RustScratch;
+
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        self.ports.builders.clear_elements(&mut scratch.elements);
+        let syntax = self.ports.files.syntax();
+        syntax.clear_symbols(&mut scratch.symbols);
+        syntax.clear_indexes(&mut scratch.model);
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = crate::domain::syntax::service::KIND_COUNT;
 
@@ -655,7 +651,7 @@ where
             self.ports.instruments.leave(start, &[]);
             built
         };
-        scratch.reset.clear_model(&mut scratch.model);
+        self.ports.files.syntax().clear_indexes(&mut scratch.model);
         let mut file = WalkFile {
             ports: &self.ports,
             tree: finished_tree,

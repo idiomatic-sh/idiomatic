@@ -97,7 +97,7 @@ pub(crate) struct PackagesService<K, S> {
     /// Intern manifest fields in the caller's symbol table.
     symbols: S,
 }
-impl<K: ryo_language::Instruments, S: ryo_language::SymbolTable> PackagesService<K, S> {
+impl<K: ryo_language::Instruments, S: super::interface::DerivedNames> PackagesService<K, S> {
     /// Bind derived names to the selected interner.
     pub(crate) const fn new(instruments: K, symbols: S) -> Self {
         Self {
@@ -107,7 +107,7 @@ impl<K: ryo_language::Instruments, S: ryo_language::SymbolTable> PackagesService
     }
 }
 
-impl<K: ryo_language::Instruments, S: ryo_language::SymbolTable> super::interface::Packages
+impl<K: ryo_language::Instruments, S: super::interface::DerivedNames> super::interface::Packages
     for PackagesService<K, S>
 {
     type Reader<
@@ -122,16 +122,13 @@ impl<K: ryo_language::Instruments, S: ryo_language::SymbolTable> super::interfac
         symbols: &mut ryo_language::Symbols,
         text: ryo_language::NameText<'_>,
     ) -> ryo_language::Symbol {
-        self.instruments.measure_leaf(
+        self.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(PackagesService.named)
             )),
-            || {
-                self.symbols
-                    .intern_derived(symbols, ryo_language::ByteSlice::from(&[][..]), text)
-            },
+            || self.symbols.intern_name(symbols, text),
         )
     }
 
@@ -420,4 +417,14 @@ fn configured_output(configurations: Vec<WorkspaceConfiguration>) -> Option<Plac
             Section::Present(placement) => Some(placement),
             Section::Absent => None,
         })
+}
+
+impl<T: ryo_language::SymbolTable> super::interface::DerivedNames for T {
+    fn intern_name(
+        &self,
+        symbols: &mut ryo_language::Symbols,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol {
+        self.intern_derived(symbols, ryo_language::ByteSlice::from(&[][..]), text)
+    }
 }

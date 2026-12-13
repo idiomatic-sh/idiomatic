@@ -17,6 +17,10 @@ pub(crate) trait RustSyntax {
         source: ryo_language::ByteSlice<'a>,
         symbol: Symbol,
     ) -> ryo_language::SymbolText<'a>;
+    /// Reset the same symbol representation used to read dictionary columns.
+    fn clear_symbols(&self, symbols: &mut Symbols);
+    /// Reset all indexes for the next file.
+    fn clear_indexes(&self, indexes: &mut crate::domain::model::types::ReadIndexes);
     /// Build or reuse the measured line index for this source.
     fn line_starts<'a>(
         &self,

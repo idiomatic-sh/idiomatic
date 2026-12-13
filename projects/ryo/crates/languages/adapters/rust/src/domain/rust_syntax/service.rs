@@ -101,12 +101,18 @@ impl<
     ) -> ryo_language::SymbolText<'a> {
         self.symbols.text_of(symbols, source, symbol)
     }
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        self.symbols.clear_symbols(symbols);
+    }
+    fn clear_indexes(&self, indexes: &mut crate::domain::model::types::ReadIndexes) {
+        self.readers.model.clear(indexes);
+    }
     fn line_starts<'a>(
         &self,
         source: ryo_language::ByteSlice<'_>,
         indexes: &'a mut crate::domain::model::types::ReadIndexes,
     ) -> &'a [Offset] {
-        self.readers.lines.line_starts(source, indexes)
+        self.readers.model.line_starts(source, indexes)
     }
     fn first_token_text(&self, tree: &Tree<'_>, at: Position) -> ryo_language::FirstToken {
         self.readers.tokens.first_token_text(tree.elements, at)

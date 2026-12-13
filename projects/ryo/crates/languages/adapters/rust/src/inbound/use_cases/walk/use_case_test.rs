@@ -42,6 +42,8 @@ enum Given {
     ShapeDemand,
     /// Lazy table, expansion and index workers use the owning walk recorder.
     WorkerKit,
+    /// Per-element expansion writes and worker reuse.
+    ReplayReset,
     /// Verifies `Demand::Exists` fills `function` and answers `Answered(Asked)`.
     DemandExists,
     /// Verifies requesting an unknown named relation returns `WalkError::Unsupported`.
@@ -67,6 +69,12 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("each_embedded_position_is_marked_once_before_the_walk_resets_its_scratch"),
+        word: Word::Succeeds,
+        input: || Given::ReplayReset,
+        expect: Expect::Value("ok"),
+    },
     Case {
         name: CaseName("lazy_workers_record_on_the_walk_and_leave_the_caller_untouched"),
         word: Word::Succeeds,
@@ -197,9 +205,7 @@ fn probe_unsupported_named<W>(
 where
     W: WalkUseCase<
             Instruments = crate::fixtures::contract::QuietKit,
-            Scratch = crate::inbound::use_cases::walk::use_case::RustScratch<
-                crate::composition::ScratchReset,
-            >,
+            Scratch = crate::inbound::use_cases::walk::use_case::RustScratch,
         >,
 {
     let request = WalkRequest {
@@ -485,6 +491,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::ShapeDemand => probe_shape_demand(),
         Given::WorkerKit => probe_worker_kit(),
+        Given::ReplayReset => super::fixtures::verify_replay_reset().map(|()| "ok"),
         Given::DemandColumns => probe_demand_columns(),
         Given::DemandExists => {
             let summary = FillProbe::new(&instance, crate::fixtures::contract::QuietKit).fill(

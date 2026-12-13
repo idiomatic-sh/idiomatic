@@ -8,7 +8,7 @@ use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 
-use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax::types::Leaf;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -75,8 +75,8 @@ impl FieldTree for Tree<'_> {
         crate::fixtures::contracts::reader().parent(self, at)
     }
 
-    fn kind(&self, at: Position) -> Kind {
-        crate::fixtures::contracts::reader().kind(self, at)
+    fn kind_bits(&self, at: Position) -> ryo_language::KindBits {
+        ElementReadsService.kind_at(self.elements, at)
     }
 
     fn leaf(&self, at: Position) -> Leaf {

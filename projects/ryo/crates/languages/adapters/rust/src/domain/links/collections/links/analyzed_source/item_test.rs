@@ -44,14 +44,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    read_item::<AnalyzedSourceItem<crate::fixtures::project::FixtureReaders>>(input)
+    read_item::<AnalyzedSourceItem<crate::CargoRows<crate::fixtures::contract::QuietKit>>>(input)
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     crate::fixtures::project::check_links(
-        &AnalyzedSourceItem::<crate::fixtures::project::FixtureReaders>(core::marker::PhantomData),
+        &AnalyzedSourceItem::<crate::CargoRows<crate::fixtures::contract::QuietKit>>(
+            core::marker::PhantomData,
+        ),
         CASES,
     );
 }

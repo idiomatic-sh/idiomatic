@@ -51,7 +51,7 @@ fn subject(scenario: Scenario) -> &'static str {
             let _new = pending.wanted.insert(other.clone());
             let mut restricted = Asked::default();
             let _added = restricted.wanted.insert(other.clone());
-            super::types::PlatformBatch::new(
+            ConditionsService::new(
                 crate::fixtures::project::RestrictedPaths(
                     crate::domain::paths::service::PathsService::new(
                         crate::fixtures::contract::QuietKit,
@@ -82,7 +82,7 @@ fn subject(scenario: Scenario) -> &'static str {
             }
         }
         Scenario::Unconditional => {
-            let cond = ConditionsService::new(crate::fixtures::contract::QuietKit).unconditional();
+            let cond = crate::platform_batch(crate::fixtures::contract::QuietKit).unconditional();
             Box::leak(cond.0.into_string().into_boxed_str())
         }
     }

@@ -42,14 +42,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    read_item::<ManifestDiagnosticItem<crate::fixtures::project::FixtureReaders>>(input)
+    read_item::<ManifestDiagnosticItem<crate::CargoRows<crate::fixtures::contract::QuietKit>>>(
+        input,
+    )
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     crate::fixtures::manifest::check(
-        &ManifestDiagnosticItem::<crate::fixtures::project::FixtureReaders>(
+        &ManifestDiagnosticItem::<crate::CargoRows<crate::fixtures::contract::QuietKit>>(
             core::marker::PhantomData,
         ),
         ryo_language::Relation::ManifestDiagnostic,

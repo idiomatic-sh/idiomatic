@@ -2,8 +2,8 @@
 //! package depended on when the repository holds it.
 
 use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::links::types::ProjectRows;
-use crate::domain::manifests::interface::RowReaders;
+use crate::domain::links::interface::RowReaders;
+use crate::domain::links::types::Linked;
 use crate::domain::packages::interface::Packages as _;
 use core::convert::identity;
 
@@ -15,10 +15,10 @@ pub(crate) struct PackageDependencyItem<R>(pub(crate) core::marker::PhantomData<
 // A manifest Cargo refused declares nothing, so what it would have said is missing; a package depended on that no workspace holds was
 // not read, so what it declares is missing too: that is said of its own manifest, whose rows they are.
 ryo_language::reads! {
-    PackageDependencyItem<R: RowReaders> => ryo_language::PackageDependency, manifests(ProjectRows<R>) |input, symbols|
-    model located: Located = (input.derived.facts.located.as_ref()) {
-        given packages = input.derived.readers.packages();
-        given dependencies = input.derived.readers.dependencies();
+    PackageDependencyItem<R: RowReaders> => ryo_language::PackageDependency, manifests(Linked) |input, symbols, readers|
+    model located: Located = (input.derived.located.as_ref()) {
+        given packages = readers.packages();
+        given dependencies = readers.dependencies();
         each (&located.packages.refused) as refused {
             partial packages.refusal_cause(refused).to_string() => ryo_language::Missing::Any;
         }

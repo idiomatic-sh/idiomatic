@@ -1,7 +1,7 @@
 //! Test the exact project rows and reports with a shifted file inventory.
 use super::project::{Inventory, RepositoryCase, Wrote, read_inventory};
 use crate::cases::{Case, Expect, Word};
-use crate::domain::links::types::ProjectRows;
+use crate::domain::links::types::Linked;
 use ryo_language::{CatalogMembership, ManifestItem, ProjectError, Relation, RelationsItem};
 
 /// Exercise the same reader on a complete workspace and a refused manifest.
@@ -10,10 +10,7 @@ pub(crate) fn check<Item>(
     relation: Relation,
     cases: &[Case<RepositoryCase, Wrote, ProjectError>],
 ) where
-    Item: ManifestItem<
-            crate::fixtures::contract::QuietKit,
-            Derived = ProjectRows<super::project::FixtureReaders>,
-        >,
+    Item: ManifestItem<crate::CargoRows<crate::fixtures::contract::QuietKit>, Derived = Linked>,
     CatalogMembership: From<[Item::Relation; 0]>,
     super::contract::Collect: ryo_language::Rows<<Item::Relation as RelationsItem>::Row>,
 {

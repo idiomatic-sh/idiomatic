@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
+use crate::inbound::use_cases::project::use_case::RustManifests;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::Instruments;
@@ -26,9 +26,13 @@ where
 
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
-pub(crate) fn project()
--> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
-    crate::build_project(QuietKit)
+pub(crate) fn project() -> impl ryo_language::ProjectEngine {
+    let readers = crate::cargo_rows(QuietKit);
+    ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(
+        crate::build_project(QuietKit, readers.clone()),
+        QuietKit,
+        readers,
+    )
 }
 
 /// Bind a syntax reader through the production assembly for scripted trees.

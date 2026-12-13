@@ -401,7 +401,7 @@ impl<
 > crate::inbound::use_cases::walk::use_case::WalkNames for RustVocabularyService<V, L, I>
 {
     fn vocabulary(&self) -> WalkVocabulary {
-        self.instruments.measure_leaf(
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::vocabulary)).into(),
             || WalkVocabulary {
                 kinds: self.syntax.kind_names(),

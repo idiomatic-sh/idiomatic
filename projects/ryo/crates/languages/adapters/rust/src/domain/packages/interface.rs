@@ -93,3 +93,13 @@ pub(crate) trait ReadPackages {
     /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
     fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
 }
+
+/// Intern spellings derived from manifests or from links across files.
+pub(crate) trait DerivedNames {
+    /// Store one spelling independently of the current file's source bytes.
+    fn intern_name(
+        &self,
+        symbols: &mut ryo_language::Symbols,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol;
+}

@@ -10,13 +10,14 @@ use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     source_dependency::item::SourceDependencyItem,
 };
+use crate::domain::links::interface::RowReaders as _;
 use crate::domain::links::interface::{Links as _, MergeLinks};
 use crate::domain::links::types::{LinkRun, Linked};
 use crate::domain::manifests::collections::manifests::{
     manifest_diagnostic::item::ManifestDiagnosticItem,
     package_dependency::item::PackageDependencyItem, workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::{Manifests as _, RowReaders as _};
+use crate::domain::manifests::interface::Manifests as _;
 use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::package_index::interface::PackageIndex;
 use crate::domain::package_index::types::{IndexedProject, ListIndex};
@@ -75,12 +76,12 @@ struct ConsultedRead {
 /// Collaborator environment injected into `ProjectContract`.
 pub(crate) trait ProjectPorts: Send + Sync {
     /// Readers selected once for link and manifest rows.
-    type Rows: crate::domain::manifests::interface::RowReaders;
+    type Rows: crate::domain::links::interface::RowReaders;
+    /// Borrow the same readers used when writing manifests.
+    fn readers(&self) -> &Self::Rows;
 
     /// Provider-selected manifest role classifier.
-    type ManifestRoles: crate::domain::manifests::interface::Manifests<Readers = Self::Rows>
-        + Send
-        + Sync;
+    type ManifestRoles: crate::domain::manifests::interface::Manifests + Send + Sync;
     /// Share the same classifier across project requests.
     fn manifest_roles(&self) -> &Self::ManifestRoles;
     /// Repository path semantics.
@@ -206,13 +207,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
                     return Ok(None);
                 }
                 let note = self.env.notes().note_in(*raw)?;
-                Ok(Some(
-                    self.env
-                        .manifest_roles()
-                        .readers()
-                        .links()
-                        .declared_in(&note),
-                ))
+                Ok(Some(self.env.readers().links().declared_in(&note)))
             })
             .into_iter()
             .collect::<Result<Vec<_>, NotesError>>()?;
@@ -253,7 +248,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
         let examined = self.spread(request.files, &|place, file| {
             merger.examine(run, owners, &trees, &externs, place, file)
         });
-        let gaps = self.env.manifest_roles().readers().links().gaps_in(&trees);
+        let gaps = self.env.readers().links().gaps_in(&trees);
         drop(trees);
         drop(externs);
         Ok(merger.merged(run, gaps, examined))
@@ -497,7 +492,8 @@ fn dedup_consulted(reads: Vec<ConsultedRead>) -> Vec<ProjectDependency> {
 }
 
 impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
-    type Derived = crate::domain::links::types::ProjectRows<E::Rows>;
+    type Derived = Linked;
+    type Worker<Kit: Instruments> = E::Rows;
     type PerFile = NoPerFileProject;
 
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
@@ -534,10 +530,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
                 refused: Vec::new(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                derived: Self::Derived {
-                    facts: Linked::default(),
-                    readers: self.env.manifest_roles().readers().clone(),
-                },
+                derived: Linked::default(),
             });
         }
         let mut found = Vec::new();
@@ -623,16 +616,13 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
             refused,
             unlisted,
             consulted,
-            derived: Self::Derived {
-                facts: derived,
-                readers: self.env.manifest_roles().readers().clone(),
-            },
+            derived,
         })
     }
 
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<PackageDependency, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<PackageDependency, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
@@ -642,7 +632,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn workspace_member<Worker>(
         &self,
-    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
@@ -651,7 +641,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn source_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<SourceDependency, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<SourceDependency, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
@@ -661,7 +651,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ManifestDiagnostic, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
@@ -671,7 +661,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn module_identity<Worker>(
         &self,
-    ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ModuleIdentity, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
@@ -680,14 +670,16 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
         absent(AbsenceCause::NotYetRead)
     }
 
-    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
+    fn file_package<Worker>(
+        &self,
+    ) -> Support<ManifestReader<FilePackage, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {
@@ -696,7 +688,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
 
     fn analyzed_source<Worker>(
         &self,
-    ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<AnalyzedSource, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: Instruments,
     {

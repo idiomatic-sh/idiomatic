@@ -1,66 +1,68 @@
 //! Bind borrowed language workers to the Rust provider's recorder.
+use crate::domain::{links::service::LinksService, packages::service::PackagesService};
 use crate::{domain, inbound};
 use ryo_language::{
     Elements, Instruments, Position, PreparedShapes, ShapeClass, ShapeClasses, ShapeExtent,
     ShapeIndex, ShapeKey, ShapeStep, ShapeWord, Shapes,
 };
-/// The language runtime constructs `WalkScratch` via `Default`.
-/// Bind its reset operations at the same root that selects the table writer.
-#[derive(Debug)]
-pub(crate) struct ScratchReset {
-    /// Clear retained element buffers.
-    builders: ryo_language::BuildersService,
-    /// Clear retained symbol storage.
-    symbols: ryo_language::SymbolTableService,
-    /// Clear retained semantic indexes.
-    shapes: ryo_language::ShapesService,
-}
-impl Default for ScratchReset {
-    fn default() -> Self {
-        Self {
-            builders: ryo_language::BuildersService,
-            symbols: ryo_language::SymbolTableService,
-            shapes: ryo_language::ShapesService,
-        }
-    }
-}
-impl inbound::use_cases::walk::use_case::ResetTables for ScratchReset {
-    fn clear(&self, elements: &mut Elements, symbols: &mut ryo_language::Symbols) {
-        use ryo_language::{Builders as _, SymbolTable as _};
-        self.builders.clear_elements(elements);
-        self.symbols.clear_symbols(symbols);
-    }
-    fn clear_model(&self, model: &mut domain::model::types::ReadIndexes) {
-        use ryo_language::Shapes as _;
-        self.shapes.clear_shapes(&mut model.shapes);
-        model.line_starts.clear();
-    }
-}
-
 /// Lend the selected table and expansion services on demand.
 #[derive(Debug)]
-pub(crate) struct HydrationWorker<I>(pub(crate) I);
-impl<I: Instruments> inbound::use_cases::walk::use_case::Hydration for HydrationWorker<I> {
-    type Reset = ScratchReset;
+pub(crate) struct HydrationWorker<I, M> {
+    /// Worker shared by table setup and expansion adoption.
+    instruments: I,
+    /// Unmeasured per-position marks, independent of measured adoption.
+    marks: M,
+}
+/// Bind the distinct adoption and per-element expansion services.
+pub(crate) const fn hydration<I, M>(instruments: I, marks: M) -> HydrationWorker<I, M>
+where
+    I: Instruments,
+    M: ryo_language::ExpansionMarks,
+{
+    HydrationWorker { instruments, marks }
+}
+impl<I: Instruments, M: ryo_language::ExpansionMarks> inbound::use_cases::walk::use_case::Hydration
+    for HydrationWorker<I, M>
+{
+    fn marks(&self) -> &impl ryo_language::ExpansionMarks {
+        &self.marks
+    }
     fn table_builder<'a>(
         &self,
         elements: &'a mut Elements,
         symbols: &'a mut ryo_language::Symbols,
         source: ryo_language::ByteSlice<'a>,
     ) -> ryo_language::TableBuilder<'a> {
-        ryo_language::author::concepts::builders::service::TableBuilderService::new(&self.0)
-            .table_builder(elements, symbols, source)
+        ryo_language::author::concepts::builders::service::TableBuilderService::new(
+            &self.instruments,
+        )
+        .table_builder(elements, symbols, source)
     }
-    fn marks(&self) -> impl ryo_language::ExpansionMarks {
+    fn adoption(&self) -> impl ryo_language::ExpansionMarks {
         ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService::new(
-            &self.0,
+            &self.instruments,
         )
     }
 }
 
 /// The language shape operations borrow the recorder for each preparation pass.
-#[derive(Debug)]
-pub(crate) struct ShapeWorker<I>(pub(crate) I);
+#[derive(Clone, Debug)]
+pub(crate) struct ShapeWorker<I> {
+    /// Selected recorder for lazy preparation.
+    instruments: I,
+    /// Stateless key and index operations.
+    shapes: ryo_language::ShapesService,
+}
+/// Bind shape lookups and measured preparation together.
+pub(crate) const fn shape_worker<I>(instruments: I) -> ShapeWorker<I>
+where
+    I: Instruments,
+{
+    ShapeWorker {
+        instruments,
+        shapes: ryo_language::ShapesService,
+    }
+}
 impl<I: Instruments> Shapes for ShapeWorker<I> {
     fn prepare_shapes<'a, Build>(
         &self,
@@ -72,19 +74,57 @@ impl<I: Instruments> Shapes for ShapeWorker<I> {
     where
         Build: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
     {
-        ryo_language::ShapePreparationService::new(&self.0)
+        ryo_language::ShapePreparationService::new(&self.instruments)
             .prepare_shapes(index, elements, extent, build)
     }
     fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass {
-        ryo_language::ShapesService.shape_class_at(classes, at)
+        self.shapes.shape_class_at(classes, at)
     }
     fn child_class(&self, key: &ShapeKey<'_>, child: Position) -> ShapeClass {
-        ryo_language::ShapesService.child_class(key, child)
+        self.shapes.child_class(key, child)
     }
     fn push_shape_word(&self, key: &mut ShapeKey<'_>, word: ShapeWord) {
-        ryo_language::ShapesService.push_shape_word(key, word);
+        self.shapes.push_shape_word(key, word);
     }
     fn clear_shapes(&self, index: &mut ShapeIndex) {
-        ryo_language::ShapesService.clear_shapes(index);
+        self.shapes.clear_shapes(index);
+    }
+}
+
+/// Operations bound to the Rust manifest plan.
+#[derive(Clone, Debug)]
+pub(crate) struct CargoRows<I, S = ryo_language::SymbolTableService> {
+    /// Link identifiers.
+    links: LinksService<I>,
+    /// Diagnostic policy and derived names.
+    packages: PackagesService<I, S>,
+    /// Cargo requirement and checkout formatting.
+    dependencies: domain::dependencies::service::DependenciesService<I>,
+}
+
+impl<I: Instruments, S: domain::packages::interface::DerivedNames + Send + Sync + 'static>
+    domain::links::interface::RowReaders for CargoRows<I, S>
+{
+    fn links(&self) -> &impl domain::links::interface::Links {
+        &self.links
+    }
+    fn packages(&self) -> &impl domain::packages::interface::Packages {
+        &self.packages
+    }
+    fn dependencies(&self) -> &impl domain::dependencies::interface::Dependencies {
+        &self.dependencies
+    }
+}
+
+/// Use the same link policy for resolution and for the emitted rows.
+pub(crate) fn cargo_rows<I, S>(kit: I, names: S) -> CargoRows<I, S>
+where
+    I: Instruments,
+    S: domain::packages::interface::DerivedNames,
+{
+    CargoRows {
+        links: LinksService::new(kit.clone()),
+        packages: PackagesService::new(kit.clone(), names),
+        dependencies: domain::dependencies::service::DependenciesService::new(kit),
     }
 }

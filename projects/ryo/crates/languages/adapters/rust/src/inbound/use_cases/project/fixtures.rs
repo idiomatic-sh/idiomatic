@@ -13,7 +13,7 @@ pub(crate) fn two_roots(
 ) -> &'static [Wrote] {
     let first_name: &'static str = first_member.into();
     let second_name: &'static str = second_member.into();
-    let contract = ryo_language::LinkedProject::new(project(), crate::fixtures::contract::QuietKit);
+    let contract = project();
     let (first, second) = (workspace_with(first_name), workspace_with(second_name));
     Box::leak(Box::new([
         Wrote {

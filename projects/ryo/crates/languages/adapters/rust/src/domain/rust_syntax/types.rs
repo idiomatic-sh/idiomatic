@@ -6,6 +6,6 @@ pub(crate) struct SyntaxReaders<P, G, M> {
     pub(crate) tokens: P,
     /// Grammar numbers and vocabulary.
     pub(crate) grammar: G,
-    /// Per-file line lookup.
-    pub(crate) lines: M,
+    /// Per-file model and line lookup.
+    pub(crate) model: M,
 }

@@ -365,8 +365,6 @@ fn externs() -> Value {
 /// Use a recognizable spelling for the default dependency condition.
 struct AlternateConditions;
 impl crate::domain::conditions::interface::Conditions for AlternateConditions {
-    type Batch<I: ryo_language::Instruments, P: crate::domain::paths::interface::Paths> =
-        crate::domain::conditions::types::PlatformBatch<I, P>;
     fn unconditional(&self) -> crate::domain::conditions::types::PlatformCondition {
         crate::domain::conditions::types::PlatformCondition("selected".into())
     }
