@@ -845,6 +845,16 @@ fn assert_single_snapshot(recorder: &Recorder, lookups: u64) {
     );
 }
 
+/// One good hit and a corrupt frame must be distinguishable in the same recording.
+fn check_read_outcomes(recorder: &Recorder) {
+    let recording = recorder.snapshot().expect("all frame reads finished");
+    let points = &recording.threads[&std::thread::current().id()].points;
+    let point = &points["ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 1);
+}
+
 /// Compare the canonical address and bytes against the historical capture.
 fn check_captured_frame(cache_dir: &PackCacheDirectory, pack_path: &std::path::Path) -> Vec<u8> {
     let expected =
@@ -932,6 +942,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let third = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 2_usize);
     assert!(third[0].refused.is_empty());
+    check_read_outcomes(&recorder);
 
     assert_eq!(read(&pack_path).expect("repaired pack"), frame);
     // Subsequent load hits the freshly overwritten pack.
