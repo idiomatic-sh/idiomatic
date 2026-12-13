@@ -28,8 +28,10 @@ use ryo_ryoql::syntax::service::{
     query_module_catalog_try_new, query_module_source_try_new, with_modules,
 };
 use ryo_ryoql::{
-    CheckEnv, CheckService, NamedRelationSchema, QueryModuleCatalog, QueryRequest, QueryView,
-    RyoQlQuery, SyntaxService,
+    CheckEnv, CheckService, ConditionSitesService, NamedRelationSchema, ObservationInputsService,
+    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
+    QueryRequest, QuerySyntaxService, QueryTokensService, QueryView, RyoQlQuery, SyntaxEnv,
+    SyntaxService, ValidationService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -40,11 +42,7 @@ use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
 use std::hint::black_box;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-
-/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
-pub(crate) const BASE_INPUTS: u16 = 4;
 
 /// Distinct syntax kinds populated for paired N/4N growth benchmarks.
 const GROWTH_KINDS: &[&str] = &[
@@ -57,11 +55,6 @@ const GROWTH_KINDS: &[&str] = &[
     "field_expression",
     "let_declaration",
 ];
-
-/// Locate the multi-corpus replay subject directory.
-pub(crate) fn subject_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validate")
-}
 
 /// Borrow the UTF-8 text of one verified capture file.
 pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, ReplayError> {
@@ -98,18 +91,30 @@ pub(crate) fn matches_rows(
     );
 }
 
-/// Zero-cost check environment for inner `CheckService`.
+/// Uninstrumented parser and checker bindings for the validation replay.
 pub(crate) struct BenchCheckEnv;
 
+impl SyntaxEnv for BenchCheckEnv {
+    type Documents = ProgramTextService<
+        ProgramLineService<
+            QuerySyntaxService<QueryTokensService<Off>, Off>,
+            QueryTokensService<Off>,
+            Off,
+        >,
+        ProgramIdentityService<Off>,
+        Off,
+    >;
+    type Instruments = Off;
+}
+
 impl CheckEnv for BenchCheckEnv {
-    type Syntax = SyntaxService<crate::BenchSyntaxEnv>;
+    type Syntax = SyntaxService<Self>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Conditions = ConditionSitesService<Off>;
+    type ObservationInputs = ObservationInputsService<Off>;
+    type Validation = ValidationService<Self::Catalog, Self::Operators, Off>;
 }
 
 /// Zero-cost lowering environment for inner `LowerService`.
@@ -129,13 +134,16 @@ impl LowerEnv for BenchLowerEnv {
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
+    let lines = ProgramLineService::new(expressions, QueryTokensService::new(Off), Off);
+    let documents = ProgramTextService::new(lines, ProgramIdentityService::new(Off), Off);
     CheckService::new(
-        crate::syntax_reader(),
+        SyntaxService::new(documents, Off),
         CatalogService,
         operators.clone(),
-        ryo_ryoql::ConditionSitesService::new(Off),
-        ryo_ryoql::ObservationInputsService::new(Off),
-        ryo_ryoql::ValidationService::new(CatalogService, operators, Off),
+        ConditionSitesService::new(Off),
+        ObservationInputsService::new(Off),
+        ValidationService::new(CatalogService, operators, Off),
         Off,
     )
 }

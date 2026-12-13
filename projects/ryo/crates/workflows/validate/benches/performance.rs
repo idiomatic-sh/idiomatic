@@ -19,50 +19,19 @@ mod outbound {
     pub(crate) mod judge;
 }
 
-use inbound::use_cases::validate::{
-    BASE_INPUTS, SingleValidationReplay, ValidateReplay, subject_dir, validate_growth,
-};
+use inbound::use_cases::validate::{SingleValidationReplay, ValidateReplay, validate_growth};
 use outbound::check::{CheckReplay, DeclarationReplay};
 use outbound::judge::JudgeReplay;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use instrumentation::Off;
-use ryo_ryoql::{SyntaxEnv, SyntaxService};
-/// Zero-cost syntax environment for the inner checker.
-pub(crate) struct BenchSyntaxEnv;
+/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
+const BASE_INPUTS: u16 = 4;
 
-impl SyntaxEnv for BenchSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-
-/// Compose the production document parser selected for these benchmarks.
-const fn syntax_reader() -> SyntaxService<BenchSyntaxEnv> {
-    SyntaxService::new(
-        ryo_ryoql::ProgramTextService::new(
-            ryo_ryoql::ProgramLineService::new(
-                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
-                ryo_ryoql::QueryTokensService::new(Off),
-                Off,
-            ),
-            ryo_ryoql::ProgramIdentityService::new(Off),
-            Off,
-        ),
-        Off,
-    )
+/// Locate the multi-corpus replay subject directory.
+fn subject_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validate")
 }
 
 /// Public operations measured in Divan growth benchmarks.
