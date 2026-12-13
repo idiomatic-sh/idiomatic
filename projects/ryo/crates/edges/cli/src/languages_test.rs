@@ -127,9 +127,22 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         })
         .expect("rows run succeeds");
     let snapshot = kit.snapshot().expect("balanced worker measurements");
+    // One active language on one worker opens its reader and its layers once across both files.
+    for (point, expected) in [
+        ("language.open", 1_u64),
+        ("language.open.layer", 1),
+        ("language.walk", 2),
+    ] {
+        let calls = snapshot
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get(point))
+            .map(|sample| sample.calls)
+            .sum::<u64>();
+        assert_eq!(calls, expected, "CLI reader lifecycle at {point}");
+    }
     for point in [
         "language.connection.register",
-        "language.walk",
         "symbols.intern",
         "tree.numbering.postings",
     ] {

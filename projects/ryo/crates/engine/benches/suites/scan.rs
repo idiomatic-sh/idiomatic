@@ -46,10 +46,10 @@ type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 /// The replay fixtures include the cost of opening a fresh typed walk per captured file.
-struct TypedScanWorker<'s, I: Instruments>(
+struct FreshReaderPerFile<'s, I: Instruments>(
     &'s NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
 );
-impl<I: Instruments> ryo_language::TypedReader for TypedScanWorker<'_, I> {
+impl<I: Instruments> ryo_language::TypedReader for FreshReaderPerFile<'_, I> {
     type Instruments = I;
     fn visit(
         &mut self,
@@ -61,18 +61,18 @@ impl<I: Instruments> ryo_language::TypedReader for TypedScanWorker<'_, I> {
         ryo_language::TypedReader::visit(&mut self.0.open_typed(), visit, tree, symbols, consume)
     }
 }
-/// Opener creating a [`TypedScanWorker`] backed by [`NumberedWalk<ScanWalk<I>, I,ryo_symbols::DictionaryFactory<I>>`].
+/// Opener creating a [`FreshReaderPerFile`] backed by [`NumberedWalk<ScanWalk<I>, I,ryo_symbols::DictionaryFactory<I>>`].
 struct ScanOpeners<I: Instruments>(
     Arc<NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
 );
 impl<I: Instruments> WholeFileOpeners for ScanOpeners<I> {
     type Instruments = I;
     type Reader<'s>
-        = TypedScanWorker<'s, I>
+        = FreshReaderPerFile<'s, I>
     where
         Self: 's;
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        TypedScanWorker(&self.0)
+        FreshReaderPerFile(&self.0)
     }
 }
 
