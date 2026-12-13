@@ -5,7 +5,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::relations::interface::CommentReaders;
-use crate::domain::syntax::service::documentation_of;
+use crate::domain::syntax::interface::Syntax as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 
@@ -32,7 +32,7 @@ ryo_language::fills! {
                 text: readers.views().word(words, readers.names().comment_content(raw)),
                 file: file.file,
                 span: readers.views().span_at(file, at),
-                doc: documentation_of(raw),
+                doc: readers.flags().documentation_of(raw),
             });
         }
     }

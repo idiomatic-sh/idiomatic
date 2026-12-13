@@ -9,7 +9,7 @@ use super::patterns::service::PatternCollection;
 use super::projection::service::LeafProjection;
 use super::schemas::{parse_options, source_type_of};
 use super::semantics::service::SemanticAnalysis;
-use super::types::{NodeIndex, OxcWalkScratch, ParserPasses};
+use super::types::{FlowProjection, NodeIndex, OxcWalkScratch, ParserPasses};
 use super::writer::service::TreeProjection;
 use super::writer::service::{NumberedWriter, ProjectionOutput as _};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
@@ -111,10 +111,18 @@ impl<
                 stringify!(::),
                 stringify!(SyntaxOxcParserAdapter.read_flow)
             )));
-        self.passes
+        let projection = self
+            .passes
             .flow
             .collect_flow(input, tree, scratch, out, semantics_out);
         self.instruments.leave(mark, &[]);
+        // Finish recording the fallback and cleanup before reporting a projection invariant.
+        if let FlowProjection::Recovered { walked, expected } = projection {
+            debug_assert_eq!(
+                walked, expected,
+                "lazy CFG projection node count diverged from FileTree node_count"
+            );
+        }
     }
 
     fn read_patterns(

@@ -480,7 +480,6 @@ fn check_linked_classifier() -> String {
         QuietKit,
         crate::domain::field_placing::service::FieldPlacingService::new(QuietKit),
         RecordingHolder(&seen),
-        crate::domain::field_placing::service::FieldPlacingService::new(QuietKit),
     );
     let parser = build_oxc_parser(
         QuietKit,

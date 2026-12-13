@@ -14,7 +14,7 @@ macro_rules! field_codes {
     };
 }
 
-/// Worker-bound grammar operations implementing `Fields` and `OrderedFieldNames`.
+/// Worker-bound grammar operations implementing `Fields`.
 #[derive(Clone, Debug)]
 pub(crate) struct FieldsService<I> {
     /// Provider kit shared by this worker's grammar operations.
@@ -128,9 +128,6 @@ impl<I: ryo_language::Instruments> Fields for FieldsService<I> {
     fn fields(&self) -> impl Iterator<Item = Field> {
         Field::iter()
     }
-}
-
-impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames for FieldsService<I> {
     fn names(&self) -> ryo_language::FieldNames {
         let start = self
             .instruments

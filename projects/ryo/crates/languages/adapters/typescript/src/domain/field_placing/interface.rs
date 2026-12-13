@@ -39,10 +39,6 @@ pub(crate) trait FieldPlacing {
         markers: &[MarkerRole],
         otherwise: Field,
     ) -> Field;
-}
-
-/// Search for the operator among the children of an expression.
-pub(crate) trait FindOperators {
     /// Index of the operator token for unary/binary/assignment expressions, if any.
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex>;
 }

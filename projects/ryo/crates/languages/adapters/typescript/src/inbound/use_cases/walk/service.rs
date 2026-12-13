@@ -3,15 +3,14 @@
 //! serialization, and vocabulary.
 
 use super::readers::source_location::composition::SourceLocationItem;
-use super::use_case::{EmbeddedReaders, WalkNotes, WalkPorts};
-use crate::domain::fields::interface::OrderedFieldNames;
+use super::use_case::{EmbeddedReaders, ScriptSelection, WalkNotes, WalkPorts};
+use crate::domain::fields::interface::Fields;
 use crate::domain::file_view::types::{
     PassState, TypeScriptFile, TypeScriptWalk, TypeScriptWalkFile,
 };
 use crate::domain::patterns::interface::DetectCarriers;
 use crate::domain::patterns::types::CarrierPresence;
-use crate::domain::syntax::service::{kind_names, kind_of};
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::interface::Syntax;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
@@ -21,63 +20,38 @@ use ryo_language::{
     Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
-use crate::domain::syntax::types::{Stretch, Written};
-use crate::outbound::embedded::interface::EmbeddedPort;
-use crate::outbound::embedded::types::{BlockLanguage, Markup};
+use crate::domain::language::interface::Language;
+use crate::domain::syntax::types::Scripting;
 use crate::types::TypescriptPoint;
-use ryo_language::{ByteSlice, Count, PointName, Recognition, SourcePath};
+use ryo_language::{ByteSlice, PointName, Recognition, SourcePath, WalkError};
 
-/// Converts embedded adapter blocks into domain `Stretch` values.
-fn blocks_to_stretches<'a>(
-    blocks: &crate::outbound::embedded::types::Blocks<'a>,
-) -> Vec<Stretch<'a>> {
-    blocks
-        .0
-        .iter()
-        .map(|block| Stretch {
-            start: Count::from(block.start.0),
-            text: ByteSlice::from(block.text.0.as_bytes()),
-            written: match block.dialect {
-                BlockLanguage::Script => Written::Script,
-                BlockLanguage::TypeScript => Written::TypeScript,
-                BlockLanguage::Tsx => Written::Tsx,
-            },
-        })
-        .collect()
-}
-
-/// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
-    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
-}
-
-/// Select the first matching embedded-script reader for each host file.
-pub(crate) struct EmbeddedReadersService<I, V, S> {
-    /// Record recognition on the selected worker.
+/// Recognize native scripts and select the dialect for native and embedded sources.
+pub(crate) struct ScriptSelectionService<I, L, E> {
+    /// The walk recorder, independent of the embedded reader implementation.
     instruments: I,
-    /// Script reader for Vue components.
-    vue: V,
-    /// Script reader for Svelte components.
-    svelte: S,
+    /// Native file and dialect recognition.
+    language: L,
+    /// Host files supported by the provider.
+    embedded: E,
 }
 
-impl<I: Instruments, V, S> EmbeddedReadersService<I, V, S> {
-    /// Bind both host readers to the provider's measuring kit.
-    pub(crate) const fn new(instruments: I, vue: V, svelte: S) -> Self {
+impl<I: Instruments, L, E> ScriptSelectionService<I, L, E> {
+    /// Bind native and embedded recognition to the worker's recorder.
+    pub(crate) const fn new(instruments: I, language: L, embedded: E) -> Self {
         Self {
             instruments,
-            vue,
-            svelte,
+            language,
+            embedded,
         }
     }
 }
 
-impl<I: Instruments, V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
-    for EmbeddedReadersService<I, V, S>
+impl<I: Instruments, L: Language + Send + Sync + 'static, E: EmbeddedReaders> ScriptSelection
+    for ScriptSelectionService<I, L, E>
 {
-    fn claims(&self, path: SourcePath<'_>) -> Recognition {
-        if self.vue.claims(path) == Recognition::Reads
-            || self.svelte.claims(path) == Recognition::Reads
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        if self.language.recognizes(path) == Recognition::Reads
+            || self.embedded.claims(path) == Recognition::Reads
         {
             Recognition::Reads
         } else {
@@ -85,29 +59,18 @@ impl<I: Instruments, V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> Embed
         }
     }
 
-    fn stretches<'a>(
-        &self,
-        path: SourcePath<'_>,
-        source: ByteSlice<'a>,
-    ) -> Option<Vec<Stretch<'a>>> {
+    fn select(&self, path: SourcePath<'_>, source: ByteSlice<'_>) -> Result<Scripting, WalkError> {
         let mark = self
             .instruments
             .enter(PointName::from(TypescriptPoint::WalkRecognize));
-        let found = if self.vue.claims(path) == Recognition::Reads {
-            Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.vue.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            })
-        } else if self.svelte.claims(path) == Recognition::Reads {
-            Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.svelte.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            })
-        } else {
-            None
-        };
+        let stretches = self.embedded.stretches(path, source);
         self.instruments.leave(mark, &[]);
-        found
+        if let Some(blocks) = stretches.as_deref()
+            && self.language.recognized(path, Some(blocks)) != Recognition::Reads
+        {
+            return Err(WalkError::Unsupported);
+        }
+        Ok(self.language.reading_of(path, source, stretches.as_deref()))
     }
 }
 
@@ -592,14 +555,6 @@ fn fills_are_complete_of(table: &FileTree<impl Instruments>) -> FillCompleteness
     }
 }
 
-/// Shared token spelling carriage rule.
-fn spells_of(kind: KindBits) -> TextCarriage {
-    match kind_of(kind) {
-        Kind::Token(_) | Kind::Extra(_) => TextCarriage::Carries,
-        Kind::Node(_) | Kind::Pattern(_) => TextCarriage::Omitted,
-    }
-}
-
 /// Shared vocabulary declaration for TypeScript.
 fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVocabulary {
     WalkVocabulary {
@@ -609,16 +564,16 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<S, E, N, I, L, V, F, M, D, W, C> Fillers
-    for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D, W, C>>
+impl<S, E, N, I, V, F, M, D, W, C, G> Fillers
+    for TypeScriptWalk<WalkPorts<S, E, N, I, V, F, M, D, W, C, G>>
 where
     C: DetectCarriers + Send + Sync + 'static,
-    W: OrderedFieldNames + Send + Sync + 'static,
+    G: Syntax + Send + Sync + 'static,
+    W: Fields + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
-    E: EmbeddedReaders,
+    E: ScriptSelection,
     N: NotesPort + 'static,
-    L: Send + Sync + 'static,
     V: Send + Sync + 'static,
     F: crate::domain::fact_notes::interface::FactNotes + Send + Sync + 'static,
     M: Send + Sync + 'static,
@@ -668,13 +623,10 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        spells_of(kind)
+        self.ports.grammar.spells(kind)
     }
 
     fn vocabulary(&self) -> WalkVocabulary {
-        vocabulary_of(
-            kind_names(&self.ports.instruments),
-            self.ports.fields.names(),
-        )
+        vocabulary_of(self.ports.grammar.names(), self.ports.fields.names())
     }
 }

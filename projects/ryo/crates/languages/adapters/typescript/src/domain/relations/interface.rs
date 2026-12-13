@@ -12,6 +12,7 @@ use crate::domain::patterns::interface::Patterns;
 use crate::domain::prologues::interface::Prologues;
 use crate::domain::resolutions::interface::Resolutions;
 use crate::domain::scopes::interface::Scopes;
+use crate::domain::syntax::interface::Syntax;
 use crate::domain::syntax_reading::interface::{SyntaxReading, WriteNumbers};
 use crate::domain::visibilities::interface::Visibilities;
 use ryo_language::Flow;
@@ -53,6 +54,7 @@ macro_rules! readers {
 readers! {
     ReadNames => names: NameFacts,
     ReadViews => views: FileView,
+    ReadSyntaxFlags => flags: Syntax,
     ReadSyntax => syntax: SyntaxReading,
     ReadScopes => scopes: Scopes,
     ReadBindings => bindings: Bindings,
@@ -90,8 +92,12 @@ pub(crate) trait BindingUseReaders:
 impl<T: ReadViews + ReadSyntax + ReadScopes + ReadBindings> BindingUseReaders for T {}
 
 /// Reader requirements for comment rows.
-pub(crate) trait CommentReaders: ReadNames + ReadViews {}
-impl<T: ReadNames + ReadViews> CommentReaders for T {}
+pub(crate) trait CommentReaders: ReadNames + ReadViews + ReadSyntaxFlags {}
+impl<T: ReadNames + ReadViews + ReadSyntaxFlags> CommentReaders for T {}
+
+/// Read the parser's language flag for the compiler feature row.
+pub(crate) trait FeatureReaders: TreeReaders + ReadSyntaxFlags {}
+impl<T: TreeReaders + ReadSyntaxFlags> FeatureReaders for T {}
 
 /// Reader requirements for definition rows.
 pub(crate) trait DefinitionReaders:

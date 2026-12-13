@@ -1,10 +1,12 @@
 //! The `syntax` service's cases.
 
-use super::service::{documentation_of, kind_bits, kind_name, kind_of, kinds};
+use super::interface::Syntax as _;
+use super::service::{kind_bits, kind_name, kind_of, kinds};
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::relations::interface::ReadNumbers as _;
+use crate::domain::relations::interface::ReadSyntaxFlags as _;
 use crate::domain::syntax_reading::interface::WriteNumbers as _;
 use ryo_language::{Flag, NameText};
 
@@ -69,9 +71,11 @@ fn subject(question: Input) -> Value {
             .count()
             .to_string(),
         Question::Helpers => {
-            let doc = documentation_of(NameText::from("/** docs */")) == Flag::Raised
-                && documentation_of(NameText::from("/**/")) == Flag::Lowered;
-            let exact = crate::fixtures::quiet_readers().numbers().exactness_of(
+            let readers = crate::fixtures::quiet_readers();
+            let flags = readers.flags();
+            let doc = flags.documentation_of(NameText::from("/** docs */")) == Flag::Raised
+                && flags.documentation_of(NameText::from("/**/")) == Flag::Lowered;
+            let exact = readers.numbers().exactness_of(
                 NameText::from("float"),
                 NameText::from("1"),
                 NameText::from("1"),

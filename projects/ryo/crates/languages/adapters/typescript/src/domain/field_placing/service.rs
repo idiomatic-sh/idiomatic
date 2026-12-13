@@ -11,7 +11,7 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 
-/// Worker-bound grammar operations implementing `FieldPlacing` and `FindOperators`.
+/// Worker-bound grammar operations implementing `FieldPlacing`.
 #[derive(Clone, Debug)]
 pub(crate) struct FieldPlacingService<I> {
     /// Provider kit shared by this worker's grammar operations.
@@ -207,31 +207,6 @@ impl<I: ryo_language::Instruments> FieldPlacing for FieldPlacingService<I> {
             .find(|each| self.after(family, at, each.marker) == Precedence::Preceded)
             .map_or(otherwise, |each| each.field)
     }
-}
-
-/// Search past the first operand for binary expressions, skipping parentheses and comments.
-fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildIndex> {
-    let from = match operands {
-        Operands::Binary => family
-            .kinds
-            .iter()
-            .position(|each| matches!(each, Kind::Node(_)))?
-            .saturating_add(1),
-        Operands::Unary => 0,
-    };
-    (from..family.kinds.len())
-        .find(|&each| {
-            family.kinds.get(each).is_some_and(|kind| {
-                matches!(kind, Kind::Token(_))
-                    && !matches!(kind, Kind::Token(Token::Block | Token::Line))
-            }) && !PARENTHESES
-                .iter()
-                .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
-        })
-        .map(ChildIndex)
-}
-
-impl<I: ryo_language::Instruments> super::interface::FindOperators for FieldPlacingService<I> {
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
         let operands = if matches!(
             family.holder,
@@ -257,4 +232,26 @@ impl<I: ryo_language::Instruments> super::interface::FindOperators for FieldPlac
         self.instruments.leave(mark, &[]);
         operator
     }
+}
+
+/// Search past the first operand for binary expressions, skipping parentheses and comments.
+fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildIndex> {
+    let from = match operands {
+        Operands::Binary => family
+            .kinds
+            .iter()
+            .position(|each| matches!(each, Kind::Node(_)))?
+            .saturating_add(1),
+        Operands::Unary => 0,
+    };
+    (from..family.kinds.len())
+        .find(|&each| {
+            family.kinds.get(each).is_some_and(|kind| {
+                matches!(kind, Kind::Token(_))
+                    && !matches!(kind, Kind::Token(Token::Block | Token::Line))
+            }) && !PARENTHESES
+                .iter()
+                .any(|marker| <&str>::from(spelled(family, ChildIndex(each))) == marker.0)
+        })
+        .map(ChildIndex)
 }

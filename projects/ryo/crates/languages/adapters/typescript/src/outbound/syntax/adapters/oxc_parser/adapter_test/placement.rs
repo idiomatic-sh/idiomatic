@@ -3,12 +3,13 @@
 use super::{OxcPassLog, elements_of};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
-use ryo_language::{Count, PointName, finished, writer};
+use ryo_language::{Count, PointName, TreeRead as _, finished, writer};
 use std::sync::{Arc, Mutex};
 use strum::EnumCount as _;
 
@@ -85,36 +86,41 @@ pub(super) fn check_placement() -> String {
     for comment in ["/* one */", "/* two */"] {
         let source = format!("{comment} ;");
         let elements = elements_of(&adapter, &source);
-        assert_eq!(
-            writer_log.completed(),
-            [PointName::from(
-                "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+        let points = writer_log.completed();
+        if points
+            != [PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree",
             )]
-        );
-        assert_eq!(
-            *seen.lock().unwrap(),
-            [
+        {
+            return format!("expected one selected tree writer call, got {points:?}");
+        }
+        let placed = std::mem::take(&mut *seen.lock().expect("placement log"));
+        if placed
+            != [
                 Kind::Token(Token::Block),
                 Kind::Extra(Extra::Whitespace),
-                Kind::Token(Token::Punctuator)
+                Kind::Token(Token::Punctuator),
             ]
-        );
-        seen.lock().unwrap().clear();
+        {
+            return format!("unexpected leaf placement order for {source}: {placed:?}");
+        }
         let leaves = elements
             .into_iter()
             .filter(|(kind, _)| !matches!(kind, Kind::Node(_)))
             .collect::<Vec<_>>();
-        assert_eq!(
-            leaves,
-            [
+        if leaves
+            != [
                 (Kind::Token(Token::Block), comment.to_owned()),
                 (Kind::Extra(Extra::Whitespace), " ".to_owned()),
                 (Kind::Token(Token::Punctuator), ";".to_owned()),
             ]
-        );
+        {
+            return format!("unexpected rendered leaves for {source}: {leaves:?}");
+        }
     }
-    check_semantic_recovery(&adapter, &calls, &mapped);
-    String::new()
+    check_semantic_recovery(&adapter, &calls, &mapped)
+        .err()
+        .unwrap_or_default()
 }
 
 /// Verify the shared semantic worker handles independent, piggybacked and fallback reads.
@@ -122,7 +128,7 @@ fn check_semantic_recovery(
     adapter: &impl SyntaxPort<QuietKit>,
     calls: &std::sync::atomic::AtomicUsize,
     mapped: &std::sync::atomic::AtomicUsize,
-) {
+) -> Result<(), String> {
     let source = SyntaxSource(b"/* flow */");
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut output = writer(
@@ -173,6 +179,16 @@ fn check_semantic_recovery(
             &mut scratch,
         )
         .expect("read statement");
+    let table = finished(&mut mismatch);
+    let [semi] = table.ids_of_kind(kind_bits(Kind::Token(Token::Punctuator))) else {
+        return Err("expected exactly one semicolon in the placement fixture".to_owned());
+    };
+    let parent = kind_of(table.kind_of(table.parent_of(*semi)));
+    if parent != Kind::Node(Node::Program) {
+        return Err(format!(
+            "selected flat placement should put the semicolon under Program, got {parent:?}"
+        ));
+    }
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         adapter.read_flow(
             FlowInput {
@@ -180,7 +196,7 @@ fn check_semantic_recovery(
                 dialect,
                 scope: FlowScope::Full,
             },
-            finished(&mut mismatch),
+            table,
             &mut scratch,
             &mut buffers.flow,
             Some(&mut buffers.semantics),
@@ -191,6 +207,7 @@ fn check_semantic_recovery(
     assert_eq!(mapped.load(std::sync::atomic::Ordering::Relaxed), 2);
     assert_eq!(buffers.flow.blocks, []);
     assert_eq!(buffers.flow.edges, []);
+    Ok(())
 }
 
 /// The only syntax node in a comment-only file is its program.

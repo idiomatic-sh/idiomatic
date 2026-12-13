@@ -403,3 +403,17 @@ pub(crate) struct ParserPasses<A, F, P, L, S, W> {
     /// The writer pass.
     pub(crate) writer: W,
 }
+
+/// Whether the requested flow facts could be projected onto the existing syntax tree.
+#[derive(Debug)]
+pub(crate) enum FlowProjection {
+    /// The requested graph or node facts are available.
+    Complete,
+    /// Mismatched trees. Retain independently recovered semantic facts only.
+    Recovered {
+        /// Number of nodes encountered in the lazy pass.
+        walked: Count,
+        /// Number of nodes in the original walk.
+        expected: Count,
+    },
+}

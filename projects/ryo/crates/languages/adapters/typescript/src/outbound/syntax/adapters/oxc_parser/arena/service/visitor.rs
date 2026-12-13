@@ -9,8 +9,8 @@ use super::super::super::types::{
 };
 use super::{
     alloc_node, append_child, clear_semantic_id, intern_text, next_sibling, node_at, node_at_mut,
-    node_handle, piece_ref, push_decoded, push_prop, semantic_id_of, set_next_sibling, span_of,
-    splice_children, unlink_child,
+    node_handle, piece_ref, push_decoded, push_prop, semantic_id_of, set_next_sibling,
+    source_order, splice_children, unlink_child,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -101,11 +101,7 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<Sibl
     }
     let second = next_sibling(arena, range.first);
     if second == range.last {
-        let first_span = span_of(arena, range.first);
-        let second_span = span_of(arena, second);
-        if (second_span.start, std::cmp::Reverse(second_span.end))
-            < (first_span.start, std::cmp::Reverse(first_span.end))
-        {
+        if source_order(arena, second) < source_order(arena, range.first) {
             set_next_sibling(arena, second, range.first);
             set_next_sibling(arena, range.first, PieceHandle(NO_INDEX));
             if let Some(node) = node_at_mut(arena, piece) {
@@ -121,10 +117,7 @@ fn sort_children(arena: &mut FlatArena, piece: NodeIndex, scratch: &mut Vec<Sibl
         scratch.push(SiblingHandle(cur.0));
         cur = next_sibling(arena, cur);
     }
-    scratch.sort_by_key(|&handle| {
-        let span = span_of(arena, PieceHandle(handle.0));
-        (span.start, std::cmp::Reverse(span.end))
-    });
+    scratch.sort_by_key(|&handle| source_order(arena, PieceHandle(handle.0)));
     for pair in scratch.windows(2) {
         if let [left, right] = *pair {
             set_next_sibling(arena, PieceHandle(left.0), PieceHandle(right.0));

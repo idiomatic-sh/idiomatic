@@ -2,37 +2,34 @@
 
 use super::interface::NumberedFields;
 use crate::domain::field_holding::interface::FieldHolding;
-use crate::domain::field_placing::interface::{FieldPlacing, FindOperators};
+use crate::domain::field_placing::interface::FieldPlacing;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 
 /// Computes field roles using the numbered writer's worker kit.
 #[derive(Debug)]
-pub(crate) struct NumberedFieldsService<I, P, H, O> {
+pub(crate) struct NumberedFieldsService<I, P, H> {
     /// Instruments selected by the provider.
     instruments: I,
     /// Places siblings by role and position.
     placing: P,
     /// Classifies compound holders.
     holding: H,
-    /// Finds the operator token of an expression.
-    operators: O,
 }
-impl<I: ryo_language::Instruments, P, H, O> NumberedFieldsService<I, P, H, O> {
+impl<I: ryo_language::Instruments, P, H> NumberedFieldsService<I, P, H> {
     /// Bind the field pass once when linking the parser.
-    pub(crate) const fn new(instruments: I, placing: P, holding: H, operators: O) -> Self {
+    pub(crate) const fn new(instruments: I, placing: P, holding: H) -> Self {
         Self {
             instruments,
             placing,
             holding,
-            operators,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, P: FieldPlacing, H: FieldHolding, O: FindOperators>
-    NumberedFields for NumberedFieldsService<I, P, H, O>
+impl<I: ryo_language::Instruments, P: FieldPlacing, H: FieldHolding> NumberedFields
+    for NumberedFieldsService<I, P, H>
 {
     fn invocation(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Field {
         let start = self
@@ -54,7 +51,7 @@ impl<I: ryo_language::Instruments, P: FieldPlacing, H: FieldHolding, O: FindOper
             return Field::None;
         };
         match child {
-            Kind::Token(_) if self.operators.operator_of(family) == Some(at) => Field::Operator,
+            Kind::Token(_) if self.placing.operator_of(family) == Some(at) => Field::Operator,
             Kind::Token(_) | Kind::Extra(_) | Kind::Pattern(_) => Field::None,
             Kind::Node(Node::Decorator) => Field::Decorators,
             Kind::Node(Node::TSTypeAnnotation)

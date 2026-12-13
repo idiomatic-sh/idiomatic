@@ -1,6 +1,6 @@
 //! Unit cases for `FieldsService`.
 
-use super::interface::{Fields as _, OrderedFieldNames as _};
+use super::interface::Fields as _;
 use super::service::FieldsService;
 use super::types::Field;
 use crate::cases::{Case, CaseName, Expect, Word, run};

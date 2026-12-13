@@ -69,6 +69,7 @@ impl WorkerTrace {
             point,
             "language.vocabulary"
                 | "OrderedFields.names"
+                | "typescript.walk.recognize"
                 | "NoteExtractor.noted"
                 | "NameWriter.parameter_rows"
                 | "NameWriter.annotates_rows"
@@ -173,6 +174,8 @@ fn notes_and_name_rows_record_on_the_linked_worker() {
     assert_eq!(
         recorded,
         [
+            ("typescript.walk.recognize", true),
+            ("typescript.walk.recognize", false),
             ("NoteExtractor.noted", true),
             ("NoteExtractor.noted", false),
             ("NameWriter.parameter_rows", true),
@@ -274,11 +277,10 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
 fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
     use crate::EmbeddedReaders as _;
     use ryo_language::{ByteSlice, SourcePath};
-    let readers = crate::EmbeddedReadersService::new(
-        RootQuietInstruments,
-        crate::vue(RootQuietInstruments),
-        crate::svelte(RootQuietInstruments),
-    );
+    let readers = crate::TypeScriptEmbeddedReaders {
+        vue: crate::vue(RootQuietInstruments),
+        svelte: crate::svelte(RootQuietInstruments),
+    };
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
     for path in ["view.vue", "view.svelte"] {
         let claimed = SourcePath::from(path);
@@ -376,4 +378,34 @@ fn numeric_projection_uses_the_selected_syntax_reader() {
             ("TracedNumbers.exactness_of", false)
         ]
     );
+}
+
+#[test]
+fn recognition_still_records_once_with_a_substitute_host_reader() {
+    use crate::inbound::use_cases::walk::fixtures::EmptyEmbeddedReaders;
+    use crate::inbound::use_cases::walk::use_case::ScriptSelection as _;
+    use ryo_language::{ByteSlice, SourcePath};
+    let trace = WorkerTrace::default();
+    let scripts = crate::ScriptSelectionService::new(
+        trace.clone(),
+        crate::domain::language::service::LanguageService::new(trace.clone()),
+        EmptyEmbeddedReaders,
+    );
+    for path in ["first.ts", "second.js"] {
+        let selected = scripts
+            .select(SourcePath::from(path), ByteSlice::from(b"x;".as_slice()))
+            .expect("native script");
+        assert!(matches!(
+            selected,
+            crate::domain::syntax::types::Scripting::Own(_)
+        ));
+        let events = std::mem::take(&mut *trace.0.lock().expect("trace lock"));
+        assert_eq!(
+            events,
+            [
+                ("typescript.walk.recognize", true),
+                ("typescript.walk.recognize", false)
+            ]
+        );
+    }
 }

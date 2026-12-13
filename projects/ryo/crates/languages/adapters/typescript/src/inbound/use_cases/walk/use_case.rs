@@ -6,7 +6,6 @@ use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::interface::Language;
 use crate::domain::model::interface::Model;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
@@ -40,6 +39,14 @@ pub(crate) trait EmbeddedReaders: Send + Sync + 'static {
     ) -> Option<Vec<Stretch<'a>>>;
 }
 
+/// Decide which original or extracted program to parse.
+pub(crate) trait ScriptSelection: Send + Sync + 'static {
+    /// Does this path name either a native file or an accepted host?
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition;
+    /// Select bytes and dialect, rejecting claimed hosts without supported scripts.
+    fn select(&self, path: SourcePath<'_>, source: ByteSlice<'_>) -> Result<Scripting, WalkError>;
+}
+
 /// Collaborators lent together when the visitor requests project notes.
 #[derive(Debug)]
 pub(crate) struct WalkNotes<N, F> {
@@ -51,23 +58,23 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, D, W, C> {
+pub(crate) struct WalkPorts<S, E, N, I, V, F, M, D, W, C, G> {
+    /// Vocabulary and spelling rules for the selected grammar.
+    pub(crate) grammar: G,
     /// Select lazy regex passes from the syntax tree.
     pub(crate) carriers: C,
     /// Ordered vocabulary from the selected grammar.
     pub(crate) fields: W,
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
-    /// Native file recognition, bound at provider construction.
-    pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
     pub(crate) views: V,
     /// Prepares the per-file indexes before the visitor receives the file.
     pub(crate) model: M,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
-    /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
-    pub(crate) embedded: E,
+    /// Program selection for native and embedded files.
+    pub(crate) scripts: E,
     /// The per-file note collaborators, composed once at link time.
     pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
@@ -152,17 +159,16 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I, L, V, F, M, D, W, C> WalkUseCase
-    for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D, W, C>>
+impl<S, E, N, I, V, F, M, D, W, C, G> WalkUseCase
+    for TypeScriptWalk<WalkPorts<S, E, N, I, V, F, M, D, W, C, G>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
             File<'f> = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I, C>,
         >,
     S: SyntaxPort<I> + 'static,
-    E: EmbeddedReaders,
+    E: ScriptSelection,
     N: NotesPort + 'static,
-    L: Language + Send + Sync + 'static,
     V: OpenFile<I> + Send + Sync + 'static,
     F: FactNotes + Send + Sync + 'static,
     M: Model + Send + Sync + 'static,
@@ -175,13 +181,7 @@ where
     );
 
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        if self.ports.language.recognizes(path) == Recognition::Reads
-            || self.ports.embedded.claims(path) == Recognition::Reads
-        {
-            Recognition::Reads
-        } else {
-            Recognition::Declines
-        }
+        self.ports.scripts.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -306,16 +306,7 @@ where
         scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        let stretches = self.ports.embedded.stretches(request.path, request.source);
-        if let Some(blocks) = stretches.as_deref()
-            && self.ports.language.recognized(request.path, Some(blocks)) != Recognition::Reads
-        {
-            return Err(WalkError::Unsupported);
-        }
-        let scripting =
-            self.ports
-                .language
-                .reading_of(request.path, request.source, stretches.as_deref());
+        let scripting = self.ports.scripts.select(request.path, request.source)?;
         let (script_bytes, dialect) = match &scripting {
             Scripting::Own(dialect) => (request.source, *dialect),
             Scripting::Script(owned, dialect) => (owned.as_slice(), *dialect),

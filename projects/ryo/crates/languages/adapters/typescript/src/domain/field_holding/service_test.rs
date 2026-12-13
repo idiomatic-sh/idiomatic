@@ -17,6 +17,9 @@ use ryo_language::{NameText, Offset};
 /// Substitute only positional assignment, preserving the real marker and operator rules.
 struct DefaultPlacement(FieldPlacingService<crate::fixtures::contract::QuietKit>);
 impl FieldPlacing for DefaultPlacement {
+    fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
+        self.0.operator_of(family)
+    }
     fn setting(&self, child: Kind) -> Setting {
         self.0.setting(child)
     }

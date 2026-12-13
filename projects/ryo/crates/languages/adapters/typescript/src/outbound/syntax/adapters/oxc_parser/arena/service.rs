@@ -174,6 +174,12 @@ fn span_of(arena: &FlatArena, handle: PieceHandle) -> Span {
     }
 }
 
+/// Compare projected siblings by start, preferring the enclosing span at a tie.
+fn source_order(arena: &FlatArena, handle: PieceHandle) -> (u32, std::cmp::Reverse<u32>) {
+    let span = span_of(arena, handle);
+    (span.start, std::cmp::Reverse(span.end))
+}
+
 /// Copies `text` into `arena.text_pool` and returns its `TextRange`.
 fn intern_text(arena: &mut FlatArena, text: NameText<'_>) -> TextRange {
     let start = u32::try_from(arena.text_pool.0.len()).unwrap_or(u32::MAX);
@@ -548,10 +554,7 @@ impl<I: ryo_language::Instruments> ArenaRead for ArenaService<I> {
             cur = next_sibling(arena, cur);
         }
         if let Some(slice) = children.get_mut(base..) {
-            slice.sort_by_key(|&raw| {
-                let span = span_of(arena, PieceHandle(raw.0));
-                (span.start, std::cmp::Reverse(span.end))
-            });
+            slice.sort_by_key(|&raw| source_order(arena, PieceHandle(raw.0)));
         }
     }
     /// Returns the `Kind` and `Span` of `handle`.

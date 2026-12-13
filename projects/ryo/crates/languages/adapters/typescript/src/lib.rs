@@ -38,25 +38,93 @@ use crate::domain::packages::{interface::Packages, service::PackagesService};
 use crate::domain::patterns::interface::{DetectCarriers as _, Patterns};
 use crate::domain::patterns::service::PatternsService;
 use crate::domain::relations::interface::RelationReaders;
+use crate::domain::syntax::types::{Stretch, Written};
 use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::interface::WriteNumbers as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
-use crate::inbound::use_cases::walk::service::EmbeddedReadersService;
+use crate::inbound::use_cases::walk::service::ScriptSelectionService;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::inbound::use_cases::walk::use_case::{EmbeddedReaders, WalkPorts};
+use crate::inbound::use_cases::walk::use_case::{EmbeddedReaders, ScriptSelection, WalkPorts};
 use crate::outbound::embedded::factory::{svelte, vue};
+use crate::outbound::embedded::interface::EmbeddedPort;
+use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::syntax::composition::build_oxc_parser;
 use domain::links::{interface::Links, service::LinksService, types::LinkResolver};
+use ryo_language::{ByteSlice, Count, Recognition, SourcePath};
 use ryo_language::{
     FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, ManifestFile,
     ManifestName, NameText, Refused, ToolMessage,
 };
+
+/// Converts embedded adapter blocks into domain `Stretch` values.
+fn blocks_to_stretches<'a>(blocks: &outbound::embedded::types::Blocks<'a>) -> Vec<Stretch<'a>> {
+    blocks
+        .0
+        .iter()
+        .map(|block| Stretch {
+            start: Count::from(block.start.0),
+            text: ByteSlice::from(block.text.0.as_bytes()),
+            written: match block.dialect {
+                BlockLanguage::Script => Written::Script,
+                BlockLanguage::TypeScript => Written::TypeScript,
+                BlockLanguage::Tsx => Written::Tsx,
+            },
+        })
+        .collect()
+}
+
+/// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
+fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
+    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
+}
+
+/// Static composition of TypeScript's Vue and Svelte embedded-script host adapters.
+struct TypeScriptEmbeddedReaders<V, S> {
+    /// Script reader for Vue components.
+    vue: V,
+    /// Script reader for Svelte components.
+    svelte: S,
+}
+
+impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
+    for TypeScriptEmbeddedReaders<V, S>
+{
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        if self.vue.claims(path) == Recognition::Reads
+            || self.svelte.claims(path) == Recognition::Reads
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+
+    fn stretches<'a>(
+        &self,
+        path: SourcePath<'_>,
+        source: ByteSlice<'a>,
+    ) -> Option<Vec<Stretch<'a>>> {
+        if self.vue.claims(path) == Recognition::Reads {
+            return Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.vue.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            });
+        }
+        if self.svelte.claims(path) == Recognition::Reads {
+            return Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.svelte.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            });
+        }
+        None
+    }
+}
 
 /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
 fn read_with_adapter<A>(
@@ -158,13 +226,7 @@ where
         instruments.clone(),
         placing.clone(),
     );
-    let finder = placing.clone();
-    domain::numbered_fields::service::NumberedFieldsService::new(
-        instruments,
-        placing,
-        holding,
-        finder,
-    )
+    domain::numbered_fields::service::NumberedFieldsService::new(instruments, placing, holding)
 }
 
 /// Compose the relation readers once for the lifetime of the linked walk.
@@ -207,6 +269,7 @@ where
     );
     let lines = <ModelService as Model>::Lines::<I>::new(instruments.clone());
     domain::relations::interface::RelationParts {
+        flags: domain::syntax::service::SyntaxService::new(instruments.clone()),
         decorations: domain::decorations::service::DecorationsService::new(
             instruments.clone(),
             readers.clone(),
@@ -262,16 +325,16 @@ fn build_walk<I>(
 ) -> TypeScriptWalk<
     WalkPorts<
         impl outbound::syntax::interface::SyntaxPort<I>,
-        impl EmbeddedReaders,
+        impl ScriptSelection,
         impl outbound::notes::interface::NotesPort,
         I,
-        impl domain::language::interface::Language,
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::FactNotes,
         impl Model,
         ryo_language::FillService<I, ryo_language::CatalogService, impl RelationReaders>,
-        impl domain::fields::interface::OrderedFieldNames,
+        impl domain::fields::interface::Fields,
         impl domain::patterns::interface::DetectCarriers,
+        impl domain::syntax::interface::Syntax,
     >,
 >
 where
@@ -297,6 +360,7 @@ where
     let fields = FieldsService::new(instruments.clone());
     TypeScriptWalk {
         ports: WalkPorts {
+            grammar: domain::syntax::service::SyntaxService::new(instruments.clone()),
             carriers,
             views: views.clone(),
             fields,
@@ -310,7 +374,6 @@ where
                     views,
                 ),
             ),
-            language: domain::language::service::LanguageService::new(instruments.clone()),
             model: ModelService,
             syntax: build_oxc_parser(
                 instruments.clone(),
@@ -320,10 +383,13 @@ where
                 lazy_source,
                 eager_source,
             ),
-            embedded: EmbeddedReadersService::new(
+            scripts: ScriptSelectionService::new(
                 instruments.clone(),
-                vue(instruments.clone()),
-                svelte(instruments.clone()),
+                domain::language::service::LanguageService::new(instruments.clone()),
+                TypeScriptEmbeddedReaders {
+                    vue: vue(instruments.clone()),
+                    svelte: svelte(instruments.clone()),
+                },
             ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone(), names, SyntaxReadingService),

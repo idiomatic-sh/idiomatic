@@ -703,6 +703,7 @@ where
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
+            grammar: crate::domain::syntax::service::SyntaxService::new(QuietKit),
             carriers: crate::domain::patterns::types::CarrierReader {
                 trees: ryo_language::TreesService,
             },
@@ -717,14 +718,17 @@ where
                     FileViewService::new(QuietKit, ryo_language::CellsService),
                 ),
             ),
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
+            scripts: super::service::ScriptSelectionService::new(
+                QuietKit,
+                crate::domain::language::service::LanguageService::new(QuietKit),
+                NoEmbedded,
+            ),
             views: CountingOpener {
                 inner: FileViewService::new(QuietKit, ryo_language::CellsService),
                 calls: AtomicUsize::new(0),
             },
             model: crate::domain::model::service::ModelService,
             syntax,
-            embedded: NoEmbedded,
             notes: WalkNotes {
                 facts: FactNotesService::new(QuietKit, names, traversal),
                 codec: postcard(QuietKit),

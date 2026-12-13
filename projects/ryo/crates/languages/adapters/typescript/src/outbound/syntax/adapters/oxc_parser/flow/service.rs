@@ -7,7 +7,9 @@ use super::super::arena::service::FlowArena;
 use super::super::constants::NO_INDEX;
 use super::super::schemas::{parse_options, source_type_of};
 use super::super::semantics::service::FlowBindings;
-use super::super::types::{DraftStep, FlowDraft, OxcWalkScratch, WrittenNodePosition};
+use super::super::types::{
+    DraftStep, FlowDraft, FlowProjection, OxcWalkScratch, WrittenNodePosition,
+};
 use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use oxc_ast::AstKind;
@@ -368,7 +370,7 @@ impl<
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_target: Option<&mut SemanticFacts>,
-    ) {
+    ) -> FlowProjection {
         scratch.clear_and_shrink_arena_scratch();
         let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
         let expected_nodes = usize::from(tree.node_count());
@@ -390,12 +392,10 @@ impl<
                 scratch.return_allocator(fallback_alloc);
             }
             scratch.clear_and_shrink_lazy_scratch();
-            // Keep the invariant check after recovery so both build modes exercise cleanup.
-            debug_assert_eq!(
-                walked_nodes, expected_nodes,
-                "lazy CFG projection node count diverged from FileTree node_count"
-            );
-            return;
+            return FlowProjection::Recovered {
+                walked: Count::from(walked_nodes),
+                expected: tree.node_count(),
+            };
         }
         remap_flow_and_semantics(
             &scratch.flow_positions.0,
@@ -404,6 +404,7 @@ impl<
             semantics_target,
         );
         scratch.clear_and_shrink_lazy_scratch();
+        FlowProjection::Complete
     }
 }
 
@@ -417,7 +418,7 @@ pub(crate) trait OxcGraphCollection {
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
-    );
+    ) -> FlowProjection;
 }
 
 impl<
@@ -435,7 +436,7 @@ impl<
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_out: Option<&mut SemanticFacts>,
-    ) {
+    ) -> FlowProjection {
         let readable = self.trees.readable_text(ByteSlice::from(input.text.0)).0;
         let allocator = scratch.take_allocator();
         let parsed = Parser::new(
@@ -472,7 +473,7 @@ impl<
                 if populated_semantics {
                     scratch.clear_and_shrink_sorted_idents();
                 }
-                return;
+                return FlowProjection::Complete;
             }
             FlowScope::Full => self.project_graph(&semantic.semantic, out),
             FlowScope::NodesOnly => {}
@@ -512,6 +513,6 @@ impl<
             scratch,
             out,
             semantics_target,
-        );
+        )
     }
 }

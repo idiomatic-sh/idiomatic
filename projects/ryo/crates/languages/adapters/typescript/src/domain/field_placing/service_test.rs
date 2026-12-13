@@ -1,6 +1,6 @@
 //! Unit cases for `FieldPlacingService`.
 
-use super::interface::{FieldPlacing as _, FindOperators as _};
+use super::interface::FieldPlacing as _;
 use super::service::FieldPlacingService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field, Returning, Setting};

@@ -13,10 +13,6 @@ pub(crate) trait Fields {
 
     /// Iterates every field role in ascending numeric order.
     fn fields(&self) -> impl Iterator<Item = Field>;
-}
-
-/// Publishes role names in the file tree's field code order.
-pub(crate) trait OrderedFieldNames {
     /// Collect the complete ordered vocabulary.
     fn names(&self) -> ryo_language::FieldNames;
 }

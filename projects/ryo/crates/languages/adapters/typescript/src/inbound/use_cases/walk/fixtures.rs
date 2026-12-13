@@ -59,6 +59,7 @@ pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkUseCase<Instruments = WalkQuietInstruments> {
     TypeScriptWalk {
         ports: WalkPorts {
+            grammar: crate::domain::syntax::service::SyntaxService::new(WalkQuietInstruments),
             carriers: crate::domain::patterns::types::CarrierReader {
                 trees: ryo_language::TreesService,
             },
@@ -73,11 +74,14 @@ pub(crate) fn fake_walk()
                     FileViewService::new(WalkQuietInstruments, ryo_language::CellsService),
                 ),
             ),
-            language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
+            scripts: super::service::ScriptSelectionService::new(
+                WalkQuietInstruments,
+                crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
+                EmptyEmbeddedReaders,
+            ),
             views: FileViewService::new(WalkQuietInstruments, ryo_language::CellsService),
             model: crate::domain::model::service::ModelService,
             syntax: SyntaxFake,
-            embedded: EmptyEmbeddedReaders,
             notes: WalkNotes {
                 facts: FactNotesService::new(
                     WalkQuietInstruments,

@@ -5,9 +5,9 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::language::constants::TYPESCRIPT_SYNTAX;
 use crate::domain::nodes::types::Node;
-use crate::domain::relations::interface::TreeReaders;
+use crate::domain::relations::interface::FeatureReaders;
 use crate::domain::syntax::constants::TYPESCRIPT_SYNTAX_FLAG;
-use crate::domain::syntax::service::syntax_flag;
+use crate::domain::syntax::interface::Syntax as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use ryo_language::NameText;
@@ -18,7 +18,7 @@ pub(crate) struct CompilerFeatureItem<I>(core::marker::PhantomData<I>);
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
 ryo_language::fills! {
     CompilerFeatureItem<I> => ryo_language::CompilerFeature, file('f, TypeScriptFile<'f, I>)
-    readers(readers: TreeReaders) |file, words, rows| {
+    readers(readers: FeatureReaders) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
         let file = &*file;
@@ -32,7 +32,7 @@ ryo_language::fills! {
             rows.write(Row {
                 file: file.file,
                 feature: readers.syntax().derived(&mut words, NameText::from(TYPESCRIPT_SYNTAX)),
-                enabled: syntax_flag(flag),
+                enabled: readers.flags().syntax_flag(flag),
             });
         }
     }
