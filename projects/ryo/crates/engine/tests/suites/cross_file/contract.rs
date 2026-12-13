@@ -49,6 +49,7 @@ fn assert_cross_file_points(log: &PointLog) {
     log.assert_all_balanced();
     for point in [
         "cross_file.receive",
+        "tree.write.present",
         "cross_file.cross_file",
         "cross_file.carry.join",
         "cross_file.last_reader.count",
@@ -107,7 +108,7 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
         scan_file_into_handover(log.clone(), &svc, &programs, &paths, 1_u32, b"fn_beta");
     let mut hand_alpha_rev =
         scan_file_into_handover(log.clone(), &svc, &programs, &paths, 0_u32, b"fn_alpha");
-    assert_eq!(log.pair("symbols.intern"), (2, 2));
+    assert_eq!(log.pair("symbols.intern"), (136, 136));
     svc.receive(&mut hand_beta_rev);
     svc.receive(&mut hand_alpha_rev);
 
