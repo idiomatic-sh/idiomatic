@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+Exclude mandatory test guards and their descendants before resolving operation inputs, imports and owner implementations. Keep mixed alternatives and negated test guards eligible.
+
 Follow behavior in conversion bounds, associated arguments and unknown containers. Resolve passive item records and distinguish imported data from namesake traits and aliases. Keep mutable marker bounds eligible.
 
 Check methods in wiring files while allowing free composition functions and constructors. Recognize inherited behavior, dynamic contracts and mutable or boxed generic implementations even without role suffixes.

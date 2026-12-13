@@ -1,5 +1,5 @@
 description = "Keep configured dependencies on constructed owners, out of operation parameters."
-why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Follow conversions, associated bindings and unknown generic containers for supplied behavior. Leave PhantomData and nominal kit arguments passive. The record rule checks stored fields. Distinguish field-bearing item records outside item.rs with no implementation from executable items using local declarations and Cargo dependency bindings. Callbacks supply executable behavior. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution."
+why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Follow conversions, associated bindings and unknown generic containers for supplied behavior. Leave PhantomData and nominal kit arguments passive. The record rule checks stored fields. Distinguish field-bearing item records outside item.rs with no implementation from executable items using local declarations and Cargo dependency bindings. Callbacks supply executable behavior. Check mutable generic inputs and trait objects for behavior, including non-marker supertraits. Exempt free composition functions in wiring modules while checking methods there. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution. Test guards are structural. A test atom is mandatory unless negated or inside a multi-branch choice. Feature combinations are not evaluated."
 
 query = '''
 param dependencies: set<string>;
@@ -7,13 +7,31 @@ param wiring: set<string>;
 param provider-root: string;
 param entry-root: string;
 param dependency-names: set<string>;
-let nodes = select id, kind, file, span from "syntax-tree" where text = "";
-let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
-let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
-let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let source-nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let cfg-metas = select id from tree where kind = "cfg-meta";
+let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
+let metas = select l.id as id, r.parent as owner from attributes as l join "syntax-child" as r on l.attribute = r.child;
+let cfg-parts = select id, kind from tree where kind = "cfg-composite" or kind = "cfg-atom";
+let cfg-edges = select l.id as id, l.kind as kind, r.child as child from cfg-parts as l join "syntax-child" as r on l.id = r.parent;
+let cfg-terms = select l.id as id, l.kind as kind, r.text as word from cfg-edges as l join tree as r on l.child = r.id;
+let cfg-tests = select id from cfg-terms where kind = "cfg-atom" and word = "test";
+let cfg-not = select id from cfg-terms where kind = "cfg-composite" and word = "not";
+let cfg-any = select id from cfg-terms where kind = "cfg-composite" and word = "any";
+let cfg-args = select l.id as id, r.id as arg from cfg-edges as l join cfg-parts as r on l.child = r.id;
+let cfg-many = select l.id as id from cfg-args as l join cfg-args as r on l.id = r.id where l.arg != r.arg;
+let cfg-choice = select l.id as id from cfg-any as l join cfg-many as r on l.id = r.id;
+let cfg-optional = union(left=cfg-not, right=cfg-choice);
+let optional-tests = axis(from=cfg-optional, relation="syntax-child", direction=descendant, domain=cfg-tests);
+let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["id"], right-on=["related"]);
+let cfg-roots = select id from metas;
+let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
+let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=source-nodes);
 let descendants = select related as id from gated;
 let tests = union(left=test-only, right=descendants);
-let live = antijoin(left=children, right=tests, left-on=["id"], right-on=["id"]);
+let nodes = antijoin(left=source-nodes, right=tests, left-on=["id"], right-on=["id"]);
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
 let types = select l.parent as owner, l.id as ty, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
 let paths = select l.owner as owner, l.ty as ty, l.path as path, r.target as target from types as l join "reference" as r on l.path = r.occurrence;
 let segments = select l.ty as ty, r.id as segment from paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
@@ -25,8 +43,8 @@ let names = select l.owner as owner, l.param as param, r.id as ident from params
 let words = select l.owner as owner, l.param as param, r.child as token from names as l join "syntax-child" as r on l.ident = r.parent;
 let generics = select l.owner as owner, l.param as subject, r.text as name from words as l join "syntax-tree" as r on l.token = r.id;
 let lists = select parent as impl, id as list from children where kind = "assoc-item-list";
-let methods = select l.impl as impl, r.id as id from lists as l join live as r on l.list = r.parent where r.kind = "fn";
-let parameters = select l.parent as id, r.id as slot, r.kind as kind from children as l join live as r on l.id = r.parent where l.kind = "param-list";
+let methods = select l.impl as impl, r.id as id from lists as l join children as r on l.list = r.parent where r.kind = "fn";
+let parameters = select l.parent as id, r.id as slot, r.kind as kind from children as l join children as r on l.id = r.parent where l.kind = "param-list";
 let receivers = select id from parameters where kind = "self-param";
 let results = select l.parent as id, r.ty as ty, r.target as target from children as l join paths as r on l.id = r.owner where l.kind = "ret-type";
 let later = select l.arg as arg from args as l join args as r on l.ty = r.ty where l.pos > r.pos;
@@ -36,10 +54,9 @@ let successes = select l.id as id, r.target as target from wrapped as l join pat
 let direct = select id, target from results;
 let returns = union(left=direct, right=successes);
 
-let fn-items = select id, file, span from nodes where kind = "fn";
-let functions = antijoin(left=fn-items, right=tests, left-on=["id"], right-on=["id"]);
+let functions = select id, file, span from nodes where kind = "fn";
 let wiring-files = select id from functions where glob_any(file, $wiring) or glob_any(file, concat($provider-root,"/*/src/lib.rs")) or glob_any(file, concat($entry-root,"/**/entry.rs"));
-let module-items = select r.id as id from nodes as l join live as r on l.id = r.parent where glob_any(l.kind, "{source-file,item-list}") and r.kind = "fn";
+let module-items = select r.id as id from nodes as l join children as r on l.id = r.parent where glob_any(l.kind, "{source-file,item-list}") and r.kind = "fn";
 let free-wiring = select l.id as id from wiring-files as l join module-items as r on l.id = r.id;
 let checked-functions = antijoin(left=functions, right=free-wiring, left-on=["id"], right-on=["id"]);
 let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
@@ -63,7 +80,7 @@ let bounds = select l.parent as subject, r.id as bound from children as l join c
 let written = select l.subject as subject, r.target as target from bounds as l join paths as r on l.bound = r.owner;
 let bound = select l.owner as owner, l.name as name from subjects as l join written as r on l.subject = r.subject;
 
-let trait-items = select l.impl as owner, r.id as id from lists as l join live as r on l.list = r.parent where r.kind = "type-alias";
+let trait-items = select l.impl as owner, r.id as id from lists as l join children as r on l.list = r.parent where r.kind = "type-alias";
 let associated-types = select l.owner as owner, r.name as name, l.id as id from trait-items as l join "defines" as r on l.id = r.id;
 
 let raw = select l.ty as ty, l.target as target, r.file as file from paths as l join nodes as r on l.ty = r.id;
@@ -119,7 +136,7 @@ let records = select id from nodes where glob_any(kind,"{struct,enum,union}");
 let expandable = antijoin(left=selected, right=records, left-on=["owner"], right-on=["id"]);
 let expansions = select ty as src, owner as dst from expandable;
 let item-lists = select l.id as owner, r.id as list from catalog as l join children as r on l.id = r.parent where glob_any(l.name,"?*Item") and not glob_any(l.file,"**/item.rs") and glob_any(r.kind,"{record-field-list,tuple-field-list}");
-let items = select l.owner as owner from item-lists as l join live as r on l.list = r.parent where glob_any(r.kind,"{record-field,tuple-field}");
+let items = select l.owner as owner from item-lists as l join children as r on l.list = r.parent where glob_any(r.kind,"{record-field,tuple-field}");
 let impl-types = select l.ty as ty from paths as l join self-types as r on l.owner = r.impl and l.target = r.target;
 let implemented-records = select r.owner as owner from impl-types as l join selected as r on l.ty = r.ty;
 let passive-items = antijoin(left=items, right=implemented-records, left-on=["owner"], right-on=["owner"]);
@@ -1055,4 +1072,28 @@ then.findings = [
   { path = "src/lib.rs", line = 4 },
   { path = "src/lib.rs", line = 5 },
   { path = "src/lib.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "mandatory-test-guards"
+scenario = "Nested test guards on methods, modules, imports and item implementations cannot affect production inputs. Keep mixed choices and negative guards."
+given.files.'src/interface.rs' = '''
+#[cfg(all(not(any(unix, windows)), test))] impl Worker { fn run(&self, task: TaskService) {} }
+#[cfg(all(any(test), not(miri)))] mod helpers { fn read(reader: FileReader) {} }
+#[cfg(all(not(any(unix, windows)), test))] use crate::io::ShapeReader as Shape;
+#[cfg(not(test))] use crate::data::Row as Shape;
+fn lookup(value: Shape) {}
+#[cfg(all(not(miri), any(test, unix)))] fn shared(reader: FileReader) {}
+#[cfg(not(test))] fn publish(writer: FileWriter) {}
+struct MetricItem { number: usize }
+#[cfg(all(not(any(unix, windows)), test))] impl MeasureItem for MetricItem {}
+fn values(x: &[MetricItem]) {}
+struct ActiveItem { number: usize }
+#[cfg(all(not(miri), any(test, unix)))] impl MeasureItem for ActiveItem {}
+fn process(x: ActiveItem) {}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 6 },
+  { path = "src/interface.rs", line = 7 },
+  { path = "src/interface.rs", line = 13 },
 ]
