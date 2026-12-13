@@ -16,6 +16,7 @@ templates = [
   { template = "errors", file = "errors.rs", count = { when = { condition = "implemented" }, then = 0, else = 1 }, description = "Failures the caller can handle." },
 ]
 rules = [
+  { rule = "shared-behavior", params = { implements = { param = "implements" } }, include = ["fixtures/contract.rs", "use_case_test.rs"], description = "Run success and refusal through the shared checker and the configured use case." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*UseCase"] }, description = "Keep the use case implementation private." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "fixtures/**/*.rs"], description = "Complete the required slots in the use case." },
   { rule = "local-helpers", include = ["fixtures/contract.rs"], description = "Keep local helpers private and data in its own role." },
@@ -52,15 +53,32 @@ edition = "2024"
 [dependencies]
 thiserror = "2"
 '''
-files.'src/inbound/use_cases/greet/factory.rs' = 'pub(crate) fn new<E: GreetEnv>(names: E::Names) -> impl GreetUseCase { GreetUseCaseImpl::<E>::new(names) }'
-files.'src/inbound/use_cases/greet/fixtures.rs' = 'pub(crate) mod contract;'
+files.'src/outbound/names/interface.rs' = '''
+pub trait NamesOutboundPort {
+    fn stored(&self, name: &str) -> &'static str;
+}
+'''
+files.'src/inbound/use_cases/greet/factory.rs' = '''
+use super::{interface::GreetUseCase, use_case::{GreetEnv, GreetUseCaseImpl}};
+pub(crate) fn new<E: GreetEnv>(names: E::Names) -> impl GreetUseCase { GreetUseCaseImpl::<E>::new(names) }
+'''
+files.'src/inbound/use_cases/greet/fixtures.rs' = '''
+pub(crate) mod contract;
+pub(crate) struct FakeNames;
+impl crate::outbound::names::interface::NamesOutboundPort for FakeNames {
+    fn stored(&self, name: &str) -> &'static str {
+        match name { "Ada" => "hello, Ada", _ => "unknown" }
+    }
+}
+'''
 files.'src/inbound/use_cases/greet/fixtures/contract.rs' = '''
-use super::super::interface::GreetUseCase;
-type Input = GreetRequest;
-type Value = GreetReport;
-type Failure = GreetError;
+use super::super::{errors::GreetError, interface::GreetUseCase, types::{GreetReport, GreetRequest}};
+use crate::cases::{Case, CaseName, Expect, Word};
+pub(crate) type Input = GreetRequest;
+pub(crate) type Value = GreetReport;
+pub(crate) type Failure = GreetError;
 pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
-    Case { name: CaseName("named"), word: Word::Succeeds, input: || GreetRequest { name: "Ada".into() }, expect: Expect::Value(GreetReport { text: "hello, Ada".into() }) },
+    Case { name: CaseName("named"), word: Word::Succeeds, input: || GreetRequest { name: "Ada".into() }, expect: Expect::Value(GreetReport { text: "hello, Ada" }) },
     Case { name: CaseName("empty"), word: Word::Refuses, input: || GreetRequest { name: String::new() }, expect: Expect::Error(GreetError::Empty) },
 ];
 pub(crate) fn check(subject: &impl GreetUseCase, input: Input) -> Result<Value, Failure> { subject.greet(input) }
@@ -79,7 +97,7 @@ files.'src/inbound/use_cases/greet/types.rs' = '''
 #[derive(Debug)]
 pub struct GreetRequest { pub name: String }
 #[derive(Debug, PartialEq, Eq)]
-pub struct GreetReport { pub text: String }
+pub struct GreetReport { pub text: &'static str }
 '''
 files.'src/inbound/use_cases/greet/errors.rs' = '''
 //! Greet failures.
@@ -94,6 +112,8 @@ files.'src/inbound/use_cases/greet/use_case.rs' = '''
 use super::errors::GreetError;
 use super::interface::GreetUseCase;
 use super::types::{GreetReport, GreetRequest};
+
+use crate::outbound::names::interface::NamesOutboundPort;
 
 pub trait GreetEnv: Send + Sync {
     type Names: NamesOutboundPort;
@@ -115,17 +135,20 @@ impl<E: GreetEnv> GreetUseCase for GreetUseCaseImpl<E> {
 }
 '''
 files.'src/inbound/use_cases/greet/use_case_test.rs' = '''
-//! Plain #[test] proof of greet.
-use super::types::{GreetReport, GreetRequest};
-use super::{errors::GreetError, interface::GreetUseCase, use_case::{GreetEnv, GreetUseCaseImpl}};
+use super::fixtures::contract::{self, CASES};
+use crate::cases::{Word, run};
+use super::use_case::GreetEnv;
+use super::fixtures::FakeNames;
 struct FakeEnv;
 impl GreetEnv for FakeEnv { type Names = FakeNames; }
-#[test]
-fn greets_and_refuses_empty() {
-    let uc = super::factory::new::<FakeEnv>(FakeNames);
-    assert_eq!(uc.greet(GreetRequest { name: "Ada".into() }), Ok(GreetReport { text: "hello, Ada".into() }));
-    assert_eq!(uc.greet(GreetRequest { name: String::new() }), Err(GreetError::Empty));
+fn subject(request: contract::Input) -> Result<contract::Value, contract::Failure> {
+    let operation = super::factory::new::<FakeEnv>(FakeNames);
+    contract::check(&operation, request)
 }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { run(CASES, Word::Refuses, subject); }
 '''
 
 [[scenarios]]
@@ -224,3 +247,40 @@ pub(super) struct GreetUseCaseImpl {
 '''
 then.only = ['idiomatic.arch/use-case/use-case-ports']
 then.findings = [{ rule = 'idiomatic.arch/use-case/use-case-ports', path = 'src/inbound/use_cases/greet/use_case.rs', line = 2 }]
+
+[[scenarios]]
+id = 'empty-contract'
+scenario = 'An empty suite with a dead checker is refused.'
+given.files.'src/inbound/use_cases/greet/fixtures/contract.rs' = '''
+use super::super::{errors::GreetError, interface::GreetUseCase, types::{GreetReport, GreetRequest}};
+use crate::cases::{Case, CaseName, Expect, Word};
+pub(crate) type Input = GreetRequest;
+pub(crate) type Value = GreetReport;
+pub(crate) type Failure = GreetError;
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[];
+pub(crate) fn check(subject: &impl GreetUseCase) {}
+'''
+then.only = ['idiomatic.arch/use-case/shared-behavior']
+then.findings = [{ rule = 'idiomatic.arch/use-case/shared-behavior', path = 'src/inbound/use_cases/greet/fixtures/contract.rs' }]
+
+[[scenarios]]
+id = 'unused-checker'
+scenario = 'Direct invocation bypasses the shared checker.'
+given.files.'src/inbound/use_cases/greet/use_case_test.rs' = '''
+use super::fixtures::contract::{self, CASES};
+use crate::cases::{Word, run};
+use super::use_case::GreetEnv;
+use super::fixtures::FakeNames;
+struct FakeEnv;
+impl GreetEnv for FakeEnv { type Names = FakeNames; }
+fn subject(request: contract::Input) -> Result<contract::Value, contract::Failure> {
+    let operation = super::factory::new::<FakeEnv>(FakeNames);
+    operation.greet(request)
+}
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { run(CASES, Word::Refuses, subject); }
+'''
+then.only = ['idiomatic.arch/use-case/shared-behavior']
+then.findings = [{ rule = 'idiomatic.arch/use-case/shared-behavior', path = 'src/inbound/use_cases/greet/use_case_test.rs' }]

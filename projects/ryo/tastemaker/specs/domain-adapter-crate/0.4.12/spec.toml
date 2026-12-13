@@ -98,10 +98,11 @@ files.'store/src/pool/service_test.rs' = '''
 //! Pool test.
 use engine::pool::interface::PoolServicePort;
 use engine::pool::types::Pool;
-use super::service::PoolService;
 #[test]
 fn opens() {
-    let service = PoolService::new(instrumentation::Off);
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl PoolServicePort) {
     assert_eq!(service.open(&Pool { slots: 3 }), 3);
 }
 '''

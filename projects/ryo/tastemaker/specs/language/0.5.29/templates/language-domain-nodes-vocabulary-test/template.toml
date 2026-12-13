@@ -23,8 +23,19 @@ fn subject(input: Input) -> Result<Value, Failure> {
     compile_error!("TM: exercise node names and counts against the pinned standard")
 }
 
+{% if present["language-domain-nodes-service"] | default(false) %}
+use super::interface::NodesServicePort;
+
+fn check(service: &impl NodesServicePort) {
+    compile_error!("TM: compare each service operation with its independent vocabulary expectation using assert_eq!");
+}
+
+{% endif %}
 #[test]
 fn succeeds() {
+{% if present["language-domain-nodes-service"] | default(false) %}
+    check(&super::factory::new(compile_error!("TM: supply test dependencies")));
+{% endif %}
     run(CASES, Word::Succeeds, subject);
 }
 {% else -%}

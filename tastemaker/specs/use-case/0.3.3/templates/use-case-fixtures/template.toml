@@ -1,10 +1,8 @@
-description = "One use case's fixtures module file: the scenario its tests share, and, for a use case other crates implement, the declaration of its contract."
-why = "A use case keeps its test support in `fixtures.rs`: the scenario its tests share, built over the fakes of its ports. A use case that other crates implement (it has a `fixtures/contract.rs`) also declares that contract here, so the contract is reached from one place. The use case's module file declares this module under the gate of test support, `#[cfg(test)]`, so the gate is stated once (`module-declares`)."
+description = "Declare the use case's contract and test support."
+why = "The tests exercise the published cases through fixtures::contract. The parent module gates all of the fixtures with #[cfg(test)]."
 content = '''
 //! Test support for `{{ part }}`.
-{% if present["use-case-contract"] | default(false) or scaffold | default(false) %}
 pub(crate) mod contract;
-{%- endif %}
 {% if scaffold | default(false) %}
 compile_error!("TM: provide the {{ part }} fixtures and observable collaborator behavior");
 {%- endif %}

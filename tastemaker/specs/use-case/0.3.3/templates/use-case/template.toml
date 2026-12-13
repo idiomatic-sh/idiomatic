@@ -17,7 +17,7 @@ use super::interface::{{ part | pascal }}UseCase;
 {%- endif %}
 {% if scaffold | default(false) -%}
 {% if "::" in ns.contract -%}
-compile_error!("TM: import the declared external contract as {{ part | pascal }}UseCase and its request, report and error");
+compile_error!("TM: import the request, report and error for {{ ns.contract }}");
 {% else -%}
 use super::errors::{{ part | pascal }}Error;
 use super::types::{{ "{" }}{{ part | pascal }}Report, {{ part | pascal }}Request};
@@ -37,7 +37,7 @@ impl<S: OperationServicePort, I: Instruments> {{ part | pascal }}UseCaseImpl<S, 
     }
 }
 
-impl<S: OperationServicePort, I: Instruments> {{ part | pascal }}UseCase for {{ part | pascal }}UseCaseImpl<S, I> {
+impl<S: OperationServicePort, I: Instruments> {{ ns.contract }} for {{ part | pascal }}UseCaseImpl<S, I> {
     fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
         let result = compile_error!("TM: run the request through self.operation using the injected self.kit");
         compile_error!("TM: translate the operation result into the {{ part }} report or error")

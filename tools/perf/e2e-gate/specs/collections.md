@@ -178,10 +178,18 @@ impl<F: FeesItem<Request = Tier, Output = Fee>, I: Instruments> PricingServicePo
 // src/pricing/service_test.rs
 use super::{interface::PricingServicePort, types::{Fee, Tier}};
 
+fn check(service: &impl PricingServicePort) {
+    assert_eq!(service.pricing(Tier::Member), Fee::Waived);
+    assert_eq!(service.pricing(Tier::Guest), Fee::Standard);
+}
+
 #[test]
 fn honors_the_supplied_schedule() {
-    let service = crate::factory::new(|_| Fee::Waived, instrumentation::Off);
-    assert_eq!(service.pricing(Tier::Guest), Fee::Waived);
+    let fees = super::collections::fees::flat::factory::new(|tier| match tier {
+        Tier::Member => Fee::Waived,
+        Tier::Guest => Fee::Standard,
+    });
+    check(&super::factory::new(fees, instrumentation::Off));
 }
 ```
 

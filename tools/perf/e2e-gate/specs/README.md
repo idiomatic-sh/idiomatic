@@ -33,7 +33,20 @@ The scaffold marks inputs, output provenance, hashes, operation names, productio
 
 Each package identifies a capture by its operation and the SHA-256 digest of its manifest. Share fixture data across selectors. Copying an identical manifest to a second directory produces the same identity and fails both readers. The [runner](../../runners/replay/src/suite.rs) reports named counters on each timed point. A measured run must supply every named comparison, operation count, active point, outcome and clock. The [audit](../../../../ci/scripts/checks/replay_audit.py) also requires a rejected wrong answer after the unchanged case passes.
 
-The [PR tools](../../../../projects/ryo/asymptote.toml) run port and collection contracts, individual replays, wrong-answer checks, timings and public API checks. Allocation coverage is currently limited to six engine suites. Complete behavioral coverage for every interface, full-program profiling and reconciliation of discovered roles against executed evidence remain open. See [the tracker](../PLAN.md).
+The [PR tools](../../../../projects/ryo/asymptote.toml) run port and collection contracts, individual replays, wrong-answer checks, timings and public API checks. The [service rule](../../../../tastemaker/rules/service-contract-test/0.1.0/rule.toml) and [inbound rule](../../../../tastemaker/specs/use-case/0.3.3/rules/shared-behavior/rule.toml) check the required test structure. The service checker calls each operation on the supplied port. An explicit `Result` needs success and refusal examples. The inbound checker runs the two case groups against an instance supplied through the factory. [Outbound](../../../../ci/scripts/checks/port_contracts.py) and [collection](../../../../ci/scripts/checks/collection_contracts.py) checks compare the compiled test subject against the production implementation.
+
+## Local and whole-program evidence
+
+Use the component selector to run a single production operation with a pinned answer. Use the same production implementation and recording contract when running an entire query. The edge chooses disabled or recording instruments. Each worker and its nested services must report to that run. Enable leaf observations explicitly when profiling them. The default instrumentation trait executes leaf work without recording a span.
+
+| Check | Required evidence |
+|---|---|
+| Local replay | Reconcile discovered roles with successful production entry, named comparisons, point counts, wall and CPU clocks and a rejected wrong answer. A deleted subject or a lost child measurement fails the check. |
+| Whole query | Verify exact findings and spans with recording enabled and disabled for cold, warm and one-file edits. Prove each exercised worker reports to the supplied recorder. Include successful lazy fills and cross-file work. A cache hit may legitimately skip a stage. |
+| Time and memory | Report end-to-end wall time, process CPU and peak RSS separately from per-thread self and inclusive time. Attribute allocation volume and retained bytes without charging the same work to parent and child. Account for cross-thread frees, unassigned work and the observer itself. |
+| Performance decision | Use uninstrumented one- and ten-worker runs for comparison. Use profiles to choose an experiment, then replay it and verify the full workload matrix before claiming a gain. |
+
+**Current limits.** The worker test covers a JSON query. Allocation regression checks cover six engine suites. Program-wide heap and exclusive time attribution and complete reconciliation of discovered roles remain open. See [the tracker](../PLAN.md).
 
 ## Review by role
 

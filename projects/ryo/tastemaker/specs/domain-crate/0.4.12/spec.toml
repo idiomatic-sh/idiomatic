@@ -113,10 +113,12 @@ impl<I: Instruments> WidgetServicePort for WidgetService<I> {
 '''
 files.'alpha/src/widget/service_test.rs' = '''
 //! Widget test.
-use super::{interface::WidgetServicePort, service::WidgetService, types::Widget};
+use super::{interface::WidgetServicePort, types::Widget};
 #[test]
 fn counts() {
-    let service = WidgetService::new(instrumentation::Off);
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl WidgetServicePort) {
     assert_eq!(service.count(&Widget { count: 3 }), 3);
 }
 '''

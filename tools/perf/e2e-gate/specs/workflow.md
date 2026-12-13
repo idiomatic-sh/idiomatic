@@ -539,9 +539,16 @@ impl<S: OperationServicePort, I: Instruments> PlanUseCase for PlanUseCaseImpl<S,
 
 ## Contract and verification
 
-The inbound case table specifies a successful result and a missing record. Its subject goes through the same public constructor as the caller. The internal fake and positional adapter separately run `outbound::archive::fixtures::contract::check`, so the fake must meet the same port behavior as the real client.
+Each use case declares `pub(crate) mod contract;` in `fixtures.rs` and keeps the shared cases in `fixtures/contract.rs`. Include a successful request with its expected report and a refused request with its expected error. The checker returns the result of calling the supplied implementation with the case input. Plan uses the local `PlanUseCase` trait. When another crate owns the trait, use its declared path in both the implementation and the checker, for example `subject: &impl example_api::reading::Reader`.
+
+The two active tests pass the shared `CASES` and `subject` to the crate’s runner. Here `subject` exercises the complete plan through `crate::factory::new`. To exercise just the use case with a fake operation, bind the implementation with `super::factory::new(operation, kit)` and pass it to the same `contract::check`. Keep the expectations independent of either constructor.
+
+The internal fake and positional adapter separately run `outbound::archive::fixtures::contract::check`, so the fake must meet the same port behavior as the real client.
 
 ```rust
+// src/inbound/use_cases/plan/fixtures.rs
+pub(crate) mod contract;
+
 // src/inbound/use_cases/plan/fixtures/contract.rs
 //! Shared success and refusal cases.
 use super::super::errors::PlanError;
@@ -598,6 +605,8 @@ fn refuses() {
     run(CASES, Word::Refuses, subject);
 }
 ```
+
+The `use-case/shared-behavior` rule checks the case words, expectations and calls. Removing the refusal row or calling `plan.plan(request)` directly from `subject` breaks the shared proof. Run the Rust tests to verify that the configured implementation returns the expected weight and refuses a missing record.
 
 For the acceptance test, supply the Cucumber feature and steps, with `cucumber` and `tokio` as development dependencies. Run these checks from the isolated workspace root.
 

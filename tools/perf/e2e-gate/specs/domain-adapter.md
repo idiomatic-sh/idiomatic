@@ -92,7 +92,7 @@ impl<L: LedgerServicePort, I: Instruments> LedgerServicePort for RecordingServic
 }
 ```
 
-A refusal preserves the prior stored balance. The caller owns the single-threaded slot and can retrieve the value with `take()`, which clears the slot.
+Run the same checker on the supplied engine and the recording adapter. A refusal preserves the last successful balance, including zero. The caller owns the single-threaded slot and can retrieve the value with `take()`, which clears the slot.
 
 ```rust
 // src/ledger/service_test.rs
@@ -102,16 +102,28 @@ use engine::ledger::{
 };
 use std::cell::Cell;
 
+fn check(service: &impl LedgerServicePort) {
+    assert_eq!(
+        service.ledger(LedgerRequest { available: Balance(4) }),
+        Ok(LedgerReport { remaining: Balance(1) }),
+    );
+    assert_eq!(
+        service.ledger(LedgerRequest { available: Balance(3) }),
+        Ok(LedgerReport { remaining: Balance(0) }),
+    );
+    assert_eq!(
+        service.ledger(LedgerRequest { available: Balance(2) }),
+        Err(LedgerError::Insufficient),
+    );
+}
+
 #[test]
 fn refusal_preserves_the_last_success() {
     let last = Cell::new(None);
     let engine = engine::factory::new(Debit(3), instrumentation::Off);
-    let store = crate::factory::new(engine, &last, instrumentation::Off);
-    assert_eq!(store.ledger(LedgerRequest { available: Balance(10) }),
-               Ok(LedgerReport { remaining: Balance(7) }));
-    assert_eq!(store.ledger(LedgerRequest { available: Balance(1) }),
-               Err(LedgerError::Insufficient));
-    assert_eq!(last.take(), Some(Balance(7)));
+    check(&engine);
+    check(&super::factory::new(engine, &last, instrumentation::Off));
+    assert_eq!(last.take(), Some(Balance(0)));
 }
 ```
 

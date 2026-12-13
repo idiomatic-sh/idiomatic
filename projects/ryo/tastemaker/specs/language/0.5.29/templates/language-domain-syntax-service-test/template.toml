@@ -23,8 +23,26 @@ fn subject(input: Input) -> Result<Value, Failure> {
     compile_error!("TM: exercise syntax reads with an injected cell encoder")
 }
 
+use ryo_language::walk::interface::SyntaxServicePort;
+
+fn check(service: &impl SyntaxServicePort) {
+    assert_eq!(
+        service.node(compile_error!("TM: choose the source file"), compile_error!("TM: choose a node position")),
+        compile_error!("TM: supply the expected node identity"),
+    );
+    assert_eq!(
+        service.kind(compile_error!("TM: supply a tree"), compile_error!("TM: choose a kind position")),
+        compile_error!("TM: supply the expected node kind"),
+    );
+    assert_eq!(
+        service.token_text(compile_error!("TM: supply a tree"), compile_error!("TM: provide source bytes"), compile_error!("TM: choose a token position")),
+        compile_error!("TM: supply the expected token bytes"),
+    );
+}
+
 #[test]
 fn succeeds() {
+    check(&super::factory::new(compile_error!("TM: inject the instruments and cell encoder")));
     run(CASES, Word::Succeeds, subject);
 }
 {% else -%}

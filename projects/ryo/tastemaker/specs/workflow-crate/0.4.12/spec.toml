@@ -126,11 +126,13 @@ impl<I: Instruments> CountServicePort for CountService<I> {
 }
 '''
 files.'flow/src/application/count/service_test.rs' = '''
-use super::{factory, interface::CountServicePort};
+use super::interface::CountServicePort;
 use crate::domain::item::types::{Text, Length};
 #[test]
 fn count_text() {
-    let service = factory::new(instrumentation::Off);
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl CountServicePort) {
     assert_eq!(service.count(Text(" ok ".to_owned())), Length(4));
 }
 '''
@@ -169,11 +171,13 @@ impl<I: Instruments> TrimServicePort for TrimService<I> {
 }
 '''
 files.'flow/src/application/trim/service_test.rs' = '''
-use super::{factory, interface::TrimServicePort};
+use super::interface::TrimServicePort;
 use crate::domain::item::types::Text;
 #[test]
 fn trim_text() {
-    let service = factory::new(instrumentation::Off);
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl TrimServicePort) {
     assert_eq!(service.trim(Text(" ok ".to_owned())), Text("ok".to_owned()));
 }
 '''

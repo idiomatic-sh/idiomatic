@@ -1,0 +1,469 @@
+description = "Every service implementation runs a shared behavioral checker over its ServicePort."
+why = "An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. Rust checks types and executes the comparisons."
+query = '''
+param roles: set<string>;
+param declarations: set<string>;
+param proofs: list<table>;
+let files = project(from="filesystem.file", columns=["path"]);
+let nested = capture(from=files, path="path", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
+let direct = capture(from=files, path="path", pattern="src/{*role}", captures=["role"]);
+let root = extend(from=direct, values={"crate":"/"});
+let sources = union(left=nested, right=root);
+let selected = select path from sources where glob_any(role,$roles) and not glob_any(role,$declarations) and glob_any(role,"**/service.rs");
+let prescribed = rows(from=$proofs, columns=["package","spec","template","layout"]);
+let layouts = select l.path as file from "tastemaker.placed" as l join prescribed as r on l.package=r.package and l.spec=r.spec where r.layout="vocabulary" and glob_any(l.template,r.template);
+let vocabulary = replace(from=layouts,text="file",pattern="/vocabulary_test[.]rs$",replacement="/service.rs",output="path");
+let names-of-roles = replace(from=selected,text="path",pattern="^",replacement="",output="full");
+let prescribed-tests = select s.path as path,v.file as file from names-of-roles as s join vocabulary as v on s.full=v.path;
+let ordinary = antijoin(left=selected,right=prescribed-tests,left-on=["path"],right-on=["path"]);
+let expected = replace(from=ordinary,text="path",pattern="[.]rs$",replacement="_test.rs",output="test");
+let named-files = replace(from=files,text="path",pattern="^",replacement="",output="full");
+let adjacent = select e.path as path,f.path as file from expected as e join named-files as f on e.test=f.full;
+let test-roots = union(left=adjacent,right=prescribed-tests);
+
+let tree = project(from="syntax-tree",columns=["id","file","kind","text"]);
+let nodes = select id,file,kind from tree where text="";
+let edges = select e.parent as parent,n.id as id,n.kind as kind,e.ordinal as pos from "syntax-child" as e join nodes as n on e.child=n.id;
+let roots = select id,file from nodes where kind="source-file";
+let top = select r.file as file,e.id as id,e.kind as kind from roots as r join edges as e on r.id=e.parent;
+let guarded = select declaration as id,occurrence from "decorates" where glob_any(target,"{ignore,cfg_attr,should_panic,cfg}");
+let enabled = select occurrence from "decorates" where target="cfg" and matches(arguments,"\A\s*test\s*\z");
+let gates = antijoin(left=guarded,right=enabled,left-on=["occurrence"],right-on=["occurrence"]);
+let active = antijoin(left=top,right=gates,left-on=["id"],right-on=["id"]);
+let modules = select a.id as id,a.file as file from active as a where a.kind="module";
+let inline = select parent as id from edges where kind="item-list";
+let external = antijoin(left=modules,right=inline,left-on=["id"],right-on=["id"]);
+let namespaces = select m.file as file,d.name as name from external as m join "defines" as d on m.id=d.id;
+let parents = replace(from=namespaces,text="file",pattern="[.]rs$",replacement="",output="dir");
+let children = capture(from=files,path="path",pattern="{*dir}/{name}.rs",captures=["dir","name"]);
+let declared = select p.file as src,c.path as dst from parents as p join children as c on p.dir=c.dir and p.name=c.name;
+let reaches = closure(edges=declared,source="src",destination="dst");
+let groups-of-tests = select t.path as path,r.dst as file from test-roots as t join reaches as r on t.file=r.src;
+let proofs-by-role = union(left=test-roots,right=groups-of-tests);
+let methods = select e.parent as owner,e.id as id from edges as e where e.kind="fn";
+let paths = select l.parent as owner,l.pos as pos,r.id as id from edges as l join edges as r on l.id=r.parent where l.kind="path-type" and r.kind="path";
+let references = select p.owner as owner,p.pos as pos,r.file as file,r.target as target from paths as p join "reference" as r on p.id=r.occurrence;
+let imports = select file,target,binding from "static-import";
+let imported = select r.owner as owner,r.pos as pos,r.file as file,i.target as target from references as r join imports as i on r.file=i.file and r.target=i.binding;
+let written = antijoin(left=references,right=imported,left-on=["owner","pos"],right-on=["owner","pos"]);
+let all-types = union(left=written,right=imported);
+let types = replace(from=all-types,text="target",pattern="^.*::",replacement="",output="name");
+let ports = select owner,pos,file,name from types where glob_any(name,"?*ServicePort");
+let concrete = select owner,pos,file,name from types;
+let candidates = select p.owner as id,p.file as path,p.name as port,t.name as service from ports as p join concrete as t on p.owner=t.owner where p.pos<t.pos;
+let nonproduction = select declaration as id from "decorates" where target="test" or target="cfg" and matches(arguments,"\A\s*test\s*\z");
+let implementations = antijoin(left=candidates,right=nonproduction,left-on=["id"],right-on=["id"]);
+let owned = select i.id as id,i.path as path,i.port as port,i.service as service from implementations as i join selected as s on i.path=s.path;
+let lists = select i.path as path,i.service as service,i.port as port,e.id as body from owned as i join edges as e on i.id=e.parent where e.kind="assoc-item-list";
+let members = select l.path as path,l.service as service,l.port as port,m.id as id from lists as l join methods as m on l.body=m.owner;
+let operations = select m.path as path,m.service as service,m.port as port,m.id as id,f.name as operation from members as m join "function" as f on m.id=f.id;
+let outputs = select e.parent as id from edges as e join types as t on e.id=t.owner where e.kind="ret-type" and t.name="Result";
+let fallible = select o.id as id from operations as o join outputs as t on o.id=t.id;
+let totals = group-count(from=owned,keys=["path"],count="total",distinct="service");
+
+let functions = select f.id as id,f.file as file,f.name as name from active as a join "function" as f on a.id=f.id;
+let marked = select declaration as id from "decorates" where target="test";
+let tests = select f.id as id,f.file as file from functions as f join marked as m on f.id=m.id;
+let checkers = select id,file from functions where name="check";
+let params = select f.id as checker,f.file as file,p.id as id from checkers as f join edges as p on f.id=p.parent where p.kind="param-list";
+let arguments = select p.checker as checker,p.file as file,e.id as id from params as p join edges as e on p.id=e.parent where e.kind="param" and e.pos=1;
+let patterns = select a.id as param,e.id as id from arguments as a join edges as e on a.id=e.parent where e.kind="ident-pat";
+let words = select id,text from tree where kind="ident";
+let subjects = axis(from=patterns,relation="syntax-child",direction=descendant,domain=words);
+let parameters = select s.param as param,w.text as name from subjects as s join words as w on s.related=w.id;
+let bounds = select id from nodes where kind="type-bound";
+let opaque = select id from nodes where kind="impl-trait-type";
+let handles = axis(from=arguments,relation="syntax-child",direction=descendant,domain=opaque);
+let generic-params = select h.checker as checker,h.file as file,h.id as param,h.related as id from handles as h;
+let constraints = axis(from=generic-params,relation="syntax-child",direction=descendant,domain=bounds);
+let matching = select c.checker as checker,c.file as file,c.param as param,p.name as port from constraints as c join ports as p on c.related=p.owner;
+let generic = select m.checker as id,m.file as file,m.port as port,p.name as subject from matching as m join parameters as p on m.param=p.param;
+
+let blocks = select f.id as owner,e.id as id from functions as f join edges as e on f.id=e.parent where e.kind="block-expr";
+let bodies = select b.owner as owner,e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
+let statements = select b.owner as owner,e.id as id,e.kind as kind from bodies as b join edges as e on b.id=e.parent;
+let expressions = select s.owner as owner,e.id as id,e.kind as kind from statements as s join edges as e on s.id=e.parent where s.kind="expr-stmt";
+let statements-and-expressions = union(left=statements,right=expressions);
+let calls = antijoin(left=statements-and-expressions,right=gates,left-on=["id"],right-on=["id"]);
+let call-sites = select c.owner as owner,e.id as id from calls as c join edges as e on c.id=e.parent where c.kind="call-expr" and e.kind="path-expr";
+let invoked = select s.id as id,t.file as file from call-sites as s join tests as t on s.owner=t.id;
+let checks = select i.file as file,i.id as id from invoked as i join "static-call" as c on i.id=c.occurrence where c.target="check";
+let supplied = select c.file as file,a.expression as id from checks as c join "call-argument" as a on c.id=a.call where a.position=0;
+let borrowed = select s.file as file,e.id as id from supplied as s join edges as e on s.id=e.parent where e.kind="call-expr";
+let constructors = select b.file as file,e.id as id from borrowed as b join edges as e on b.id=e.parent where e.kind="path-expr";
+let bindings = select b.file as file,c.target as target from constructors as b join "static-call" as c on b.id=c.occurrence;
+let local = select p.path as path,b.file as file,b.target as target from bindings as b join proofs-by-role as p on b.file=p.file;
+let adjacent-calls = select l.path as path,l.file as file from local as l join test-roots as t on l.path=t.path and l.file=t.file where l.target="super::factory::new";
+let grouped-calls = select l.path as path,l.file as file from local as l join groups-of-tests as g on l.path=g.path and l.file=g.file where matches(l.target,"\A(super::){2,}factory::new\z");
+let factory-calls = union(left=adjacent-calls,right=grouped-calls);
+let factories = select l.path as path,l.file as file from factory-calls as l join totals as t on l.path=t.path where t.total=1;
+let exercised = select f.path as path,f.file as file,i.service as service from factories as f join owned as i on f.path=i.path;
+let checked = select c.owner as owner,c.id as id,c.kind as kind from calls as c join generic as g on c.owner=g.id;
+let macros = select c.owner as owner,e.id as id from checked as c join edges as e on c.id=e.parent where c.kind="macro-expr" and e.kind="macro-call";
+let macro-paths = select m.id as site,e.id as id from macros as m join edges as e on m.id=e.parent where e.kind="path";
+let equal = select id from words where text="assert_eq";
+let comparisons = axis(from=macro-paths,relation="syntax-child",direction=descendant,domain=equal);
+let assertions = select m.owner as owner,m.id as id from macros as m join comparisons as c on m.id=c.site;
+let groups = select a.owner as owner,e.id as id from assertions as a join edges as e on a.id=e.parent where e.kind="token-tree";
+let args = select g.owner as owner,g.id as site,e.child as id,e.ordinal as pos from groups as g join "syntax-child" as e on g.id=e.parent;
+let significant = select a.owner as owner,a.site as site,a.pos as pos,a.id as id,t.text as text,t.kind as kind from args as a join tree as t on a.id=t.id where not glob_any(t.kind,"{whitespace,comment}");
+let ordering = select l.id as id,r.id as earlier from significant as l join significant as r on l.site=r.site where r.pos<l.pos;
+let positions = group-count(from=ordering,keys=["id"],count="pos",distinct="earlier");
+let tokens = select s.owner as owner,s.site as site,p.pos as pos,s.id as id,s.text as text,s.kind as kind from significant as s join positions as p on s.id=p.id;
+let receivers = select g.file as file,g.port as port,g.subject as subject,t.site as site from generic as g join tokens as t on g.id=t.owner where t.pos=1 and t.text=g.subject;
+let dots = select r.file as file,r.port as port,r.subject as subject,r.site as site from receivers as r join tokens as t on r.site=t.site where t.pos=2 and t.kind="dot";
+let named = select d.file as file,d.port as port,d.subject as subject,d.site as site,t.text as operation from dots as d join tokens as t on d.site=t.site where t.pos=3 and t.kind="ident";
+let invocations = select n.file as file,n.port as port,n.subject as subject,n.site as site,n.operation as operation from named as n join tokens as t on n.site=t.site where t.pos=4 and t.kind="token-tree";
+let ends = select i.file as file,i.port as port,i.subject as subject,i.site as site,i.operation as operation from invocations as i join tokens as t on i.site=t.site where t.pos=5 and t.kind="comma";
+let rhs = select t.site as site,t.id as id from tokens as t where t.pos>5;
+let reads = axis(from=rhs,relation="syntax-child",direction=descendant,domain=words);
+let nested-words = select r.site as site,w.text as text from reads as r join words as w on r.related=w.id;
+let outer-words = select site,text from tokens where pos>5 and kind="ident";
+let dependencies = union(left=nested-words,right=outer-words);
+let locals = select c.owner as checker,c.id as id from checked as c where c.kind="let-stmt";
+let local-patterns = select l.checker as checker,l.id as stmt,e.id as id from locals as l join edges as e on l.id=e.parent where glob_any(e.kind,"*-pat");
+let bindings-in-check = axis(from=local-patterns,relation="syntax-child",direction=descendant,domain=words);
+let stores = select b.checker as checker,b.stmt as stmt,w.text as name from bindings-in-check as b join words as w on b.related=w.id;
+let references-in-check = axis(from=locals,relation="syntax-child",direction=descendant,domain=words);
+let uses = select r.checker as checker,r.id as stmt,w.text as name from references-in-check as r join words as w on r.related=w.id;
+let source-values = select u.checker as checker,u.stmt as stmt from uses as u join generic as g on u.checker=g.id and u.name=g.subject;
+let assignments = select s.stmt as src,u.stmt as dst from stores as s join uses as u on s.checker=u.checker and s.name=u.name where s.stmt!=u.stmt;
+let indirect = closure(edges=assignments,source="src",destination="dst");
+let inherited = select v.checker as checker,i.dst as stmt from source-values as v join indirect as i on v.stmt=i.src;
+let derived = union(left=source-values,right=inherited);
+let aliases = select s.checker as checker,s.name as name from stores as s join derived as d on s.stmt=d.stmt;
+let uses-in-answer = select g.owner as checker,d.site as site,d.text as name from groups as g join dependencies as d on g.id=d.site;
+let reused = select u.site as site from uses-in-answer as u join aliases as a on u.checker=a.checker and u.name=a.name;
+let direct-cycle = select e.site as site from ends as e join dependencies as d on e.site=d.site where d.text=e.subject or d.text=e.operation or glob_any(d.text,"{check,compile_error,todo,unimplemented}");
+let circular = union(left=direct-cycle,right=reused);
+let independent = antijoin(left=ends,right=circular,left-on=["site"],right-on=["site"]);
+let answers = select i.file as file,i.port as port,i.operation as operation,t.text as expected from independent as i join tokens as t on i.site=t.site where t.pos=6 and not glob_any(t.kind,"{r-paren,comma}");
+let witnessed = select e.path as path,e.file as file,e.service as service,a.port as port,a.operation as operation,a.expected as expected from exercised as e join answers as a on e.file=a.file;
+let measurements = select o.id as id,w.expected as expected,w.file as file from operations as o join witnessed as w on o.path=w.path and o.service=w.service and o.port=w.port and o.operation=w.operation;
+let successes = select id,file from measurements where expected="Ok";
+let refusals = select id,file from measurements where expected="Err";
+let both = intersection(left=successes,right=refusals);
+let simple = antijoin(left=measurements,right=fallible,left-on=["id"],right-on=["id"]);
+let infallible = select id,file from simple;
+let proven = union(left=both,right=infallible);
+let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
+let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
+let checked-count = group-count(from=coverage,keys=["path","port","file"],count="total",distinct="id");
+let shared = select n.path as path,n.port as port from needed as n join checked-count as c on n.path=c.path and n.port=c.port and n.total=c.total;
+let missing-ops = antijoin(left=operations,right=proven,left-on=["id"],right-on=["id"]);
+let incomplete = select path,port from missing-ops;
+let split = antijoin(left=operations,right=shared,left-on=["path","port"],right-on=["path","port"]);
+let divided = antijoin(left=split,right=incomplete,left-on=["path","port"],right-on=["path","port"]);
+let missing = union(left=missing-ops,right=divided);
+emit missing subject "path" key("service","port","operation");
+'''
+[params]
+declarations = { type = "set<string>", description = "Non-executable placements." }
+roles = { type = "set<string>", description = "Executable placements shared with component-unit." }
+proofs = { type = "list<table>", description = "Alternative test locations prescribed by the role." }
+
+[diagnostic]
+primary = "path"
+message = "The shared checker does not prove {service} implements {port}::{operation}."
+help = "In the adjacent test, call check(&super::factory::new(...)) from an active #[test]. In fn check(service: &impl {port}), compare service.method(...) directly with independent expected values using assert_eq!. For Result, check Ok and Err."
+
+[given]
+include = ["**/*.rs"]
+params = { roles = ["**/service.rs"], declarations = [], proofs = [] }
+files.'src/read/service.rs' = '''
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, n: u8) -> Result<u8, Failure> { n.checked_add(1).ok_or(Failure::Overflow) }
+}
+'''
+
+[[scenarios]]
+id = "both"
+scenario = "The factory result exercises successful and refused requests through the same trait."
+given.files.'src/read/service_test.rs' = '''
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(3), Ok(4));
+    assert_eq!(service.read(255), Err(Failure::Overflow));
+}
+'''
+
+[[scenarios]]
+id = "absent"
+scenario = "Deletion loses the checker."
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "missing-refusal"
+scenario = "A successful case alone leaves the Result refusal untested."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) { assert_eq!(subject.read(0), Ok(1)); }
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "self-comparison"
+scenario = "The same operation on either side cannot supply its own expected value."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(subject.read(1).unwrap()));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "Ignoring the test or invoking the checker only in a helper leaves its implementation uncovered."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] #[ignore] fn disabled() { check(&super::factory::new(kit)); }
+#[test] fn empty() { fn unused() { check(&super::factory::new(kit)); } }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "wrong-owner"
+scenario = "A different implementation cannot exercise this service."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&OtherService::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "different-contract"
+scenario = "The operation name alone cannot substitute for the matching trait."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl OtherServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "every-implementation"
+scenario = "A nested concept exercises its infallible contract through its factory."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+given.files.'src/read/concepts/length/service.rs' = '''
+struct ScalarService;
+impl api::LengthServicePort for ScalarService { fn len(&self, words: &[u8]) -> usize { words.len() } }
+'''
+given.files.'src/read/concepts/length/service_test.rs' = '''
+fn check(subject: &impl LengthServicePort) {
+    assert_eq!(
+        subject.len(b"word"),
+        4,
+    );
+}
+#[test] fn lengths() {
+    check(&super::factory::new(kit));
+}
+'''
+
+[[scenarios]]
+id = "another-implementation"
+scenario = "One factory cannot prove which of two co-located implementations it returned. Give each its own component."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+given.files.'src/read/concepts/length/service.rs' = '''
+struct ScalarService;
+struct BatchService;
+impl LengthServicePort for ScalarService { fn len(&self, words: &[u8]) -> usize { words.len() } }
+impl LengthServicePort for BatchService { fn len(&self, words: &[u8]) -> usize { words.len() } }
+'''
+given.files.'src/read/concepts/length/service_test.rs' = '''
+fn check(subject: &impl LengthServicePort) { assert_eq!(subject.len(b"abc"), 3); }
+#[test] fn lengths() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/concepts/length/service.rs" }, { path = "src/read/concepts/length/service.rs" }]
+
+[[scenarios]]
+id = "grouped"
+scenario = "A declared group can host the shared check, including a test-only group module."
+given.files.'src/read/service_test.rs' = '#[cfg(test)] mod boundary;'
+given.files.'src/read/service_test/boundary.rs' = 'mod test;'
+given.files.'src/read/service_test/boundary/test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::super::super::factory::new(kit)); }
+'''
+
+[[scenarios]]
+id = "disabled-group"
+scenario = "An inactive group cannot cover a service even if another group runs a unit test."
+given.files.'src/read/service_test.rs' = '#[cfg(any())] mod boundary;'
+given.files.'src/read/service_test/boundary.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "disabled-call"
+scenario = "A disabled statement inside an active test cannot invoke the contract."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { #[cfg(any())] check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "added-operation"
+scenario = "Every newly implemented operation inherits the same checker obligation."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+given.files.'src/write/service.rs' = '''
+use api::WriteServicePort as Write;
+struct WriteService;
+impl Write for WriteService {
+    fn write(&self, value: u8) -> u8 { value }
+    fn accepts(&self, value: u8) -> bool { value > 0 }
+}
+'''
+given.files.'src/write/service_test.rs' = '''
+fn check(subject: &impl WriteServicePort) { assert_eq!(subject.write(1), 1); }
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/write/service.rs" }]
+
+[[scenarios]]
+id = "concrete-checker"
+scenario = "A concrete-only helper cannot be reused across implementations."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &ReadService) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "separate-checkers"
+scenario = "Two implementations cannot use separate checkers with divergent answers."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+given.files.'src/measure/service.rs' = '''
+struct ShortService;
+struct LongService;
+impl SizeServicePort for ShortService { fn size(&self) -> u8 { 1 } }
+impl SizeServicePort for LongService { fn size(&self) -> u8 { 2 } }
+'''
+given.files.'src/measure/service_test.rs' = 'mod short; mod long;'
+given.files.'src/measure/service_test/short.rs' = '''
+fn check(subject: &impl SizeServicePort) { assert_eq!(subject.size(), 1); }
+#[test] fn succeeds() { check(&ShortService::new(kit)); }
+'''
+given.files.'src/measure/service_test/long.rs' = '''
+fn check(subject: &impl SizeServicePort) { assert_eq!(subject.size(), 2); }
+#[test] fn succeeds() { check(&LongService::new(kit)); }
+'''
+then.findings = [{ path = "src/measure/service.rs" }, { path = "src/measure/service.rs" }]
+
+[[scenarios]]
+id = "derived-answer"
+scenario = "An expectation calculated through the subject remains circular after rebinding."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    let observed = subject.read(1).unwrap();
+    let expected = observed;
+    assert_eq!(subject.read(1), Ok(expected));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "erased-subject"
+scenario = "The checker accepts its implementation through a static contract."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &dyn ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "alias"
+scenario = "A type alias at the impl site cannot remove the obligation."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    let expected = 2;
+    assert_eq!(subject.read(1), Ok(expected));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+'''
+given.files.'src/write/service.rs' = '''
+struct WriteService;
+type Writer = WriteService;
+impl WriteServicePort for Writer { fn write(&self, value: u8) -> u8 { value } }
+'''
+then.findings = [{ path = "src/write/service.rs" }]
+
+[[scenarios]]
+id = "wrong-level"
+scenario = "Calling the crate factory from the sibling test cannot stand in for exercising the selected component."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn succeeds() { check(&super::super::factory::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "bypassed-factory"
+scenario = "A direct implementation constructor bypasses the component factory even with correct expected answers."
+given.files.'src/read/service_test.rs' = '''
+fn check(subject: &impl ReadServicePort) {
+    assert_eq!(subject.read(1), Ok(2));
+    assert_eq!(subject.read(255), Err(Failure::Overflow));
+}
+#[test] fn shared() { check(&ReadService::new(kit)); }
+'''
+then.findings = [{ path = "src/read/service.rs" }]

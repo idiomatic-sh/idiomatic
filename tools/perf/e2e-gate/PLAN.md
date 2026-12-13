@@ -4,6 +4,17 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Gates for the migration and profiling
+
+| Area | Evidence on the current stack | Remaining work |
+|---|---|---|
+| Published | [#821](https://github.com/idiomatic-sh/idiomatic/pull/821) verifies concrete collection subjects. The preceding PRs cover scaffolds, outbound tests, worker recordings, regression checks and replay evidence. | Track each head in remote CI. Keep the stack open. |
+| Shared behavior | 20 native service scenarios and 25 inbound scenarios. Six service tests and three external callers passed on Rust 1.98 with warnings denied. Four tests passed in the isolated local and externally owned inbound examples. TM validated all 374 Ryo definitions, 314 root definitions and 341 definitions in each sibling. | Prove migrated implementations with real tests and substitutions. The service rule becomes applicable as each service adopts its ServicePort. Existing sources have no such service impls. |
+| Inventory | TM 0.1.4 found 12,826 findings and 98 suppressions on the integrated rules before the final direct-constructor negative control. Five existing service-test findings changed owner. Three missing inbound proofs, three unit template findings and one missing contract module account for the net seven. | Repeat with the hosted release and record final counts before production edits. A definition passing validation does not establish compliance of any crate. |
+| Local and global profiles | [Acceptance checks](specs/README.md#local-and-whole-program-evidence) distinguish local replay clocks, worker measurements and process-level totals. | Verify the same recorder reaches each production boundary. Reconcile coverage, memory, nested clocks, unassigned work and observer overhead. Require equivalent answers with profiling off. |
+
+Start production migration after the asset checks and inventory are verified. Preserve individual replays throughout migration. Clear the production TM and public-boundary gates before profiling the full matrix. Require working local and global measurements before Agy's #194, #195 and #196.
+
 ### Compiled implementation identity and signature inventory
 
 The [provider scaffold](https://github.com/idiomatic-sh/idiomatic/pull/820) is published. A collection test could previously substitute another type in the same module. The verifier now discovers implementations from the pinned private rustdoc JSON and requires the passing test to name that concrete production type. The six-crate run verified 78 subjects including macro-generated items. The report identifies the type and its module. It cannot distinguish a deliberate test-only replacement with the same fully qualified name.

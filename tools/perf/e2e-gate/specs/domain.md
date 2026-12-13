@@ -133,7 +133,7 @@ pub fn new(amount: crate::ledger::types::Debit, kit: impl instrumentation::Instr
 }
 ```
 
-The service tests cover the two sides of the balance check and the exact boundary.
+The checker takes any implementation of the ledger contract configured with a debit of three. It verifies the remaining balance, exact payment and refusal.
 
 ```rust
 // src/ledger/service_test.rs
@@ -143,25 +143,24 @@ use super::{
     types::{Balance, Debit, LedgerReport, LedgerRequest},
 };
 
-#[test]
-fn subtracts_the_configured_debit() {
-    let ledger = crate::factory::new(Debit(3), instrumentation::Off);
-    let result = ledger.ledger(LedgerRequest { available: Balance(4) });
-    assert_eq!(result, Ok(LedgerReport { remaining: Balance(1) }));
+fn check(service: &impl LedgerServicePort) {
+    assert_eq!(
+        service.ledger(LedgerRequest { available: Balance(4) }),
+        Ok(LedgerReport { remaining: Balance(1) }),
+    );
+    assert_eq!(
+        service.ledger(LedgerRequest { available: Balance(3) }),
+        Ok(LedgerReport { remaining: Balance(0) }),
+    );
+    assert_eq!(
+        service.ledger(LedgerRequest { available: Balance(2) }),
+        Err(LedgerError::Insufficient),
+    );
 }
 
 #[test]
-fn allows_the_exact_balance() {
-    let ledger = crate::factory::new(Debit(3), instrumentation::Off);
-    let result = ledger.ledger(LedgerRequest { available: Balance(3) });
-    assert_eq!(result, Ok(LedgerReport { remaining: Balance(0) }));
-}
-
-#[test]
-fn refuses_an_overdraft() {
-    let ledger = crate::factory::new(Debit(3), instrumentation::Off);
-    let result = ledger.ledger(LedgerRequest { available: Balance(2) });
-    assert_eq!(result, Err(LedgerError::Insufficient));
+fn debit_contract() {
+    check(&super::factory::new(Debit(3), instrumentation::Off));
 }
 ```
 
@@ -189,7 +188,7 @@ fn main() {
 
 ## Factory verification
 
-All three tests passed. The external caller ran successfully with both debits. Rust rejected direct access to the service from the crate factory and from the external caller. It also rejected an external call to the component constructor and a `Balance` supplied instead of a `Debit`. The seven `no-bare-*` rules passed for both the library and the caller. The isolated Tastemaker role check passed with zero findings and zero suppressions.
+The test passed all three comparisons. The external caller ran successfully with both debits. Rust rejected direct access to the service from the crate factory and from the external caller. It also rejected an external call to the component constructor and a `Balance` supplied instead of a `Debit`. The seven `no-bare-*` rules passed for both the library and the caller. The isolated Tastemaker role check passed with zero findings and zero suppressions.
 
 ## Nested services
 
@@ -209,20 +208,27 @@ mod service_test;
 use super::{interface::PolicyServicePort, service::PolicyService};
 use crate::ledger::types::Debit;
 
-pub(crate) fn new(amount: Debit) -> impl PolicyServicePort {
-    PolicyService::new(amount)
+pub(crate) fn new(amount: Debit, kit: impl instrumentation::Instruments) -> impl PolicyServicePort {
+    PolicyService::new(amount, kit)
 }
 ```
 
-This optional variant replaces the original component factory body and service implementation. The public constructor still takes a debit and a kit. The private constructor now accepts a policy instead of a debit. The policy contract exposes `fn amount(&self) -> &Debit`.
+The policy contract exposes `fn amount(&self) -> &Debit`. The crate factory supplies the selected policy and the caller’s kit to the ledger component. The policy receives a clone of that kit.
 
 ```rust
+// src/factory.rs
+use crate::ledger::{concepts::policy, factory, interface::LedgerServicePort, types::Debit};
+
+pub fn new(amount: Debit, kit: impl instrumentation::Instruments) -> impl LedgerServicePort {
+    let policy = policy::factory::new(amount, kit.clone());
+    factory::new(policy, kit)
+}
+
 // src/ledger/factory.rs
-use super::{concepts::policy, interface::LedgerServicePort, service::LedgerService, types::Debit};
+use super::{concepts::policy::interface::PolicyServicePort, interface::LedgerServicePort, service::LedgerService};
 use instrumentation::Instruments;
 
-pub(crate) fn new(amount: Debit, kit: impl Instruments) -> impl LedgerServicePort {
-    let policy = policy::factory::new(amount);
+pub(crate) fn new(policy: impl PolicyServicePort, kit: impl Instruments) -> impl LedgerServicePort {
     LedgerService::new(policy, kit)
 }
 ```
@@ -257,7 +263,7 @@ impl<P: PolicyServicePort, I: Instruments> LedgerServicePort for LedgerService<P
 }
 ```
 
-The policy implementation and its test are omitted. The verification above covers the original Ledger example only.
+For the policy test, call `check(&super::factory::new(Debit(3), instrumentation::Off))` from an active test. In `fn check(policy: &impl PolicyServicePort)`, compare `policy.amount()` with `&Debit(3)`. This infallible operation needs no refusal case. For the ledger test, construct that policy and pass it to the ledger factory in place of the debit. The verification above covers the original Ledger example only.
 
 ## Nested collections
 

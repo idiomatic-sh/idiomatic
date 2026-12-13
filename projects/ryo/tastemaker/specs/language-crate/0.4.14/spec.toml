@@ -484,3 +484,45 @@ given.files.'adapters/demo/src/inbound/use_cases/walk/readers/spans/service_test
 given.files.'adapters/demo/src/inbound/use_cases/walk/readers/names/service.rs' = ''
 then.only = ["idiomatic.arch/component-unit", "idiomatic.arch/item-contract"]
 then.findings = [{ rule = "idiomatic.arch/component-unit", path = "adapters/demo/src/inbound/use_cases/walk/readers/names/service.rs" }]
+
+[[scenarios]]
+id = "vocabulary-service-proof"
+scenario = "A vocabulary with a service runs its generic checker from the vocabulary's prescribed test file."
+given.files.'adapters/demo/src/domain/nodes/service.rs' = '''
+pub(crate) struct NodesService<I>(I);
+impl<I: Instruments> NodesServicePort for NodesService<I> {
+    fn classify(&self, kind: u8) -> bool { kind == 0 }
+}
+'''
+given.files.'adapters/demo/src/domain/nodes/vocabulary_test.rs' = '''
+fn check(service: &impl NodesServicePort) {
+    assert_eq!(service.classify(0), true);
+    assert_eq!(service.classify(1), false);
+}
+#[test]
+fn succeeds() {
+    check(&super::factory::new(instrumentation::Off));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-unit"]
+
+[[scenarios]]
+id = "vocabulary-self-comparison"
+scenario = "A vocabulary unit runner alone cannot establish the behavior of the service."
+given.files.'adapters/demo/src/domain/nodes/service.rs' = '''
+pub(crate) struct NodesService<I>(I);
+impl<I: Instruments> NodesServicePort for NodesService<I> {
+    fn classify(&self, kind: u8) -> bool { kind == 0 }
+}
+'''
+given.files.'adapters/demo/src/domain/nodes/vocabulary_test.rs' = '''
+fn check(service: &impl NodesServicePort) { assert_eq!(service.classify(0), service.classify(0)); }
+#[test]
+fn succeeds() {
+    check(&super::factory::new(instrumentation::Off));
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-unit"]
+then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "adapters/demo/src/domain/nodes/service.rs" }]

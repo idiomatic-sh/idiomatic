@@ -9,7 +9,7 @@ templates = [
   { template = "concepts-module", file = "concepts.rs", count = { min = 0 }, description = "Declares the concept's private sub-concepts under `concepts/`." },
   { template = "subconcept-module", file = "concepts/{subconcept:dir}.rs", count = { min = 0 }, description = "A sub-concept declares its role modules." },
   { alias = "service", template = "idiomatic.arch/service@0.1.2", file = "service.rs", count = { min = 0 }, description = "A service implementing the consumer’s contract over injected ports." },
-  { alias = "service-test", template = "role", file = "service_test.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, params = { purpose = "Proof of the concept's service role." }, description = "Proof of the concept's service role." },
+  { alias = "service-test", template = "idiomatic.arch/service-test@0.1.2", file = "service_test.rs", count = { when = { condition = "has-service" }, then = 1, else = 0 }, params = { kind = "domain" }, description = "Proof of the concept's service role." },
   { template = "types", file = "types.rs", count = { min = 0 }, description = "Named domain data, scalar wrappers and their conversions." },
   { alias = "conversions", template = "role", file = "types/conversions.rs", count = { min = 0 }, params = { purpose = "Representation conversions of the types in the parent module." }, description = "Large sets of transparent trait implementations can live in a private child of types.rs." },
   { alias = "types-test", template = "role", file = "types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's types role." }, description = "Proof of the concept's types role." },
