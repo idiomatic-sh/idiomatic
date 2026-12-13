@@ -43,7 +43,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Feeds the input's characters to the flag grammar until one is no flag, then spells the flags kept.
 fn subject(input: Input) -> (usize, &'static str) {
-    let grammar = crate::format_syntax(crate::fixtures::contract::QuietKit);
+    let grammar = crate::composition::format_syntax(
+        crate::domain::model_names::service::ModelNamesService,
+        crate::fixtures::contract::QuietKit,
+    );
     let mut flags = FormatFlags::default();
     let mut consumed = 0;
     for character in input.chars() {

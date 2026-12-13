@@ -12,6 +12,9 @@ pub(crate) trait KeyedRows:
     crate::domain::binding_facts::interface::WriteBindingFacts
     + crate::domain::lexical_facts::interface::WriteLexicalFacts
     + ReadDiagnostics
+    + ReadLayout
+    + ReadEmbedded
+    + ReadNames
 {
     /// Writes the row of the scope `key` names: one read of the scope's column.
     fn scope_rows_of<K>(
@@ -82,4 +85,22 @@ pub(crate) trait KeyedRows:
 pub(crate) trait ReadDiagnostics {
     /// Diagnostic rows selected at the provider root.
     fn diagnostics(&self) -> &impl ryo_language::DiagnosticRows;
+}
+
+/// Borrow physical token and location projections without requesting a model.
+pub(crate) trait ReadLayout {
+    /// Selected token traversal and row writer.
+    fn layout(&self) -> &impl crate::domain::layout_facts::interface::LayoutFacts;
+}
+
+/// Borrow the provider-bound embedded annotation projection.
+pub(crate) trait ReadEmbedded {
+    /// Writer using the same recording kit as dispatch.
+    fn embedded(&self) -> &impl crate::domain::semantic_syntax::interface::WriteSemanticSyntax;
+}
+
+/// Borrow fixed vocabulary for file relations.
+pub(crate) trait ReadNames {
+    /// The name policy also used for keyed reads.
+    fn names(&self) -> &impl crate::domain::model_names::interface::ModelNames;
 }

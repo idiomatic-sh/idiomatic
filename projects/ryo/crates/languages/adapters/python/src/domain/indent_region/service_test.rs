@@ -123,7 +123,10 @@ fn reused() -> Value {
     use ryo_language::SyntaxCompleteness;
     let mut result = None;
     crate::fixtures::syntax_files::with_file("if True:\n    pass\n", &mut |syntax| {
-        let reader = crate::indent_region(QuietKit);
+        let reader = crate::composition::indent_region(
+            crate::domain::model_names::service::ModelNamesService,
+            QuietKit,
+        );
         let mut regions = Vec::new();
         let mut open = Vec::new();
         let mut words = ryo_language::Dictionaries::layer(

@@ -17,7 +17,7 @@ pub(crate) struct ParameterItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `parameter` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    ParameterItem<I> => ryo_language::Parameter, file('f, PythonFile<'f, I>) |file, words, rows| {
+    ParameterItem<I> => ryo_language::Parameter, file('f, PythonFile<'f, I>) readers(readers: crate::domain::keyed_rows::interface::ReadNames) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Parameter as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;
@@ -34,7 +34,7 @@ ryo_language::fills! {
             rows.write(Row {
                 id: file.nodes.node_cell(&file.syntax, id),
                 kind: place.kind,
-                refinement: file.names.fixed_word(words, memo, ryo_language::NameText::from(place.word.0)),
+                refinement: readers.names().fixed_word(words, memo, ryo_language::NameText::from(place.word.0)),
                 name: file.nodes.word(words, ryo_language::NameText::from(parameter.name.id.as_str())),
                 ordinal: place.ordinal,
                 owner: file.nodes.node_cell(&file.syntax, place.callable),

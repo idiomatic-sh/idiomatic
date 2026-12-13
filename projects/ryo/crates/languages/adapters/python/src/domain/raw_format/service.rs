@@ -112,10 +112,10 @@ impl<
     W: ModelNames,
     F: FormatSyntax,
     S: SegmentStream,
-> WriteRawFields<'i, S, RawFormatService<I, N, W, F>>
-    for super::types::RawFieldWriter<'i, S, RawFormatService<I, N, W, F>>
+> WriteRawFields<'i, S> for super::types::RawFieldWriter<'i, S, RawFormatService<I, N, W, F>>
 {
-    fn new(policy: &'i RawFormatService<I, N, W, F>, strings: S) -> Self {
+    type Policy = RawFormatService<I, N, W, F>;
+    fn new(policy: &'i Self::Policy, strings: S) -> Self {
         Self { policy, strings }
     }
 

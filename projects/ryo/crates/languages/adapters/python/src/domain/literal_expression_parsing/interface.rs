@@ -6,7 +6,7 @@ use crate::domain::node::types::SyntaxFile;
 use ryo_language::NameText;
 
 /// The `literal_expression_parsing` concept interface.
-pub(crate) trait LiteralExpressionParsing {
+pub(crate) trait LiteralExpressionParsing: WriteLiteralExpressionParsing {
     /// Translate an application-owned outcome into the stable relation vocabulary.
     fn outcome_name(&self, outcome: LiteralParseOutcome) -> NameText<'static>;
 }

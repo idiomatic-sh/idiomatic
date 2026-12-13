@@ -268,14 +268,16 @@ where
 }
 
 /// Link the grammar and field projection to the worker that requested raw fields.
-pub(crate) struct RawFieldReader<'p, F, P> {
+pub(crate) struct RawFieldReader<'p, F, P, W> {
+    /// Selected fixed vocabulary.
+    pub(crate) names: &'p W,
     /// Grammar selected by the walk.
     pub(crate) policy: &'p P,
     /// Injected percent-format grammar.
     pub(crate) port: &'p F,
 }
 
-impl<F, P: RawFormat> RawFieldReader<'_, F, P>
+impl<F, P: RawFormat, W: ModelNames> RawFieldReader<'_, F, P, W>
 where
     F: FormatSyntaxPort,
 {
@@ -299,7 +301,7 @@ where
                 port: self.port,
                 literals: file.literals,
                 nodes: file.nodes,
-                names: file.names,
+                names: self.names,
             },
             syntax: &syntax,
             nodes: file

@@ -7,8 +7,8 @@ use crate::domain::nodes::types::Category;
 use ryo_language::Position;
 
 /// The `semantic_syntax` concept interface.
-pub(crate) trait SemanticSyntax {
-    /// operands as types, or neither.
+pub(crate) trait SemanticSyntax: WriteSemanticSyntax {
+    /// Classify a qualified name as a generic constructor, a typing form, or an ordinary value.
     #[must_use = "returns a value that should be used by the caller"]
     fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm;
 

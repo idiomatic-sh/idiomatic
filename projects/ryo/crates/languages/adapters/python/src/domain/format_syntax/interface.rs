@@ -9,7 +9,7 @@ use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
 
 /// The `format_syntax` concept interface.
-pub(crate) trait FormatSyntax {
+pub(crate) trait FormatSyntax: WriteFormats + ReadFlags {
     /// Returns the parse summary and its stable outcome label.
     fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized;
 

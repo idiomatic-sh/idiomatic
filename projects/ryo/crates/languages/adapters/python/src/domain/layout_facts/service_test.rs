@@ -50,7 +50,10 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let layout = crate::layout_facts(crate::fixtures::contract::QuietKit);
+        let layout = crate::composition::layout_facts(
+            crate::domain::model_names::service::ModelNamesService,
+            crate::fixtures::contract::QuietKit,
+        );
         let pairing = layout.token_links(file, &mut stack, &mut |link| {
             let (from, to) = (
                 <&str>::from(NodeService.written(file, link.source)),
@@ -76,8 +79,16 @@ fn subject(source: Input) -> &'static str {
             }));
         }
         let mut lines = FileLines::default();
-        crate::layout_facts(crate::fixtures::contract::QuietKit).line_starts(file, &mut lines);
-        let last = crate::layout_facts(crate::fixtures::contract::QuietKit).line_place(
+        crate::composition::layout_facts(
+            crate::domain::model_names::service::ModelNamesService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .line_starts(file, &mut lines);
+        let last = crate::composition::layout_facts(
+            crate::domain::model_names::service::ModelNamesService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .line_place(
             &lines,
             Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
         );

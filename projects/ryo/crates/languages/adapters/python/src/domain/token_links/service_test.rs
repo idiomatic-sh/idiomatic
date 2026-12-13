@@ -25,9 +25,12 @@ fn subject((): Input) -> &'static str {
         .into_iter()
         .map(|kind| {
             <&str>::from(
-                crate::layout_facts(crate::fixtures::contract::QuietKit)
-                    .links()
-                    .link_kind(kind),
+                crate::composition::layout_facts(
+                    crate::domain::model_names::service::ModelNamesService,
+                    crate::fixtures::contract::QuietKit,
+                )
+                .links()
+                .link_kind(kind),
             )
         })
         .collect();

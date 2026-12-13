@@ -7,12 +7,13 @@ use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::node::interface::NodeRows as _;
+
 /// Reads when each element of an annotation is evaluated.
 pub(crate) struct AnnotationEvaluationItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `annotation-evaluation` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, file('f, PythonFile<'f, I>) |file, words, rows_out| {
+    AnnotationEvaluationItem<I> => ryo_language::AnnotationEvaluation, file('f, PythonFile<'f, I>) readers(readers: crate::domain::keyed_rows::interface::ReadNames) |file, words, rows_out| {
         /// One row of the relation.
         type Out = <ryo_language::AnnotationEvaluation as ryo_language::RelationsItem>::Row;
         if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
@@ -31,8 +32,8 @@ ryo_language::fills! {
                 rows_out.write(Out {
                     id: file.nodes.node_cell(&file.syntax, answer.id),
                     root: file.nodes.node_cell(&file.syntax, answer.root),
-                    evaluation: file.names.fixed_word(words, memo, answer.evaluation),
-                    mode: file.names.fixed_word(words, memo, answer.mode),
+                    evaluation: readers.names().fixed_word(words, memo, answer.evaluation),
+                    mode: readers.names().fixed_word(words, memo, answer.mode),
                     file: number,
                 });
             });

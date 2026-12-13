@@ -1,7 +1,9 @@
 //! Linear links over the completed native token prefix, never a second lexer.
+//! Historical writer and scanner point identifiers are fixed for replay compatibility.
 use super::constants;
 use super::interface::TokenLinks;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
+use crate::domain::node::types::RowProjection;
 use crate::domain::tokens::types::Token;
 use ryo_language::Position;
 
@@ -15,20 +17,17 @@ use crate::domain::node::types::SyntaxFile;
 /// Scan tokens and project links using the worker's row policies.
 #[derive(Debug)]
 pub(crate) struct TokenLinksService<I, N, W> {
-    /// Native token positions and spans.
-    nodes: N,
-    /// Stable link labels.
-    names: W,
+    /// Row policies selected at the provider root.
+    projection: RowProjection<N, W>,
     /// Measuring kit for this provider.
     instruments: I,
 }
 
 impl<I: ryo_language::Instruments, N, W> TokenLinksService<I, N, W> {
     /// Bind the worker and row projections for both demand modes.
-    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+    pub(crate) const fn new(projection: RowProjection<N, W>, instruments: I) -> Self {
         Self {
-            nodes,
-            names,
+            projection,
             instruments,
         }
     }
@@ -46,13 +45,14 @@ impl<I: ryo_language::Instruments, N: NodeRows, W: ModelNames> TokenLinks
         link: TokenLink,
     ) -> ryo_language::TokenLinkRow {
         ryo_language::TokenLinkRow {
-            source: self.nodes.node_cell(syntax, link.source),
-            target: self.nodes.node_cell(syntax, link.target),
+            source: self.projection.nodes.node_cell(syntax, link.source),
+            target: self.projection.nodes.node_cell(syntax, link.target),
             link_kind: self
+                .projection
                 .names
                 .fixed_word(words, memo, self.link_kind(link.kind)),
             file: syntax.file,
-            span: self.nodes.span_at(syntax, link.source),
+            span: self.projection.nodes.span_at(syntax, link.source),
         }
     }
 

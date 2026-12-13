@@ -4,11 +4,14 @@
 //! function that builds it for the whole relation, so the rows of every key together are the whole relation's rows.
 
 use super::interface::KeyedRows;
+use super::types::SyntaxReaders;
 use crate::domain::binding_facts::interface::BindingFacts;
+use crate::domain::layout_facts::interface::LayoutFacts;
 use crate::domain::lexical_facts::interface::LexicalFacts;
 use crate::domain::model_flow::interface::FlowIndex as _;
-use crate::domain::model_names::interface::FindName;
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::node::interface::NodeIdentity;
+use crate::domain::semantic_syntax::interface::WriteSemanticSyntax;
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -38,7 +41,7 @@ fn key_text(
 
 /// `KeyedRows` operations selected for the linked worker.
 #[derive(Clone, Debug)]
-pub(crate) struct KeyedRowsService<V, F, B, N, T, D, I> {
+pub(crate) struct KeyedRowsService<V, F, B, N, T, D, L, E, I> {
     /// Access the provider model independently of lexical policy.
     view: V,
     /// Shared lexical policy.
@@ -49,8 +52,8 @@ pub(crate) struct KeyedRowsService<V, F, B, N, T, D, I> {
     names: N,
     /// Syntax keys.
     nodes: T,
-    /// Parser diagnostic projection.
-    diagnostics: D,
+    /// Independent syntax-only projections.
+    syntax: SyntaxReaders<D, L, E>,
     /// Measuring kit supplied by the provider.
     instruments: I,
 }
@@ -59,11 +62,13 @@ impl<
     V: crate::domain::model_view::interface::ReadModel,
     F: LexicalFacts,
     B: BindingFacts,
-    N: FindName,
+    N: ModelNames,
     T: NodeIdentity,
     D: ryo_language::DiagnosticRows,
+    L: LayoutFacts,
+    E: WriteSemanticSyntax,
     I: ryo_language::Instruments,
-> KeyedRowsService<V, F, B, N, T, D, I>
+> KeyedRowsService<V, F, B, N, T, D, L, E, I>
 {
     /// Bind the worker's readers and recording kit at link time.
     #[must_use = "returns the worker selected for this provider"]
@@ -73,7 +78,7 @@ impl<
         bindings: B,
         names: N,
         nodes: T,
-        diagnostics: D,
+        syntax: SyntaxReaders<D, L, E>,
         instruments: I,
     ) -> Self {
         Self {
@@ -82,7 +87,7 @@ impl<
             bindings,
             names,
             nodes,
-            diagnostics,
+            syntax,
             instruments,
         }
     }
@@ -103,11 +108,13 @@ impl<
     V: crate::domain::model_view::interface::ReadModel,
     F: LexicalFacts,
     B: BindingFacts,
-    N: FindName,
+    N: ModelNames,
     T: NodeIdentity,
     D: ryo_language::DiagnosticRows,
+    L: LayoutFacts,
+    E: WriteSemanticSyntax,
     I: ryo_language::Instruments,
-> KeyedRows for KeyedRowsService<V, F, B, N, T, D, I>
+> KeyedRows for KeyedRowsService<V, F, B, N, T, D, L, E, I>
 {
     fn scope_rows_of<K>(
         &self,
@@ -299,9 +306,9 @@ macro_rules! whole_rows {
     };
 }
 
-impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, T, D, I>
+impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, T, D, L, E, I>
     crate::domain::lexical_facts::interface::WriteLexicalFacts
-    for KeyedRowsService<V, F, B, N, T, D, I>
+    for KeyedRowsService<V, F, B, N, T, D, L, E, I>
 {
     fn scope_rows<K>(&self, input: ModelInput<'_, K>, rows: &mut impl Rows<ScopeRow>)
     where
@@ -319,8 +326,9 @@ impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, 
     }
 }
 
-impl<V, F, B: BindingFacts, N, T, D, I> crate::domain::binding_facts::interface::WriteBindingFacts
-    for KeyedRowsService<V, F, B, N, T, D, I>
+impl<V, F, B: BindingFacts, N, T, D, L, E, I>
+    crate::domain::binding_facts::interface::WriteBindingFacts
+    for KeyedRowsService<V, F, B, N, T, D, L, E, I>
 {
     whole_rows! {
         bindings;
@@ -333,10 +341,34 @@ impl<V, F, B: BindingFacts, N, T, D, I> crate::domain::binding_facts::interface:
     }
 }
 
-impl<V, F, B, N, T, D: ryo_language::DiagnosticRows, I> super::interface::ReadDiagnostics
-    for KeyedRowsService<V, F, B, N, T, D, I>
+impl<V, F, B, N, T, D: ryo_language::DiagnosticRows, L, E, I> super::interface::ReadDiagnostics
+    for KeyedRowsService<V, F, B, N, T, D, L, E, I>
 {
     fn diagnostics(&self) -> &impl ryo_language::DiagnosticRows {
-        &self.diagnostics
+        &self.syntax.diagnostics
+    }
+}
+
+impl<V, F, B, N, T, D, L: LayoutFacts, E, I> super::interface::ReadLayout
+    for KeyedRowsService<V, F, B, N, T, D, L, E, I>
+{
+    fn layout(&self) -> &impl LayoutFacts {
+        &self.syntax.layout
+    }
+}
+
+impl<V, F, B, N, T, D, L, E: WriteSemanticSyntax, I> super::interface::ReadEmbedded
+    for KeyedRowsService<V, F, B, N, T, D, L, E, I>
+{
+    fn embedded(&self) -> &impl WriteSemanticSyntax {
+        &self.syntax.embedded
+    }
+}
+
+impl<V, F, B, N: ModelNames, T, D, L, E, I> super::interface::ReadNames
+    for KeyedRowsService<V, F, B, N, T, D, L, E, I>
+{
+    fn names(&self) -> &impl ModelNames {
+        &self.names
     }
 }

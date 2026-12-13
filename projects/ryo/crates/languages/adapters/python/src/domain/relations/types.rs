@@ -20,8 +20,6 @@ pub(crate) struct PythonFile<
     pub(crate) nodes: &'f <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: &'f <PythonSemantics as SemanticProvider<I>>::Children,
-    /// Fixed relation labels.
-    pub(crate) names: &'f <PythonSemantics as SemanticProvider<I>>::Names,
     /// Unknown syntax values.
     pub(crate) unresolved: &'f <PythonSemantics as SemanticProvider<I>>::Unresolved,
     /// Lexical tree navigation.
@@ -40,8 +38,6 @@ pub(crate) struct PythonFile<
     pub(crate) numbers: &'f <PythonSemantics as SemanticProvider<I>>::Numbers,
     /// Bound literals reader.
     pub(crate) literals: &'f <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
-    /// Embedded annotation projection.
-    pub(crate) embedded: &'f <PythonSemantics as SemanticProvider<I>>::Embedded,
     /// File-level evaluations writer.
     pub(crate) evaluations: &'f <PythonSemantics as SemanticProvider<I>>::AnnotationEvaluation,
     /// File-level terminals writer.
@@ -52,8 +48,6 @@ pub(crate) struct PythonFile<
     pub(crate) keys: &'f <PythonSemantics as SemanticProvider<I>>::KeyFacts,
     /// Whole-file expression types.
     pub(crate) types: &'f <PythonSemantics as SemanticProvider<I>>::TypeFacts,
-    /// Token layout lent by the linked walk.
-    pub(crate) layout: &'f <PythonSemantics as SemanticProvider<I>>::Layout,
     /// The file tree, the typed node of each syntax node and the text.
     pub(crate) syntax: SyntaxFile<'f, I>,
     /// The language version the file is read under.
@@ -70,19 +64,17 @@ pub(crate) struct PythonFile<
 
 /// One walked file paired with the walk's borrowed ports (composed once at link time).
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M> {
+pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M, J> {
     /// Lazy semantic builder lent by the linked walk.
     pub(crate) builder: &'f M,
     /// Lazy indexer selected by the walk.
     pub(crate) indexer: &'f <PythonSemantics as SemanticProvider<I>>::Indexer,
     /// Named regions lent by the linked walk.
-    pub(crate) indentation: &'f <PythonSemantics as SemanticProvider<I>>::Indentation,
+    pub(crate) indentation: &'f J,
     /// Syntax row projections.
     pub(crate) nodes: &'f <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: &'f <PythonSemantics as SemanticProvider<I>>::Children,
-    /// Fixed relation labels.
-    pub(crate) names: &'f <PythonSemantics as SemanticProvider<I>>::Names,
     /// Unknown syntax values.
     pub(crate) unresolved: &'f <PythonSemantics as SemanticProvider<I>>::Unresolved,
     /// Lexical tree navigation.
@@ -101,8 +93,6 @@ pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M> {
     pub(crate) numbers: &'f <PythonSemantics as SemanticProvider<I>>::Numbers,
     /// Bound literals reader.
     pub(crate) literals: &'f <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
-    /// Embedded annotation projection.
-    pub(crate) embedded: &'f <PythonSemantics as SemanticProvider<I>>::Embedded,
     /// File-level evaluations writer.
     pub(crate) evaluations: &'f <PythonSemantics as SemanticProvider<I>>::AnnotationEvaluation,
     /// File-level terminals writer.
@@ -113,8 +103,6 @@ pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M> {
     pub(crate) keys: &'f <PythonSemantics as SemanticProvider<I>>::KeyFacts,
     /// Whole-file expression types.
     pub(crate) types: &'f <PythonSemantics as SemanticProvider<I>>::TypeFacts,
-    /// Token layout lent by the linked walk.
-    pub(crate) layout: &'f <PythonSemantics as SemanticProvider<I>>::Layout,
     /// Finalized engine node table.
     pub(crate) table: &'f FileTree<I>,
     /// Stripped syntax AST lent for the duration of the visit.

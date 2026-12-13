@@ -12,19 +12,19 @@ use ryo_language::{Integer, Position, TreeRead as _};
 pub(crate) struct SourceLocationItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SourceLocationItem<I> => ryo_language::SourceLocation, file('f, PythonFile<'f, I>) |file, _words, rows| {
+    SourceLocationItem<I> => ryo_language::SourceLocation, file('f, PythonFile<'f, I>) readers(readers: crate::domain::keyed_rows::interface::ReadLayout) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
         let lines = &mut file.buffers.lines;
-        file.layout.line_starts(&file.syntax, lines);
+        readers.layout().line_starts(&file.syntax, lines);
         let count = u32::try_from(usize::from((file.syntax.table).element_count())).unwrap_or(u32::MAX);
         // Elements come in tree order, so each starts at or after the line the last one did.
         let mut near = 1;
         for id in (0..count).map(Position::from) {
             let span = file.nodes.span_at(&file.syntax, id);
-            let start = file.layout.line_place_near(lines, span.start, ryo_language::Count::from(near));
+            let start = readers.layout().line_place_near(lines, span.start, ryo_language::Count::from(near));
             near = usize::try_from(i64::from(start.line)).unwrap_or(1);
-            let end = file.layout.line_place_near(lines, span.end, ryo_language::Count::from(near));
+            let end = readers.layout().line_place_near(lines, span.end, ryo_language::Count::from(near));
             rows.write(Row {
                 id: file.nodes.node_cell(&file.syntax, id),
                 file: file.syntax.file,

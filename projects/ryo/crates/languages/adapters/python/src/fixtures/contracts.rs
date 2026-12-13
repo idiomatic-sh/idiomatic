@@ -11,7 +11,7 @@ use ryo_language::project::interface::ProjectUseCase;
 
 /// Walk Python with default parser settings and a quiet worker.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> crate::ProviderWalk<
+pub(crate) fn walk() -> crate::composition::ProviderWalk<
     QuietKit,
     impl SyntaxPort<QuietKit>,
     impl NotesPort,
@@ -20,6 +20,7 @@ pub(crate) fn walk() -> crate::ProviderWalk<
     impl LiteralExpressionPort,
     impl crate::domain::keyed_rows::interface::KeyedRows + Send + Sync,
     impl crate::domain::string_annotations::interface::StringAnnotations + Send + Sync,
+    crate::domain::model_names::service::ModelNamesService,
 > {
     crate::build_walk(
         PythonParserSettings::default(),

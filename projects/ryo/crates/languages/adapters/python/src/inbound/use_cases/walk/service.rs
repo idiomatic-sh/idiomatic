@@ -3,7 +3,6 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
@@ -53,7 +52,7 @@ impl<'v, I: Instruments, M: BuildModel<Instruments = I>> From<&'v mut PythonFile
     }
 }
 
-impl<N, I: Instruments, M> PythonWalkFile<'_, N, I, M> {
+impl<N, I: Instruments, M, J> PythonWalkFile<'_, N, I, M, J> {
     /// Materialize the typed index once and retain each fill's analysis state.
     fn with_python_file<R>(&mut self, run: impl FnOnce(&mut PythonFile<'_, I, M>) -> R) -> R {
         let index = self.typed.get_or_init(|| self.indexer.index_ast(self.ast));
@@ -68,7 +67,7 @@ impl<N, I: Instruments, M> PythonWalkFile<'_, N, I, M> {
             builder: self.builder,
             nodes: self.nodes,
             children: self.children,
-            names: self.names,
+
             unresolved: self.unresolved,
             lexical: self.lexical,
             shape_rows: self.shape_rows,
@@ -78,13 +77,13 @@ impl<N, I: Instruments, M> PythonWalkFile<'_, N, I, M> {
             identifiers: self.identifiers,
             numbers: self.numbers,
             literals: self.literals,
-            embedded: self.embedded,
+
             evaluations: self.evaluations,
             terminals: self.terminals,
             shapes: self.shapes,
             keys: self.keys,
             types: self.types,
-            layout: self.layout,
+
             syntax: SyntaxFile {
                 table: self.table,
                 nodes: index.nodes.get(..own).unwrap_or_default(),
@@ -388,10 +387,12 @@ fn vocabulary_of(
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
 where
+    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
         + Send
@@ -414,7 +415,7 @@ where
 
     fn render(
         &self,
-        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, I, M>,
+        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, I, M, J>,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
@@ -423,9 +424,11 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E> Fillers
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J> Fillers
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
 where
+    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
         + Send
@@ -445,7 +448,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = PythonWalkFile<'f, WalkNotes<N, I>, I, M>
+        = PythonWalkFile<'f, WalkNotes<N, I>, I, M, J>
     where
         Self: 'f;
 
@@ -471,7 +474,7 @@ where
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
-                names: target.names,
+                names: &self.ports.names,
             }
             .fill_parse(target, words, rows);
         });
@@ -491,7 +494,7 @@ where
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
-                names: target.names,
+                names: &self.ports.names,
             }
             .fill_field(target, words, rows);
         });
@@ -544,6 +547,7 @@ where
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatSpecificationReader {
+            names: &self.ports.names,
             port: &self.ports.brace_format,
             writer: &self.ports.format_spec,
         };
@@ -587,7 +591,7 @@ where
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
-                names: target.names,
+                names: &self.ports.names,
             }
             .fill_segment(target, words, demand, rows)
         })
@@ -601,6 +605,7 @@ where
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let reader = RawFieldReader {
+            names: &self.ports.names,
             policy: &self.ports.raw_format,
             port: &self.ports.format_syntax,
         };

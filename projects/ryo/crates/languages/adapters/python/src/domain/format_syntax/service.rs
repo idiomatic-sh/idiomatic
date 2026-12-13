@@ -1,4 +1,5 @@
 //! Grammar vocabulary and whole-file projection of decoded percent-format outcomes.
+//! Historical writer and scanner point identifiers are fixed for replay compatibility.
 use super::constants::INCOMPLETE;
 use super::constants::{
     DECODED_PERCENT_STRING, DOT_QUANTITY, FIXED_QUANTITY, INCOMPLETE_FORMAT, MAPPING, NO_CHARACTER,
@@ -16,25 +17,23 @@ use super::types::{FormatErrorKind, FormatSummary};
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::interface::{NodeRows, NodeWords};
+use crate::domain::node::types::RowProjection;
 use crate::domain::node::types::SyntaxFile;
 
 /// The `format_syntax` concept's implementation.
 #[derive(Clone, Debug)]
 pub(crate) struct FormatSyntaxService<I, N, W> {
-    /// File-local node identities and spans.
-    nodes: N,
-    /// Interned vocabulary for this worker.
-    names: W,
+    /// Row policies selected at the provider root.
+    projection: RowProjection<N, W>,
     /// Recording kit selected at provider construction.
     instruments: I,
 }
 
 impl<I: ryo_language::Instruments, N, W> FormatSyntaxService<I, N, W> {
     /// Bind row projection and instrumentation once for all files.
-    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+    pub(crate) const fn new(projection: RowProjection<N, W>, instruments: I) -> Self {
         Self {
-            nodes,
-            names,
+            projection,
             instruments,
         }
     }
@@ -178,20 +177,27 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }
             rows.write(ryo_language::FormatParseRow {
-                id: self.nodes.node_cell(syntax, id),
-                dialect: self.names.fixed_word(
+                id: self.projection.nodes.node_cell(syntax, id),
+                dialect: self.projection.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(PERCENT_STRING),
                 ),
-                representation: self.names.fixed_word(
+                representation: self.projection.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(DECODED_PERCENT_STRING),
                 ),
-                outcome: self.names.fixed_word(words, memo, summary.outcome),
-                error_category: self.names.fixed_word(words, memo, error.category),
+                outcome: self
+                    .projection
+                    .names
+                    .fixed_word(words, memo, summary.outcome),
+                error_category: self
+                    .projection
+                    .names
+                    .fixed_word(words, memo, error.category),
                 error_character: self
+                    .projection
                     .nodes
                     .word(words, ryo_language::NameText::from(character)),
                 error_index: error.index,
@@ -202,7 +208,7 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
                 dynamic_width: self.property_flag(summary.summary.dynamic_width),
                 dynamic_precision: self.property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
-                span: self.nodes.span_at(syntax, id),
+                span: self.projection.nodes.span_at(syntax, id),
             });
         }
         if whole == ryo_language::SyntaxCompleteness::Incomplete {
@@ -241,29 +247,35 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
                 let mut buffer = [0_u8; 4];
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                 rows.write(ryo_language::FormatFieldRow {
-                    id: self.nodes.node_cell(syntax, id),
+                    id: self.projection.nodes.node_cell(syntax, id),
                     ordinal: ryo_language::Integer::from(
                         i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                     ),
-                    argument_kind: self.names.fixed_word(
+                    argument_kind: self.projection.names.fixed_word(
                         words,
                         memo,
                         self.argument_kind(&field.argument),
                     ),
-                    mapping_key: self.nodes.word(words, self.mapping_key(&field.argument)),
+                    mapping_key: self
+                        .projection
+                        .nodes
+                        .word(words, self.mapping_key(&field.argument)),
                     conversion: self
+                        .projection
                         .nodes
                         .word(words, ryo_language::NameText::from(conversion)),
-                    width_mode: self
-                        .names
-                        .fixed_word(words, memo, self.quantity_mode(field.width)),
-                    precision_mode: self.names.fixed_word(
+                    width_mode: self.projection.names.fixed_word(
+                        words,
+                        memo,
+                        self.quantity_mode(field.width),
+                    ),
+                    precision_mode: self.projection.names.fixed_word(
                         words,
                         memo,
                         self.quantity_mode(field.precision),
                     ),
                     file: syntax.file,
-                    span: self.nodes.span_at(syntax, id),
+                    span: self.projection.nodes.span_at(syntax, id),
                 });
             }
         }

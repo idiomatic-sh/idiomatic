@@ -35,11 +35,6 @@ impl From<PythonPoint> for PointName {
 
 /// Static type selection for the linked provider's borrowed semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
-    /// Embedded annotation projection.
-    type Embedded: crate::domain::semantic_syntax::interface::WriteSemanticSyntax
-        + Send
-        + Sync
-        + 'static;
     /// Bound evaluations pass.
     type AnnotationEvaluation: crate::domain::annotation_evaluation::interface::AnnotationEvaluation
         + Send
@@ -71,8 +66,6 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + 'static;
     /// Read expression children using the provider's category policy.
     type Children: crate::domain::node_categories::interface::NodeCategories + Send + Sync + 'static;
-    /// Fixed relation labels.
-    type Names: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static;
     /// Unknown syntax values.
     type Unresolved: crate::domain::unresolved_names::interface::UnresolvedNames
         + Send
@@ -101,10 +94,6 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     type Indexer: crate::domain::node::interface::IndexAst + Send + Sync + 'static;
     /// File identifier projection.
     type Identifiers: crate::domain::node::interface::WriteNode + Send + Sync + 'static;
-    /// Token layout and pairing.
-    type Layout: crate::domain::layout_facts::interface::LayoutFacts + Send + Sync + 'static;
-    /// Columnar indentation projection.
-    type Indentation: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static;
     /// Format specification projection.
     type FormatSpec: crate::domain::standard_format_spec::interface::StandardFormatSpec
         + Send

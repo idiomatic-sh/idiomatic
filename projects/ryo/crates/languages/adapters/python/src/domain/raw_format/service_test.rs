@@ -31,9 +31,17 @@ fn subject(token: Input) -> &'static str {
     Box::leak(
         format!(
             "{:?}",
-            crate::raw_format(crate::fixtures::contract::QuietKit)
-                .body(RawFormatToken(token))
-                .map(|each| each.0)
+            super::service::RawFormatService::new(
+                crate::domain::node::service::NodeService,
+                crate::domain::model_names::service::ModelNamesService,
+                crate::composition::format_syntax(
+                    crate::domain::model_names::service::ModelNamesService,
+                    crate::fixtures::contract::QuietKit
+                ),
+                crate::fixtures::contract::QuietKit
+            )
+            .body(RawFormatToken(token))
+            .map(|each| each.0)
         )
         .into_boxed_str(),
     )

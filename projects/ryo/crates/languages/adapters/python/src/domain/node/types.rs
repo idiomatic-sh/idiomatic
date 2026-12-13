@@ -191,3 +191,12 @@ pub(crate) struct IdentifierWriter<I, N> {
     /// Recording kit for the worker.
     pub(crate) instruments: I,
 }
+
+/// Node identities and vocabulary selected together for syntax projections.
+#[derive(Clone, Debug)]
+pub(crate) struct RowProjection<N, W> {
+    /// File-local node identities and spans.
+    pub(crate) nodes: N,
+    /// Interned vocabulary chosen for this worker.
+    pub(crate) names: W,
+}

@@ -101,7 +101,7 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, W, J> {
     /// Catalog dispatch bound to the worker's recording kit.
     pub(crate) fills: D,
     /// Lazy semantic stages selected by the provider.
@@ -113,7 +113,7 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E> {
     /// Expression child selection.
     pub(crate) children: <PythonSemantics as SemanticProvider<I>>::Children,
     /// Fixed relation labels.
-    pub(crate) names: <PythonSemantics as SemanticProvider<I>>::Names,
+    pub(crate) names: W,
     /// Unknown syntax values.
     pub(crate) unresolved: <PythonSemantics as SemanticProvider<I>>::Unresolved,
     /// Lexical tree navigation.
@@ -146,10 +146,8 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E> {
     pub(crate) renderer: crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
     pub(crate) types: <PythonSemantics as SemanticProvider<I>>::TypeFacts,
-    /// File-level layout analysis.
-    pub(crate) layout: <PythonSemantics as SemanticProvider<I>>::Layout,
     /// The reader for the named indentation relation.
-    pub(crate) indentation: <PythonSemantics as SemanticProvider<I>>::Indentation,
+    pub(crate) indentation: J,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: <PythonSemantics as SemanticProvider<I>>::Language,
     /// Classifies type expressions for each batch of string hosts.
@@ -168,8 +166,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E> {
     pub(crate) percent: C,
     /// Writer of parsed string annotation carriers.
     pub(crate) literal_writer: E,
-    /// Embedded annotation projection.
-    pub(crate) embedded: <PythonSemantics as SemanticProvider<I>>::Embedded,
     /// Grammar shared by the raw segment and field readers.
     pub(crate) raw_format: P,
     /// The percent-format parser adapter.
@@ -294,9 +290,11 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E> WalkUseCase
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J> WalkUseCase
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
 where
+    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
         + Send
@@ -314,7 +312,7 @@ where
     // The visit borrows exactly the file state consumed by this walk's fillers.
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
-            File<'f> = PythonWalkFile<'f, WalkNotes<N, I>, I, M>,
+            File<'f> = PythonWalkFile<'f, WalkNotes<N, I>, I, M, J>,
         >,
 {
     type Scratch = PythonWalkScratch;
@@ -493,7 +491,7 @@ where
                     indexer: &self.ports.indexer,
                     nodes: &self.ports.nodes,
                     children: &self.ports.children,
-                    names: &self.ports.names,
+
                     unresolved: &self.ports.unresolved,
                     lexical: &self.ports.lexical,
                     shape_rows: &self.ports.shape_rows,
@@ -503,13 +501,13 @@ where
                     identifiers: &self.ports.identifiers,
                     numbers: &self.ports.numbers,
                     literals: &self.ports.literals,
-                    embedded: &self.ports.embedded,
+
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,
                     shapes: &self.ports.shapes,
                     keys: &self.ports.keys,
                     types: &self.ports.types,
-                    layout: &self.ports.layout,
+
                     indentation: &self.ports.indentation,
                     notes: &self.ports.notes,
                 };
@@ -592,8 +590,11 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E> PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J>
+    PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
 where
+    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
         + Send

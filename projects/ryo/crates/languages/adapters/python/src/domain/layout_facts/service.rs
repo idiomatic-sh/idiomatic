@@ -24,8 +24,7 @@ pub(crate) struct LayoutFactsService<I, N, T> {
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node::interface::NodePositions + crate::domain::node::interface::NodeRange,
-    T: crate::domain::token_links::interface::ScanLinks
-        + crate::domain::token_links::interface::TokenLinks,
+    T: crate::domain::token_links::interface::TokenLinks,
 > LayoutFactsService<I, N, T>
 {
     /// Binds the measuring kit at link time.
@@ -117,8 +116,7 @@ impl<
 impl<
     I: ryo_language::Instruments,
     N: crate::domain::node::interface::NodePositions + crate::domain::node::interface::NodeRange,
-    T: crate::domain::token_links::interface::ScanLinks
-        + crate::domain::token_links::interface::TokenLinks,
+    T: crate::domain::token_links::interface::TokenLinks,
 > LayoutFacts for LayoutFactsService<I, N, T>
 {
     fn links(&self) -> &impl crate::domain::token_links::interface::TokenLinks {

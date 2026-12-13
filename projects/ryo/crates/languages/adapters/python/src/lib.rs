@@ -4,16 +4,20 @@
 pub(crate) mod inbound;
 pub(crate) mod outbound;
 
+mod composition;
 mod domain;
 pub mod settings;
 mod types;
 
+use composition::{
+    ProviderWalk, format_syntax, indent_region, layout_facts, literal_expression_parsing,
+    semantic_syntax,
+};
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::binding_facts::interface::BindingFacts;
 use domain::expression_shapes::service::ExpressionShapesService;
 use domain::expression_types::service::ExpressionTypesService;
 use domain::keyed_rows::interface::KeyedRows;
-use domain::layout_facts::service::LayoutFactsService;
 use domain::lexical_facts::interface::LexicalFacts;
 use domain::lookup_path::interface::LookupPath;
 use domain::model::service::ModelService;
@@ -236,9 +240,13 @@ where
         view,
         lexical,
         bindings,
-        names,
+        names.clone(),
         NodeService,
-        diagnostics,
+        domain::keyed_rows::types::SyntaxReaders {
+            diagnostics,
+            layout: layout_facts(names.clone(), instruments.clone()),
+            embedded: semantic_syntax(names, instruments.clone()),
+        },
         instruments,
     )
 }
@@ -289,35 +297,6 @@ where
         NodeService,
         ModelNamesService,
         ryo_language::DecodedService,
-        instruments,
-    )
-}
-
-/// Select physical token traversal and pairing together.
-fn layout_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Layout
-where
-    I: Instruments,
-{
-    LayoutFactsService::new(
-        NodeService,
-        domain::token_links::service::TokenLinksService::new(
-            NodeService,
-            ModelNamesService,
-            instruments.clone(),
-        ),
-        instruments,
-    )
-}
-
-/// Select the layout scanner used for named indentation rows.
-fn indent_region<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Indentation
-where
-    I: Instruments,
-{
-    domain::indent_region::service::IndentRegionService::new(
-        layout_facts(instruments.clone()),
-        NodeService,
-        ryo_language::CellsService,
         instruments,
     )
 }
@@ -393,104 +372,11 @@ where
     StandardLibraryService::new(NodeService, name_facts(instruments.clone()), instruments)
 }
 
-/// Bind the `format_syntax` projection to the provider recording kit.
-fn format_syntax<I>(
-    instruments: I,
-) -> domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>
-where
-    I: Instruments,
-{
-    domain::format_syntax::service::FormatSyntaxService::new(
-        NodeService,
-        ModelNamesService,
-        instruments,
-    )
-}
-
-/// Bind the `literal_expression_parsing` projection to the provider recording kit.
-fn literal_expression_parsing<I>(
-    instruments: I,
-) -> domain::literal_expression_parsing::service::LiteralExpressionParsingService<
-    I,
-    NodeService,
-    ModelNamesService,
->
-where
-    I: Instruments,
-{
-    domain::literal_expression_parsing::service::LiteralExpressionParsingService::new(
-        NodeService,
-        ModelNamesService,
-        instruments,
-    )
-}
-
-/// Bind the `semantic_syntax` projection to the provider recording kit.
-fn semantic_syntax<I>(
-    instruments: I,
-) -> domain::semantic_syntax::service::SemanticSyntaxService<I, NodeService, ModelNamesService>
-where
-    I: Instruments,
-{
-    domain::semantic_syntax::service::SemanticSyntaxService::new(
-        NodeService,
-        ModelNamesService,
-        instruments,
-    )
-}
-
-/// Bind the `raw_format` projection to the provider recording kit.
-fn raw_format<I>(
-    instruments: I,
-) -> domain::raw_format::service::RawFormatService<
-    I,
-    NodeService,
-    ModelNamesService,
-    domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>,
->
-where
-    I: Instruments,
-{
-    domain::raw_format::service::RawFormatService::new(
-        NodeService,
-        ModelNamesService,
-        format_syntax(instruments.clone()),
-        instruments,
-    )
-}
-
-/// Concrete worker graph selected for Python at the provider root.
-type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
-    WalkPorts<
-        S,
-        N,
-        I,
-        B,
-        F,
-        L,
-        <PythonSemantics as SemanticProvider<I>>::Builder,
-        ryo_language::FillService<I, ryo_language::CatalogService, R>,
-        A,
-        domain::raw_format::service::RawFormatService<
-            I,
-            NodeService,
-            ModelNamesService,
-            domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>,
-        >,
-        domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>,
-        domain::literal_expression_parsing::service::LiteralExpressionParsingService<
-            I,
-            NodeService,
-            ModelNamesService,
-        >,
-    >,
->;
-
 /// Bind the syntax worker and its semantic passes for both entry points.
-fn build_walk<I>(
+fn build_walk<I, W>(
     settings: PythonParserSettings,
     instruments: I,
-    names: impl ModelNames + Clone + Send + Sync + 'static,
+    names: W,
     diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
 ) -> ProviderWalk<
     I,
@@ -501,19 +387,22 @@ fn build_walk<I>(
     impl outbound::literal_expression::interface::LiteralExpressionPort,
     impl KeyedRows + Send + Sync,
     impl StringAnnotations + Send + Sync,
+    W,
 >
 where
     I: Instruments,
+    W: ModelNames + Clone + Send + Sync + 'static,
 {
     let builder = model_builder(instruments.clone());
     let lexical = lexical_facts(builder.clone(), names.clone(), instruments.clone());
     let readers = semantic_rows(
         builder.clone(),
         lexical.clone(),
-        names,
+        names.clone(),
         diagnostics,
         instruments.clone(),
     );
+    let percent = format_syntax(names.clone(), instruments.clone());
     PythonWalk {
         ports: WalkPorts {
             fills: ryo_language::FillService::with_readers(
@@ -525,7 +414,7 @@ where
             children: domain::node_categories::service::NodeCategoriesService::new(
                 instruments.clone(),
             ),
-            names: ModelNamesService,
+            names: names.clone(),
             unresolved: UnresolvedNamesService,
             lexical: ModelLexicalService,
             shape_rows: shape_rows(instruments.clone()),
@@ -556,13 +445,12 @@ where
                 type_rows(instruments.clone()),
                 instruments.clone(),
             ),
-            layout: layout_facts(instruments.clone()),
-            indentation: indent_region(instruments.clone()),
+            indentation: indent_region(names.clone(), instruments.clone()),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
                 builder.clone(),
                 lexical,
                 ModelLexicalService,
-                semantic_syntax(instruments.clone()),
+                semantic_syntax(names.clone(), instruments.clone()),
                 instruments.clone(),
             ),
             builder,
@@ -579,14 +467,15 @@ where
             },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(instruments.clone()),
-            raw_format: raw_format(instruments.clone()),
-            percent: format_syntax(instruments.clone()),
-            literal_writer: literal_expression_parsing(instruments.clone()),
-            embedded: semantic_syntax(instruments.clone()),
-            format_syntax: ruff_literal_cformat(
-                format_syntax(instruments.clone()),
+            raw_format: domain::raw_format::service::RawFormatService::new(
+                NodeService,
+                names.clone(),
+                percent.clone(),
                 instruments.clone(),
             ),
+            percent: percent.clone(),
+            literal_writer: literal_expression_parsing(names, instruments.clone()),
+            format_syntax: ruff_literal_cformat(percent, instruments.clone()),
             literal_expression: ruff_string_annotation(instruments),
         },
     }
@@ -718,8 +607,6 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type Embedded =
-        domain::semantic_syntax::service::SemanticSyntaxService<I, NodeService, ModelNamesService>;
     type AnnotationEvaluation = AnnotationEvaluationService<I, NodeService>;
     type ShapeFacts = domain::shape_facts::service::ShapeFactsService<
         I,
@@ -747,7 +634,6 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     >;
     type Nodes = NodeService;
     type Children = domain::node_categories::service::NodeCategoriesService<I>;
-    type Names = ModelNamesService;
     type Unresolved = UnresolvedNamesService;
     type Lexical = ModelLexicalService;
     type ExpressionShapes = ExpressionShapesService<I, NodeService>;
@@ -756,17 +642,6 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type StandardLibrary = StandardLibraryService<I, NodeService, Self::NameFacts>;
     type Indexer = NodeService;
     type Identifiers = <NodeService as domain::node::interface::Node>::Writer<I>;
-    type Layout = LayoutFactsService<
-        I,
-        NodeService,
-        domain::token_links::service::TokenLinksService<I, NodeService, ModelNamesService>,
-    >;
-    type Indentation = domain::indent_region::service::IndentRegionService<
-        I,
-        Self::Layout,
-        NodeService,
-        ryo_language::CellsService,
-    >;
     type FormatSpec = domain::standard_format_spec::service::StandardFormatSpecService<
         I,
         NodeService,

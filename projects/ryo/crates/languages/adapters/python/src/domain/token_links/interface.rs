@@ -6,7 +6,7 @@ use crate::domain::node::types::SyntaxFile;
 use ryo_language::NameText;
 
 /// The `token_links` concept interface.
-pub(crate) trait TokenLinks {
+pub(crate) trait TokenLinks: ScanLinks {
     /// One row of the relation: a link between two tokens, its kind written by its handle.
     fn link_row(
         &self,

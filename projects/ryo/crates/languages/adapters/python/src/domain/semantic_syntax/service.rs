@@ -1,4 +1,5 @@
 //! Select parsed annotation expressions using lexical typing context, never lint rules.
+//! Historical writer and scanner point identifiers are fixed for replay compatibility.
 use super::constants::{
     ANNOTATED, CAST, LITERAL, NEW_TYPE, TYPE_ALIAS, TYPE_VAR, TYPING, TYPING_EXTENSIONS,
 };
@@ -7,6 +8,7 @@ use super::interface::SemanticSyntax;
 use super::types::{TypeContext, TypingForm};
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::node::interface::{NodeIdentity, NodeRows};
+use crate::domain::node::types::RowProjection;
 use ryo_language::TreeRead as _;
 
 use crate::domain::model_names::types::FixedWords;
@@ -168,20 +170,17 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
 /// The `semantic_syntax` concept's implementation.
 #[derive(Clone, Debug)]
 pub(crate) struct SemanticSyntaxService<I, N, W> {
-    /// File-local node identities and spans.
-    nodes: N,
-    /// Interned vocabulary for this worker.
-    names: W,
+    /// Row policies selected at the provider root.
+    projection: RowProjection<N, W>,
     /// Recording kit selected at provider construction.
     instruments: I,
 }
 
 impl<I: ryo_language::Instruments, N, W> SemanticSyntaxService<I, N, W> {
     /// Bind row projection and instrumentation once for all files.
-    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+    pub(crate) const fn new(projection: RowProjection<N, W>, instruments: I) -> Self {
         Self {
-            nodes,
-            names,
+            projection,
             instruments,
         }
     }
@@ -259,16 +258,17 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeIdentity, W: ModelNames>
         for segment in segments {
             let span = (syntax.table).span_of(segment.root);
             rows.write(Row {
-                root: self.nodes.node_cell(syntax, segment.root),
-                host: self
-                    .nodes
-                    .node_cell(syntax, self.nodes.table_id(segments, segment.host)),
-                context: self.names.fixed_word(
+                root: self.projection.nodes.node_cell(syntax, segment.root),
+                host: self.projection.nodes.node_cell(
+                    syntax,
+                    self.projection.nodes.table_id(segments, segment.host),
+                ),
+                context: self.projection.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(DEFERRED_CONTEXT),
                 ),
-                mapping: self.names.fixed_word(
+                mapping: self.projection.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(match segment.mapping {

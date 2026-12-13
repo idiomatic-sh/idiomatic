@@ -29,8 +29,11 @@ fn subject((): Input) -> &'static str {
     .into_iter()
     .map(|each| {
         <&str>::from(
-            crate::literal_expression_parsing(crate::fixtures::contract::QuietKit)
-                .outcome_name(each),
+            crate::composition::literal_expression_parsing(
+                crate::domain::model_names::service::ModelNamesService,
+                crate::fixtures::contract::QuietKit,
+            )
+            .outcome_name(each),
         )
     })
     .collect();

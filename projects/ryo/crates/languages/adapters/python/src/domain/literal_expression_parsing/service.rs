@@ -1,9 +1,11 @@
 //! Reconstruct preserved logical string carriers and cache only syntactic outcomes.
+//! Historical writer and scanner point identifiers are fixed for replay compatibility.
 use super::constants;
 use super::interface::LiteralExpressionParsing;
 use super::types::{LiteralAnswer, LiteralParseOutcome};
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::node::interface::NodeRows;
+use crate::domain::node::types::RowProjection;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
@@ -15,20 +17,17 @@ pub(crate) const INCOMPLETE: &str = constants::INCOMPLETE;
 /// The `literal_expression_parsing` concept's implementation.
 #[derive(Clone, Debug)]
 pub(crate) struct LiteralExpressionParsingService<I, N, W> {
-    /// File-local node identities and spans.
-    nodes: N,
-    /// Interned vocabulary for this worker.
-    names: W,
+    /// Row policies selected at the provider root.
+    projection: RowProjection<N, W>,
     /// Recording kit selected at provider construction.
     instruments: I,
 }
 
 impl<I: ryo_language::Instruments, N, W> LiteralExpressionParsingService<I, N, W> {
     /// Bind row projection and instrumentation once for all files.
-    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+    pub(crate) const fn new(projection: RowProjection<N, W>, instruments: I) -> Self {
         Self {
-            nodes,
-            names,
+            projection,
             instruments,
         }
     }
@@ -75,17 +74,18 @@ impl<I: ryo_language::Instruments, N: NodeRows, W: ModelNames>
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }
             rows.write(ryo_language::LiteralExpressionParseRow {
-                id: self.nodes.node_cell(syntax, id),
-                dialect: self.names.fixed_word(
+                id: self.projection.nodes.node_cell(syntax, id),
+                dialect: self.projection.names.fixed_word(
                     words,
                     memo,
                     NameText::from(constants::PYTHON_STRING_ANNOTATION),
                 ),
                 outcome: self
+                    .projection
                     .names
                     .fixed_word(words, memo, self.outcome_name(outcome)),
                 file: syntax.file,
-                span: self.nodes.span_at(syntax, id),
+                span: self.projection.nodes.span_at(syntax, id),
             });
         }
         if whole == ryo_language::SyntaxCompleteness::Incomplete {

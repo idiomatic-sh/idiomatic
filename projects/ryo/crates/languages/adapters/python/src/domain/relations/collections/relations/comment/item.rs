@@ -14,10 +14,10 @@ pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `comment` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    CommentItem<I> => ryo_language::Comment, file('f, PythonFile<'f, I>) |file, words, rows| {
+    CommentItem<I> => ryo_language::Comment, file('f, PythonFile<'f, I>) readers(readers: crate::domain::keyed_rows::interface::ReadLayout) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Comment as ryo_language::RelationsItem>::Row;
-        for TokenAt { id, token } in file.layout.tokens(&file.syntax) {
+        for TokenAt { id, token } in readers.layout().tokens(&file.syntax) {
             if token != Lexed::Comment {
                 continue;
             }
