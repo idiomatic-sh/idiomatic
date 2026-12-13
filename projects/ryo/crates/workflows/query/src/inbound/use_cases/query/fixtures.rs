@@ -221,7 +221,7 @@ impl Scan for FakeScan {
 }
 
 /// Self-contained fake [`CrossFile`] emitting scripted cross-file answers when called.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct FakeCrossFile {
     /// Shared with the query under test.
     pub(crate) recorder: Recorder,
@@ -256,6 +256,15 @@ impl ryo_engine::CrossFileEnv for FakeCrossFileEnv {
 }
 
 impl FakeCrossFile {
+    /// Keep the caller's recorder for project population and handover.
+    pub(crate) fn new(recorder: Recorder) -> Self {
+        Self {
+            recorder,
+            calls: Arc::default(),
+            emit_word: None,
+        }
+    }
+
     fn backend(&self) -> ryo_engine::CrossFileService<FakeCrossFileEnv> {
         let rec = self.recorder.clone();
         ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<FakeCrossFileEnv> {
@@ -722,10 +731,7 @@ pub(crate) fn build_use_case(
     let use_case = QueryUseCaseImpl::<TestQueryEnv>::new(
         QueryPorts {
             scan,
-            cross_file: FakeCrossFile {
-                recorder: rec.clone(),
-                ..FakeCrossFile::default()
-            },
+            cross_file: FakeCrossFile::new(rec.clone()),
             language: FakeLanguage,
             load,
             corpus: CorpusFake::from_files(Vec::new()),

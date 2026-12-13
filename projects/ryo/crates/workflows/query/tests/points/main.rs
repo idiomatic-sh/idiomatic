@@ -356,7 +356,6 @@ impl LanguagePort for PointsLanguage {
 struct PointsCrossFile(TestInstruments);
 
 /// Worker types for the real population and handover services.
-/// Worker types for the real population and handover services.
 struct CfEnv;
 impl CrossFileEnv for CfEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<TestInstruments>;

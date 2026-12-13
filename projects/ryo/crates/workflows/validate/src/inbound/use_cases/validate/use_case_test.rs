@@ -56,14 +56,14 @@ fn located_origin(source: &str, start: usize, end: usize) -> QueryOrigin {
 
 struct ScriptedLanguage {
     kinds: KindVocabularies,
-    connections: Vec<LanguageConnection<instrumentation::Off>>,
+    connections: Vec<LanguageConnection<NoopInstruments>>,
     log: Option<CallLog>,
 }
 
 impl ScriptedLanguage {
     const fn new(
         kinds: KindVocabularies,
-        connections: Vec<LanguageConnection<instrumentation::Off>>,
+        connections: Vec<LanguageConnection<NoopInstruments>>,
         log: Option<CallLog>,
     ) -> Self {
         Self {
@@ -75,7 +75,7 @@ impl ScriptedLanguage {
 }
 
 impl LanguagePort for ScriptedLanguage {
-    type Instruments = instrumentation::Off;
+    type Instruments = NoopInstruments;
     fn kind_vocabularies(&self) -> KindVocabularies {
         if let Some(entries) = &self.log {
             entries.push(CallStep::Kinds);

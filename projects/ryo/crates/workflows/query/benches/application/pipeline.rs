@@ -377,7 +377,7 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
 }
 
 /// Fake `CrossFile` returning one cross-file answer per closed rule.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct ReplayCrossFile<I>(pub(crate) I);
 
 impl<I: Instruments> ReplayCrossFile<I> {

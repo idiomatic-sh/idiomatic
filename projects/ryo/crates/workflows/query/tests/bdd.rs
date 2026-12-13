@@ -298,10 +298,9 @@ impl MissingContribution for BddMissing {
 }
 
 /// Cross-file test double for BDD scenarios.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct BddCrossFile(Recorder);
 
-/// Worker types for the real population and handover services.
 /// Worker types for the real population and handover services.
 struct BddCrossFileEnv;
 impl CrossFileEnv for BddCrossFileEnv {

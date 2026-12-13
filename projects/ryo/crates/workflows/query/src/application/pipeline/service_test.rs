@@ -424,7 +424,7 @@ impl MissingContribution for MatrixMissing {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct MatrixCrossFile(Recorder);
 
 struct CfEnv;

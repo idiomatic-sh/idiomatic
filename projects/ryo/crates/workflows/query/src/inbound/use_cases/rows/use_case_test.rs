@@ -193,7 +193,7 @@ impl Scan for RowsFakeScan {
 }
 
 /// Minimal fake `CrossFile` for `rows` tests.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct RowsFakeCrossFile(Recorder);
 
 /// Minimal missing-contribution adapter.

@@ -217,30 +217,26 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Trees = ryo_tree::FileTreeFactory<InnerOff>;
-    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
-    type Language = ReplayLanguage<InnerOff>;
+    type Trees = ryo_tree::FileTreeFactory<I>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
+    type Language = ReplayLanguage<I>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<InnerOff>;
+    type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<
-        KernelsService<CompareService<InnerOff>, InnerOff>,
-        StopsService<InnerOff>,
-        InnerOff,
-    >;
-    type Locate = LocateService<InnerOff>;
+    type Run = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
+    type Locate = LocateService<I>;
     type Spread = SchedulerCrossFileSpread<S, I>;
-    type Budget = UnboundedBudget<InnerOff>;
+    type Budget = UnboundedBudget<I>;
     type Missing = ReplayMissing;
-    type Instruments = InnerOff;
+    type Instruments = I;
 }
 
 /// Prepared state for [`SpreadReplay`].
@@ -359,28 +355,28 @@ where
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
             language: ReplayLanguage(PhantomData),
-            dictionaries: ryo_symbols::DictionaryFactory::new(InnerOff),
-            trees: ryo_tree::FileTreeFactory::new(InnerOff),
+            dictionaries: ryo_symbols::DictionaryFactory::new(state.kit.clone()),
+            trees: ryo_tree::FileTreeFactory::new(state.kit.clone()),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(InnerOff),
+            operators: OperatorCatalogService::new(state.kit.clone()),
             symbols: SymbolTableService,
             run: RunService::new(
-                KernelsService::new(CompareService::new(InnerOff), InnerOff),
-                StopsService::new(InnerOff),
-                InnerOff,
+                KernelsService::new(CompareService::new(state.kit.clone()), state.kit.clone()),
+                StopsService::new(state.kit.clone()),
+                state.kit.clone(),
             ),
-            locate: LocateService::new(InnerOff),
+            locate: LocateService::new(state.kit.clone()),
             spread: SchedulerCrossFileSpread::new(sched, state.kit.clone()),
-            budget: UnboundedBudget::new(InnerOff),
+            budget: UnboundedBudget::new(state.kit.clone()),
             missing: ReplayMissing,
             projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
-                InnerOff,
+                ryo_relations::cells::service::RowEncoder::new(state.kit.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(state.kit.clone()),
+                state.kit.clone(),
             ),
-            instruments: InnerOff,
+            instruments: state.kit.clone(),
         });
         let root = RootPath::from("/repo".to_owned());
         let scope = ProjectSearchScope::Undeclared;

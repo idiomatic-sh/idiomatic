@@ -523,10 +523,7 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, _, _>>::new(
             QueryPorts {
                 scan,
-                cross_file: FakeCrossFile {
-                    recorder: rec.clone(),
-                    ..FakeCrossFile::default()
-                },
+                cross_file: FakeCrossFile::new(rec.clone()),
                 language: FakeLanguage,
                 load: CountingKernelLoad::new(),
                 corpus: CorpusFake::from_files(Vec::new()),
@@ -654,10 +651,7 @@ fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
     let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>>::new(
         QueryPorts {
             scan: RichScan::new(),
-            cross_file: FakeCrossFile {
-                recorder: rec.clone(),
-                ..FakeCrossFile::default()
-            },
+            cross_file: FakeCrossFile::new(rec.clone()),
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: CorpusFake::from_files(Vec::new()),
@@ -1040,10 +1034,7 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let uc = QueryUseCaseImpl::<RealEnv<_, _, _>>::new(
         QueryPorts {
             scan,
-            cross_file: FakeCrossFile {
-                recorder: kit.clone(),
-                ..FakeCrossFile::default()
-            },
+            cross_file: FakeCrossFile::new(kit.clone()),
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: ignore_corpus(
