@@ -32,7 +32,7 @@ where
     CheckService::new(
         SyntaxService::new(kit.clone()),
         CatalogService,
-        OperatorCatalogService::new(kit.clone()),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
         kit,
     )
 }

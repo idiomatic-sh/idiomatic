@@ -7,7 +7,7 @@ use instrumentation::Off;
 
 #[test]
 fn domain_comparing_collections_comparisons_float_text_item_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "numbers_written_as_text_compare_as_numbers",

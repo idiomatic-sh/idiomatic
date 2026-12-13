@@ -322,8 +322,13 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         dictionaries: ryo_symbols::DictionaryFactory::new(Off),
         pass: ScreeningPassService::new(screen_service(Off), SymbolTableService, Off),
         run: RunService::new(
-            KernelsService::new(CompareService::new(Off), Off),
-            StopsService::new(Off),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
+            StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
         stores: Store::default(),
@@ -332,7 +337,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         locate: LocateService::new(Off),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: HostOpeners {
             walk: Arc::new(

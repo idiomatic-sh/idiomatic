@@ -22,7 +22,7 @@ fn relation_resolution_records_catalog_base_steps() {
         "r0",
         "let c = select id, file, span from \"comment\";\nemit c subject \"file\" key(\"span\");",
     );
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -54,7 +54,7 @@ fn missing_relation_closes_resolution_without_interning_an_input() {
     let log = TestEventLog::default();
     let owner = ExpansionService::new(
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),
     );
     let point = "ryo_plan::expansion::concepts::relations::service::resolve_relation";

@@ -33,7 +33,7 @@ fn ordered_join_and_binary_arity() {
         ],
         &actual,
     );
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let shape = test_dispatch::numeric_shape(2);
     let union = OperatorCall::Union(crate::UnionArguments {
         left: 0.into(),
@@ -190,7 +190,7 @@ fn missing_unary_and_binary_columns_preserve_diagnostics() {
     use crate::OperatorName::{Project, Select};
     let number = named("0", CellKind::Number);
     let span = named("0", CellKind::Span);
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     for (call, shape) in invalid_unary()
         .into_iter()
         .zip([&number, &number, &span, &span])
@@ -277,7 +277,7 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         slot: 0.into(),
     };
     let relations = [source(11, Relation::Function), source(17, Relation::Scope)];
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let mut collected = Vec::new();
     for kind in [
         OperatorName::Select,
@@ -312,9 +312,10 @@ fn six_positive_operators_report_their_scoped_source_reads() {
         service::emit(&mut logical, 3.into(), id, 0.into());
         let mut words =
             DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-        let plan = crate::PrepareService::new(test_worker::kernels(Off), Off)
-            .prepare(&logical, &[], &mut words)
-            .unwrap();
+        let plan =
+            crate::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
+                .prepare(&logical, &[], &mut words)
+                .unwrap();
         assert_eq!(service::refused(&plan).len(), 0);
         let mut reads = service::rule_demands(&plan, 3.into())
             .iter()

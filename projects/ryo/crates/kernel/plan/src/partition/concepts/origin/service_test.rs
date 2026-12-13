@@ -46,7 +46,7 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         "r0",
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

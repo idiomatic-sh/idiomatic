@@ -34,6 +34,7 @@ use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate, SuccessorInteger};
 
 /// The scalar implementation registered for this function.
+#[derive(Clone, Debug)]
 pub(crate) struct IntegerSuccessorItem;
 impl FunctionsItem for IntegerSuccessorItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::IntegerSuccessor;

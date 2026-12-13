@@ -75,13 +75,17 @@ impl<I: Instruments> LoadEnv for BenchLoadEnv<I> {
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
@@ -95,7 +99,16 @@ where
     I: Instruments,
 {
     let parse = ParseService::new(SyntaxService::<BenchSyntaxEnv>::new(Off), Off);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    );
     LoadService::<BenchLoadEnv<I>>::new(
         parse,
         build_lower(),

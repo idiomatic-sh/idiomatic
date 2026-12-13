@@ -17,8 +17,8 @@ use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
 use ryo_language::SourcePath;
 use ryo_operators::{
-    CompareService, InputNumber, KernelsService, LogicalNode, OperatorCall, PlanInput,
-    PlanInputList, Prepare as _, PrepareService, PreparedProgram, ProjectArguments, StepScope,
+    InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
+    PreparedProgram, ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::FileId;
@@ -52,8 +52,8 @@ fn prepared_for_shape(shape: Shape) -> PreparedProgram {
             scope: StepScope::PerFile,
         },
     );
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = crate::scan::service_test::test_kernels();
+    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(Off),
         &FrozenDictionary::default(),

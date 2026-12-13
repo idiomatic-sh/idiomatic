@@ -252,15 +252,15 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
         ParseService::new(SyntaxService::<ReplaySyntaxEnv>::new(InnerOff), InnerOff),
         LowerService::<ReplayLoadLowerEnv>::new(LowerParts {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(InnerOff),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             expand: ryo_plan::ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(InnerOff),
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
                 InnerOff,
             ),
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
-                CompareService::new(InnerOff),
+                CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
                 InnerOff,
             ),
             typing: ryo_plan::TypingService::new(
@@ -274,7 +274,13 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             instruments: InnerOff,
         }),
         PrepareService::new(
-            KernelsService::new(CompareService::new(InnerOff), InnerOff),
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+                InnerOff,
+            ),
             InnerOff,
         ),
         TermsService,

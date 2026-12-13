@@ -17,7 +17,7 @@ fn select_marks_marks_semijoin_and_pushdown() {
                  let p = project(from=j, columns=[\"id\", \"file\", \"span\"]);\n\
                  emit p subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -51,7 +51,7 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
                  let f = select aid as id, file, span from j where aid = bid and kind = \"call\";\n\
                  emit f subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -84,7 +84,7 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
                  let u2 = union(left=u1, right=a);\n\
                  emit u2 subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

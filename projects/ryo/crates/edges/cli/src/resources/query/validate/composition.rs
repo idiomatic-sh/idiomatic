@@ -70,7 +70,7 @@ where
 {
     let kit = edge.kit.clone();
     let syntax = SyntaxService::<ValidateSyntax<I>>::new(kit.clone());
-    let operators = OperatorCatalogService::new(kit.clone());
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
     let check = CheckService::<ValidateCheck<I>>::new(
         syntax,
         CatalogService,
@@ -83,7 +83,7 @@ where
         expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(kit.clone()),
+            CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
         typing: ryo_plan::TypingService::new(

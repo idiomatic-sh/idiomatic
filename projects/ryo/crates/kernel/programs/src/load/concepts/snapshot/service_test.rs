@@ -57,8 +57,8 @@ impl BindEnv for RealBindEnv {
 fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
     let syntax = SyntaxService::<TestEnv>::new(Off);
     let parse = ParseService::new(syntax, Off);
-    let compare = CompareService::new(Off);
-    let operators = OperatorCatalogService::new(Off);
+    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let lower_load = LowerService::<TestEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
@@ -79,8 +79,26 @@ fn real_services() -> (LoadService<RealLoadEnv>, BindService<RealBindEnv>) {
         partition: PartitionService::new(Off),
         instruments: Off,
     });
-    let prepare_load = PrepareService::new(KernelsService::new(compare.clone(), Off), Off);
-    let prepare_bind = PrepareService::new(KernelsService::new(compare, Off), Off);
+    let prepare_load = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            compare.clone(),
+            Off,
+        ),
+        Off,
+    );
+    let prepare_bind = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            compare,
+            Off,
+        ),
+        Off,
+    );
     (
         LoadService::new(
             parse,

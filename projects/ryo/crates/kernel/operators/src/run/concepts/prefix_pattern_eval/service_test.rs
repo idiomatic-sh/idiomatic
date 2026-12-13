@@ -130,7 +130,7 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
         TextCarriage::Carries,
     ];
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::StopsService::new(kit.clone());
+    let owner = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
     let input = PrefixPassInput {
         tree: &tree,
         source: OpenFileBytes::from(source.as_slice()),
@@ -165,7 +165,7 @@ fn eval_pending_matcher_defers_over_budget_and_then_finds_parent_child_pair() {
 fn select_rarest_anchor_breaks_ties_and_declines_missing_registers() {
     use crate::run::concepts::prefix_match::interface::AnchorSelection as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::StopsService::new(kit.clone());
+    let owner = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
     let mut pattern = build_parent_child_pattern();
     let choose = |candidate: &TreePattern| {
         owner

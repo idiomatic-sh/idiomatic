@@ -158,7 +158,7 @@ impl ScreenFile for CountingWordFile {
 }
 
 fn compiled_regex_pattern(pattern: &str) -> CompiledPattern {
-    let bound = CompareService::new(Off)
+    let bound = CompareService::new(ryo_operators::FunctionItems::all(), Off)
         .bind(Function::Matches, TextBytes::from(pattern.as_bytes()))
         .expect("valid regex");
     CompiledPattern {

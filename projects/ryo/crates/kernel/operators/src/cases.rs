@@ -148,11 +148,11 @@ pub(crate) fn check_operator<T>(
         .expect("one authored fixture for this member");
     assert!(selected.next().is_none(), "ambiguous authored fixture");
     let kit = instrumentation::recording::Recorder::default();
-    let catalog = OperatorCatalogService::new(kit.clone());
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), kit.clone());
     assert_eq!(T::NAME, expected, "concrete operator identity");
     assert_eq!(catalog.name(call), expected);
     let ids = crate::StepInputs(sources.iter().copied().map(Into::into).collect());
-    assert_eq!(T::inputs(args), ids, "ordered producer references");
+    assert_eq!(subject.inputs(args), ids, "ordered producer references");
     assert_eq!(catalog.inputs(call), ids);
     let input = crate::test_operations::schema();
     let count = if expected == OperatorName::Base {
@@ -165,11 +165,13 @@ pub(crate) fn check_operator<T>(
     if let Some(right) = shapes.get_mut(1) {
         *right = &reversed;
     }
-    assert_eq!(T::shape(args, &shapes).as_ref(), Ok(&output));
+    assert_eq!(subject.shape(args, &shapes).as_ref(), Ok(&output));
     assert_eq!(catalog.shape(call, &shapes), Ok(output));
     let mut symbols =
         DictionaryFactory::new(kit.clone()).layer(&ryo_symbols::FrozenDictionary::default());
-    let bound = T::prepare(args, &shapes, &mut symbols).expect("valid operator binding");
+    let bound = subject
+        .prepare(args, &shapes, &mut symbols)
+        .expect("valid operator binding");
     check_recipe(recipe, bound, &symbols);
     if expected == OperatorName::Rows {
         let invalid = OperatorCall::Rows(
@@ -181,11 +183,13 @@ pub(crate) fn check_operator<T>(
         );
         let bad_args = T::sample(&invalid).expect("literal rows");
         assert_eq!(
-            T::prepare(bad_args, &[], &mut symbols).expect_err("short row"),
+            subject
+                .prepare(bad_args, &[], &mut symbols)
+                .expect_err("short row"),
             OperatorFault::LiteralRowWidth
         );
     } else {
-        assert_eq!(T::shape(args, &[]), Err(OperatorFault::MissingInput));
+        assert_eq!(subject.shape(args, &[]), Err(OperatorFault::MissingInput));
         assert_eq!(catalog.shape(call, &[]), Err(OperatorFault::MissingInput));
     }
     let snapshot = kit.snapshot().expect("balanced schema requests");
@@ -269,7 +273,7 @@ fn union_rejects_the_right_sources_in_the_wrong_order() {
 use crate::compare::collections::functions::interface::{
     FunctionKind, FunctionOperation, FunctionsItem,
 };
-use crate::compare::service::{ScalarFunctions, function_kind, holds};
+use crate::compare::service::{ScalarFunctions, holds};
 use crate::compare::types::MadeText;
 use crate::run::types::OperatorsPoint;
 use crate::{Function, PredicateOutcome};
@@ -302,16 +306,17 @@ where
     use instrumentation::recording::Recorder;
     assert_eq!(T::NAME, name);
     assert_eq!(T::POINT, OperatorsPoint::Bind(name));
-    assert!(T::KIND == function_kind(name));
-    let registered = ScalarFunctions::<Recorder>::scalar_function(name);
+    assert!(T::KIND == FunctionKind::from(name));
+    let registered = ScalarFunctions::new(crate::FunctionItems::all(), Recorder::default())
+        .scalar_function(name);
     assert_eq!(registered.name, name);
     assert_eq!(registered.point, T::POINT);
     let (module, _) = std::any::type_name::<T>()
         .rsplit_once("::")
         .expect("scalar owner");
-    for operation in [T::operation(), registered.operation] {
+    for operation in [subject.operation(), registered.operation] {
         let kit = Recorder::default();
-        let functions = ScalarFunctions::new(kit.clone());
+        let functions = ScalarFunctions::new(crate::FunctionItems::all(), kit.clone());
         let (method, calls) = match (case, operation, T::KIND) {
             (
                 ScalarCase::Predicate {

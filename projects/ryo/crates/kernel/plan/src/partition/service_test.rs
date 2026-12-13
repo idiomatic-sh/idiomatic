@@ -239,9 +239,17 @@ emit j subject \"file\" key(\"span\");";
 fn fixture_partition_is_carried() {
     let service = LowerService::<AlwaysFileLocalEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: AlwaysFileLocal,
@@ -267,9 +275,17 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
     let log = TestEventLog::default();
     let service = LowerService::<RecordingPartitionEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(log.clone()),
@@ -379,9 +395,17 @@ fn cut_provenance_inspects_bases_and_emits() {
     let _unused_hosted_num = HostedNumber::from(0_u32);
     let service = LowerService::<ProvenanceEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: ProvenanceCheck,

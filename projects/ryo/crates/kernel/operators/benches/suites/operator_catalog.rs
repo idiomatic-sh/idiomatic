@@ -8,18 +8,21 @@ use ryo_tree::{FileTreeFactory, FileTrees as _};
 pub(crate) fn catalog_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
-            ops::OperatorCatalogService::new(std::hint::black_box(Off))
+            ops::OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                std::hint::black_box(Off),
+            )
         });
     });
 }
 /// Read the catalog’s operator roster.
 pub(crate) fn catalog_operators(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     bencher.bench_local(|| crate::suites::repeat(size, || catalog.operators()));
 }
 /// Read the authored spelling of each operator.
 pub(crate) fn catalog_word(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let words = catalog.operators();
     bencher.bench_local(|| {
         for (word, _) in words.iter().copied().cycle().zip(0..size) {
@@ -29,7 +32,7 @@ pub(crate) fn catalog_word(bencher: divan::Bencher<'_, '_>, size: u32) {
 }
 /// Look up operators by their authored spellings.
 pub(crate) fn catalog_find(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let words = catalog
         .operators()
         .iter()
@@ -43,7 +46,7 @@ pub(crate) fn catalog_find(bencher: divan::Bencher<'_, '_>, size: u32) {
 }
 /// Resolve typed calls to operator names.
 pub(crate) fn catalog_name(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let calls = calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -53,7 +56,7 @@ pub(crate) fn catalog_name(bencher: divan::Bencher<'_, '_>, size: u32) {
 }
 /// Read input ordinals in authored order.
 pub(crate) fn catalog_inputs(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let calls = calls();
     bencher.bench_local(|| {
         for (call, _) in calls.iter().cycle().zip(0..size) {
@@ -65,7 +68,7 @@ pub(crate) fn catalog_inputs(bencher: divan::Bencher<'_, '_>, size: u32) {
 }
 /// Derive output fields for the full typed roster.
 pub(crate) fn catalog_shape(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let schema = schema();
     let calls = calls();
     let joined = calls
@@ -119,7 +122,7 @@ impl<I: Instruments> ReplayCase<I> for CatalogReplay {
         let data = crate::suites::invocation(capture, true, <Self as ReplayCase<I>>::OPERATION)?;
         Ok(Preparation {
             prepared: (
-                ops::OperatorCatalogService::new(kit),
+                ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit),
                 data.call,
                 data.shapes,
             ),

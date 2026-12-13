@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 #[test]
 fn classify_step_marks_file_scoped_base_as_local() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

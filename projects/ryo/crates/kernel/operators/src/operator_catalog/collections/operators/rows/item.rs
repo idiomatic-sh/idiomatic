@@ -41,14 +41,15 @@ use ryo_symbols::Intern;
 use ryo_table::{CellKind, Shape};
 
 /// A literal table has no upstream relation and obtains its symbols once during binding.
+#[derive(Clone, Debug)]
 pub(crate) struct Rows;
 impl OperatorsItem for Rows {
     type Arguments = SharedRows;
     const NAME: OperatorName = OperatorName::Rows;
-    fn inputs(_: &SharedRows) -> StepInputs {
+    fn inputs(&self, _: &SharedRows) -> StepInputs {
         StepInputs(Vec::new())
     }
-    fn shape(arguments: &SharedRows, _: &[&Shape]) -> Result<Shape, OperatorFault> {
+    fn shape(&self, arguments: &SharedRows, _: &[&Shape]) -> Result<Shape, OperatorFault> {
         let rows = arguments.as_ref().0.as_ref();
         Ok(rows
             .columns
@@ -58,6 +59,7 @@ impl OperatorsItem for Rows {
             .into())
     }
     fn prepare(
+        &self,
         arguments: &SharedRows,
         _: &[&Shape],
         symbols: &mut impl Intern,

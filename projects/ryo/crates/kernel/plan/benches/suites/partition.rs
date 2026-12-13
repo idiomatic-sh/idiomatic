@@ -60,15 +60,13 @@ impl LowerEnv for UnpackEnv {
 
 /// Unpack typed [`RuleCut`], [`RuleSlice`], and scopes from precomputed [`PartitionedRule`] values.
 fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Plan {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
+    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let runner = LowerService::<UnpackEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(Off),
-            Off,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: operators.clone(),
+        expand: ryo_plan::ExpansionService::new(CatalogService, operators, Off),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: ReplayPartition {

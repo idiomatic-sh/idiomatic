@@ -68,7 +68,12 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     assert_eq!(ryo_table::table::service::columns(&shape).len(), 3);
 
     let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
+    let kernels = KernelsService::new(
+        crate::OperatorItems::all(),
+        crate::FunctionItems::all(),
+        CompareService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     let call = OperatorCall::Select(args.clone());
     let left = TestTable::from_rows(&left_shape, &[&[1], &[2]]);
     let right = TestTable::from_rows(&right_shape, &[&[2, 9]]);

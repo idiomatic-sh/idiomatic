@@ -51,7 +51,11 @@ fn compile_select_pair_declines_a_cartesian_product_without_refusing_the_plan() 
     use crate::{PlanInput, Prepare as _};
     use ryo_table::{CellKind, Shape, ShapeColumn};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(kit.clone()),
+        kit.clone(),
+    );
     let alias = |name: &str| crate::SourceAlias::Written(name.to_owned().into());
     let select = crate::OperatorCall::Select(crate::SelectArguments {
         sources: vec![

@@ -24,7 +24,7 @@ fn split_extracts_only_reachable_steps_for_target_rule() {
         ],
         fragments: parse_modules(&[]),
     };
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

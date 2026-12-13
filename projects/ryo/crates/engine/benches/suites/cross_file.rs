@@ -353,7 +353,7 @@ where
         stores: Store::default(),
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         run: build_run_service(),
         locate: LocateService::new(Off),

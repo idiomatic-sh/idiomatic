@@ -244,7 +244,9 @@ fn plan(input: &str) -> String {
         },
     );
     let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    match service::PrepareService::new(kernels(Off), Off).prepare(&graph, &[], &mut symbols) {
+    match service::PrepareService::new(ryo_operators::OperatorItems::all(), kernels(Off), Off)
+        .prepare(&graph, &[], &mut symbols)
+    {
         Ok(_) => "planned".into(),
         Err(fault) => format!("refused {fault:?}"),
     }

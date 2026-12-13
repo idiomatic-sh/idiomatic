@@ -17,11 +17,7 @@ fn runs_unary_kernels_end_to_end() {
               recipe,
               source: &crate::test_tables::TestReader<'_, false>,
               out: &mut crate::test_tables::TestWriter| {
-                crate::kernels::service::KernelsService::new(
-                    crate::compare::service::CompareService::new(Off),
-                    Off,
-                )
-                .execute_unary::<crate::test_tables::Store, _>(
+                crate::test_worker::kernels(Off).execute_unary::<crate::test_tables::Store, _>(
                     ctx, scratch, op, recipe, source, out,
                 )
             }

@@ -50,8 +50,14 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
     ];
     service.logical(&plan, &rules, |program, step_map| {
         let prepare = ryo_operators::PrepareService::new(
+            ryo_operators::OperatorItems::all(),
             ryo_operators::KernelsService::new(
-                ryo_operators::CompareService::new(instrumentation::Off),
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::CompareService::new(
+                    ryo_operators::FunctionItems::all(),
+                    instrumentation::Off,
+                ),
                 instrumentation::Off,
             ),
             instrumentation::Off,
@@ -130,8 +136,14 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
     ];
     service.logical(&plan, &rules, |program, step_map| {
         let prepare = ryo_operators::PrepareService::new(
+            ryo_operators::OperatorItems::all(),
             ryo_operators::KernelsService::new(
-                ryo_operators::CompareService::new(instrumentation::Off),
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::CompareService::new(
+                    ryo_operators::FunctionItems::all(),
+                    instrumentation::Off,
+                ),
                 instrumentation::Off,
             ),
             instrumentation::Off,
@@ -244,8 +256,14 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
     ];
     service.logical(&plan, &rules, |program, step_map| {
         let prepare = ryo_operators::PrepareService::new(
+            ryo_operators::OperatorItems::all(),
             ryo_operators::KernelsService::new(
-                ryo_operators::CompareService::new(instrumentation::Off),
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::CompareService::new(
+                    ryo_operators::FunctionItems::all(),
+                    instrumentation::Off,
+                ),
                 instrumentation::Off,
             ),
             instrumentation::Off,

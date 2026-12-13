@@ -177,7 +177,10 @@ const CASES: &[(&str, &str, &str, PredicateOutcome)] = &[
 ];
 #[test]
 fn domain_globbing_service_test_rows() {
-    let functions = crate::compare::service::ScalarFunctions::new(instrumentation::Off);
+    let functions = crate::compare::service::ScalarFunctions::new(
+        crate::FunctionItems::all(),
+        instrumentation::Off,
+    );
     for &(label, left, right, expected) in CASES {
         let bound = functions.compile_globs([GlobText(right)]);
         let interpreted = matches(GlobText(right), Subject(left)) == GlobMatch::Matches;
@@ -198,7 +201,10 @@ fn domain_globbing_service_test_rows() {
 }
 #[test]
 fn deep_braces_and_empty_sets_preserve_fallbacks() {
-    let functions = crate::compare::service::ScalarFunctions::new(instrumentation::Off);
+    let functions = crate::compare::service::ScalarFunctions::new(
+        crate::FunctionItems::all(),
+        instrumentation::Off,
+    );
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
     let compiled = functions.compile_globs([GlobText(nested.as_str())]);
     assert!(!compiled.interpreted.is_empty());
@@ -218,7 +224,7 @@ fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches()
     use crate::compare::service::{CompareService, holds as evaluate};
     use crate::compare::types::LiteralText;
     let kit = instrumentation::recording::Recorder::default();
-    let compare = CompareService::new(kit.clone());
+    let compare = CompareService::new(crate::FunctionItems::all(), kit.clone());
     for (alternatives, expected) in [
         (vec![], [false, false, false]),
         (vec!["{if-expr,match-expr}"], [true, false, false]),

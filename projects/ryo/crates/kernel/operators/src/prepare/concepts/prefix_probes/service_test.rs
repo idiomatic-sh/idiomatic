@@ -87,7 +87,11 @@ fn bind_sibling_requires_a_single_strict_ordinal_comparison_on_one_parent() {
     use crate::prepare::concepts::prefix_patterns::service::edges_source_chain;
     use ryo_table::{CellKind, Shape, ShapeColumn};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(kit.clone()),
+        kit.clone(),
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: "ordinal".to_owned().into(),
         kind: CellKind::Number,

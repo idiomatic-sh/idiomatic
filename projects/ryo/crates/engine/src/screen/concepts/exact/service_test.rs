@@ -7,11 +7,11 @@ use crate::screen::concepts::compile::types::{
 };
 use instrumentation::Off;
 use ryo_operators::{
-    AntijoinArguments, CompareService, CountMark, ExpressionColumn, Function, FunctionCall,
-    KernelsService, LiteralText, LogicalNode, OperatorCall, OperatorCatalogService, PlanConstant,
-    PlanExpression, PlanInput, PlanInputList, Prepare as _, PrepareService, ProbeMark,
-    ProjectArguments, RelationInput, RowCondition, SelectArguments, SelectSource, SelectedColumns,
-    SetArguments, SourceAlias, StepInputs, StepNumber, StepScope, TreeForm, TreeInput,
+    AntijoinArguments, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText,
+    LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
+    Prepare as _, ProbeMark, ProjectArguments, RelationInput, RowCondition, SelectArguments,
+    SelectSource, SelectedColumns, SetArguments, SourceAlias, StepInputs, StepNumber, StepScope,
+    TreeForm, TreeInput,
 };
 use ryo_relations::{CatalogService, Relation};
 use ryo_symbols::FrozenDictionary;
@@ -240,7 +240,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, n_proj, n_anti, n_diff, n_sel)
@@ -279,7 +279,11 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         derivation: RowDerivation::HasDerived,
     };
 
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off), Off);
+    let analyzer = ExactAnalyzer::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    );
     let propagated =
         analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
     assert!(
@@ -449,7 +453,7 @@ fn build_clause_extraction_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -467,7 +471,11 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     use ryo_language::SourceWords;
 
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactAnalyzer::new(CatalogService, OperatorCatalogService::new(Off), Off);
+    let analyzer = ExactAnalyzer::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    );
     let offers = FxHashMap::default();
     let ctx = super::service::ClauseCollectionInput {
         plan: &plan,

@@ -17,6 +17,7 @@ use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate};
 
 /// The scalar implementation registered for this function.
+#[derive(Clone, Debug)]
 pub(crate) struct MatchesItem;
 impl FunctionsItem for MatchesItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Matches;

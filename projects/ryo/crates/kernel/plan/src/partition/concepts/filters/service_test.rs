@@ -15,7 +15,7 @@ fn crossing_filters_extract_read_columns_and_symbol_keys() {
                  let j = select a.id as id, a.file as file, a.span as span from a as a join b as b on a.text = b.text where a.text = \"target\";\n\
                  emit j subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

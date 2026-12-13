@@ -32,7 +32,7 @@ where
     CheckService::new(
         SyntaxService::new(kit.clone()),
         CatalogService,
-        OperatorCatalogService::new(kit.clone()),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
         kit,
     )
 }
@@ -134,7 +134,7 @@ impl<I: Instruments> ReplayCase<I> for CheckReplay<I> {
         Self::Prepared: 'a,
     {
         let mut result = Vec::new();
-        let operators = OperatorCatalogService::new(Off);
+        let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
         for answer in actual {
             match answer {
                 Ok(answer) => {
@@ -414,7 +414,11 @@ impl ReplayCase<ryo_replay::RecordingKit> for SummaryReplay {
     where
         Self::Prepared: 'a,
     {
-        let rows = summary_rows(actual.0, &actual.1, &OperatorCatalogService::new(Off));
+        let rows = summary_rows(
+            actual.0,
+            &actual.1,
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        );
         for ((label, wanted), found) in ["relation-summary", "operator-summary"]
             .into_iter()
             .zip(expected)

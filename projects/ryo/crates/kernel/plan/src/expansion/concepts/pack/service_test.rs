@@ -28,7 +28,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
     );
     assert_eq!(calls(&empty.steps), []);
 
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let log = TestEventLog::default();
     let owner = ExpansionService::new(CatalogService, ops, log.clone());
     let point = "ryo_plan::expansion::concepts::pack::service::finish_written_program";
@@ -56,7 +56,7 @@ fn finish_written_program_reports_the_unresolved_emit_and_closes_the_measurement
     let log = TestEventLog::default();
     let owner = ExpansionService::new(
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),
     );
     let expanded = owner.expand(ExpandRequest {

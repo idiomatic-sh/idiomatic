@@ -22,7 +22,7 @@ fn published(table: NodeTable<TestTable>) -> Result<Vec<Vec<u64>>, OperatorFault
 
 #[test]
 fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let driver = RunService::new(test_worker::kernels(Off), Proceed, Off);
     let mut checked = std::collections::HashSet::new();
     for call in test_operations::calls() {
@@ -50,7 +50,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
 /// Each required input is empty in turn while every other physical input remains populated.
 #[test]
 fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let driver = RunService::new(test_worker::kernels(Off), Proceed, Off);
     let mut seen = std::collections::HashSet::new();
     for call in test_operations::calls() {

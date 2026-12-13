@@ -102,10 +102,14 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         bytes: Vec::new(),
     };
     let kernels = test_worker::kernels(Off);
-    let plan = crate::PrepareService::new(kernels.clone(), Off)
+    let plan = crate::PrepareService::new(crate::OperatorItems::all(), kernels.clone(), Off)
         .prepare(&logical, &[], context.symbols())
         .expect("chain prepares");
-    let driver = crate::RunService::new(kernels, crate::StopsService::new(Off), Off);
+    let driver = crate::RunService::new(
+        kernels,
+        crate::StopsService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
     let mut inputs = Inputs {
         tables: vec![table.clone()],
@@ -187,7 +191,7 @@ where
         },
     );
     preparing::emit(&mut logical, 0.into(), n2, 0.into());
-    let plan = crate::PrepareService::new(kernels, Off)
+    let plan = crate::PrepareService::new(crate::OperatorItems::all(), kernels, Off)
         .prepare(&logical, &[], context.symbols())
         .expect("cross-file chain prepares");
     (plan, [n0, n1, n2])
@@ -217,7 +221,11 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     };
     let kernels = test_worker::kernels(Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
-    let driver = crate::RunService::new(kernels, crate::StopsService::new(Off), Off);
+    let driver = crate::RunService::new(
+        kernels,
+        crate::StopsService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
     let mut inputs = Inputs {
         tables: vec![small_table],

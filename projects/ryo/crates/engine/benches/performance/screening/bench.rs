@@ -53,13 +53,17 @@ where
 pub(crate) fn build_lower() -> LowerService<BenchLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
@@ -72,7 +76,16 @@ pub(crate) fn build_binder<I>(kit: I) -> BindService<BenchBindEnv<I>>
 where
     I: Instruments,
 {
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    );
     BindService::new(
         build_lower(),
         prepare,
@@ -86,8 +99,13 @@ where
 pub(crate) fn build_run_service()
 -> RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off> {
     RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     )
 }
@@ -186,10 +204,10 @@ where
         price,
         clauses,
         witness_run: witness,
-        compare: CompareService::new(Off),
+        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments: kit,
     })
 }

@@ -107,7 +107,7 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
     CheckService::new(
         SyntaxService::new(BddInstruments),
         CatalogService,
-        OperatorCatalogService::new(BddInstruments),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
         BddInstruments,
     )
 }
@@ -116,15 +116,15 @@ fn bdd_check_service() -> CheckService<BddCheckEnv> {
 fn bdd_lower_service() -> LowerService<BddLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(BddInstruments),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(BddInstruments),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
             BddInstruments,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(BddInstruments),
+            CompareService::new(ryo_operators::FunctionItems::all(), BddInstruments),
             BddInstruments,
         ),
         typing: ryo_plan::TypingService::new(

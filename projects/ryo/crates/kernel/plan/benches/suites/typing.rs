@@ -29,7 +29,7 @@ pub(crate) fn check_one(request: QueryRequest) -> Result<CheckedQuery, ReplayErr
     let checker = CheckService::<PrepCheckEnv>::new(
         SyntaxService::new(Off),
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     checker

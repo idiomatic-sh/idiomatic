@@ -189,9 +189,10 @@ fn a_bad_admitted_select_preserves_its_own_step_and_authored_sources_without_any
         service::emit(&mut logical, rule.into(), node, 0.into());
     }
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = service::PrepareService::new(test_worker::kernels(Off), Off)
-        .prepare(&logical, &[], &mut words)
-        .unwrap();
+    let plan =
+        service::PrepareService::new(crate::OperatorItems::all(), test_worker::kernels(Off), Off)
+            .prepare(&logical, &[], &mut words)
+            .unwrap();
     original_rule_faults(&plan);
 }
 
@@ -269,7 +270,7 @@ fn catalog_coverage(
 ) {
     use crate::OperatorCatalog as _;
     let recorder = instrumentation::recording::Recorder::default();
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let mut lowered = std::collections::BTreeSet::new();
     for call in crate::test_operations::calls() {
         let name = catalog.name(&call);

@@ -4,10 +4,11 @@ use crate::kernels::concepts::binding::interface::KernelPrepare;
 use crate::kernels::concepts::recipe::types::{BoundOperation, PreparedStep};
 use crate::kernels::interface::Kernels;
 use crate::kernels::types::{KernelRun, Swapped};
-use crate::operator_catalog::collections::operators;
-use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
-use crate::operator_catalog::concepts::name::types::OperatorName;
+use crate::operator_catalog::collections::operators::interface::{
+    OperatorBindings, OperatorRecipe as _,
+};
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::service::identity;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::service::call;
@@ -19,24 +20,6 @@ use crate::stops::interface::Stops;
 use instrumentation::Instruments;
 use ryo_symbols::Intern;
 use ryo_table::{CellWord, Shape, Tables};
-
-/// Derive dispatch for the actual item collection.
-macro_rules! identity {
-    ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
-        /// Map an authored operator call to its canonical operator name.
-        pub(crate) fn identity(call: &Call) -> OperatorName {
-            match call { $(Call::$variant(_) => operators::$module::item::$variant::NAME,)+ }
-        }
-        /// Bind a non-`Select` operator call against its source schemas.
-        pub(crate) fn bind_item(call: &Call, inputs: &[&Shape], symbols: &mut impl Intern)
-            -> Result<BoundOperation, OperatorFault> {
-            match call {
-                $(Call::$variant(arguments) => operators::$module::item::$variant::prepare(arguments, inputs, symbols),)+
-            }
-        }
-    }
-}
-crate::operator_catalog::schema::collection!(identity);
 
 /// Retain the original pattern and parser diagnostic on failure.
 pub(crate) fn compile(pattern: &LiteralText) -> Result<regex::bytes::Regex, OperatorFault> {
@@ -270,8 +253,16 @@ impl<D, S: Tables, P, R> std::fmt::Debug for KernelRun<'_, D, S, P, R> {
     }
 }
 
-impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments> KernelPrepare
-    for crate::kernels::service::KernelsService<C, I>
+impl<
+    C: crate::compare::interface::Compare + Clone + Send + Sync,
+    I: Instruments,
+    Ops: OperatorBindings<Call> + Clone + Send + Sync,
+    Fns: crate::compare::collections::functions::interface::ScalarSelection<
+            crate::compare::service::ScalarFunctions<I, Fns>,
+        > + Clone
+        + Send
+        + Sync,
+> KernelPrepare for crate::kernels::service::KernelsService<C, I, Ops, Fns>
 {
     fn prepare(
         &self,
@@ -284,12 +275,13 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
         use crate::compare::concepts::binding::schema::{BoundColumns, SelectBindStep};
         use crate::compare::concepts::binding::service::begin_select;
         use crate::compare::concepts::select_binding::interface::SelectBinding as _;
+        use crate::compare::interface::Compare as _;
         use crate::kernels::concepts::select::interface::SelectionPlanning as _;
         use crate::kernels::concepts::select::service as select_kernel;
-        use crate::kernels::service::{compare_of, instruments_of};
+        use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
         let operation = call(program, node);
         let name = identity(operation);
-        instruments_of(self).measure_result(
+        self.operation_observer().measure_result(
             crate::run::types::OperatorsPoint::PrepareStep(name).into(),
             || {
                 let data = if let Some(forked) = select_kernel::fork_worker_binding(program, node)?
@@ -331,7 +323,7 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                                     if let Some(cached) = lookup_cached_globs(program, &patterns) {
                                         Ok(cached)
                                     } else {
-                                        let fresh = compare_of(self).bind_globs(&patterns);
+                                        let fresh = self.bind_globs(&patterns);
                                         store_cached_globs(program, &patterns, &fresh);
                                         fresh
                                     };
@@ -343,8 +335,8 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                                 {
                                     cached
                                 } else {
-                                    let fresh = compare_of(self)
-                                        .bind(function, pattern.as_ref().as_bytes().into());
+                                    let fresh =
+                                        self.bind(function, pattern.as_ref().as_bytes().into());
                                     store_cached_literal(program, function, &pattern, &fresh);
                                     fresh
                                 };
@@ -354,7 +346,7 @@ impl<C: crate::compare::interface::Compare + Clone + Send + Sync, I: Instruments
                         }
                     }
                 } else {
-                    bind_item(operation, inputs, symbols)
+                    return self.bind_item(operation, inputs, symbols);
                 };
                 Ok(select_kernel::wrap_step(name, data?))
             },

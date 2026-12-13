@@ -12,7 +12,7 @@ use ryo_relations::CatalogService;
 #[test]
 fn compute_local_steps_marks_file_local_rule_steps_local() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

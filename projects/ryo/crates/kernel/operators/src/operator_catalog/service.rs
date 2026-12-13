@@ -30,14 +30,19 @@ use instrumentation::Instruments;
 use ryo_table::Shape;
 /// Query-language operator metadata and row-free schema calculation.
 #[derive(Clone, Debug)]
-pub struct OperatorCatalogService<I> {
+pub struct OperatorCatalogService<I, Ops = OperatorItems> {
     /// Observer supplied by the composition root.
     instruments: I,
+    /// Operations for this catalog.
+    operators: Ops,
 }
-impl<I: Instruments> OperatorCatalogService<I> {
-    /// Select the observer used for schema calculations.
-    pub fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogService<I, Ops> {
+    /// Install the operator collection and observer for schema calculations.
+    pub fn new(operators: Ops, instruments: I) -> Self {
+        Self {
+            instruments,
+            operators,
+        }
     }
 }
 /// Catalog traversal order used for authoring and validation.
@@ -77,20 +82,49 @@ const QUERY_OPERATORS: super::schema::OperatorList = &[
     OperatorName::Prefixes,
     OperatorName::SubtreeClass,
 ];
-use operators::interface::OperatorsItem as _;
+use operators::interface::{OperatorBindings, OperatorsItem as _};
 /// Route catalog operations to the owner of each call.
 macro_rules! dispatch {
     ($( $variant:ident($arguments:ident) => $module:ident, $word:literal; )+) => {
         fn spelling(name:OperatorName)->OperatorWord<'static>{match name{OperatorName::Join=>super::constants::JOIN_SPELLING,$(OperatorName::$variant=>$word,)+}.into()}
         pub(crate) fn identity(call:&OperatorCall)->OperatorName{match call{$(OperatorCall::$variant(_)=>operators::$module::item::$variant::NAME,)+}}
-        fn sources(call:&OperatorCall)->StepInputs{match call{$(OperatorCall::$variant(arguments)=>operators::$module::item::$variant::inputs(arguments),)+}}
-        pub(crate) fn shape_of(call:&OperatorCall,inputs:&[&Shape])->Result<Shape,OperatorFault>{
-            match call{$(OperatorCall::$variant(arguments)=>operators::$module::item::$variant::shape(arguments,inputs),)+}
+        /// The catalog's zero-sized item instances, selected once at construction.
+        #[derive(Clone, Debug)]
+        pub struct OperatorItems {
+            $(#[doc = $word] $module: operators::$module::item::$variant,)+
+        }
+        impl OperatorItems {
+            /// Assemble the closed vocabulary for this owner.
+            #[must_use]
+            pub const fn all() -> Self {
+                Self { $($module: operators::$module::item::$variant,)+ }
+            }
+        }
+        impl OperatorBindings<OperatorCall> for OperatorItems {
+            fn sources(&self, call: &OperatorCall) -> StepInputs {
+                match call { $(OperatorCall::$variant(arguments) => self.$module.inputs(arguments),)+ }
+            }
+            fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape,OperatorFault> {
+                match call { $(OperatorCall::$variant(arguments) => self.$module.shape(arguments,inputs),)+ }
+            }
+            fn bind_item(&self, call: &OperatorCall, inputs: &[&Shape], symbols: &mut impl ryo_symbols::Intern)
+                -> Result<crate::kernels::concepts::recipe::types::PreparedStep, OperatorFault> {
+                match call {
+                    $(OperatorCall::$variant(arguments) => {
+                        let data = self.$module.prepare(arguments, inputs, symbols)?;
+                        Ok(crate::kernels::concepts::select::service::wrap_step(
+                            operators::$module::item::$variant::NAME, data,
+                        ))
+                    },)+
+                }
+            }
         }
     }
 }
 crate::operator_catalog::schema::collection!(dispatch);
-impl<I: Instruments> OperatorCatalog for OperatorCatalogService<I> {
+impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalog
+    for OperatorCatalogService<I, Ops>
+{
     fn operators(&self) -> &'static [OperatorName] {
         QUERY_OPERATORS
     }
@@ -109,11 +143,11 @@ impl<I: Instruments> OperatorCatalog for OperatorCatalogService<I> {
             .map_or(OperatorLookup::Unknown, OperatorLookup::Named)
     }
     fn inputs(&self, call: &OperatorCall) -> StepInputs {
-        sources(call)
+        self.operators.sources(call)
     }
     fn shape(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         let start = self.instruments.enter(super::constants::SHAPE_POINT.into());
-        let result = shape_of(call, inputs);
+        let result = self.operators.shape_of(call, inputs);
         self.instruments.leave(start, &[]);
         result
     }

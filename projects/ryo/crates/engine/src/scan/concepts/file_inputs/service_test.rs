@@ -22,10 +22,10 @@ use ryo_language::{
     SourcePath, SyntaxCompleteness, WalkError,
 };
 use ryo_operators::{
-    CompareService, FactRows, FieldWords, KernelsService, LogicalNode, NativeExtent, NodeTable,
-    OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, Prepare as _,
-    PrepareService, PreparedProgram, RelationInput, RenderContext, RenderRows as _, Resources as _,
-    Run as _, RunService, StepScope, StopsService, TextCarriage, TreeForm, TreeInput,
+    FactRows, FieldWords, LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault,
+    PlanInput, PlanInputList, PlanInputs, Prepare as _, PrepareService, PreparedProgram,
+    RelationInput, RenderContext, RenderRows as _, Resources as _, Run as _, RunService, StepScope,
+    StopsService, TextCarriage, TreeForm, TreeInput,
 };
 use ryo_programs::InputSource;
 use ryo_relations::{
@@ -505,8 +505,8 @@ fn prepare_supply_tree_plan(
             scope: StepScope::PerFile,
         },
     );
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = crate::scan::service_test::test_kernels();
+    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
     let bound = ryo_programs::bound_programs(
@@ -599,8 +599,8 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         file_words: None,
     };
     let runner = RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        crate::scan::service_test::test_kernels(),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
     runner
@@ -678,7 +678,7 @@ fn build_embedded_expansion_tree_and_bound(
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     let bound = ryo_programs::bound_programs(
         plan,
@@ -772,8 +772,8 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         file_words: None,
     };
     let runner = RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        crate::scan::service_test::test_kernels(),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
     runner
@@ -1143,7 +1143,7 @@ fn build_two_rule_column_bound(
         );
     }
     let mut prep_dict = fresh_words();
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let plan = prepare
         .prepare(&logical, &[], &mut prep_dict)
         .expect("prepare");

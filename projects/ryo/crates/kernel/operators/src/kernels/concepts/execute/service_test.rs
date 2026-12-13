@@ -13,7 +13,12 @@ use instrumentation::Off;
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = workload(OperatorName::Rows, 1, Off).expect("rows workload");
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
+    let kernels = KernelsService::new(
+        crate::OperatorItems::all(),
+        crate::FunctionItems::all(),
+        CompareService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     let prepared_step = kernels
         .prepare(
             &work.plan,

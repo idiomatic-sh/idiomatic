@@ -276,7 +276,7 @@ fn point_checker() -> CheckService<PointCheckEnv> {
     CheckService::<PointCheckEnv>::new(
         SyntaxService::new(InnerOff),
         CatalogService,
-        OperatorCatalogService::new(InnerOff),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         InnerOff,
     )
 }
@@ -286,15 +286,15 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
     let check_svc = point_checker();
     let lower_svc = LowerService::<PointLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(InnerOff),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(InnerOff),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             InnerOff,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(InnerOff),
+            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
         typing: ryo_plan::TypingService::new(

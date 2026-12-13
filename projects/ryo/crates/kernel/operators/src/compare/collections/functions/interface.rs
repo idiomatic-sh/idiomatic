@@ -11,7 +11,7 @@ pub(crate) type WriteText<Owner> = fn(
 ) -> Result<(), OperatorFault>;
 
 /// The typed capability supplied by a predicate or a text-making function.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum FunctionOperation<Owner> {
     /// Compile the right operand once before testing subjects.
     Predicate(fn(&Owner, ryo_symbols::TextBytes<'_>) -> Result<BoundComparison, OperatorFault>),
@@ -26,7 +26,7 @@ pub(crate) trait FunctionsItem {
     /// Whether a call produces a flag or text, available without constructing a service.
     const KIND: FunctionKind;
     /// Instantiate the operation for the root's selected instrumentation type.
-    fn operation<Owner>() -> FunctionOperation<Owner>
+    fn operation<Owner>(&self) -> FunctionOperation<Owner>
     where
         Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments;
     /// Point recorded when the caller binds this function.
@@ -50,7 +50,7 @@ macro_rules! scalar_operation {
     (Predicate(|$owner:ident, $right:ident| $work:block)) => {
         const KIND: super::super::interface::FunctionKind =
             super::super::interface::FunctionKind::Predicate;
-        fn operation<Owner>() -> super::super::interface::FunctionOperation<Owner>
+        fn operation<Owner>(&self) -> super::super::interface::FunctionOperation<Owner>
         where
             Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
         {
@@ -65,7 +65,7 @@ macro_rules! scalar_operation {
     (MakeText(|$operands:ident, $scratch:ident| $work:block)) => {
         const KIND: super::super::interface::FunctionKind =
             super::super::interface::FunctionKind::MakeText;
-        fn operation<Owner>() -> super::super::interface::FunctionOperation<Owner>
+        fn operation<Owner>(&self) -> super::super::interface::FunctionOperation<Owner>
         where
             Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments,
         {
@@ -79,4 +79,21 @@ macro_rules! scalar_operation {
             )
         }
     };
+}
+
+/// One entry in the closed scalar vocabulary.
+#[derive(Debug)]
+pub struct ScalarFunction<Owner> {
+    /// Function identifier passed to an injected binder.
+    pub(crate) name: Function,
+    /// The capability supplied by the function's owner.
+    pub(crate) operation: FunctionOperation<Owner>,
+    /// Identifies this function in binding observations.
+    pub(crate) point: OperatorsPoint,
+}
+
+/// Resolve a scalar through the owner's typed collection.
+pub trait ScalarSelection<Owner> {
+    /// Borrow the selected item to obtain its registered operation.
+    fn select(&self, function: Function) -> ScalarFunction<Owner>;
 }

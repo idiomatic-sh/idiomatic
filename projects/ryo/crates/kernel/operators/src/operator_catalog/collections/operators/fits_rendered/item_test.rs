@@ -116,10 +116,7 @@ fn source_not_text_before_rows() {
         tab_width: 4.into(),
     };
     let mut writer = crate::test_tables::TestWriter::new(&shape);
-    let worker = crate::KernelsService::new(
-        crate::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    );
+    let worker = crate::test_worker::kernels(instrumentation::Off);
     let actual = worker.fits_rendered(
         &arguments,
         &source.reader(),

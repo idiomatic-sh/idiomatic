@@ -1251,7 +1251,7 @@ fn prepare_real_plan(
     }
     preparing::emit(&mut logical, 0_u32.into(), last_id, 0_u32.into());
 
-    let plan = PrepareService::new(builder::kernels(Off), Off)
+    let plan = PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
         .prepare(&logical, &[], dict)
         .expect("generated plan prepares cleanly");
 
@@ -1294,7 +1294,11 @@ fn run_real_plan(
 ) -> (Shape, Vec<Vec<u64>>, ryo_symbols::Dictionary<Off>) {
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
-    let driver = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
+    let driver = RunService::new(
+        builder::kernels(Off),
+        StopsService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     let mut worker = running::open(&Store::<false>::default(), WorkerShare(1_usize.into()));
     let mut context = builder::Context {
         rendered: std::collections::BTreeMap::new(),

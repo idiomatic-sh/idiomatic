@@ -78,7 +78,7 @@ fn required_literal_handles_brace_free_and_complex_globs() {
 fn a_grouped_pattern_binds_once() {
     let bind_globs_calls = Arc::new(AtomicUsize::new(0_usize));
     let compare = CountingCompare {
-        inner: CompareService::new(Off),
+        inner: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         bind_globs_calls: Arc::clone(&bind_globs_calls),
         bind_calls: Arc::new(AtomicUsize::new(0_usize)),
         barrier: None,
@@ -115,7 +115,7 @@ fn a_grouped_pattern_binds_once() {
 fn distinct_keys_initialize_concurrently_outside_memo_lock() {
     let barrier = Arc::new(Barrier::new(2_usize));
     let compare = CountingCompare {
-        inner: CompareService::new(Off),
+        inner: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         bind_globs_calls: Arc::new(AtomicUsize::new(0_usize)),
         bind_calls: Arc::new(AtomicUsize::new(0_usize)),
         barrier: Some(barrier),
@@ -146,7 +146,7 @@ fn distinct_keys_initialize_concurrently_outside_memo_lock() {
 #[test]
 fn refused_bind_preserves_unknown_polarity_and_marks_refused() {
     let compare = CountingCompare {
-        inner: CompareService::new(Off),
+        inner: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         bind_globs_calls: Arc::new(AtomicUsize::new(0_usize)),
         bind_calls: Arc::new(AtomicUsize::new(0_usize)),
         barrier: None,

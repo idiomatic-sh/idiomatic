@@ -64,7 +64,9 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernels = KernelsService::new(
-        crate::CompareService::new(instrumentation::Off),
+        crate::OperatorItems::all(),
+        crate::FunctionItems::all(),
+        crate::CompareService::new(crate::FunctionItems::all(), instrumentation::Off),
         instrumentation::Off,
     );
     let prepared = kernels.prepare(

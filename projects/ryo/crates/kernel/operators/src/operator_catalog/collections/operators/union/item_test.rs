@@ -27,19 +27,16 @@ fn union_aligns_reordered_columns_and_keeps_the_first_row() {
     ]);
     let left = TestTable::from_rows(&shape, &[&[1, 3], &[0, 2]]);
     let right = TestTable::from_rows(&reversed, &[&[2, 0], &[2, 1], &[3, 1]]);
-    let result = crate::kernels::service::KernelsService::new(
-        crate::compare::service::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .union(
-        &mut Store::<false>::default(),
-        &shape,
-        &left.reader(),
-        &right.reader(),
-        &[1.into(), 0.into()],
-        &mut Vec::new(),
-    )
-    .expect("union");
+    let result = crate::test_worker::kernels(instrumentation::Off)
+        .union(
+            &mut Store::<false>::default(),
+            &shape,
+            &left.reader(),
+            &right.reader(),
+            &[1.into(), 0.into()],
+            &mut Vec::new(),
+        )
+        .expect("union");
     assert!(result.names().eq(["file", "id"]));
     assert_eq!(result.rows_as_words(), [vec![1, 3], vec![0, 2], vec![1, 2]]);
 }

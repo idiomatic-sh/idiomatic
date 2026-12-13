@@ -304,7 +304,16 @@ pub(crate) fn build_folded_programs(present_word: &str) -> Programs {
 fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Programs {
     let (lower, prepare) = (
         build_lower(),
-        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+        PrepareService::new(
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
+            Off,
+        ),
     );
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(Off),

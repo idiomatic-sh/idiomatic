@@ -894,7 +894,7 @@ fn check_headings_spec_parity() -> RunVerdict {
     let syntax = SharedSyntax(Arc::new(
         SyntaxService::<SdkSyntaxEnv<InstrumentsOff>>::new(kit),
     ));
-    let operators = OperatorCatalogService::new(kit);
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit);
     let check = SharedCheck(Arc::new(CheckService::<SdkCheckEnv<InstrumentsOff>>::new(
         syntax,
         CatalogService,
@@ -908,7 +908,7 @@ fn check_headings_spec_parity() -> RunVerdict {
             expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit),
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
-                CompareService::new(kit),
+                CompareService::new(ryo_operators::FunctionItems::all(), kit),
                 kit,
             ),
             typing: ryo_plan::TypingService::new(

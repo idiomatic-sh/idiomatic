@@ -342,7 +342,8 @@ where
     I: instrumentation::Instruments,
 {
     use ryo_symbols::Intern as _;
-    let catalog = ops::OperatorCatalogService::new(instrumentation::Off);
+    let catalog =
+        ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), instrumentation::Off);
     let mut call = calls()
         .into_iter()
         .find(|call| catalog.name(call) == kind)

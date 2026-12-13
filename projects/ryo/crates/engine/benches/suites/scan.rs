@@ -222,7 +222,7 @@ where
         locate: LocateService::new(Off),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: ScanOpeners(walk_arc),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),

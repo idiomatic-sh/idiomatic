@@ -55,15 +55,18 @@ impl LowerEnv for ContractLowerEnv {
 pub(crate) fn real_lower_service() -> LowerService<ContractLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(NoopInstruments),
+        operators: OperatorCatalogService::new(
+            ryo_operators::OperatorItems::all(),
+            NoopInstruments,
+        ),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(NoopInstruments),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
             NoopInstruments,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(NoopInstruments),
+            CompareService::new(ryo_operators::FunctionItems::all(), NoopInstruments),
             NoopInstruments,
         ),
         typing: ryo_plan::TypingService::new(

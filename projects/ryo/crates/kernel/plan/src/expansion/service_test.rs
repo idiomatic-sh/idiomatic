@@ -275,7 +275,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
     let log = TestEventLog::default();
     let service = ExpansionService::new(
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         log.clone(),
     );
     let expanded = service.expand(ExpandRequest {

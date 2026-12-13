@@ -7,11 +7,15 @@ use std::hint::black_box;
 
 /// Construct a scalar comparison service with instrumentation off.
 pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
-    bencher.bench_local(|| crate::suites::repeat(size, || CompareService::new(black_box(Off))));
+    bencher.bench_local(|| {
+        crate::suites::repeat(size, || {
+            CompareService::new(ryo_operators::FunctionItems::all(), black_box(Off))
+        });
+    });
 }
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
-    let service = CompareService::new(Off);
+    let service = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
             crate::suites::checked(
@@ -26,7 +30,7 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
-    let service = CompareService::new(Off);
+    let service = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -42,7 +46,7 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
-    let service = CompareService::new(Off);
+    let service = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -116,7 +120,10 @@ impl<I: Instruments> ReplayCase<I> for CompareReplay {
             return Err(err("original scalar case count differs"));
         }
         Ok(Preparation {
-            prepared: (CompareService::new(kit), rows),
+            prepared: (
+                CompareService::new(ryo_operators::FunctionItems::all(), kit),
+                rows,
+            ),
             expected,
         })
     }
@@ -227,6 +234,7 @@ impl<T: ScalarCase> ReplayCase<RecordingKit> for PredicateReplay<T> {
         Ok(Preparation {
             prepared: (
                 CompareService::new(
+                    ryo_operators::FunctionItems::all(),
                     T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
                 ),
                 input,

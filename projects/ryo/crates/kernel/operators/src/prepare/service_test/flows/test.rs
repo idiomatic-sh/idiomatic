@@ -76,11 +76,12 @@ fn emitted(steps: &[Step], roots: &[u32]) -> Result<crate::test_worker::Work<Off
     for (rule, &root) in (0_u32..).zip(roots) {
         preparing::emit(&mut logical, rule.into(), root.into(), 0.into());
     }
-    work.plan = crate::PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        work.context.symbols(),
-    )?;
+    work.plan = crate::PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(Off),
+        Off,
+    )
+    .prepare(&logical, &[], work.context.symbols())?;
     for rule in 0..u32::try_from(roots.len()).unwrap() {
         assert!(
             !preparing::rule_demands(&work.plan, rule.into()).is_empty(),

@@ -18,7 +18,7 @@ fn subtree_class_checks_node_keys_and_locality() {
                  let pairs = select l.id as id, l.file as file, l.span as span from c as l join c as r on l.cls = r.cls where l.id != r.id;\n\
                  emit pairs subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

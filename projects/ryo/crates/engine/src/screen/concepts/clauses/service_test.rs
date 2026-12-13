@@ -18,12 +18,11 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{
-    AntijoinArguments, CompareService, CountMark, ExpressionColumn, FrontierPlace, Function,
-    FunctionCall, KernelsService, LiteralText, LogicalNode, OperatorCall, PlanConstant,
-    PlanExpression, PlanInput, PlanInputList, PlanNodeId, PlanNumber, Prepare as _, PrepareService,
-    PreparedProgram, ProbeMark, RelationInput, RowCondition, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SetArguments, SourceAlias, StepInputs, StepNumber, StepScope,
-    TreeForm, TreeInput, WholeNumber, WorklistArguments,
+    AntijoinArguments, CountMark, ExpressionColumn, FrontierPlace, Function, FunctionCall,
+    LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
+    PlanNodeId, PlanNumber, Prepare as _, PreparedProgram, ProbeMark, RelationInput, RowCondition,
+    SelectArguments, SelectItem, SelectSource, SelectedColumns, SetArguments, SourceAlias,
+    StepInputs, StepNumber, StepScope, TreeForm, TreeInput, WholeNumber, WorklistArguments,
 };
 use ryo_plan::BindingNumber;
 use ryo_relations::{Catalog as _, CatalogService, Relation};
@@ -277,7 +276,7 @@ fn prepare_chain(
             },
         );
     }
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut dict)
@@ -289,7 +288,7 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
     let analyzer = ExactAnalyzer::new(
         CatalogService,
-        ryo_operators::OperatorCatalogService::new(Off),
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     analyzer
@@ -736,7 +735,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         ClauseList, DerivedBindingRequirements, DerivedRequirements, RuleRequirements,
     };
     use crate::screen::types::ScreenTarget;
-    use ryo_operators::{OperatorCatalogService, RuleOrdinal};
+    use ryo_operators::RuleOrdinal;
     use ryo_plan::RuleCut;
     use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
 
@@ -772,7 +771,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
             }),
         }],
     );
-    let _op_cat = OperatorCatalogService::new(Off);
+    let _op_cat = crate::scan::service_test::test_catalog();
     let derived = DerivedRequirements {
         entries: vec![DerivedBindingRequirements {
             binding,

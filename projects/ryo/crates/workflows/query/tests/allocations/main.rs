@@ -291,11 +291,16 @@ impl AllocCrossFile {
             stores: AllocStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(AllocOff),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
             symbols: SymbolTableService,
             run: RunService::new(
-                KernelsService::new(CompareService::new(AllocOff), AllocOff),
-                StopsService::new(AllocOff),
+                KernelsService::new(
+                    ryo_operators::OperatorItems::all(),
+                    ryo_operators::FunctionItems::all(),
+                    CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                    AllocOff,
+                ),
+                StopsService::new(ryo_operators::FunctionItems::all(), AllocOff),
                 AllocOff,
             ),
             locate: LocateService::new(AllocOff),
@@ -391,15 +396,15 @@ impl LowerEnv for AllocLowerEnv {
 fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
     LowerService::<AllocLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(AllocOff),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(AllocOff),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
             AllocOff,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(AllocOff),
+            CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
             AllocOff,
         ),
         typing: ryo_plan::TypingService::new(
@@ -422,7 +427,13 @@ impl Load for AllocProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
         let lower = build_alloc_lower();
         let prepare = PrepareService::new(
-            KernelsService::new(CompareService::new(AllocOff), AllocOff),
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                AllocOff,
+            ),
             AllocOff,
         );
         let mut dictionary = ryo_symbols::Dictionaries::layer(

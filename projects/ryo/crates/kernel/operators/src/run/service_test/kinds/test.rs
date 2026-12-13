@@ -307,7 +307,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
         let mut work = prepared(compared(field, test, "word"), &["id"]);
         file(&mut work, &["", "file", "other"], &[2]);
         recognized.push(matches!(
-            StopsService::new(Off).stopped(
+            StopsService::new(crate::FunctionItems::all(), Off).stopped(
                 &work.plan,
                 work.node,
                 &mut work.worker,

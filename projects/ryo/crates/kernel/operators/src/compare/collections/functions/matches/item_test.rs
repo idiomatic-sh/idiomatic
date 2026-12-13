@@ -5,7 +5,7 @@ use instrumentation::Off;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "regex_directive",
@@ -36,7 +36,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let bound = compare
         .bind(Function::Matches, b"^ok$".as_slice().into())
         .expect("valid regex");
@@ -49,7 +49,7 @@ fn matching_use_case_test_rows() {
 }
 #[test]
 fn regex_refuses() {
-    let service = CompareService::new(Off);
+    let service = CompareService::new(crate::FunctionItems::all(), Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
         Err(crate::OperatorFault::InvalidPattern(_))
@@ -63,7 +63,7 @@ fn regex_refuses() {
 }
 #[test]
 fn regex_refusal() {
-    let service = CompareService::new(Off);
+    let service = CompareService::new(crate::FunctionItems::all(), Off);
     let actual = matches!(
         service.bind(Function::Matches, "[".as_bytes().into()),
         Err(crate::OperatorFault::InvalidPattern(_))

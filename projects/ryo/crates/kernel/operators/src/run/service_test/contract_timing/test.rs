@@ -248,7 +248,7 @@ fn stored_prefix_admission() -> Result<(), OperatorFault> {
 #[test]
 fn registered_admission() -> Result<(), OperatorFault> {
     use crate::{Gate, OperatorCatalog as _, OperatorName, test_operations};
-    let catalog = crate::OperatorCatalogService::new(Off);
+    let catalog = crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off);
     let mut checked = std::collections::HashSet::new();
     for call in test_operations::calls() {
         let name = catalog.name(&call);

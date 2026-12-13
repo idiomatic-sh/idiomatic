@@ -274,7 +274,13 @@ impl Prepare for CountingPrepare {
     ) -> Result<PreparedProgram, OperatorFault> {
         *lock(&self.0) += 1_usize;
         ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
             Off,
         )
         .prepare(program, kind_words, symbols)
@@ -305,15 +311,18 @@ impl BindEnv for CountingBindEnv {
 fn real_lower_for_test() -> ryo_plan::LowerService<TestEnv> {
     ryo_plan::LowerService::new(ryo_plan::LowerParts {
         catalog: CatalogService,
-        operators: ryo_operators::OperatorCatalogService::new(Off),
+        operators: ryo_operators::OperatorCatalogService::new(
+            ryo_operators::OperatorItems::all(),
+            Off,
+        ),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            ryo_operators::OperatorCatalogService::new(Off),
+            ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            ryo_operators::CompareService::new(Off),
+            ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
         typing: ryo_plan::TypingService::new(
@@ -342,7 +351,13 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
         ParseService::new(SyntaxService::<TestEnv>::new(Off), Off),
         real_lower_for_test(),
         ryo_operators::PrepareService::new(
-            ryo_operators::KernelsService::new(ryo_operators::CompareService::new(Off), Off),
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
             Off,
         ),
         TermsService,

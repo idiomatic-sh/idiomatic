@@ -13,6 +13,7 @@ pub(crate) fn make<'a>(
 use super::super::interface::FunctionsItem;
 
 /// The scalar implementation registered for this function.
+#[derive(Clone, Debug)]
 pub(crate) struct ConcatItem;
 impl FunctionsItem for ConcatItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Concat;

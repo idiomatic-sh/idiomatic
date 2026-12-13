@@ -31,7 +31,7 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
         rules: vec![pack_rule(0, "r0", rule)],
         fragments,
     };
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let log = TestEventLog::default();
     let owner = ExpansionService::new(CatalogService, ops, log.clone());
     let point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";

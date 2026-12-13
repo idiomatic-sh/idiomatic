@@ -9,6 +9,7 @@ pub(crate) fn make(
 use super::super::interface::FunctionsItem;
 
 /// The scalar implementation registered for this function.
+#[derive(Clone, Debug)]
 pub(crate) struct LowerItem;
 impl FunctionsItem for LowerItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Lower;

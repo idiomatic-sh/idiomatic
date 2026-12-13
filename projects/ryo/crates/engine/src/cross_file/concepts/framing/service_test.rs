@@ -19,8 +19,7 @@ use ryo_language::{
     ProjectSearchScope, RootPath,
 };
 use ryo_operators::{
-    HostedNumber, OperatorCatalogService, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal,
-    StepNumber,
+    HostedNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
 use ryo_plan::{
     BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleCut, RuleEmit, RuleSlice,
@@ -77,7 +76,7 @@ impl HostTables for MockHost {
 fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
         Off,
     );
     let factory = Store::default();
@@ -171,7 +170,7 @@ impl HostTables for FileAndNumberHost {
 fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
         Off,
     );
     let factory = Store::default();
@@ -352,7 +351,7 @@ fn single_rule_programs() -> Programs {
 fn plan_work_groups_empty_run_produces_zero_groups() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
         Off,
     );
     let joined = empty_joined();
@@ -370,7 +369,7 @@ fn plan_work_groups_empty_run_produces_zero_groups() {
 fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
         Off,
     );
     let joined = empty_joined();
@@ -477,7 +476,7 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
 fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let svc = FramingService::new(
         Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
         Off,
     );
     let rule = RuleOrdinal::from(1_u32);

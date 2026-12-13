@@ -147,11 +147,12 @@ fn prepare_probed_antijoin_plan(
     preparing::emit(&mut logical, 0.into(), outer_id, 0.into());
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        &mut dictionary,
-    )?;
+    let plan = PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(Off),
+        Off,
+    )
+    .prepare(&logical, &[], &mut dictionary)?;
     Ok((plan, inner_id, outer_id, dictionary))
 }
 
@@ -165,7 +166,7 @@ fn open_probed_work(
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
             kernels,
-            crate::stops::service::StopsService::new(Off),
+            crate::stops::service::StopsService::new(crate::FunctionItems::all(), Off),
             Off,
         ),
         plan,

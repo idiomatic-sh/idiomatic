@@ -87,7 +87,7 @@ fn projection_and_exclusion_keep_only_proven_column_origins() {
             })
             .to_vec(),
     );
-    let catalog = OperatorCatalogService::new(instrumentation::Off);
+    let catalog = OperatorCatalogService::new(crate::OperatorItems::all(), instrumentation::Off);
     let mut words = DictionaryFactory::new(instrumentation::Off)
         .layer(&ryo_symbols::FrozenDictionary::default());
     let project = OperatorCall::Project(ProjectArguments {

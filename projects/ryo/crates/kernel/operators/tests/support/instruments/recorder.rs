@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
 pub(crate) fn operations_observed() {
-    let catalog = ops::OperatorCatalogService::new(Off);
+    let catalog = ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut visited = BTreeSet::new();
     for call in operations::calls() {
         let kind = catalog.name(&call);
@@ -63,7 +63,7 @@ pub(crate) fn operations_observed() {
 pub(crate) fn bindings_observed() {
     use ops::Function;
     let kit = Recorder::default();
-    let service = ops::CompareService::new(kit.clone());
+    let service = ops::CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
     let mut expected = BTreeSet::new();
     for (function, word, predicate) in [
         (Function::Camel, "camel", false),
@@ -230,7 +230,7 @@ pub(crate) fn empty_observed() {
         builder::at(&mut worker, 0.into()).unwrap(),
         ops::NodeTable::Empty
     ));
-    let service = ops::StopsService::new(kit.clone());
+    let service = ops::StopsService::new(ryo_operators::FunctionItems::all(), kit.clone());
     let answer = service.stopped(
         &worker.plan,
         worker.node,

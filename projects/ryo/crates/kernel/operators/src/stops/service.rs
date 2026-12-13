@@ -22,6 +22,8 @@ use crate::stops::concepts::sets::service::{
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
 
+use crate::compare::collections::functions::interface::ScalarSelection;
+use crate::compare::service::ScalarFunctions;
 use instrumentation::Instruments;
 use ryo_table::{CellWord, Tables};
 use ryo_tree::Presence;
@@ -43,23 +45,24 @@ struct FactProbe<'a> {
 
 /// Static stop checks selected by the worker constructor.
 #[derive(Clone, Debug)]
-pub struct StopsService<I> {
+pub struct StopsService<I, Fns = crate::compare::service::FunctionItems> {
     /// Observer supplied by the composition root.
-    functions: crate::compare::service::ScalarFunctions<I>,
+    functions: ScalarFunctions<I, Fns>,
 }
-impl<I: Instruments> crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for StopsService<I>
+impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for StopsService<I, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         self.functions.instruments()
     }
 }
-impl<I: Instruments> StopsService<I> {
+impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> StopsService<I, Fns> {
     /// Observe each stop decision through the same worker recorder.
-    pub fn new(instruments: I) -> Self {
+    pub fn new(items: Fns, instruments: I) -> Self {
         Self {
-            functions: crate::compare::service::ScalarFunctions::new(instruments),
+            functions: ScalarFunctions::new(items, instruments),
         }
     }
 
@@ -614,7 +617,9 @@ impl<I: Instruments> StopsService<I> {
         }
     }
 }
-impl<S: Tables, I: Instruments> Stops<S> for StopsService<I> {
+impl<S: Tables, I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Send + Sync>
+    Stops<S> for StopsService<I, Fns>
+{
     fn stopped<P, R>(
         &self,
         program: &PreparedProgram,

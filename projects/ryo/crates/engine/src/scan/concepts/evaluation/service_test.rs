@@ -45,8 +45,8 @@ use ryo_language::{
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
-    PreparedProgram, Resources, RuleOrdinal, Run,
+    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
+    RuleOrdinal, Run,
 };
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{
@@ -520,7 +520,12 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
     let observe = StubObserve(ProjectSearchScope::Undeclared);
     let root = RootPath::from("/repo".to_owned());
     let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
-    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let eval_svc = EvaluationService::new(
+        pass,
+        EmptyRunner,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    );
     let mut file = ScanFile {
         file: FileId::from(0_u32),
         path: paths[0],
@@ -1276,7 +1281,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     let eval_svc = EvaluationService::new(
         ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off),
         EmptyRunner,
-        OperatorCatalogService::new(Off),
+        crate::scan::service_test::test_catalog(),
         Off,
     );
     let (mut findings, mut sink) = (
@@ -1325,7 +1330,12 @@ fn absent_named_relation_materializes_empty_table_without_language_lend() {
         ..FileDemand::default()
     };
     let pass = ScreeningPassService::<PassEnv>::new(EmptyScreen, SymbolTableService, Off);
-    let eval_svc = EvaluationService::new(pass, EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let eval_svc = EvaluationService::new(
+        pass,
+        EmptyRunner,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    );
     let (mut findings, mut sink) = (
         FileAnswers::default(),
         |_: SinkEvent<'_, '_, TestStore, Off>| Ok(()),

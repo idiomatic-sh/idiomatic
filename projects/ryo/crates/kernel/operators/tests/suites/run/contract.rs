@@ -85,7 +85,8 @@ fn observe(kit: &impl Instruments) {
         "the seed reaches both descendants"
     );
     let probed = select(ops::ProbeMark::Probed(1.into()));
-    let catalog = ops::OperatorCatalogService::new(kit.clone());
+    let catalog =
+        ops::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
         schema(&["root", "parent", "child"]),
@@ -156,7 +157,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
 
 /// Compare uses the same observer as the file worker.
 fn observe_compare(kit: &impl Instruments) {
-    let compare = ops::CompareService::new(kit.clone());
+    let compare = ops::CompareService::new(ryo_operators::FunctionItems::all(), kit.clone());
     let starts = compare
         .bind(ops::Function::StartsWith, b"d".as_slice().into())
         .unwrap();
@@ -334,4 +335,108 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
     kit.begin_run();
     kit.measure(SELECT.into(), || kit.measure(CAMEL.into(), || ()));
     kit.verify_caller().unwrap();
+}
+
+/// Deliberately different public bindings to detect an internal catalog fallback.
+#[derive(Clone)]
+struct ReplacementOperators;
+
+impl ops::OperatorBindings<ops::OperatorCall> for ReplacementOperators {
+    fn sources(&self, call: &ops::OperatorCall) -> ops::StepInputs {
+        assert!(matches!(call, ops::OperatorCall::Rows(_)));
+        ops::StepInputs(vec![7.into()])
+    }
+
+    fn shape_of(
+        &self,
+        call: &ops::OperatorCall,
+        inputs: &[&Shape],
+    ) -> Result<Shape, ops::OperatorFault> {
+        assert!(matches!(call, ops::OperatorCall::Rows(_)));
+        assert_eq!(inputs.len(), 0);
+        Ok(schema(&["replacement"]))
+    }
+
+    fn bind_item(
+        &self,
+        call: &ops::OperatorCall,
+        inputs: &[&Shape],
+        _: &mut impl ryo_symbols::Intern,
+    ) -> Result<ops::PreparedStep, ops::OperatorFault> {
+        assert!(matches!(call, ops::OperatorCall::Rows(_)));
+        assert_eq!(inputs.len(), 0);
+        Err(ops::OperatorFault::NotRun)
+    }
+}
+
+#[test]
+fn selected_collection_drives_catalog_graph_and_kernel_binding() {
+    use ops::{KernelPrepare as _, Prepare as _};
+    let call = ops::OperatorCall::Rows(
+        ops::RowsArguments {
+            columns: vec![],
+            rows: vec![],
+        }
+        .into(),
+    );
+    let catalog = ops::OperatorCatalogService::new(ReplacementOperators, Off);
+    assert_eq!(catalog.inputs(&call), ops::StepInputs(vec![7.into()]));
+    assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
+
+    let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
+    let prepare = ops::PrepareService::new(ReplacementOperators, builder::kernels(Off), Off);
+    let mut logical = ops::logical_program();
+    let node = ops::node(
+        &mut logical,
+        ops::LogicalNode {
+            call: &call,
+            inputs: ops::PlanInputList(&[]),
+            scope: ops::StepScope::PerFile,
+        },
+    );
+    ops::emit(&mut logical, 0.into(), node, 0.into());
+    let plan = prepare
+        .prepare(&logical, &[], &mut work.context.dictionary)
+        .unwrap();
+    assert_eq!(
+        ops::prepare::service::shape(&plan, node),
+        &schema(&["replacement"])
+    );
+
+    let functions = ops::FunctionItems::all();
+    let compare = ops::CompareService::new(functions.clone(), Off);
+    let kernels = ops::KernelsService::new(ReplacementOperators, functions, compare, Off);
+    assert!(matches!(
+        kernels.prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary
+        ),
+        Err(ops::OperatorFault::NotRun)
+    ));
+}
+
+struct SuffixInsteadOfPrefix(ops::FunctionItems);
+
+impl<Owner> ops::ScalarSelection<Owner> for SuffixInsteadOfPrefix
+where
+    ops::FunctionItems: ops::ScalarSelection<Owner>,
+{
+    fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
+        assert_eq!(function, ops::Function::StartsWith);
+        self.0.select(ops::Function::EndsWith)
+    }
+}
+
+#[test]
+fn selected_scalar_implementation_changes_the_predicate_result() {
+    let compare = ops::CompareService::new(SuffixInsteadOfPrefix(ops::FunctionItems::all()), Off);
+    let predicate = compare
+        .bind(ops::Function::StartsWith, b"z".as_slice().into())
+        .unwrap();
+    let evaluate = |word: &[u8]| ops::compare::service::holds(&predicate, word.into());
+    assert_eq!(evaluate(b"az"), ops::PredicateOutcome::Holds);
+    assert_eq!(evaluate(b"za"), ops::PredicateOutcome::Fails);
 }

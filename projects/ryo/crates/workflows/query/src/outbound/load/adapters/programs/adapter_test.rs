@@ -125,8 +125,8 @@ impl CountingRealLoad {
     fn new() -> (Self, Arc<AtomicUsize>) {
         let syntax = SyntaxService::<RealTestEnv>::new(Off);
         let parse = ParseService::new(syntax, Off);
-        let compare = CompareService::new(Off);
-        let operators = OperatorCatalogService::new(Off);
+        let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+        let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
         let lower = LowerService::<RealTestEnv>::new(LowerParts {
             catalog: CatalogService,
             operators: operators.clone(),
@@ -137,7 +137,16 @@ impl CountingRealLoad {
             partition: PartitionService::new(Off),
             instruments: Off,
         });
-        let prepare = PrepareService::new(KernelsService::new(compare, Off), Off);
+        let prepare = PrepareService::new(
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                compare,
+                Off,
+            ),
+            Off,
+        );
         let calls = Arc::new(AtomicUsize::new(0_usize));
         (
             Self {

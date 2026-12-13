@@ -21,7 +21,7 @@ fn dictionary() -> (Dictionary<Off>, [u64; 3]) {
 }
 /// Run the current public preparation and execution against the common row oracle.
 pub(super) fn study(study: &Study) -> io::Result<()> {
-    let catalog = OperatorCatalogService::new(Off);
+    let catalog = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let operation = match study.operation {
         Operation::Dfs => OperatorName::OrderedDfs,
         Operation::Match => OperatorName::OrderedMatch,

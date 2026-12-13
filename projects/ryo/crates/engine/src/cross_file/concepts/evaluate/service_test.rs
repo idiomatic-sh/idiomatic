@@ -34,10 +34,9 @@ use ryo_language::{
     ProjectSearchScope, RootPath, ToolMessage,
 };
 use ryo_operators::{
-    CompareService, FileBuffers, HostedNumber, InputNumber, KernelsService, LogicalNode,
-    OperatorCall, OperatorCatalogService, OperatorFault, PlanInput, PlanInputList, PlanInputs,
-    PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProjectArguments, Resources,
-    RuleOrdinal, Run, StepScope,
+    FileBuffers, HostedNumber, InputNumber, LogicalNode, OperatorCall, OperatorFault, PlanInput,
+    PlanInputList, PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, ProjectArguments,
+    Resources, RuleOrdinal, Run, StepScope,
 };
 use ryo_programs::BoundEmit;
 use ryo_relations::{CatalogService, FileId};
@@ -140,7 +139,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores: Arc::clone(&factory),
             catalog: Arc::new(CatalogService),
-            operators: Arc::new(OperatorCatalogService::new(Off)),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
         LocateService::new(Off),
@@ -171,7 +170,7 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut words).expect("prepare");
     let emit = BoundEmit {
@@ -292,7 +291,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores: Arc::clone(&stores),
             catalog: Arc::new(CatalogService),
-            operators: Arc::new(OperatorCatalogService::new(Off)),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
         LocateService::new(Off),
@@ -316,7 +315,7 @@ fn run_shard_handles_over_budget_and_memory_read_error() {
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores,
             catalog: Arc::new(CatalogService),
-            operators: Arc::new(OperatorCatalogService::new(Off)),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
         LocateService::new(Off),
@@ -479,7 +478,7 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
         crate::cross_file::concepts::evaluate::types::EvaluationSources {
             stores,
             catalog: Arc::new(CatalogService),
-            operators: Arc::new(OperatorCatalogService::new(Off)),
+            operators: Arc::new(crate::scan::service_test::test_catalog()),
         },
         NoRun,
         LocateService::new(Off),
