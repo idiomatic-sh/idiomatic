@@ -40,7 +40,7 @@ struct AlwaysFileLocalEnv;
 impl LowerEnv for AlwaysFileLocalEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = crate::cases::FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -54,7 +54,7 @@ struct RecordingPartitionEnv;
 impl LowerEnv for RecordingPartitionEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = crate::cases::FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -240,7 +240,7 @@ fn fixture_partition_is_carried() {
     let service = LowerService::<AlwaysFileLocalEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -276,7 +276,7 @@ fn cut_distinguishes_base_scope_and_records_partition_point() {
     let service = LowerService::<RecordingPartitionEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
@@ -369,7 +369,7 @@ struct ProvenanceEnv;
 impl LowerEnv for ProvenanceEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = crate::cases::FixtureExpansion<Off>;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = PassesService<Off>;
@@ -396,7 +396,7 @@ fn cut_provenance_inspects_bases_and_emits() {
     let service = LowerService::<ProvenanceEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::ExpansionService::new(
+        expand: crate::cases::expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,

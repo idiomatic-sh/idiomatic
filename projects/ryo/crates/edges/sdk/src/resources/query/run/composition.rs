@@ -1009,11 +1009,28 @@ impl<K: Instruments> RunComposer<K> {
         let lower = SharedLower(Arc::new(LowerService::<SdkLowerEnv<K>>::new(LowerParts {
             catalog: CatalogService,
             operators: operators.clone(),
-            expand: ryo_plan::ExpansionService::new(
-                CatalogService,
-                operators.clone(),
-                self.kit.clone(),
-            ),
+            expand: {
+                let arguments = ryo_plan::ArgumentsService::new(self.kit.clone());
+                let parsers = ryo_plan::ParsersService::new(arguments.clone(), self.kit.clone());
+                let text = ryo_plan::TextOpsService::new(
+                    arguments.clone(),
+                    parsers.clone(),
+                    self.kit.clone(),
+                );
+                let calls = ryo_plan::OperatorsService::new(
+                    arguments.clone(),
+                    parsers,
+                    text,
+                    self.kit.clone(),
+                );
+                ryo_plan::ExpansionService::new(
+                    CatalogService,
+                    operators.clone(),
+                    arguments,
+                    calls,
+                    self.kit.clone(),
+                )
+            },
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
                 compare.clone(),

@@ -28,6 +28,7 @@ use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, PlanLoweringError, UnknownKind};
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{Lower as _, LowerParts, LowerService};
 use ryo_relations::description::types::RelationName;
 use ryo_relations::{
@@ -101,8 +102,19 @@ impl LowerEnv for BddLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<BddInstruments>;
     type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<BddInstruments>,
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<BddInstruments>,
+        OperatorsService<
+            ArgumentsService<BddInstruments>,
+            ParsersService<ArgumentsService<BddInstruments>, BddInstruments>,
+            TextOpsService<
+                ArgumentsService<BddInstruments>,
+                ParsersService<ArgumentsService<BddInstruments>, BddInstruments>,
+                BddInstruments,
+            >,
+            BddInstruments,
+        >,
         BddInstruments,
     >;
     type KindCheck =
@@ -143,11 +155,19 @@ fn bdd_lower_service() -> LowerService<BddLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
-            BddInstruments,
-        ),
+        expand: {
+            let arguments = ArgumentsService::new(BddInstruments);
+            let parsers = ParsersService::new(arguments.clone(), BddInstruments);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), BddInstruments);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, BddInstruments);
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), BddInstruments),
+                arguments,
+                calls,
+                BddInstruments,
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), BddInstruments),

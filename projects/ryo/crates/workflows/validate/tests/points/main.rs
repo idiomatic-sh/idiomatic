@@ -23,6 +23,7 @@ use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::types::{JudgedQuery, UnknownKind};
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{Lower, LowerParts, LowerRequest, LowerService, Plan, StepNodes, WorkerRule};
 use ryo_relations::{
     CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
@@ -139,8 +140,22 @@ struct PointLowerEnv;
 impl LowerEnv for PointLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<InnerOff>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<InnerOff>, InnerOff>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<InnerOff>,
+        OperatorsService<
+            ArgumentsService<InnerOff>,
+            ParsersService<ArgumentsService<InnerOff>, InnerOff>,
+            TextOpsService<
+                ArgumentsService<InnerOff>,
+                ParsersService<ArgumentsService<InnerOff>, InnerOff>,
+                InnerOff,
+            >,
+            InnerOff,
+        >,
+        InnerOff,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<InnerOff>, InnerOff>;
     type Typing =
         ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, InnerOff>;
@@ -307,17 +322,24 @@ fn point_checker() -> CheckService<PointCheckEnv> {
     )
 }
 
-/// Drives real check + real lower traces (success and front check refusal).
-fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
-    let check_svc = point_checker();
-    let lower_svc = LowerService::<PointLowerEnv>::new(LowerParts {
+/// Bind the real planner with its internal clocks disabled for point isolation.
+fn point_lower() -> LowerService<PointLowerEnv> {
+    LowerService::<PointLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
-            InnerOff,
-        ),
+        expand: {
+            let arguments = ArgumentsService::new(InnerOff);
+            let parsers = ParsersService::new(arguments.clone(), InnerOff);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), InnerOff);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, InnerOff);
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
+                arguments,
+                calls,
+                InnerOff,
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
@@ -332,7 +354,13 @@ fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec
         passes: PassesService::new(InnerOff),
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
-    });
+    })
+}
+
+/// Drives real check + real lower traces (success and front check refusal).
+fn record_real_traces(kit: &TestInstruments, pts: &ExpectedPoints, all: &mut Vec<RecordedEvent>) {
+    let check_svc = point_checker();
+    let lower_svc = point_lower();
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(check_svc, kit.clone()),
         judge_adapter(lower_svc, kit.clone()),

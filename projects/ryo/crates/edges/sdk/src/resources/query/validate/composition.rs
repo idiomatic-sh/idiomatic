@@ -128,7 +128,21 @@ where
     let lower = LowerService::<SdkLowerEnv<I>>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
+        expand: {
+            let arguments = ryo_plan::ArgumentsService::new(kit.clone());
+            let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
+            let text =
+                ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+            let calls =
+                ryo_plan::OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                operators.clone(),
+                arguments,
+                calls,
+                kit.clone(),
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),

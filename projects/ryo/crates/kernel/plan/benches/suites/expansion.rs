@@ -5,7 +5,6 @@ use crate::builder::{relation_rows, verify_scan};
 use crate::suites::kind_check::{CorpusInputs, Environment, expected_lines, load_inputs, service};
 use instrumentation::{Instruments, Off};
 use ryo_operators::OperatorCatalogService;
-use ryo_plan::ExpansionService;
 use ryo_plan::{Lower as _, LowerRequest, LowerService, Plan, RelationSource, RuleEmit};
 use ryo_relations::CatalogService;
 use ryo_replay::RecordingKit;
@@ -86,7 +85,7 @@ pub(crate) struct ExpandPackReplay;
 /// The pack, both roots, and their linked modules are prepared before timing.
 pub(crate) struct PackInput<I> {
     /// Public expansion service with the selected recorder.
-    expander: ExpansionService<CatalogService, OperatorCatalogService<Off>, I>,
+    expander: crate::suites::FixtureExpansion<I>,
     /// Corpus declarations and compiled modules.
     inputs: CorpusInputs,
 }
@@ -138,7 +137,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                 rule_ids: inputs.rule_ids.clone(),
             },
             prepared: PackInput {
-                expander: ExpansionService::new(
+                expander: crate::suites::expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit,
@@ -232,7 +231,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
                     capture,
                     "controls/direct.ryoql",
                 )?,
-                expander: ExpansionService::new(
+                expander: crate::suites::expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -303,7 +302,7 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs,
-                expander: ExpansionService::new(
+                expander: crate::suites::expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -339,7 +338,7 @@ fn prepare_control(
     Ok(Preparation {
         prepared: PackInput {
             inputs: crate::suites::kind_check::control_inputs(capture, path)?,
-            expander: ExpansionService::new(
+            expander: crate::suites::expansion(
                 CatalogService,
                 OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 kit,
@@ -714,7 +713,7 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs: crate::suites::kind_check::fragment_inputs(capture)?,
-                expander: ExpansionService::new(
+                expander: crate::suites::expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(

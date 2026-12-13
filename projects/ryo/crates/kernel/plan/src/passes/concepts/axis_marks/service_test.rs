@@ -2,7 +2,7 @@
 
 use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::service::calls;
 use crate::passes::concepts::axis_marks::service::{AxisMarks, column_use};
 use crate::passes::concepts::axis_marks::types::ColumnUse;
 use crate::passes::concepts::expressions::types::ColumnTarget;
@@ -20,7 +20,7 @@ fn mark_axes_marks_ancestor_axis_when_related_is_unused() {
                  emit kept subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

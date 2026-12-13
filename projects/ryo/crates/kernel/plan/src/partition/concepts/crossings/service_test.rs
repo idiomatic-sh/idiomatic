@@ -2,7 +2,6 @@
 
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::ExpansionService;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::crossings::service::RuleCuts;
@@ -16,7 +15,7 @@ use ryo_relations::CatalogService;
 fn compute_rule_cut_handles_file_local_rule() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

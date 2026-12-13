@@ -15,6 +15,7 @@ use ryo_operators::{
     OperatorCatalogService, OperatorFault, PlanInput, PlanInputList, Prepare, PrepareService,
     PreparedProgram, RelationInput, RuleOrdinal, StepNumber, StepScope,
 };
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, Lower, LowerParts,
     LowerRequest, LowerService, PackPrograms, Plan, PlanEmit, PlanError, PlanRelation, PlannedRule,
@@ -58,12 +59,35 @@ impl SyntaxEnv for TestEnv {
 impl ryo_plan::lower::service::LowerEnv for TestEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<Off>,
+        OperatorsService<
+            ArgumentsService<Off>,
+            ParsersService<ArgumentsService<Off>, Off>,
+            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
+            Off,
+        >,
+        Off,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = ryo_plan::passes::service::PassesService<Off>;
     type Partition = ryo_plan::partition::service::PartitionService<Off>;
     type Instruments = Off;
+}
+
+/// Bind expansion once for all tests that lower real programs.
+pub(crate) fn expansion(
+    operators: OperatorCatalogService<Off>,
+    kit: Off,
+) -> <TestEnv as ryo_plan::LowerEnv>::Expand {
+    let arguments = ArgumentsService::new(kit);
+    let parsers = ParsersService::new(arguments.clone(), kit);
+    let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit);
+    let calls = OperatorsService::new(arguments.clone(), parsers, text, kit);
+    ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, kit)
 }
 impl LoadEnv for TestEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
@@ -280,8 +304,7 @@ impl Lower for MockLower {
         LowerService::<TestEnv>::new(LowerParts {
             catalog: CatalogService,
             operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            expand: ryo_plan::ExpansionService::new(
-                CatalogService,
+            expand: expansion(
                 OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 Off,
             ),

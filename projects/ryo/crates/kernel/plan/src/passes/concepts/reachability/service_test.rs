@@ -2,7 +2,7 @@
 
 use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::service::calls;
 use crate::passes::concepts::reachability::service::{
     SemijoinAnalysis, kept_source, multiplicity_view, probed_source, row_behavior,
 };
@@ -22,7 +22,7 @@ fn kept_source_and_multiplicity_view_identify_semijoin_candidates() {
                  emit p subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

@@ -1,6 +1,5 @@
 //! Pure construction of two-source `Select` calls from `join(...)` sugar arguments.
 
-use crate::expansion::concepts::arguments::service::constant_string_list;
 use crate::expansion::concepts::filters::service::{aliased_col, fold_expressions, lower_constant};
 use crate::expansion::concepts::state::types::{
     AliasText, ArgKeyRef, ColumnText, OperatorSpelling, ProgramScope,
@@ -134,4 +133,21 @@ fn build_join_select(
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     }))
+}
+
+/// Extract a borrowed list of column text strings from a constant.
+fn constant_string_list(constant: &PlanConstant) -> Option<Vec<ColumnText<'_>>> {
+    let PlanConstant::List(items) = constant else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            PlanConstant::Text(text) => Some(ColumnText(text.as_ref())),
+            PlanConstant::Number(_)
+            | PlanConstant::List(_)
+            | PlanConstant::Map(_)
+            | PlanConstant::Absent => None,
+        })
+        .collect()
 }

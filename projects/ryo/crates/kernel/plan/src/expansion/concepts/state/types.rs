@@ -27,15 +27,15 @@ pub(crate) struct StepBinding<'a>(pub &'a str);
 
 /// Owned call argument name stored in a lowered argument bag.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ArgKey(pub String);
+pub struct ArgKey(pub String);
 
 /// Borrowed call argument name looked up in an argument bag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ArgKeyRef<'a>(pub &'a str);
+pub struct ArgKeyRef<'a>(pub &'a str);
 
 /// Borrowed operator spelling for refusal diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OperatorSpelling<'a>(pub &'a str);
+pub struct OperatorSpelling<'a>(pub &'a str);
 
 /// Borrowed relation name being resolved against context, catalog, or host tables.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +72,7 @@ pub(crate) enum ObservationVisibility {
 
 /// Whether an argument name is present in a [`GivenArgs`] bag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GivenArgPresence {
+pub enum GivenArgPresence {
     /// Argument is present.
     Present,
     /// Argument is absent.
@@ -111,7 +111,8 @@ pub(crate) struct ProgramScope<'p> {
 }
 
 /// One lowered call argument before operator parsing.
-pub(crate) struct LoweredArg {
+#[derive(Debug)]
+pub struct LoweredArg {
     /// Written argument name.
     pub name: ArgKey,
     /// Either a lowered relation step or a constant value.
@@ -119,7 +120,8 @@ pub(crate) struct LoweredArg {
 }
 
 /// Payload of a lowered call argument.
-pub(crate) enum LoweredArgValue {
+#[derive(Debug)]
+pub enum LoweredArgValue {
     /// A step input.
     Step(StepNumber),
     /// A constant value.
@@ -127,7 +129,8 @@ pub(crate) enum LoweredArgValue {
 }
 
 /// Mutable operator argument bag consumed one field at a time.
-pub(crate) struct GivenArgs<'a> {
+#[derive(Debug)]
+pub struct GivenArgs<'a> {
     /// Operator name for refusal diagnostics.
     pub operator: OperatorSpelling<'a>,
     /// Remaining unconsumed arguments in written order.

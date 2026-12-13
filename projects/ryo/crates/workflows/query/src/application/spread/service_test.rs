@@ -26,6 +26,7 @@ use ryo_operators::{
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{
     BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerService, Plan, PlanEmit,
     PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
@@ -282,8 +283,22 @@ struct TestLowerEnv;
 impl LowerEnv for TestLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Recorder>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<Recorder>, Recorder>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<Recorder>,
+        OperatorsService<
+            ArgumentsService<Recorder>,
+            ParsersService<ArgumentsService<Recorder>, Recorder>,
+            TextOpsService<
+                ArgumentsService<Recorder>,
+                ParsersService<ArgumentsService<Recorder>, Recorder>,
+                Recorder,
+            >,
+            Recorder,
+        >,
+        Recorder,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Recorder>, Recorder>;
     type Typing =
         ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Recorder>;
@@ -296,11 +311,19 @@ fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
     LowerService::<TestLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
-            rec.clone(),
-        ),
+        expand: {
+            let arguments = ArgumentsService::new(rec.clone());
+            let parsers = ParsersService::new(arguments.clone(), rec.clone());
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), rec.clone());
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, rec.clone());
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+                arguments,
+                calls,
+                rec.clone(),
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),

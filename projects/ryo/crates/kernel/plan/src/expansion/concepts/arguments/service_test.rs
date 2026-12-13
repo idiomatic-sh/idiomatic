@@ -1,15 +1,14 @@
 //! Unit tests for primitive expansion call-argument consumers.
 
-use crate::expansion::concepts::arguments::service::{
-    has_arg, take_column, take_step, take_text, take_whole,
-};
 use crate::expansion::concepts::state::types::{
     ArgKey, ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
+use crate::{ArgumentsService, DeduplicateArguments as _, ReadArguments as _};
 use ryo_operators::{LiteralText, PlanConstant, PlanNumber, StepNumber, WholeNumber};
 
 #[test]
 fn argument_consumers_extract_step_text_column_and_whole() {
+    let owner = ArgumentsService::new(instrumentation::Off);
     let mut args = GivenArgs {
         operator: OperatorSpelling("test-op"),
         arguments: vec![
@@ -32,28 +31,37 @@ fn argument_consumers_extract_step_text_column_and_whole() {
         ],
         written_inputs: vec![StepNumber::from(1_usize)],
     };
-    assert_eq!(has_arg(&args, ArgKeyRef("from")), GivenArgPresence::Present);
     assert_eq!(
-        take_step(&mut args, ArgKeyRef("from")).expect("step"),
+        owner.has_arg(&args, ArgKeyRef("from")),
+        GivenArgPresence::Present
+    );
+    assert_eq!(
+        owner.take_step(&mut args, ArgKeyRef("from")).expect("step"),
         StepNumber::from(1_usize)
     );
     assert_eq!(
-        take_column(&mut args, ArgKeyRef("col"))
+        owner
+            .take_column(&mut args, ArgKeyRef("col"))
             .expect("col")
             .as_ref(),
         "span"
     );
     assert_eq!(
-        i64::from(take_whole(&mut args, ArgKeyRef("limit")).expect("whole")),
+        i64::from(
+            owner
+                .take_whole(&mut args, ArgKeyRef("limit"))
+                .expect("whole")
+        ),
         5
     );
-    let _missing = take_text(&mut args, ArgKeyRef("absent")).expect_err("absent arg");
+    let _missing = owner
+        .take_text(&mut args, ArgKeyRef("absent"))
+        .expect_err("absent arg");
 }
 
 #[test]
 fn last_value_replaces_the_first_argument_without_changing_its_position() {
     use crate::cases::{TestEventLog, count_enters, count_leaves, single_pack};
-    use crate::expansion::concepts::arguments::service::CallArguments;
     use ryo_ryoql::parse::service::program;
     use ryo_ryoql::{Expression, RuleProgram};
     let pack = single_pack(
@@ -67,7 +75,7 @@ fn last_value_replaces_the_first_argument_without_changing_its_position() {
         panic!("expected projection")
     };
     let log = TestEventLog::default();
-    let owner = CallArguments::new(log.clone());
+    let owner = ArgumentsService::new(log.clone());
     let point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(

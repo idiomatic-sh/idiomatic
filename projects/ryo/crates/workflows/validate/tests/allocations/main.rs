@@ -19,6 +19,7 @@ use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerEnv;
 use ryo_plan::PartitionService;
 use ryo_plan::PassesService;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_plan::{LowerParts, LowerService};
 use ryo_relations::description::types::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
@@ -100,8 +101,22 @@ struct AllocLowerEnv;
 impl LowerEnv for AllocLowerEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<AllocOff>;
-    type Expand =
-        ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<AllocOff>, AllocOff>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<AllocOff>,
+        OperatorsService<
+            ArgumentsService<AllocOff>,
+            ParsersService<ArgumentsService<AllocOff>, AllocOff>,
+            TextOpsService<
+                ArgumentsService<AllocOff>,
+                ParsersService<ArgumentsService<AllocOff>, AllocOff>,
+                AllocOff,
+            >,
+            AllocOff,
+        >,
+        AllocOff,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<AllocOff>, AllocOff>;
     type Typing =
         ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, AllocOff>;
@@ -237,11 +252,19 @@ fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
     LowerService::<AllocLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
-            AllocOff,
-        ),
+        expand: {
+            let arguments = ArgumentsService::new(AllocOff);
+            let parsers = ParsersService::new(arguments.clone(), AllocOff);
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), AllocOff);
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, AllocOff);
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
+                arguments,
+                calls,
+                AllocOff,
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),

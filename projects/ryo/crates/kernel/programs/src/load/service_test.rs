@@ -498,8 +498,7 @@ fn real_lower() -> LowerService<TestEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
+        expand: crate::cases::expansion(
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),

@@ -2,7 +2,7 @@
 
 use crate::cases::{LogEvent, TestEventLog, single_pack};
 use crate::expansion::interface::{Expand as _, ExpandRequest};
-use crate::expansion::service::{ExpansionService, calls};
+use crate::expansion::service::calls;
 use crate::passes::concepts::expressions::service::FilterExpressions;
 use crate::passes::concepts::select_marks::service::{SelectMarks, flatten_unions, mark_counts};
 use instrumentation::Off;
@@ -18,7 +18,7 @@ fn select_marks_marks_semijoin_and_pushdown() {
                  emit p subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -52,7 +52,7 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
                  emit f subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -85,7 +85,7 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
                  emit u2 subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
     let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
+    let mut expanded = crate::cases::expansion(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

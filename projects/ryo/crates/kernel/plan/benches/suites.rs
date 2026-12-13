@@ -58,3 +58,47 @@ fn change_merged_nodes(rows: &mut [String]) -> Result<(), ReplayError> {
     *row = format!("{before}\tnodes={}\t{rest}", count ^ 1_usize);
     Ok(())
 }
+
+/// Structured argument parser selected for these fixtures.
+pub(crate) type FixtureParsers<I> = ryo_plan::ParsersService<ryo_plan::ArgumentsService<I>, I>;
+
+/// Operator builders sharing the fixture's recorder.
+pub(crate) type FixtureCalls<I> = ryo_plan::OperatorsService<
+    ryo_plan::ArgumentsService<I>,
+    FixtureParsers<I>,
+    ryo_plan::TextOpsService<ryo_plan::ArgumentsService<I>, FixtureParsers<I>, I>,
+    I,
+>;
+
+/// Plan expansion selected for these fixtures.
+pub(crate) type FixtureExpansion<I> = ryo_plan::ExpansionService<
+    ryo_relations::CatalogService,
+    ryo_operators::OperatorCatalogService<instrumentation::Off>,
+    ryo_plan::ArgumentsService<I>,
+    FixtureCalls<I>,
+    I,
+>;
+
+/// Wire the row parser and text builder to the same argument policy.
+pub(crate) fn operator_calls<I>(arguments: ryo_plan::ArgumentsService<I>, kit: I) -> FixtureCalls<I>
+where
+    I: instrumentation::Instruments,
+{
+    let parsers = ryo_plan::ParsersService::new(arguments.clone(), kit.clone());
+    let text = ryo_plan::TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+    ryo_plan::OperatorsService::new(arguments, parsers, text, kit)
+}
+
+/// Build the fixture expander with the selected instruments.
+pub(crate) fn expansion<I>(
+    catalog: ryo_relations::CatalogService,
+    operators: ryo_operators::OperatorCatalogService<instrumentation::Off>,
+    kit: I,
+) -> FixtureExpansion<I>
+where
+    I: instrumentation::Instruments,
+{
+    let arguments = ryo_plan::ArgumentsService::new(kit.clone());
+    let calls = operator_calls(arguments.clone(), kit.clone());
+    ryo_plan::ExpansionService::new(catalog, operators, arguments, calls, kit)
+}

@@ -3,6 +3,7 @@
 //! and one shared `SchedulerPort` with zero SDK dependency.
 
 use core::marker::PhantomData;
+use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
@@ -178,7 +179,18 @@ pub(crate) struct CliLower<I>(PhantomData<fn() -> I>);
 impl<I: Instruments> LowerEnv for CliLower<I> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<I>, I>;
+    type Expand = ryo_plan::ExpansionService<
+        Self::Catalog,
+        Self::Operators,
+        ArgumentsService<I>,
+        OperatorsService<
+            ArgumentsService<I>,
+            ParsersService<ArgumentsService<I>, I>,
+            TextOpsService<ArgumentsService<I>, ParsersService<ArgumentsService<I>, I>, I>,
+            I,
+        >,
+        I,
+    >;
     type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<I>, I>;
     type Typing = ryo_plan::TypingService<
         CatalogReader<CatalogService, I>,
@@ -534,7 +546,19 @@ where
     let lower = SharedLower(Arc::new(LowerService::<CliLower<I>>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
+        expand: {
+            let arguments = ArgumentsService::new(kit.clone());
+            let parsers = ParsersService::new(arguments.clone(), kit.clone());
+            let text = TextOpsService::new(arguments.clone(), parsers.clone(), kit.clone());
+            let calls = OperatorsService::new(arguments.clone(), parsers, text, kit.clone());
+            ryo_plan::ExpansionService::new(
+                CatalogService,
+                operators.clone(),
+                arguments,
+                calls,
+                kit.clone(),
+            )
+        },
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), kit.clone()),
         typing: ryo_plan::TypingService::new(
             CatalogReader::new(CatalogService, kit.clone()),
