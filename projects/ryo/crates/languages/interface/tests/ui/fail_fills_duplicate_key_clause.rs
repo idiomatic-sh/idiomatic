@@ -21,7 +21,7 @@ impl Fillers for DuplicateKeyWalk {
         }
     }
 
-    fn coverage(_: Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
@@ -40,11 +40,11 @@ impl Fillers for DuplicateKeyWalk {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

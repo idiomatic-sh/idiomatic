@@ -153,7 +153,7 @@ impl Fillers for PooledFillWalk {
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
-        fn coverage(relation: Relation) -> Coverage {
+        fn coverage(&self, relation: Relation) -> Coverage {
             if matches!(relation, Relation::Function | Relation::TokenLink) { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
@@ -162,10 +162,10 @@ impl Fillers for PooledFillWalk {
         fn notes() -> ryo_language::FileNotes<Self> {
             ryo_language::FileNotes::Absent
         }
-        fn spells(kind: KindBits) -> TextCarriage {
+        fn spells(&self, kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_FUNC) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+        fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("function")]),
                 fields: FieldNames(vec![NameText::from("")]),

@@ -49,7 +49,7 @@ macro_rules! stub_walk {
                     lexical: SyntaxCompleteness::Complete,
                 }
             }
-            fn coverage(_: Relation) -> Coverage {
+            fn coverage(&self, _: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
             fn fills_are_complete(_: &()) -> FillCompleteness {
@@ -64,14 +64,14 @@ macro_rules! stub_walk {
             fn notes() -> crate::FileNotes<Self> {
                 crate::FileNotes::Absent
             }
-            fn spells(kind: KindBits) -> TextCarriage {
+            fn spells(&self, kind: KindBits) -> TextCarriage {
                 if u16::from(kind) == 2_u16 {
                     TextCarriage::Carries
                 } else {
                     TextCarriage::Omitted
                 }
             }
-            fn vocabulary(_: &impl crate::Instruments) -> WalkVocabulary {
+            fn vocabulary(&self) -> WalkVocabulary {
                 WalkVocabulary {
                     kinds: WalkKinds(vec![
                         NameText::from("blank"),
@@ -169,7 +169,7 @@ fn only_a_leaf_has_text_whatever_the_kind() {
             finished,
             source,
             Position::from(at),
-            SpelledWalk::spells(KindBits::from(2_u16)),
+            SpelledWalk.spells(KindBits::from(2_u16)),
         )
     };
     assert_eq!(word(1_u32), None, "node with children has no text");
@@ -302,6 +302,7 @@ impl WalkScratch for TrackingScratch {
 
 use instrumentation::recording::Recorder;
 struct GatedWalk {
+    reads_words: bool,
     instruments: Recorder,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
@@ -318,8 +319,12 @@ impl Fillers for GatedWalk {
             lexical: SyntaxCompleteness::Complete,
         }
     }
-    fn coverage(_: Relation) -> Coverage {
-        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    fn coverage(&self, _: Relation) -> Coverage {
+        if self.reads_words {
+            Coverage::Answers
+        } else {
+            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        }
     }
     fn fills_are_complete((): &()) -> FillCompleteness {
         FillCompleteness::Complete
@@ -333,12 +338,20 @@ impl Fillers for GatedWalk {
     fn notes() -> crate::FileNotes<Self> {
         crate::FileNotes::Absent
     }
-    fn spells(_: KindBits) -> TextCarriage {
-        TextCarriage::Omitted
+    fn spells(&self, _: KindBits) -> TextCarriage {
+        if self.reads_words {
+            TextCarriage::Carries
+        } else {
+            TextCarriage::Omitted
+        }
     }
-    fn vocabulary(_: &impl crate::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: WalkKinds(vec![NameText::from("root")]),
+            kinds: WalkKinds(vec![NameText::from(if self.reads_words {
+                "word"
+            } else {
+                "root"
+            })]),
             fields: FieldNames(vec![NameText::from("")]),
             fixed: FixedNames(Vec::new()),
         }
@@ -429,12 +442,43 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 }
 
 #[test]
+fn numbered_metadata_belongs_to_the_selected_walk_instance() {
+    let make = |reads_words| {
+        let kit = Recorder::default();
+        NumberedWalk::new(
+            GatedWalk {
+                reads_words,
+                instruments: kit.clone(),
+                observed_resets_before_walk: Arc::default(),
+                observed_buf_cap_before_walk: Arc::default(),
+            },
+            DictionaryFactory::new(kit.clone()),
+            kit,
+        )
+        .expect("construct walk")
+    };
+    let plain = make(false);
+    let words = make(true);
+    let kind = KindBits::from(0_u16);
+    assert_eq!(
+        plain.coverage(Relation::TokenLink),
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    );
+    assert_eq!(words.coverage(Relation::TokenLink), Coverage::Answers);
+    assert_eq!(plain.spells(kind), TextCarriage::Omitted);
+    assert_eq!(words.spells(kind), TextCarriage::Carries);
+    assert_eq!(plain.vocabulary().kinds.0, [NameText::from("root")]);
+    assert_eq!(words.vocabulary().kinds.0, [NameText::from("word")]);
+}
+
+#[test]
 fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let kit = Recorder::default();
     let resets_seen = Arc::new(AtomicUsize::new(0_usize));
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
     let walk = NumberedWalk::new(
         GatedWalk {
+            reads_words: false,
             instruments: kit.clone(),
             observed_resets_before_walk: Arc::clone(&resets_seen),
             observed_buf_cap_before_walk: Arc::clone(&cap_seen),

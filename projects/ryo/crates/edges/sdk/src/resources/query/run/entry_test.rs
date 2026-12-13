@@ -1085,7 +1085,7 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
@@ -1112,7 +1112,7 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if kind == KindBits::from(2_u16) {
             TextCarriage::Carries
         } else {
@@ -1120,7 +1120,7 @@ impl<K: Instruments> Fillers for MiniWalk<K> {
         }
     }
 
-    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -1277,7 +1277,7 @@ macro_rules! impl_named_stub_walk {
                     lexical: SyntaxCompleteness::Complete,
                 }
             }
-            fn coverage(_relation: Relation) -> Coverage {
+            fn coverage(&self, _relation: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
             fn fills_are_complete(_file: &Self::File<'_>) -> FillCompleteness {
@@ -1294,10 +1294,10 @@ macro_rules! impl_named_stub_walk {
                     *out = Bytes::default();
                 })
             }
-            fn spells(_kind: KindBits) -> TextCarriage {
+            fn spells(&self, _kind: KindBits) -> TextCarriage {
                 TextCarriage::Omitted
             }
-            fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+            fn vocabulary(&self) -> WalkVocabulary {
                 WalkVocabulary {
                     kinds: WalkKinds(vec![NameText::from("blank")]),
                     fields: FieldNames(vec![NameText::from("")]),

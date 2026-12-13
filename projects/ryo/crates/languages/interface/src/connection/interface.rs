@@ -158,8 +158,8 @@ pub trait Fillers: Send + Sync + 'static {
     /// Reports whether the language read the file's syntax and lexical stream completely.
     fn completeness(file: &Self::File<'_>) -> FileCompleteness;
 
-    /// Answers statically whether the language fills `relation`, never does, or defers elsewhere.
-    fn coverage(relation: Relation) -> Coverage;
+    /// Answers whether this configured walk fills `relation`, never does, or defers elsewhere.
+    fn coverage(&self, relation: Relation) -> Coverage;
 
     /// Reports whether file-wide fills are complete without eagerly building deferred semantic models.
     ///
@@ -177,10 +177,10 @@ pub trait Fillers: Send + Sync + 'static {
     fn notes() -> FileNotes<Self>;
 
     /// Reports whether tokens of `kind` carry their source text.
-    fn spells(kind: KindBits) -> TextCarriage;
+    fn spells(&self, kind: KindBits) -> TextCarriage;
 
-    /// Returns the language's static kinds, fields, and fixed names.
-    fn vocabulary(instruments: &impl Instruments) -> WalkVocabulary;
+    /// Returns the configured walk’s kinds, fields, and fixed names.
+    fn vocabulary(&self) -> WalkVocabulary;
 }
 
 /// Lent per-file view through which the engine fills relations, renders findings, and reads notes.

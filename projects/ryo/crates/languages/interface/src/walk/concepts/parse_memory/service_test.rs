@@ -79,7 +79,7 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
         }
     }
 
-    fn coverage(_: Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
@@ -98,11 +98,11 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
         crate::FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary(_: &impl crate::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![NameText::from("root")]),
             fields: FieldNames(vec![NameText::from("")]),

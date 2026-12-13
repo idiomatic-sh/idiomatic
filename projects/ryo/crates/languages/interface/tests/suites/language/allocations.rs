@@ -114,17 +114,17 @@ impl Fillers for AllocatingLanguage {
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
-        fn coverage(relation: Relation) -> Coverage {
+        fn coverage(&self, relation: Relation) -> Coverage {
             if relation == Relation::Function { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
         fn notes() -> ryo_language::FileNotes<Self> {
             ryo_language::FileNotes::Absent
         }
-        fn spells(kind: KindBits) -> TextCarriage {
+        fn spells(&self, kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_TOKEN) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+        fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![
                     NameText::from("blank"), NameText::from("root"), NameText::from("implied"),

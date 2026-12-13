@@ -391,7 +391,7 @@ impl<I: Instruments> Fillers for MockWalk<I> {
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
-        fn coverage(relation: Relation) -> Coverage {
+        fn coverage(&self, relation: Relation) -> Coverage {
             if relation == Relation::TokenLink { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
@@ -405,8 +405,8 @@ impl<I: Instruments> Fillers for MockWalk<I> {
                 *out = Bytes::from(buffer);
             })
         }
-        fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary(_: &impl Instruments) -> WalkVocabulary { WalkVocabulary::default() }
+        fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
+        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
     }
 }
 
@@ -478,13 +478,13 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
         fn completeness((): &()) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
-        fn coverage(_: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
+        fn coverage(&self, _: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         fn fills_are_complete((): &()) -> FillCompleteness { FillCompleteness::Complete }
         fn notes() -> crate::FileNotes<Self> {
             crate::FileNotes::Absent
         }
-        fn spells(_: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary(_: &impl Instruments) -> WalkVocabulary { WalkVocabulary::default() }
+        fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
+        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
     }
 }
 

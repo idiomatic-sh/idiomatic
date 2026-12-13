@@ -111,7 +111,7 @@ impl Fillers for AllocDemoWalk {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
@@ -138,7 +138,7 @@ impl Fillers for AllocDemoWalk {
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if kind == KindBits::from(2_u16) {
             TextCarriage::Carries
         } else {
@@ -146,7 +146,7 @@ impl Fillers for AllocDemoWalk {
         }
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

@@ -365,21 +365,15 @@ fn visit_fixed<R>(
 #[test]
 fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
-    let first = NumberedWalk::new(
-        FixtureWalk::new(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
-        kit.clone(),
-    )
-    .expect("first");
-    let second = NumberedWalk::new(
-        SecondWalk(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
-        kit.clone(),
-    )
-    .expect("second");
+    let provider_a = FixtureWalk::new(kit.clone());
+    let provider_b = SecondWalk(kit.clone());
+    let vocab_a = crate::subject::Fillers::vocabulary(&provider_a);
+    let vocab_b = crate::subject::Fillers::vocabulary(&provider_b);
+    let first = NumberedWalk::new(provider_a, DictionaryFactory::new(kit.clone()), kit.clone())
+        .expect("first");
+    let second = NumberedWalk::new(provider_b, DictionaryFactory::new(kit.clone()), kit.clone())
+        .expect("second");
 
-    let vocab_a = <FixtureWalk as crate::subject::Fillers>::vocabulary(&Off);
-    let vocab_b = <SecondWalk as crate::subject::Fillers>::vocabulary(&Off);
     let pub_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(0_u32));
     let fn_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(1_u32));
     let let_b = ConnectionService.fixed(&vocab_b.fixed, FixedWord::from(0_u32));
