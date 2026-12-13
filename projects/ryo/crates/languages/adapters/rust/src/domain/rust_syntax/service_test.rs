@@ -67,7 +67,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::Grammar => {
             use std::sync::atomic::Ordering;
             let grammar = crate::fixtures::kinds::GrammarProbe::default();
-            let reader = crate::composition::reader_with_grammar(
+            let reader = crate::reader_with_grammar(
                 ryo_language::ElementReadsService,
                 grammar.clone(),
                 crate::fixtures::contract::QuietKit,

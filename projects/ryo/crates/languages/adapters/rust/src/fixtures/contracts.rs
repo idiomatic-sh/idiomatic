@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::RustManifests;
+use crate::inbound::use_cases::project::use_case::{ProjectPorts as _, RustManifests};
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::Instruments;
@@ -28,7 +28,7 @@ where
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
 pub(crate) fn project() -> impl ryo_language::ProjectEngine {
     let project = crate::build_project(QuietKit);
-    let readers = project.readers().clone();
+    let readers = project.env.readers().clone();
     ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(project, QuietKit, readers)
 }
 

@@ -3,6 +3,7 @@
 //! a manifest that cannot be read is refused and gives no row.
 
 use super::fixtures::two_roots;
+use super::use_case::ProjectPorts as _;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::fixtures::contract::{
     Collect, Reading, read_project, want_file, want_name, want_span, written,
@@ -70,7 +71,7 @@ fn verify_row_readers(input: &PreparedCase) -> Result<(), Failure> {
         crate::fixtures::project::project_ports_with_rows(input.held.clone(), rows),
         crate::domain::link_state::service::LinkStateService::new(QuietKit),
     );
-    let dispatch = project.readers().clone();
+    let dispatch = project.env.readers().clone();
     let linked = ryo_language::LinkedProject::<_, _, super::use_case::RustManifests>::with_readers(
         project, QuietKit, dispatch,
     );

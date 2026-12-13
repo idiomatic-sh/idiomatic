@@ -6,7 +6,7 @@ pub(crate) mod outbound;
 
 mod composition;
 mod domain;
-use crate::composition::{HydrationWorker, ShapeWorker};
+use crate::composition::{HydrationWorker, ShapeWorker, shape_worker};
 mod types;
 
 pub use types::RustPoint;
@@ -72,10 +72,32 @@ where
     I: Instruments,
     E: ryo_language::ElementReads + Clone,
 {
-    composition::reader_with_grammar(
+    reader_with_grammar(
         elements,
         domain::syntax::service::SyntaxService::new(kit.clone()),
         kit,
+    )
+}
+
+/// Use the same grammar for element codes, interpretations and vocabulary.
+fn reader_with_grammar<I, E, G>(elements: E, grammar: G, kit: I) -> RustReader<I, E, G>
+where
+    I: Instruments,
+    E: ryo_language::ElementReads + Clone,
+    G: domain::syntax::interface::Syntax,
+{
+    let tokens = FirstTokenService::new(elements.clone(), kit.clone());
+    RustReader::new(
+        elements,
+        ryo_language::NamesService,
+        ryo_language::SymbolTableService,
+        ryo_language::CellsService,
+        kit.clone(),
+        domain::rust_syntax::types::SyntaxReaders {
+            tokens,
+            grammar,
+            model: domain::model::service::ModelService::new(kit.clone(), shape_worker(kit)),
+        },
     )
 }
 
@@ -310,7 +332,7 @@ where
         elements,
         ryo_language::DecodedService,
         ryo_language::SymbolTableService,
-        composition::shape_worker(kit.clone()),
+        shape_worker(kit.clone()),
         domain::syntax::service::SyntaxService::new(kit.clone()),
         kit,
     )
@@ -726,7 +748,7 @@ where
 {
     let walk = build_walk(instruments.clone());
     let project = build_project(instruments.clone());
-    let readers = project.readers().clone();
+    let readers = project.env.readers().clone();
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -754,7 +776,7 @@ where
 {
     let walk = build_walk(instruments.clone());
     let project = build_project(instruments.clone());
-    let readers = project.readers().clone();
+    let readers = project.env.readers().clone();
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,

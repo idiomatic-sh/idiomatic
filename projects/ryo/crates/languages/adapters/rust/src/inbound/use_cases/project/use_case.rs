@@ -154,7 +154,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
 #[derive(Debug)]
 pub(crate) struct ProjectContract<E, L> {
     /// Injected collaborator environment.
-    env: E,
+    pub(crate) env: E,
     /// Number the resolved package model independently of how the environment reads it.
     /// This worker consumes the gathered paths without retaining the repository ports.
     listing: L,
@@ -165,11 +165,6 @@ impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
     #[must_use = "discarding the returned value drops computed data"]
     pub(crate) const fn new(env: E, listing: L) -> Self {
         Self { env, listing }
-    }
-
-    /// Borrow the resolution policies for the manifest dispatcher at registration.
-    pub(crate) fn readers(&self) -> &E::Rows {
-        self.env.readers()
     }
 
     /// Runs `each` over `items` on the scheduler's worker pool, recording `rust.project.spread`.

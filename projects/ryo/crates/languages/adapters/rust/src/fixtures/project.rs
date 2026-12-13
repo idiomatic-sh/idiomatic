@@ -414,7 +414,7 @@ pub(crate) fn registered(
 ) -> impl ryo_language::ProjectEngine {
     use crate::inbound::use_cases::project::use_case::RustManifests;
     let project = use_case(held);
-    let readers = project.readers().clone();
+    let readers = project.env.readers().clone();
     ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(project, QuietKit, readers)
 }
 
@@ -620,7 +620,7 @@ where
                 let project = use_case(held);
                 let resolved = project.resolve(request)?;
                 (Item::READER.read)(
-                    project.readers(),
+                    project.env.readers(),
                     &ryo_language::ManifestInput {
                         request,
                         derived: &resolved.derived,

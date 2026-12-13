@@ -109,32 +109,3 @@ where
         dependencies: domain::dependencies::service::DependenciesService::new(kit),
     }
 }
-
-/// Use the same grammar for element codes, interpretations and vocabulary.
-pub(crate) fn reader_with_grammar<I, E, G>(
-    elements: E,
-    grammar: G,
-    kit: I,
-) -> crate::RustReader<I, E, G>
-where
-    I: Instruments,
-    E: ryo_language::ElementReads + Clone,
-    G: domain::syntax::interface::Syntax,
-{
-    let tokens = ryo_language::author::concepts::element_reads::service::FirstTokenService::new(
-        elements.clone(),
-        kit.clone(),
-    );
-    crate::RustReader::new(
-        elements,
-        ryo_language::NamesService,
-        ryo_language::SymbolTableService,
-        ryo_language::CellsService,
-        kit.clone(),
-        domain::rust_syntax::types::SyntaxReaders {
-            tokens,
-            grammar,
-            model: domain::model::service::ModelService::new(kit.clone(), shape_worker(kit)),
-        },
-    )
-}
