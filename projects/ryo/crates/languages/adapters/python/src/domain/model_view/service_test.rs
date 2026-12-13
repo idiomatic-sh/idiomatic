@@ -7,7 +7,13 @@ use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::FileId;
 
 /// The parts asked for, in order.
-type Input = &'static [ModelPart];
+#[derive(Clone, Copy, Debug)]
+enum Input {
+    /// Use the linked walk's ordinary schedule.
+    Standard(&'static [ModelPart]),
+    /// Substitute an empty schedule and demand flow twice.
+    EmptySchedule,
+}
 /// What is built after the asks, and how many steps the schedule has.
 type Value = (Built, usize);
 type Failure = ();
@@ -27,13 +33,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("asking_for_nothing_builds_nothing"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Nothing],
+        input: || Input::Standard(&[ModelPart::Nothing]),
         expect: Expect::Value((PENDING, 0)),
     },
     Case {
         name: CaseName("the_lexical_part_is_built_without_the_flow"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Lexical],
+        input: || Input::Standard(&[ModelPart::Lexical]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -45,7 +51,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_resolution_is_built_only_when_asked_for"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Resolution],
+        input: || Input::Standard(&[ModelPart::Resolution]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -58,7 +64,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_flow_part_builds_the_lexical_part_first"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Flow, ModelPart::Lexical],
+        input: || Input::Standard(&[ModelPart::Flow, ModelPart::Lexical]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -71,7 +77,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_reads_are_listed_by_name_only_when_one_name_is_asked_for"),
         word: Word::Succeeds,
-        input: || &[ModelPart::ReadsByName],
+        input: || Input::Standard(&[ModelPart::ReadsByName]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -85,7 +91,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_shadows_are_listed_by_binding_only_when_one_binding_is_asked_for"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Flow, ModelPart::ShadowsByBinding],
+        input: || Input::Standard(&[ModelPart::Flow, ModelPart::ShadowsByBinding]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -101,7 +107,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "the_reads_are_listed_by_name_expression_only_when_the_path_of_one_read_is_asked_for",
         ),
         word: Word::Succeeds,
-        input: || &[ModelPart::ReadsByNode],
+        input: || Input::Standard(&[ModelPart::ReadsByNode]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -112,9 +118,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             4,
         )),
     },
+    Case {
+        name: CaseName("the_selected_schedule_controls_flow_and_runs_only_once_per_file"),
+        word: Word::Succeeds,
+        input: || Input::EmptySchedule,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                flow: PartState::Ready,
+                reads_by_name: PartState::Ready,
+                ..PENDING
+            },
+            0,
+        )),
+    },
 ];
 
-fn subject(parts: Input) -> Value {
+fn subject(input: Input) -> Value {
+    let Input::Standard(parts) = input else {
+        return with_empty_schedule();
+    };
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(
@@ -153,10 +176,12 @@ impl crate::domain::model_schedule::interface::ModelSchedule for EmptySchedule<'
     }
 }
 
-#[test]
-fn the_selected_schedule_controls_flow_and_runs_only_once_per_file() {
+fn with_empty_schedule() -> Value {
     use super::types::ModelBuilder;
     use crate::fixtures::contract::QuietKit;
+
+    let mut model = SemanticModel::default();
+    let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
     let bound = crate::model_builder(QuietKit);
     let custom = ModelBuilder {
@@ -179,8 +204,6 @@ fn the_selected_schedule_controls_flow_and_runs_only_once_per_file() {
             let mut original = Built::default();
             bound.built(&mut standard, &mut original, ModelPart::Flow, view.tree);
             assert_eq!(standard.flow.reads.len(), 1);
-            let mut model = SemanticModel::default();
-            let mut state = Built::default();
             custom.built(&mut model, &mut state, ModelPart::Lexical, view.tree);
             assert_eq!(calls.get(), 0);
             custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
@@ -190,4 +213,5 @@ fn the_selected_schedule_controls_flow_and_runs_only_once_per_file() {
             assert_eq!(state.reads_by_name, PartState::Ready);
         },
     );
+    (state, model.schedule.steps.len())
 }
