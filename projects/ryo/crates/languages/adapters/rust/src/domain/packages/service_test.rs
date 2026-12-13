@@ -19,6 +19,8 @@ use crate::domain::workspaces::fixtures::{Files, answering};
 enum Scenario {
     /// Rounds needed for workspace discovery.
     Discovery,
+    /// Replace only declaration reading on the project package reader.
+    WithoutDeclarations,
     /// What its manifests declare.
     Read(Files),
     /// The workspace the package at this manifest is in.
@@ -125,6 +127,7 @@ const UNREADABLE: Files = &[
 
 fn subject(asked: Input) -> Result<Value, Failure> {
     let (input, candidate) = match asked {
+        Scenario::WithoutDeclarations => return Ok(without_declarations()),
         Scenario::Discovery => return Ok(discovery()),
         Scenario::Read(files) => (files, None),
         Scenario::ListIndex(files, candidate) => (files, Some(candidate)),
@@ -267,6 +270,14 @@ fn shown(packages: &Packages) -> String {
 }
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(
+            "the_selected_declaration_reader_controls_dependency_edges_without_losing_members",
+        ),
+        word: Word::Succeeds,
+        input: || Scenario::WithoutDeclarations,
+        expect: Expect::Value("selected reader"),
+    },
     Case {
         name: CaseName("each_round_of_glob_discovery_finishes_its_own_package_read"),
         word: Word::Succeeds,
@@ -464,4 +475,53 @@ fn discovery() -> Value {
     let packages = answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
     let count = log.0.load(std::sync::atomic::Ordering::Relaxed);
     Box::leak(format!("{count} passes, {} members", packages.members.len()).into_boxed_str())
+}
+
+/// A source that reports no dependencies for any manifest.
+struct NoDeclarations;
+
+impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations {
+    type Paths = ();
+    type Conditions = ();
+    fn new((): (), (): ()) -> Self {
+        Self
+    }
+    fn declared_of(
+        &self,
+        _directory: &RepoPath,
+        _manifest: &crate::domain::rust_targets::types::Manifest,
+        _shared: crate::domain::dependencies::types::Shared<'_>,
+        _platforms: &mut crate::domain::paths::types::Asked<
+            crate::domain::rust_targets::types::Platform,
+            crate::domain::conditions::types::PlatformCondition,
+        >,
+    ) -> Vec<crate::domain::dependencies::types::DeclaredDependency> {
+        Vec::new()
+    }
+}
+
+/// Read identical manifests twice, swapping the dependency source in the second reader.
+fn without_declarations() -> Value {
+    let selected = crate::package_reader(crate::fixtures::contract::QuietKit);
+    let manifests = manifests_of(PATH_MEMBER);
+    let baseline = answering(PATH_MEMBER, |looking| selected.read(&manifests, looking));
+    let reader = super::types::PackageReader::new(
+        selected.instruments,
+        selected.paths,
+        selected.workspaces,
+        selected.targets,
+        NoDeclarations,
+    );
+    let swapped = answering(PATH_MEMBER, |looking| reader.read(&manifests, looking));
+    if !baseline.dependencies.is_empty()
+        && swapped.dependencies.is_empty()
+        && baseline.members == swapped.members
+        && !swapped.members.is_empty()
+        && baseline.roots == swapped.roots
+        && swapped.refused.is_empty()
+    {
+        "selected reader"
+    } else {
+        "unexpected package graph"
+    }
 }
