@@ -1,5 +1,6 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::kernels::schema::GraphScratch;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
@@ -194,7 +195,9 @@ fn domain_cycles_service_test_succeeds() {
     let mut args = arguments();
     std::mem::swap(&mut args.source, &mut args.destination);
     let input = shape();
-    let result = super::item::shape(&args, &[&input]).expect("named endpoints");
+    let result = super::item::Cycles
+        .shape(&args, &[&input])
+        .expect("named endpoints");
     let names = ryo_table::table::service::columns(&result)
         .iter()
         .map(|column| column.name.as_ref())

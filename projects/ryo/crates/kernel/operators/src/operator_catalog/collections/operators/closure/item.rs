@@ -20,12 +20,12 @@ pub struct EdgeArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &EdgeArguments) -> StepInputs {
+fn inputs(arguments: &EdgeArguments) -> StepInputs {
     StepInputs(vec![arguments.edges])
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = first(shapes)?;
     let mut output = match &arguments.keys {
         EdgeKeys::Unwritten => Vec::new(),

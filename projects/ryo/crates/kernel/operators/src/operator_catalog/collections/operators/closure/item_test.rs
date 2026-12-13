@@ -1,6 +1,7 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::cases::check;
 use crate::kernels::schema::GraphScratch;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_table::{CellKind, Shape, ShapeColumn, TableWrite as _};
 
@@ -19,7 +20,7 @@ fn evaluate_at(
         destination: destination.to_owned().into(),
         keys: crate::EdgeKeys::Written(keys.iter().map(|name| (*name).to_owned().into()).collect()),
     };
-    let result = super::item::shape(&arguments, &[input])?;
+    let result = super::item::Closure.shape(&arguments, &[input])?;
     let mut output = TestWriter::new(&result);
     let partitions = match &arguments.keys {
         crate::EdgeKeys::Written(names) => names.as_slice(),

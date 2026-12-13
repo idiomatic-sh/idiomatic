@@ -1,7 +1,8 @@
 //! Original edge-order, duplicate-rank and typed call dispatch observations.
-use super::item::{OrderedDfsArguments, Walk, run, shape};
+use super::item::{OrderedDfsArguments, Walk, run};
 use crate::OperatorFault;
 use crate::cases::check;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _, TextLookup};
@@ -48,7 +49,8 @@ fn walk(
         keys: vec!["partition".to_owned().into()],
         output: "visit".to_owned().into(),
     };
-    let mut writer = TestWriter::new(&shape(&args, &[&roots_shape, &edges_shape])?);
+    let mut writer =
+        TestWriter::new(&super::item::OrderedDfs.shape(&args, &[&roots_shape, &edges_shape])?);
     run(
         &args,
         &TestTable::from_rows(&roots_shape, roots).reader(),
@@ -275,8 +277,11 @@ fn partitioned_walk_binds_columns_once_across_sort_visits_and_emission() {
                 &edges_shape,
                 &words.iter().map(Vec::as_slice).collect::<Vec<_>>(),
             );
-            let mut writer =
-                TestWriter::new(&shape(&args, &[&roots_shape, &edges_shape]).expect("valid walk"));
+            let mut writer = TestWriter::new(
+                &super::item::OrderedDfs
+                    .shape(&args, &[&roots_shape, &edges_shape])
+                    .expect("valid walk"),
+            );
             let store = Store::<true>::default();
             let _old = PORTS.replace(Some(Vec::new()));
             run(
@@ -341,8 +346,11 @@ fn aliased_walk_arguments_open_each_physical_column_once() {
     };
     let roots = TestTable::from_rows(&roots_shape, &[&[1, 99]]);
     let edges = TestTable::from_rows(&edges_shape, &[&[1, 3, 20, 99], &[1, 2, 10, 99]]);
-    let mut writer =
-        TestWriter::new(&shape(&args, &[&roots_shape, &edges_shape]).expect("valid aliased walk"));
+    let mut writer = TestWriter::new(
+        &super::item::OrderedDfs
+            .shape(&args, &[&roots_shape, &edges_shape])
+            .expect("valid aliased walk"),
+    );
     let store = Store::<true>::default();
     let _old = PORTS.replace(Some(Vec::new()));
     run(

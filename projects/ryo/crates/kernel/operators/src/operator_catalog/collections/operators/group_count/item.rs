@@ -18,7 +18,7 @@ pub struct GroupCountArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &GroupCountArguments) -> StepInputs {
+fn inputs(arguments: &GroupCountArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -27,10 +27,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &GroupCountArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let mut output = pick(first(shapes)?, &arguments.keys)?;
     output.push(field(&arguments.count, CellKind::Number));
     Ok(output.into())

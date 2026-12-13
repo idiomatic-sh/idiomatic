@@ -20,7 +20,7 @@ pub struct GroupDigestArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
+fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -29,10 +29,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &GroupDigestArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = first(shapes)?;
     let mut output = pick(source, &arguments.keys)?;
     let _distinct_column = named(source, &arguments.distinct)?;

@@ -28,7 +28,7 @@ pub struct AsOfArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &AsOfArguments) -> StepInputs {
+fn inputs(arguments: &AsOfArguments) -> StepInputs {
     StepInputs(vec![arguments.left, arguments.right])
 }
 
@@ -36,7 +36,7 @@ use crate::operator_catalog::concepts::columns::service::sided;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &AsOfArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     sided(shapes, &arguments.output)
 }
 

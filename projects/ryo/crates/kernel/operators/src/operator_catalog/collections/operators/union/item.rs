@@ -18,7 +18,7 @@ pub struct UnionArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &UnionArguments) -> StepInputs {
+fn inputs(arguments: &UnionArguments) -> StepInputs {
     let mut all = Vec::with_capacity(2 + arguments.extra.len());
     all.push(arguments.left);
     all.push(arguments.right);
@@ -29,7 +29,7 @@ pub(crate) fn inputs(arguments: &UnionArguments) -> StepInputs {
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     if shapes.len() < 2 {
         return Err(OperatorFault::MissingInput);
     }

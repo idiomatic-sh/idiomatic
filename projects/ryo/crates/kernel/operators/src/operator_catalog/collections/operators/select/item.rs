@@ -6,15 +6,12 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{ColumnNumber, Shape};
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &SelectArguments) -> StepInputs {
+fn inputs(arguments: &SelectArguments) -> StepInputs {
     StepInputs(arguments.sources.iter().map(|source| source.step).collect())
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &SelectArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &SelectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     crate::operator_catalog::concepts::select_execution::service::projected(arguments, shapes)
 }
 

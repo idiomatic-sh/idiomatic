@@ -17,7 +17,7 @@ pub struct GroupOrdinalArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
+fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -26,10 +26,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::Groups;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &GroupOrdinalArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
         first(shapes)?,
         [field(&arguments.output, CellKind::Number)],

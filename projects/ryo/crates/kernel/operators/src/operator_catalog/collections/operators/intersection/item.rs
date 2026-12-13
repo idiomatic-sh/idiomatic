@@ -3,7 +3,7 @@ use super::super::difference::item::SetArguments;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &SetArguments) -> StepInputs {
+fn inputs(arguments: &SetArguments) -> StepInputs {
     StepInputs(arguments.written_inputs.0.clone())
 }
 
@@ -11,7 +11,7 @@ use crate::OperatorFault;
 use crate::operator_catalog::concepts::columns::service::by_step;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(by_step(&arguments.written_inputs, shapes, arguments.left)?.clone())
 }
 

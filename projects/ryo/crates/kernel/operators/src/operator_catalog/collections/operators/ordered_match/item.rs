@@ -24,7 +24,7 @@ pub struct OrderedMatchArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
+fn inputs(arguments: &OrderedMatchArguments) -> StepInputs {
     StepInputs(vec![arguments.left, arguments.right])
 }
 
@@ -32,10 +32,7 @@ use crate::operator_catalog::concepts::columns::service::sided;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &OrderedMatchArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &OrderedMatchArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     sided(shapes, &arguments.output)
 }
 

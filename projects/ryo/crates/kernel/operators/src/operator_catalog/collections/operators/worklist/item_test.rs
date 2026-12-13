@@ -1,6 +1,7 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
-use super::item::{WorkQueue, WorklistArguments, run, shape};
+use super::item::{WorkQueue, WorklistArguments, run};
 use crate::cases::check;
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{OperatorCall, OperatorFault, StepInputs};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -63,10 +64,9 @@ fn execute(
     ]);
     let lattice_shape = schema(&[("hi", state), ("lo", state)]);
     let declaration = declaration();
-    let mut out = TestWriter::new(&shape(
-        &declaration,
-        &[&root_shape, &edge_shape, &lattice_shape],
-    )?);
+    let mut out = TestWriter::new(
+        &super::item::Worklist.shape(&declaration, &[&root_shape, &edge_shape, &lattice_shape])?,
+    );
     run(
         &declaration,
         crate::operator_catalog::concepts::columns::schema::ShapedInput {
