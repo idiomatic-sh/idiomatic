@@ -684,6 +684,26 @@ fn exercise_project_error_points(
     log.assert_balanced_and_reset("project context error");
 }
 
+/// Link-time vocabulary spans must share the registered walk's recorder.
+fn check_linked_vocabulary(log: &PointLog) {
+    assert_eq!(
+        log.scope_count("language.vocabulary"),
+        1,
+        "exactly one vocabulary during linking"
+    );
+    for nested in [
+        "ryo_python::domain::syntax::service::kind_names",
+        "ryo_python::domain::labels::service::OrderedFields.names",
+    ] {
+        assert_eq!(log.scope_count(nested), 1, "{nested}");
+        assert!(
+            log.entered_inside(nested, "language.vocabulary"),
+            "{nested}"
+        );
+    }
+    log.assert_balanced_and_reset("linked walk vocabulary");
+}
+
 /// Verifies every `PythonPoint` enters and leaves in strict LIFO order across happy and error paths.
 pub(crate) fn run() {
     let log = PointLog::default();
@@ -697,6 +717,7 @@ pub(crate) fn run() {
         return;
     };
 
+    check_linked_vocabulary(&log);
     exercise_walk_points(&language, &log);
     exercise_string_rounds(&language, &log);
     exercise_semantic_passes(&language, &log);

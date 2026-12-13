@@ -103,7 +103,7 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
-        fn coverage(relation: Relation) -> Coverage {
+        fn coverage(&self, relation: Relation) -> Coverage {
             if relation == Relation::SyntaxError { Coverage::Answers }
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
@@ -114,10 +114,10 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
             out.as_mut_vec().extend_from_slice(b"note");
         })
         }
-        fn spells(kind: KindBits) -> TextCarriage {
+        fn spells(&self, kind: KindBits) -> TextCarriage {
             if u16::from(kind) == 2_u16 { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+        fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
                 fields: FieldNames(vec![NameText::from(""), NameText::from("item")]),

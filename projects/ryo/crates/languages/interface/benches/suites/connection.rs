@@ -73,7 +73,7 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::TokenLink {
             Coverage::Answers
         } else {
@@ -123,11 +123,11 @@ impl<I: Instruments> Fillers for ConnWalk<I> {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(_kind: KindBits) -> TextCarriage {
+    fn spells(&self, _kind: KindBits) -> TextCarriage {
         TextCarriage::Carries
     }
 
-    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

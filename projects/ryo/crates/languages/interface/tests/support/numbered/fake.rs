@@ -113,7 +113,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::TokenLink {
             Coverage::Answers
         } else {
@@ -142,7 +142,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if u16::from(kind) == 0_u16 {
             TextCarriage::Omitted
         } else {
@@ -150,7 +150,7 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         }
     }
 
-    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("root"),

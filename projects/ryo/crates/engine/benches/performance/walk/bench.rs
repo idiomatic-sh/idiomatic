@@ -301,7 +301,7 @@ impl<I: Instruments> Fillers for ScanWalk<I> {
             lexical: SyntaxCompleteness::Complete,
         }
     }
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if matches!(relation, Relation::TokenLink | Relation::Function) {
             Coverage::Answers
         } else {
@@ -320,14 +320,14 @@ impl<I: Instruments> Fillers for ScanWalk<I> {
     fn notes() -> ryo_language::FileNotes<Self> {
         ryo_language::FileNotes::Absent
     }
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if u16::from(kind) == 0 {
             TextCarriage::Omitted
         } else {
             TextCarriage::Carries
         }
     }
-    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         let kinds = WalkKinds(vec![
             NameText::from("root"),
             NameText::from("expr"),

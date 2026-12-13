@@ -1,17 +1,16 @@
 //! The `swc_html_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::HtmlWalk;
 use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
 use crate::fixtures::contract::{Cell, OracleRows, RelationRows};
-use crate::fixtures::contracts::syntax;
+use crate::fixtures::contracts::{syntax, walk};
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::fixtures::library;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
-    Count, ElementForm, Integer, Position, Relation, SourcePath, TextCarriage, TokenText,
-    TreeRead as _, TreeText as _,
+    Count, ElementForm, Fillers as _, Integer, Position, Relation, SourcePath, TextCarriage,
+    TokenText, TreeRead as _, TreeText as _,
 };
 use serde_json::Value as JsonValue;
 
@@ -147,14 +146,11 @@ fn runtime_rows(source: &str) -> Result<OracleRows, String> {
     let count = u32::try_from(usize::from(finished.element_count())).unwrap_or(u32::MAX);
     let mut tree_rows = Vec::new();
     let mut child_rows = Vec::new();
+    let walk = walk();
     for id in (0_u32..count).map(Position::from) {
         let kind = kind_of(finished.kind_of(id));
-        let spelled =
-            <HtmlWalk<(), crate::fixtures::contract::QuietKit> as ryo_language::Fillers>::spells(
-                kind_bits(kind),
-            ) == TextCarriage::Carries
-                && (finished.form_of(id) == ElementForm::Token
-                    || finished.children_of(id).is_empty());
+        let spelled = walk.spells(kind_bits(kind)) == TextCarriage::Carries
+            && (finished.form_of(id) == ElementForm::Token || finished.children_of(id).is_empty());
         let text = if spelled {
             match finished.decoded_of(id) {
                 TokenText::Decoded(decoded) => <&str>::from(decoded).to_owned(),

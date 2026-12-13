@@ -135,16 +135,20 @@ fn token_positions(tree: &FileTree<PointLog>) -> Vec<Position> {
         .collect()
 }
 
+/// Fixed words shared by the fixture file model and its walk.
+fn fixture_fixed_names() -> FixedNames {
+    FixedNames(vec![NameText::from("pub"), NameText::from("fn")])
+}
+
 /// Writes adjacent token-link rows matching `keep`.
 fn emit_token_links(
     file: &FixtureFile<'_>,
     rows: &mut impl Rows<TokenLinkRow>,
     keep: impl Fn(Position, Position) -> bool,
 ) {
-    let link_kind = Symbol::from(u32::from(ConnectionService.fixed(
-        &FixtureWalk::vocabulary(&instrumentation::Off).fixed,
-        FixedWord::from(0_u32),
-    )));
+    let link_kind = Symbol::from(u32::from(
+        ConnectionService.fixed(&fixture_fixed_names(), FixedWord::from(0_u32)),
+    ));
     for pair in token_positions(file.tree).windows(2_usize) {
         if let &[source_pos, target_pos] = pair
             && keep(source_pos, target_pos)
@@ -233,7 +237,7 @@ impl Fillers for FixtureWalk {
         fn completeness(_: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
         }
-        fn coverage(relation: Relation) -> Coverage {
+        fn coverage(&self, relation: Relation) -> Coverage {
             if matches!(relation, Relation::Function | Relation::TokenLink | Relation::SyntaxError) { Coverage::Answers }
             else if relation == Relation::Scope { Coverage::Absent(AbsenceCause::NotYetRead) }
             else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
@@ -249,14 +253,14 @@ impl Fillers for FixtureWalk {
             *out = Bytes::from(buf);
         })
         }
-        fn spells(kind: KindBits) -> TextCarriage {
+        fn spells(&self, kind: KindBits) -> TextCarriage {
             if kind == KindBits::from(KIND_WORD) { TextCarriage::Carries } else { TextCarriage::Omitted }
         }
-        fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+        fn vocabulary(&self) -> WalkVocabulary {
             WalkVocabulary {
                 kinds: WalkKinds(vec![NameText::from("blank"), NameText::from("root"), NameText::from("word")]),
                 fields: FieldNames(vec![NameText::from(""), NameText::from("name")]),
-                fixed: FixedNames(vec![NameText::from("pub"), NameText::from("fn")]),
+                fixed: fixture_fixed_names(),
             }
         }
     }

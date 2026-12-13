@@ -36,7 +36,7 @@ impl Fillers for StubWalk {
             lexical: SyntaxCompleteness::Complete,
         }
     }
-    fn coverage(_: Relation) -> Coverage {
+    fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
     fn fills_are_complete(_file: &()) -> FillCompleteness {
@@ -51,10 +51,10 @@ impl Fillers for StubWalk {
     fn notes() -> crate::FileNotes<Self> {
         crate::FileNotes::Absent
     }
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
-    fn vocabulary(_: &impl crate::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

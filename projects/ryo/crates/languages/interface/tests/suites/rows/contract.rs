@@ -8,7 +8,6 @@ use crate::subject::{
     TreeRead as _, TypedReader as _, VisitRequest, WalkRequest, WordRequest,
 };
 use crate::walk_fixture::FixtureWalk;
-use instrumentation::Off;
 use ryo_language::DictionaryFactory;
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use sha2::{Digest as _, Sha256};
@@ -42,7 +41,9 @@ impl NumberedConsumer for WordCollector<'_> {
 
 /// Walks `samples` through `FixtureWalk` and returns `(declared_carries_kinds, observed_with_text_kinds)`.
 fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let vocab = FixtureWalk::vocabulary(&Off);
+    let kit = PointLog::default();
+    let provider = FixtureWalk::new(kit.clone());
+    let vocab = provider.vocabulary();
     let spelled: BTreeSet<String> = vocab
         .kinds
         .0
@@ -50,18 +51,13 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
         .enumerate()
         .filter_map(|(idx, name)| {
             let code = u16::try_from(idx).expect("kind fits u16");
-            (FixtureWalk::spells(KindBits::from(code)) == TextCarriage::Carries)
+            (provider.spells(KindBits::from(code)) == TextCarriage::Carries)
                 .then(|| <&str>::from(*name).to_owned())
         })
         .collect();
 
-    let kit = PointLog::default();
-    let walk = NumberedWalk::new(
-        FixtureWalk::new(kit.clone()),
-        DictionaryFactory::new(kit.clone()),
-        kit.clone(),
-    )
-    .expect("links");
+    let walk = NumberedWalk::new(provider, DictionaryFactory::new(kit.clone()), kit.clone())
+        .expect("links");
     let (mut reader, mut tree, mut symbols) = (
         walk.open_typed(),
         FileTreeFactory::new(kit.clone()).empty(),

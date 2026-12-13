@@ -134,27 +134,27 @@ where
 }
 
 /// Reads `vocabulary()` for a concrete `Fillers`.
-fn vocabulary_of<W>(_: &W) -> ryo_language::WalkVocabulary
+fn vocabulary_of<W>(walk: &W) -> ryo_language::WalkVocabulary
 where
     W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
-    W::vocabulary(&QuietKit)
+    walk.vocabulary()
 }
 
 /// Reads `spells()` for a concrete `Fillers`.
-fn spells_of<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_of<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
     W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
-    W::spells(kind)
+    walk.spells(kind)
 }
 
 /// Reads `coverage()` for a concrete `Fillers`.
-fn coverage_of<W>(_: &W, relation: Relation) -> Coverage
+fn coverage_of<W>(walk: &W, relation: Relation) -> Coverage
 where
     W: WalkUseCase<Instruments = QuietKit> + Fillers,
 {
-    W::coverage(relation)
+    walk.coverage(relation)
 }
 
 /// Classifies a `FillSummary` into a static label.

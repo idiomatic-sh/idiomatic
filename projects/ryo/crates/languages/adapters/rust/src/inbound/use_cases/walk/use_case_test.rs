@@ -149,19 +149,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Runs `spells` for a concrete `Fillers` implementation.
-fn spells_for<W>(_: &W, kind: ryo_language::KindBits) -> TextCarriage
+fn spells_for<W>(walk: &W, kind: ryo_language::KindBits) -> TextCarriage
 where
     W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
-    W::spells(kind)
+    walk.spells(kind)
 }
 
 /// Runs `coverage` for a concrete `Fillers` implementation.
-fn coverage_for<W>(_: &W, relation: Relation) -> Coverage
+fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
     W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit> + Fillers,
 {
-    W::coverage(relation)
+    walk.coverage(relation)
 }
 
 /// Reads `KIND_COUNT` for a concrete `WalkUseCase`.

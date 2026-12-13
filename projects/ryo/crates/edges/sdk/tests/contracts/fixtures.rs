@@ -179,7 +179,7 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
@@ -208,7 +208,7 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if kind == KindBits::from(KIND_FUNC) {
             TextCarriage::Carries
         } else {
@@ -216,7 +216,7 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
         }
     }
 
-    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
@@ -404,7 +404,7 @@ impl Fillers for BetaWalk {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
@@ -433,7 +433,7 @@ impl Fillers for BetaWalk {
         })
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if kind == KindBits::from(KIND_FUNC) {
             TextCarriage::Carries
         } else {
@@ -441,7 +441,7 @@ impl Fillers for BetaWalk {
         }
     }
 
-    fn vocabulary(_: &impl Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),

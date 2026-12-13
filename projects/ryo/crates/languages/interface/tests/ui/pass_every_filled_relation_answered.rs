@@ -71,7 +71,7 @@ impl Fillers for CompleteLanguage {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function {
             Coverage::Answers
         } else {
@@ -94,11 +94,11 @@ impl Fillers for CompleteLanguage {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

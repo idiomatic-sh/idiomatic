@@ -396,11 +396,12 @@ where
 }
 
 /// Vocabulary consistency between the walk and the linked language.
-fn name_differences<W>(_walk: &W) -> String
+fn name_differences<W>(walk: &W) -> String
 where
     W: WalkUseCase<Instruments = QuietKit>,
 {
-    let names = W::vocabulary(&QuietKit);
+    use ryo_language::{AbsenceCause, Coverage, Fillers as _};
+    let names = walk.vocabulary();
     let mut found = String::new();
     if names.kinds.0.len() != usize::from(W::KIND_COUNT) || names.kinds.0.is_empty() {
         let _written: std::fmt::Result = writeln!(
@@ -445,6 +446,18 @@ where
         Ok(connection) => connection,
         Err(error) => return format!("linked failed: {error}\n"),
     };
+    // Only the registered walk has the format reader. The portless filler shares its grammar.
+    let portless = crate::domain::model_view::types::PythonWalk { ports: QuietKit };
+    assert_eq!(portless.vocabulary(), names);
+    assert_eq!(
+        portless.coverage(Relation::FormatField),
+        Coverage::Absent(AbsenceCause::NotYetRead)
+    );
+    assert_eq!(walk.coverage(Relation::FormatField), Coverage::Answers);
+    assert_eq!(
+        linked.walk().coverage(Relation::FormatField),
+        Coverage::Answers
+    );
     if linked.walk().vocabulary() != names {
         found.push_str("the linked walk states other names\n");
     }

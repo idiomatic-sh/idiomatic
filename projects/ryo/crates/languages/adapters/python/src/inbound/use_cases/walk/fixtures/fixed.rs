@@ -14,11 +14,11 @@ use ryo_language::{
 };
 
 /// Checks every declared fixed name is unique and non-empty.
-pub(in super::super) fn checked<W>(_walk: &W) -> String
+pub(in super::super) fn checked<W>(walk: &W) -> String
 where
     W: WalkUseCase<Instruments = crate::fixtures::contract::QuietKit>,
 {
-    let names = W::vocabulary(&crate::fixtures::contract::QuietKit).fixed.0;
+    let names = walk.vocabulary().fixed.0;
     if names.is_empty() {
         return "no fixed names declared".to_owned();
     }
@@ -100,7 +100,8 @@ where
             "cells differ across files: {first:?} vs {second:?}"
         ));
     }
-    let place = W::vocabulary(&crate::fixtures::contract::QuietKit)
+    let place = walk
+        .vocabulary()
         .fixed
         .0
         .iter()
@@ -109,10 +110,9 @@ where
         return Ok("NEXT_TOKEN not in vocabulary".to_owned());
     };
     let handle = FixedWord::from(u32::try_from(at).unwrap_or(u32::MAX));
-    let expected = CellWord::from(u64::from(u32::from(ConnectionService.fixed(
-        &W::vocabulary(&crate::fixtures::contract::QuietKit).fixed,
-        handle,
-    ))));
+    let expected = CellWord::from(u64::from(u32::from(
+        ConnectionService.fixed(&walk.vocabulary().fixed, handle),
+    )));
     if first != expected {
         return Ok(format!(
             "cell {first:?} did not match fixed handle {expected:?}"

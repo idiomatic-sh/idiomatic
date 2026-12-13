@@ -54,6 +54,9 @@ where
 {
     /// Wraps a language's `WalkUseCase` and measuring kit, validating and freezing its fixed names.
     ///
+    /// The root supplies the same recorder to the walk, dictionary factory and this wrapper.
+    /// The wrapper measures the vocabulary request and the walk measures its nested work.
+    ///
     /// # Errors
     ///
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`
@@ -61,7 +64,7 @@ where
     // ignore: idiomatic.arch/validation-at-edges - canonical public kernel checked-value constructor invoked by ryo_language::link!
     pub fn new(walk: W, dictionaries: D, instruments: I) -> Result<Self, FixedNamesError> {
         let vocab_start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
-        let WalkVocabulary { fields, fixed, .. } = W::vocabulary(&instruments);
+        let WalkVocabulary { fields, fixed, .. } = walk.vocabulary();
         instruments.leave(vocab_start, &[]);
 
         let checked = CheckedNames::try_from(fixed.0.as_slice())?;
@@ -130,7 +133,9 @@ where
             .iter()
             .copied()
             .filter(|&relation| DescriptionService.provenance_of(relation) == Provenance::Trees)
-            .filter(|&relation| W::coverage(relation) != Coverage::Absent(AbsenceCause::NotYetRead))
+            .filter(|&relation| {
+                self.walk.coverage(relation) != Coverage::Absent(AbsenceCause::NotYetRead)
+            })
             .filter_map(|relation| match DescriptionService.promise_of(relation) {
                 RelationPromise::Baseline => None,
                 RelationPromise::Optional(capability) => Some(capability),
@@ -144,7 +149,7 @@ where
         self.walk.configuration_identity()
     }
     fn coverage(&self, relation: Relation) -> Coverage {
-        W::coverage(relation)
+        self.walk.coverage(relation)
     }
     fn includes_expansions(&self, relation: Relation) -> Expansions {
         self.walk.includes_expansions(relation)
@@ -175,7 +180,7 @@ where
         self.walk.source_words()
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        W::spells(kind)
+        self.walk.spells(kind)
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         self.walk.unknown_reasons()
@@ -184,7 +189,7 @@ where
         self.walk.uses_project()
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        W::vocabulary(&self.instruments)
+        self.walk.vocabulary()
     }
 }
 
@@ -219,7 +224,7 @@ where
         if self.words_request == WordRequest::Wanted {
             let spellings = (0..count).map(|index| {
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-                token_spelling(tree, source, at, W::spells(tree.kind_of(at)))
+                token_spelling(tree, source, at, self.walk.walk.spells(tree.kind_of(at)))
             });
             TokenWordsService::new(instruments).collect_words(
                 self.symbols,

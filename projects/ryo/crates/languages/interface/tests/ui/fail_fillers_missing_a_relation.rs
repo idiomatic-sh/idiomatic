@@ -34,7 +34,7 @@ impl Fillers for Missing {
         }
     }
 
-    fn coverage(_: ryo_language::Relation) -> Coverage {
+    fn coverage(&self, _: ryo_language::Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
@@ -53,11 +53,11 @@ impl Fillers for Missing {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(_: KindBits) -> TextCarriage {
+    fn spells(&self, _: KindBits) -> TextCarriage {
         TextCarriage::Omitted
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary::default()
     }
 }

@@ -310,7 +310,7 @@ impl Fillers for ExtWalk {
         }
     }
 
-    fn coverage(relation: Relation) -> Coverage {
+    fn coverage(&self, relation: Relation) -> Coverage {
         if relation == Relation::Function
             || DescriptionService.provenance_of(relation) == Provenance::Engine
         {
@@ -337,7 +337,7 @@ impl Fillers for ExtWalk {
         ryo_language::FileNotes::Absent
     }
 
-    fn spells(kind: KindBits) -> TextCarriage {
+    fn spells(&self, kind: KindBits) -> TextCarriage {
         if kind == KindBits::from(FULL_KIND_FUNC) {
             TextCarriage::Carries
         } else {
@@ -345,7 +345,7 @@ impl Fillers for ExtWalk {
         }
     }
 
-    fn vocabulary(_: &impl ryo_language::Instruments) -> WalkVocabulary {
+    fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
             kinds: WalkKinds(vec![
                 NameText::from("blank"),
