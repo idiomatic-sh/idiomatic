@@ -5,7 +5,14 @@ description: Turn missed conventions, manual checks, or review findings into per
 
 # Enforce with tools
 
-When a pattern drifts or has to be checked by hand, automate the class of check — don't promise to remember. Pick the strongest tool that fits:
+## Start from Tastemaker
+
+1. Run `tm explain <path>` from the product root to find the governing spec and role. Follow the existing architecture for every instance.
+2. Run `tm scaffold <entry> --at <directory>` with the needed `--set name=value` arguments. For existing files, render in a disposable workspace and compare. Fill in behavior, tests and composition-root wiring. Keep generated structure intact.
+3. When a pattern repeats or a scaffold is missing or wrong, fix the shared assets first. The spec discovers instances, the template prints the structure and the rule rejects drift. Avoid per-instance registrations and exceptions.
+4. Run `tm validate`, scaffold a fresh instance, check the generated code with `tm check` and compile and test the filled implementation. Prove that the shared rule rejects a representative violation. Run the same Asymptote checks as CI.
+
+## Choose the enforcement layer
 
 - **Compiler & types:** Make invalid states unrepresentable — narrow leaf traits driven by one concrete wrapper, private-constructor capability newtypes (`ContainedPath`, `RepoPath`, `ManifestPlan`), mandatory lifecycle trait bounds (`WorkerScratch`), sealed traits, and `compile_fail` doctests.
 - **Crate boundaries** enforce the dependency inversion principle (DIP). Keep concrete adapters out of consumer manifests. Check dependency injection (DI) separately. Only the composition root binds implementations to contracts. See [Interface ownership](../interface-ownership/SKILL.md).

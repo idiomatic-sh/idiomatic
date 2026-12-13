@@ -5,7 +5,7 @@ description: Decide where data, operations and policy belong across Rust boundar
 
 # Interface ownership
 
-**Can the edge swap implementations without changing the consumer?**
+Follow the [Tastemaker scaffold workflow](../enforce-with-tools/SKILL.md#start-from-tastemaker) for every role. Keep the architecture in shared specs, templates and rules. The edge must be able to swap implementations without changing the consumer.
 
 ## Define the contract
 
