@@ -1,3 +1,7 @@
+# 0.3.1
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.

@@ -1,7 +1,7 @@
 description = "Composite spec for a pure Ryo domain crate: combines zero-mirror `rust-crate`, structural `domain@0.3.0`, `domain-benchmarks`, `service-takes-instruments`, and `native-module-declarations`."
 why = "Every pure kernel domain crate in Ryo shares the exact same five architectural layers (crate manifest/layout, domain concept/DI structure, contract/allocation/replay benchmarks, instrument injection on services, and module-only declaration indexes). Composing them once lets `projects/ryo/tastemaker.toml` list every domain crate in one line."
 specs = [
-  { spec = "idiomatic.ryo/injected-components@0.1.0", include = ["."], description = "Require service contracts and constructor injection throughout the crate." },
+  { spec = "idiomatic.ryo/injected-components@0.1.1", include = ["."], description = "Require service contracts and constructor injection throughout the crate." },
   { spec = "idiomatic.arch/rust-crate@0.1.1", include = ["."], params = { case-layout = "flat_domain_unit" }, description = "Zero-mirror Cargo manifest, README, lib root, UI tests, and flat domain unit layout." },
   { spec = "idiomatic.arch/domain@0.3.1", include = ["."], params = { adapter-packages = { param = "adapter-packages" } }, description = "Pure domain concept structure, DI service invariants, and adapter exclusion." },
   { spec = "idiomatic.ryo/domain-benchmarks@0.3.2", include = ["."], description = "Domain contract tests, allocation suites, and service replay coverage." },

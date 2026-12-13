@@ -2,7 +2,7 @@ description = "Composite spec for a Ryo language provider crate: combines `idiom
 why = "Every language provider under `crates/languages/adapters/{lang}` has identical package, import, collection, and contract invariants. Composing them once eliminates nine repetitive `provider-package` blocks and three `provider-imports` blocks from `projects/ryo/tastemaker.toml`."
 closed = false
 specs = [
-  { spec = "idiomatic.ryo/injected-components@0.1.0", include = ["."], description = "Require service contracts and constructor injection throughout the crate." },
+  { spec = "idiomatic.ryo/injected-components@0.1.1", include = ["."], description = "Require service contracts and constructor injection throughout the crate." },
   { spec = "idiomatic.ryo/language@0.5.13", include = ["."], params = { lang = { param = "lang" } }, description = "Language provider layout, contracts, fixtures, and benchmark rules." },
   { spec = "idiomatic.arch/provider-package@0.2.0", include = ["."], description = "Provider crate package layout." },
   { alias = "provider-imports-src", spec = "idiomatic.ryo/provider-imports@0.2.0", include = ["src"], imports = { default = "deny", allow = ["benchmark::*", "ryo_language::*", "crate::*", "self::*", "super::*", "std::sync::Arc", "std::sync::atomic::*", "std::cell::Ref", "std::cell::RefCell", "std::collections::*", "std::hash::*", "std::fmt::*", "std::str::*", "std::string::*", "std::ops::*", "std::iter::*", "std::cmp::*", "std::convert::*", "std::mem::*", "std::borrow::*", "std::path::*", "std::error::*", "std::marker::*", "std::num::*", "std::slice::*", "std::vec::*", "std::option::*", "std::result::*", "std::char::*", "core::*", "thiserror::*", "strum::*"] }, description = "Provider source import boundary." },

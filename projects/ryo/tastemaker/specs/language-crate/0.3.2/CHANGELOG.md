@@ -1,3 +1,7 @@
+# 0.3.2
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
 # 0.3.1
 
 Select language 0.5.13 and exercise the shared injection rules on specialized vocabulary and syntax services.

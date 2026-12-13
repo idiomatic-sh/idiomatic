@@ -1,3 +1,7 @@
+# 0.3.2
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
 # workflow-crate 0.3.1
 
 - Check injected inbound and application services under the shared hexagonal roles.
