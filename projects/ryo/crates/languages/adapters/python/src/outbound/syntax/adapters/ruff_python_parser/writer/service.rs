@@ -9,7 +9,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::node_fields::interface::NodeFields as _;
 
 use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};
 
@@ -35,7 +34,9 @@ fn placed(origin: Offset, at: TextSize) -> Offset {
     Offset::from(at.to_u32().saturating_sub(u32::from(origin)))
 }
 
-impl<I: ryo_language::Instruments> Walker<'_, '_, '_, I> {
+impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
+    Walker<'_, '_, '_, I, N>
+{
     /// Where the next token not written starts; the end of the text when every token is written.
     fn next_start(&self) -> Offset {
         self.tokens
@@ -108,7 +109,9 @@ impl<I: ryo_language::Instruments> Walker<'_, '_, '_, I> {
     }
 }
 
-impl<'t, I: ryo_language::Instruments> Walker<'_, '_, 't, I> {
+impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
+    Walker<'_, '_, 't, I, N>
+{
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
     /// in the order their fields were read, so the next field is tried first.
     fn field_of(&mut self, node: AnyNodeRef<'t>) -> Field {
@@ -156,7 +159,9 @@ impl<'t, I: ryo_language::Instruments> Walker<'_, '_, 't, I> {
     }
 }
 
-impl<'t, I: ryo_language::Instruments> SourceOrderVisitor<'t> for Walker<'_, '_, 't, I> {
+impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
+    SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N>
+{
     fn visit_interpolated_string_element(
         &mut self,
         interpolated_string_element: &'t InterpolatedStringElement,
@@ -296,19 +301,21 @@ impl<'t, I: ryo_language::Instruments> SourceOrderVisitor<'t> for Walker<'_, '_,
 }
 
 /// Emits a parsed module into the native file tree.
-pub(in super::super) trait ModuleWriter<I> {
+pub(in super::super) trait ModuleWriter<I, N> {
     /// Writes the module into its file tree in source order.
     fn write_module<'t>(
         &self,
-        walker: &mut Walker<'_, '_, 't, I>,
+        walker: &mut Walker<'_, '_, 't, I, N>,
         module: &'t ruff_python_ast::Mod,
     );
 }
 
-impl<I: ryo_language::Instruments> ModuleWriter<I> for super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
+    ModuleWriter<I, N> for super::super::types::RuffPasses<I, N>
+{
     fn write_module<'t>(
         &self,
-        walker: &mut Walker<'_, '_, 't, I>,
+        walker: &mut Walker<'_, '_, 't, I, N>,
         module: &'t ruff_python_ast::Mod,
     ) {
         let mark = self

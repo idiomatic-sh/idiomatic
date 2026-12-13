@@ -129,9 +129,9 @@ pub(super) struct OpenWalked<'t> {
 
 /// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
 /// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 'w, 't, I> {
+pub(super) struct Walker<'b, 'w, 't, I, N> {
     /// The same worker observes field projections in both module and embedded trees.
-    pub node_fields: crate::domain::node_fields::service::NodeFieldsService<'b, I>,
+    pub node_fields: &'b N,
     /// The table's builder.
     pub builder: &'b mut ryo_language::FileTreeWriter<'w, I>,
     /// The library's tokens, in the order of the file.
@@ -234,8 +234,10 @@ pub(super) struct TextAround<'p> {
 }
 
 /// Parser settings and instrumentation shared across all passes on a file.
-#[derive(Debug, Default)]
-pub(super) struct RuffPasses<I> {
+#[derive(Debug)]
+pub(super) struct RuffPasses<I, N> {
+    /// Field projection shared by module and embedded walkers.
+    pub(super) node_fields: N,
     /// The instrument kit supplied by the language composition root.
     pub(super) instruments: I,
     /// The settings the factory injects: the target version the parser reads under.

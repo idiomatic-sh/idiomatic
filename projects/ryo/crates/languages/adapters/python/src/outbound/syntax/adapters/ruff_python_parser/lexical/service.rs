@@ -163,7 +163,7 @@ pub(in super::super) trait LexicalRecovery {
     ) -> LexicallyComplete;
 }
 
-impl<I: ryo_language::Instruments> LexicalRecovery for super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments, N> LexicalRecovery for super::super::types::RuffPasses<I, N> {
     fn complete(
         &self,
         parsed: &Parsed<Mod>,

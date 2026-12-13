@@ -222,7 +222,7 @@ pub(in super::super) trait FutureImportsCheck {
     ) -> super::super::types::FutureDirectives;
 }
 
-impl<I: ryo_language::Instruments> FutureImportsCheck for super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments, N> FutureImportsCheck for super::super::types::RuffPasses<I, N> {
     fn directives(
         &self,
         module: &ruff_python_ast::ModModule,

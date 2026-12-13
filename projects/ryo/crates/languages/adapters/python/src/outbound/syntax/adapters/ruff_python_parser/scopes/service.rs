@@ -221,7 +221,7 @@ pub(in super::super) trait ModuleScope {
     fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState;
 }
 
-impl<I: ryo_language::Instruments> ModuleScope for super::super::types::RuffPasses<I> {
+impl<I: ryo_language::Instruments, N> ModuleScope for super::super::types::RuffPasses<I, N> {
     fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState {
         let mark = self
             .instruments

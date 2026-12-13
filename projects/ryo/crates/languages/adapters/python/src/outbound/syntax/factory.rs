@@ -7,6 +7,7 @@
 pub(crate) fn ruff_python_parser<I>(
     settings: crate::settings::parser_settings::value::PythonParserSettings,
     instruments: I,
+    node_fields: impl crate::domain::node_fields::interface::NodeFields + Send + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
 where
     I: ryo_language::Instruments,
@@ -14,5 +15,6 @@ where
     super::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter::new(
         settings,
         instruments,
+        node_fields,
     )
 }

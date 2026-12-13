@@ -4,6 +4,7 @@ use super::adapter::SyntaxRuffPythonParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::settings::parser_settings::value::PythonParserSettings;
 use std::path::Path;
 
 /// Adapter test question.
@@ -74,13 +75,16 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 
 /// Evaluates one `Ask` case against `SyntaxRuffPythonParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
+    let adapter = SyntaxRuffPythonParserAdapter::new(
+        PythonParserSettings::default(),
+        crate::fixtures::contract::QuietKit,
+        crate::node_fields(crate::fixtures::contract::QuietKit),
+    );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
         Ask::ConfiguredTargets => {
             use super::options::service::ModuleOptions as _;
             use crate::outbound::syntax::types::PythonSourceKind;
-            use crate::settings::parser_settings::value::PythonParserSettings;
             use crate::settings::types::PythonTargetVersion;
             use ruff_python_ast::PythonVersion;
             for (target, expected, unsupported) in [
@@ -90,6 +94,7 @@ fn subject(ask: Input) -> Value {
                 let configured = SyntaxRuffPythonParserAdapter::new(
                     PythonParserSettings::new(target),
                     crate::fixtures::contract::QuietKit,
+                    crate::node_fields(crate::fixtures::contract::QuietKit),
                 );
                 for kind in [PythonSourceKind::Python, PythonSourceKind::Stub] {
                     let selected = configured.passes.module_options(kind);
@@ -163,7 +168,11 @@ fn subject(ask: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    let adapter = SyntaxRuffPythonParserAdapter::<crate::fixtures::contract::QuietKit>::default();
+    let adapter = SyntaxRuffPythonParserAdapter::new(
+        PythonParserSettings::default(),
+        crate::fixtures::contract::QuietKit,
+        crate::node_fields(crate::fixtures::contract::QuietKit),
+    );
     check(&adapter);
     assert_eq!(
         ruff_python_ast::PythonVersion::latest(),
