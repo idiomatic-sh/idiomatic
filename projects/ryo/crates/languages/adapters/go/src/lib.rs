@@ -108,6 +108,7 @@ where
 {
     GoWalk {
         ports: WalkPorts {
+            connection: ryo_language::ConnectionService,
             fields: build_fields(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             modfile: domain::modfile::service::ModfileService::new(instruments.clone()),
@@ -141,7 +142,10 @@ where
         LinksService.resolver(instruments.clone()),
         ModulesService.assembler(instruments.clone()),
         GoProjectPorts {
-            manifest: gomod(instruments.clone()),
+            manifest: gomod(
+                instruments.clone(),
+                domain::literals::service::LiteralsService,
+            ),
             notes: postcard(instruments),
         },
     )

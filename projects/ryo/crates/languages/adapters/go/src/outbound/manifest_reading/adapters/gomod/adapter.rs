@@ -8,8 +8,7 @@ use super::constants::{
     ARROW, CLOSE, COMMENT, DELIMITERS, INDIRECT, MODULE, OPEN, QUOTES, REPLACE, REQUIRE, USE,
 };
 use super::types::{Block, Directive, LineNumber, LineText, ModLine, Word};
-use crate::domain::literals::interface::Literals as _;
-use crate::domain::literals::service::LiteralsService;
+use crate::domain::literals::interface::Literals;
 use crate::domain::literals::types::Written;
 use crate::domain::modules::types::{
     Declared, Indirectness, Manifestness, Member, ModulePath, ModuleReplacementTarget,
@@ -21,66 +20,76 @@ use crate::outbound::manifest_reading::types::{DirectiveVerb, ManifestLine};
 
 /// The `gomod` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingGomodAdapter<I> {
+pub(crate) struct ManifestReadingGomodAdapter<I, L> {
+    /// Decode quoted words in module and workspace directives.
+    pub(crate) literals: L,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
 }
 
-/// Reads the words of a line, and its comment.
-fn words_of(text: LineText<'_>, number: LineNumber) -> Result<ModLine, ManifestReadingError> {
-    let mut words = Vec::new();
-    let mut indirect = Indirectness::Direct;
-    let mut rest = text.0.trim_start();
-    while !rest.is_empty() {
-        if let Some(comment) = rest.strip_prefix(COMMENT) {
-            if comment.trim() == INDIRECT {
-                indirect = Indirectness::Indirect;
+impl<I, L> ManifestReadingGomodAdapter<I, L>
+where
+    L: Literals,
+{
+    /// Reads the words of a line, and its comment.
+    fn words_of(
+        &self,
+        text: LineText<'_>,
+        number: LineNumber,
+    ) -> Result<ModLine, ManifestReadingError> {
+        let mut words = Vec::new();
+        let mut indirect = Indirectness::Direct;
+        let mut rest = text.0.trim_start();
+        while !rest.is_empty() {
+            if let Some(comment) = rest.strip_prefix(COMMENT) {
+                if comment.trim() == INDIRECT {
+                    indirect = Indirectness::Indirect;
+                }
+                break;
             }
-            break;
-        }
-        let first = rest.chars().next().unwrap_or(' ');
-        let (word, after) = if QUOTES.contains(&first) {
-            // A string runs to its closing quote: in a double-quoted one a `\"` is part of it. Its text is what Go reads it as,
-            // its escapes decoded (`"example.com/\u007a"` is `example.com/z`), as `modfile` does with `strconv.Unquote`.
-            let inner = rest.get(first.len_utf8()..).unwrap_or_default();
-            let mut escaped = false;
-            let close = inner
-                .char_indices()
-                .find(|(_, each)| {
-                    let closes = !escaped && *each == first;
-                    escaped = first == '"' && !escaped && *each == '\\';
-                    closes
-                })
-                .map(|(at, _)| at)
-                .ok_or(ManifestReadingError::Unquoted {
-                    line: ManifestLine(number.0),
-                })?;
-            let end = first.len_utf8() + close + first.len_utf8();
-            let quoted = rest.get(..end).unwrap_or_default();
-            let decoded = LiteralsService.unquoted(Written(quoted)).ok_or(
-                ManifestReadingError::Unquoted {
-                    line: ManifestLine(number.0),
-                },
-            )?;
-            words.push(Word(decoded.0.into_owned()));
-            rest = rest.get(end..).unwrap_or_default().trim_start();
-            continue;
-        } else {
-            let end = if DELIMITERS.contains(first) {
-                first.len_utf8()
+            let first = rest.chars().next().unwrap_or(' ');
+            let (word, after) = if QUOTES.contains(&first) {
+                // A string runs to its closing quote: in a double-quoted one a `\"` is part of it. Its text is what Go reads it as,
+                // its escapes decoded (`"example.com/\u007a"` is `example.com/z`), as `modfile` does with `strconv.Unquote`.
+                let inner = rest.get(first.len_utf8()..).unwrap_or_default();
+                let mut escaped = false;
+                let close = inner
+                    .char_indices()
+                    .find(|(_, each)| {
+                        let closes = !escaped && *each == first;
+                        escaped = first == '"' && !escaped && *each == '\\';
+                        closes
+                    })
+                    .map(|(at, _)| at)
+                    .ok_or(ManifestReadingError::Unquoted {
+                        line: ManifestLine(number.0),
+                    })?;
+                let end = first.len_utf8() + close + first.len_utf8();
+                let quoted = rest.get(..end).unwrap_or_default();
+                let decoded = self.literals.unquoted(Written(quoted)).ok_or(
+                    ManifestReadingError::Unquoted {
+                        line: ManifestLine(number.0),
+                    },
+                )?;
+                words.push(Word(decoded.0.into_owned()));
+                rest = rest.get(end..).unwrap_or_default().trim_start();
+                continue;
             } else {
-                rest.char_indices()
-                    .find(|(_, each)| each.is_whitespace() || DELIMITERS.contains(*each))
-                    .map_or(rest.len(), |(at, _)| at)
+                let end = if DELIMITERS.contains(first) {
+                    first.len_utf8()
+                } else {
+                    rest.char_indices()
+                        .find(|(_, each)| each.is_whitespace() || DELIMITERS.contains(*each))
+                        .map_or(rest.len(), |(at, _)| at)
+                };
+                rest.split_at(end)
             };
-            rest.split_at(end)
-        };
-        words.push(Word(word.to_owned()));
-        rest = after.trim_start();
+            words.push(Word(word.to_owned()));
+            rest = after.trim_start();
+        }
+        Ok(ModLine { words, indirect })
     }
-    Ok(ModLine { words, indirect })
 }
-
 /// The first argument of a directive; the directive is incomplete without it.
 fn first_of<'a>(
     arguments: &'a [Word],
@@ -173,7 +182,9 @@ fn declare(
     Ok(())
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingGomodAdapter<I> {
+impl<I: ryo_language::Instruments, L: Literals + Send + Sync> ManifestReadingPort
+    for ManifestReadingGomodAdapter<I, L>
+{
     fn declared(
         &self,
         kind: Manifestness,
@@ -193,7 +204,7 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingGomodA
                     let ModLine {
                         mut words,
                         indirect,
-                    } = words_of(LineText(each), number)?;
+                    } = self.words_of(LineText(each), number)?;
                     if words.is_empty() {
                         continue;
                     }

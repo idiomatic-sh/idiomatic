@@ -49,7 +49,7 @@ pub(crate) fn project() -> ProjectContract<impl ProjectPorts, QuietKit> {
         LinksService.resolver(QuietKit),
         ModulesService.assembler(QuietKit),
         NativeProjectPorts {
-            manifest: gomod(QuietKit),
+            manifest: gomod(QuietKit, crate::domain::literals::service::LiteralsService),
             notes: postcard(QuietKit),
         },
     )

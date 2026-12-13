@@ -6,9 +6,13 @@
 #[must_use = "returns a value that should be used by the caller"]
 pub(crate) fn gomod<I>(
     instruments: I,
+    literals: impl crate::domain::literals::interface::Literals + Send + Sync,
 ) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
 where
     I: ryo_language::Instruments,
 {
-    super::adapters::gomod::adapter::ManifestReadingGomodAdapter { instruments }
+    super::adapters::gomod::adapter::ManifestReadingGomodAdapter {
+        literals,
+        instruments,
+    }
 }
