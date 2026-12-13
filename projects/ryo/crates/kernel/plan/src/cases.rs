@@ -517,11 +517,12 @@ pub(crate) const fn grammar() -> <TestSyntaxEnv as SyntaxEnv>::Documents {
     )
 }
 
+// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
 /// Structured argument parser selected for these fixtures.
-pub(crate) type FixtureParsers<I> = crate::ParsersService<crate::ArgumentsService<I>, I>;
+type FixtureParsers<I> = crate::ParsersService<crate::ArgumentsService<I>, I>;
 
 /// Operator builders sharing the fixture's recorder.
-pub(crate) type FixtureCalls<I> = crate::OperatorsService<
+type FixtureCalls<I> = crate::OperatorsService<
     crate::ArgumentsService<I>,
     FixtureParsers<I>,
     crate::TextOpsService<crate::ArgumentsService<I>, FixtureParsers<I>, I>,
@@ -529,7 +530,7 @@ pub(crate) type FixtureCalls<I> = crate::OperatorsService<
 >;
 
 /// Plan expansion selected for these fixtures.
-pub(crate) type FixtureExpansion<I> = crate::ExpansionService<
+type FixtureExpansion<I> = crate::ExpansionService<
     CatalogService,
     OperatorCatalogService<Off>,
     crate::ArgumentsService<I>,

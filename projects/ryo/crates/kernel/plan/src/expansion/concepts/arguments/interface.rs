@@ -2,15 +2,10 @@
 
 use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
 use crate::lower::types::PlanLoweringError;
-use ryo_operators::{LiteralText, OptionalColumn, PlanConstant, StepNumber, WholeNumber};
-use ryo_ryoql::Argument;
+use ryo_operators::{
+    CaptureSeparator, LiteralText, OptionalColumn, PlanConstant, StepNumber, WholeNumber,
+};
 use ryo_table::ColumnName;
-
-/// Resolve repeated names before lowering relation or constant arguments.
-pub trait DeduplicateArguments: Send + Sync {
-    /// Deduplicate call arguments keeping each name at its first position with its last value.
-    fn deduplicate_args<'a>(&self, arguments: &'a [Argument]) -> Vec<&'a Argument>;
-}
 
 /// Read primitive arguments from the remaining named values.
 pub trait ReadArguments: Send + Sync {
@@ -39,7 +34,16 @@ pub trait ReadArguments: Send + Sync {
         name: ArgKeyRef<'_>,
     ) -> Result<PlanConstant, PlanLoweringError>;
     /// Extract a text string from a constant.
-    fn as_text(&self, constant: PlanConstant) -> Option<LiteralText>;
+    ///
+    /// # Errors
+    ///
+    /// Returns the enclosing argument's diagnostic for non-text values.
+    fn require_text(
+        &self,
+        given: &GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+        constant: PlanConstant,
+    ) -> Result<LiteralText, PlanLoweringError>;
     /// Take a required text argument.
     ///
     /// # Errors
@@ -50,16 +54,16 @@ pub trait ReadArguments: Send + Sync {
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
     ) -> Result<LiteralText, PlanLoweringError>;
-    /// Take an optional text argument.
+    /// Read the optional capture separator.
     ///
     /// # Errors
     ///
     /// Returns the operator and argument that failed validation.
-    fn take_optional_text(
+    fn take_capture_separator(
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Option<LiteralText>, PlanLoweringError>;
+    ) -> Result<CaptureSeparator, PlanLoweringError>;
     /// Take a required column name argument.
     ///
     /// # Errors

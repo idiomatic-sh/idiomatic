@@ -65,7 +65,7 @@ fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Pl
     let runner = LowerService::<UnpackEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
-        expand: crate::suites::expansion(CatalogService, operators, Off),
+        expand: crate::suites::build_expansion(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(CatalogService, compare, Off),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),

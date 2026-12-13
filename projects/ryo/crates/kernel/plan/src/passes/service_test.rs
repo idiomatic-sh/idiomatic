@@ -33,7 +33,7 @@ struct NoopPassesEnv;
 impl LowerEnv for NoopPassesEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::cases::FixtureExpansion<Off>;
+    type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = NoopPasses;
@@ -80,7 +80,7 @@ struct InspectingEnv;
 impl LowerEnv for InspectingEnv {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
-    type Expand = crate::cases::FixtureExpansion<Off>;
+    type Expand = <crate::cases::TestEnv as LowerEnv>::Expand;
     type KindCheck = crate::KindCheckService<CatalogService, CompareService<Off>, Off>;
     type Typing = crate::TypingService<CatalogService, DescriptionService, TermsService, Off>;
     type Passes = InspectingPasses;

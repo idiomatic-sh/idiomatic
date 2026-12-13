@@ -1,9 +1,9 @@
 //! Decode structured operator arguments from primitive values.
 
 use crate::expansion::concepts::arguments::interface::ReadArguments;
-use crate::expansion::concepts::parsers::interface::{ParseArguments, ParseCaptures};
-use crate::expansion::concepts::state::types::GivenArgs;
-use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgPresence};
+use crate::expansion::concepts::captures::interface::ParseCaptures;
+use crate::expansion::concepts::parsers::interface::ParseArguments;
+use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
 use crate::expansion::constants::{
     ARG_BOUND, ARG_BY, ARG_CAPTURE_TEXTS, ARG_DESTINATION, ARG_DIRECTION, ARG_EDGES, ARG_FROM,
     ARG_KEYS, ARG_LEFT, ARG_ORDER, ARG_OUTPUT, ARG_RIGHT, ARG_SOURCE, ARG_VALUES, BOUND_AFTER,
@@ -13,12 +13,11 @@ use crate::expansion::constants::{
 };
 use crate::lower::types::PlanLoweringError;
 use instrumentation::Instruments;
-use ryo_operators::EdgeKeys;
 use ryo_operators::{
-    AsOfBound, CapturedText, ConstantRow, Direction, EdgeArguments, ExtendedValue,
-    GroupOrderArguments, OrderComparison, OutputColumn,
+    AsOfBound, CapturedText, ConstantRow, Direction, EdgeArguments, EdgeKeys, ExtendedValue,
+    GroupOrderArguments, OrderComparison, OrderKind, OutputColumn, PlanConstant, Side,
+    SortDirection,
 };
-use ryo_operators::{OrderKind, PlanConstant, Side, SortDirection};
 use ryo_table::ColumnName;
 
 /// Decode structured operator arguments from primitive values.
@@ -32,7 +31,7 @@ pub struct ParsersService<A, I> {
 
 impl<A: ReadArguments, I: Instruments> ParsersService<A, I> {
     /// Bind the selected collaborators and recorder for expansion.
-    #[must_use]
+    #[must_use = "The selected recorder is only used when the service runs."]
     pub const fn new(arguments: A, instruments: I) -> Self {
         Self {
             arguments,
@@ -148,8 +147,7 @@ impl<A: ReadArguments, I: Instruments> ParseArguments for ParsersService<A, I> {
                         .into_iter()
                         .map(|item| {
                             self.arguments
-                                .as_text(item)
-                                .ok_or_else(|| self.arguments.arg_err(given, ArgKeyRef(ARG_FROM)))
+                                .require_text(given, ArgKeyRef(ARG_FROM), item)
                         })
                         .collect::<Result<Vec<_>, _>>()?,
                     PlanConstant::List(_)
@@ -255,10 +253,9 @@ impl<A: ReadArguments, I: Instruments> ParseCaptures for ParsersService<A, I> {
         };
         let mut out = Vec::with_capacity(entries.len());
         for entry in entries {
-            let output = self
-                .arguments
-                .as_text(entry.value)
-                .ok_or_else(|| self.arguments.arg_err(given, ArgKeyRef(ARG_CAPTURE_TEXTS)))?;
+            let output =
+                self.arguments
+                    .require_text(given, ArgKeyRef(ARG_CAPTURE_TEXTS), entry.value)?;
             out.push(CapturedText {
                 group: ColumnName::from(String::from(entry.key)),
                 output: ColumnName::from(String::from(output)),

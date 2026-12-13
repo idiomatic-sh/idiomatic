@@ -218,11 +218,12 @@ const fn grammar() -> <RyoqlSyntaxEnv as SyntaxEnv>::Documents {
     )
 }
 
+// Unit tests, contracts and replays mirror this wiring so each target selects its recorder.
 /// Structured argument parser selected for these fixtures.
-pub(crate) type FixtureParsers<I> = ryo_plan::ParsersService<ryo_plan::ArgumentsService<I>, I>;
+type FixtureParsers<I> = ryo_plan::ParsersService<ryo_plan::ArgumentsService<I>, I>;
 
 /// Operator builders sharing the fixture's recorder.
-pub(crate) type FixtureCalls<I> = ryo_plan::OperatorsService<
+type FixtureCalls<I> = ryo_plan::OperatorsService<
     ryo_plan::ArgumentsService<I>,
     FixtureParsers<I>,
     ryo_plan::TextOpsService<ryo_plan::ArgumentsService<I>, FixtureParsers<I>, I>,
@@ -230,7 +231,7 @@ pub(crate) type FixtureCalls<I> = ryo_plan::OperatorsService<
 >;
 
 /// Plan expansion selected for these fixtures.
-pub(crate) type FixtureExpansion<I> = ryo_plan::ExpansionService<
+type FixtureExpansion<I> = ryo_plan::ExpansionService<
     CatalogService,
     OperatorCatalogService<Off>,
     ryo_plan::ArgumentsService<I>,

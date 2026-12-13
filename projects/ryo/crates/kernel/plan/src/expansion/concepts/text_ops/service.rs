@@ -1,8 +1,8 @@
 //! Build span, text and tree operator calls.
 
 use crate::expansion::concepts::arguments::interface::ReadArguments;
-use crate::expansion::concepts::state::types::ArgKeyRef;
-use crate::expansion::concepts::state::types::GivenArgs;
+use crate::expansion::concepts::captures::interface::ParseCaptures;
+use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgs};
 use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 use crate::expansion::constants::{
     ARG_BASE_LINE, ARG_CAPTURE, ARG_CAPTURE_LINE_OUTPUT, ARG_CAPTURE_OUTPUT,
@@ -12,17 +12,13 @@ use crate::expansion::constants::{
     ARG_RELATION, ARG_REPLACEMENT, ARG_SEPARATOR, ARG_SPAN, ARG_START, ARG_START_OUTPUT, ARG_STEP,
     ARG_TAB_WIDTH, ARG_TEXT, ARG_TEXTS,
 };
-use crate::lower::types::PlanLoweringError;
-use crate::lower::types::WrittenText;
+use crate::lower::types::{PlanLoweringError, WrittenText};
 use instrumentation::Instruments;
 use ryo_operators::{
-    CaptureArguments, CaptureSeparator, FitsRenderedArguments, PrefixesArguments,
+    CaptureArguments, FitsRenderedArguments, OperatorCall, OperatorName, PrefixesArguments,
     RenderSyntaxArguments, ReplaceArguments, SourceMatchesArguments, SpanBetweenArguments,
     SpanBoundsArguments, SubtreeClassArguments,
 };
-use ryo_operators::{OperatorCall, OperatorName};
-
-use crate::expansion::concepts::parsers::interface::ParseCaptures;
 
 /// Build span, text and tree operator calls.
 #[derive(Debug)]
@@ -37,7 +33,7 @@ pub struct TextOpsService<A, P, I> {
 
 impl<A: ReadArguments, P: ParseCaptures, I: Instruments> TextOpsService<A, P, I> {
     /// Bind the selected collaborators and recorder for expansion.
-    #[must_use]
+    #[must_use = "The selected recorder is only used when the service runs."]
     pub const fn new(arguments: A, parsers: P, instruments: I) -> Self {
         Self {
             arguments,
@@ -143,13 +139,9 @@ impl<A: ReadArguments, P: ParseCaptures, I: Instruments> BuildTextCall for TextO
                     captures: self
                         .arguments
                         .take_columns(given, ArgKeyRef(ARG_CAPTURES))?,
-                    separator: match self
+                    separator: self
                         .arguments
-                        .take_optional_text(given, ArgKeyRef(ARG_SEPARATOR))?
-                    {
-                        Some(sep) => CaptureSeparator::Written(sep),
-                        None => CaptureSeparator::Unwritten,
-                    },
+                        .take_capture_separator(given, ArgKeyRef(ARG_SEPARATOR))?,
                 }),
                 OperatorName::FitsRendered => OperatorCall::FitsRendered(FitsRenderedArguments {
                     from: self.arguments.take_step(given, ArgKeyRef(ARG_FROM))?,

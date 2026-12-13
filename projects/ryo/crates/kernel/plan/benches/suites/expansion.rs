@@ -137,7 +137,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
                 rule_ids: inputs.rule_ids.clone(),
             },
             prepared: PackInput {
-                expander: crate::suites::expansion(
+                expander: crate::suites::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit,
@@ -231,7 +231,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
                     capture,
                     "controls/direct.ryoql",
                 )?,
-                expander: crate::suites::expansion(
+                expander: crate::suites::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -302,7 +302,7 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs,
-                expander: crate::suites::expansion(
+                expander: crate::suites::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -338,7 +338,7 @@ fn prepare_control(
     Ok(Preparation {
         prepared: PackInput {
             inputs: crate::suites::kind_check::control_inputs(capture, path)?,
-            expander: crate::suites::expansion(
+            expander: crate::suites::build_expansion(
                 CatalogService,
                 OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 kit,
@@ -713,7 +713,7 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
         Ok(Preparation {
             prepared: PackInput {
                 inputs: crate::suites::kind_check::fragment_inputs(capture)?,
-                expander: crate::suites::expansion(
+                expander: crate::suites::build_expansion(
                     CatalogService,
                     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
@@ -736,5 +736,64 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
             _ => &[],
         };
         verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);
+    }
+}
+
+/// A batch of primitive, structured and builder requests with a shared recorder.
+pub(crate) struct DecodingReplay;
+
+impl ReplayCase<RecordingKit> for DecodingReplay {
+    const OPERATION: OperationId = OperationId::new("plan.expansion.decode-arguments");
+    type Prepared = crate::suites::DecodingInput;
+    type Expected = Vec<String>;
+    type Output<'a> = Result<Vec<String>, ryo_plan::PlanLoweringError>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use crate::suites::DecodingInput;
+        use crate::suites::kind_check::{control_inputs, text};
+        use ryo_ryoql::parse::service::program;
+        use ryo_ryoql::{Expression, RuleProgram};
+        let inputs = control_inputs(capture, "controls/repeated.ryoql")?;
+        let Some(RuleProgram::Parsed(root)) = inputs.pack.rules.first().map(|rule| &rule.program)
+        else {
+            return Err(ReplayError::new("missing parsed projection"));
+        };
+        let Some(Expression::Call(call)) = program(root).steps.last().map(|step| &step.expression)
+        else {
+            return Err(ReplayError::new("missing projection arguments"));
+        };
+        Ok(Preparation {
+            prepared: DecodingInput::new(
+                call.arguments.clone(),
+                text(capture, "controls/parameter.txt")?.trim().to_owned(),
+                kit,
+            ),
+            expected: expected_lines(capture, "DECODE\t")?,
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        Ok(vec![
+            state.primitives()?,
+            state.values()?,
+            state.graph()?,
+            state.ordering()?,
+            state.tables()?,
+            state.builders()?,
+        ])
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(rows) => matches_rows(checks, "decoded-arguments", expected, &rows),
+            Err(error) => checks.check(
+                "decoded-arguments",
+                Err(ReplayError::new(format!("argument refusal: {error:?}"))),
+            ),
+        }
     }
 }
