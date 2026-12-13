@@ -99,7 +99,16 @@ impl<
         kind_of(bits)
     }
     fn kind_names(&self) -> ryo_language::WalkKinds {
-        kind_names(&self.instruments)
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustSyntaxService.kind_names)
+            )));
+        let vocabulary = kind_names(&self.instruments);
+        self.instruments.leave(start, &[]);
+        vocabulary
     }
     fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
         self.kind_of(self.elements.kind_at(tree.elements, at))

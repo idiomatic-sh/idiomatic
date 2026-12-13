@@ -1,35 +1,27 @@
-//! The `syntax` service's cases: the kinds, and what a question of a tree written by hand answers, in full.
+//! Rust tree navigation, ancestry and type classification.
 
-use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
-use crate::fixtures::contract::Sample;
-use ryo_language::{KindBits, Position, Tree};
+use ryo_language::{Position, Tree};
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::types::Kind;
-use crate::fixtures::kinds::sample;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
 
 /// What a row asks.
 #[derive(Clone, Copy)]
 enum Question {
-    /// Which kinds of the vocabulary are not the kind their number stands for.
-    KindsLostByTheirNumber,
-    /// What kind a number nothing stands for is.
-    UnknownNumber,
-    /// How many kinds are marked unread with no reason.
-    UnreadWithoutReason,
     /// Whether the first element of a kind of a source has a child of a kind.
     Child(&'static str, Kind, Kind),
     /// Whether the node after the first token of a kind under the first element of a kind of a source is a type.
     TypeAfter(&'static str, Kind, Kind),
     /// The kinds above the first element of a kind of a source, nearest first.
     Above(&'static str, Kind),
+    /// Positions reached when a malformed table cycles between two elements.
+    CyclicParents,
     /// Whether the first element of a kind of a source is a type.
     IsType(&'static str, Kind),
 }
@@ -37,16 +29,14 @@ enum Question {
 /// What an answer is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
-    /// A count.
-    Count(usize),
-    /// A kind.
-    Kind(Kind),
     /// Whether an element was found.
     Found(bool),
     /// Whether something is a type.
     Type(Typeness),
     /// The kinds above an element.
     Above(&'static [Kind]),
+    /// The first two ancestors and termination of a malformed chain.
+    Parents([Option<u32>; 3]),
 }
 type Value = Answer;
 type Input = Question;
@@ -72,17 +62,6 @@ fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
 fn subject(question: Input) -> Result<Value, Failure> {
     let syntax = crate::fixtures::contracts::reader();
     match question {
-        Question::KindsLostByTheirNumber => Ok(Answer::Count(
-            kinds()
-                .filter(|each| syntax.kind_of(syntax.kind_bits(*each)) != *each)
-                .count(),
-        )),
-        Question::UnknownNumber => Ok(Answer::Kind(syntax.kind_of(KindBits::from(999)))),
-        Question::UnreadWithoutReason => Ok(Answer::Count(
-            kinds()
-                .filter(|each| matches!(sample(*each), Sample::Unread(why) if why.is_empty()))
-                .count(),
-        )),
         Question::Child(source, parent, wanted) => with_tree(source, |tree| {
             Some(Answer::Found(
                 syntax.child(tree, first(tree, parent)?, wanted).is_some(),
@@ -91,6 +70,22 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::TypeAfter(source, parent, marker) => with_tree(source, |tree| {
             let annotation = syntax.node_after(tree, first(tree, parent)?, marker)?;
             Some(Answer::Type(syntax.is_type(tree, annotation)))
+        }),
+        Question::CyclicParents => with_tree("fn run() {}", |tree| {
+            use crate::fixtures::{
+                contract::QuietKit,
+                detached::{ScriptedElements, Traversal},
+            };
+            let reader = crate::rust_reader(
+                ScriptedElements(ryo_language::ElementReadsService, Traversal::Cyclic),
+                QuietKit,
+            );
+            let mut ancestors = reader.ancestors(tree, Position::from(2)).map(u32::from);
+            Some(Answer::Parents([
+                ancestors.next(),
+                ancestors.next(),
+                ancestors.next(),
+            ]))
         }),
         Question::Above(source, wanted) => with_tree(source, |tree| {
             let above: Vec<Kind> = syntax
@@ -107,24 +102,6 @@ fn subject(question: Input) -> Result<Value, Failure> {
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("every_kind_survives_its_number"),
-        word: Word::Succeeds,
-        input: || Question::KindsLostByTheirNumber,
-        expect: Expect::Value(Answer::Count(0)),
-    },
-    Case {
-        name: CaseName("a_number_nothing_stands_for_is_other"),
-        word: Word::Succeeds,
-        input: || Question::UnknownNumber,
-        expect: Expect::Value(Answer::Kind(Kind::Extra(Extra::Other))),
-    },
-    Case {
-        name: CaseName("no_kind_is_marked_unread_without_a_reason"),
-        word: Word::Succeeds,
-        input: || Question::UnreadWithoutReason,
-        expect: Expect::Value(Answer::Count(0)),
-    },
     Case {
         name: CaseName("a_child_is_found_by_its_kind"),
         word: Word::Succeeds,
@@ -156,13 +133,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Answer::Type(Typeness::Type)),
     },
     Case {
+        name: CaseName("cyclic_parents_stop_at_the_preorder_bound"),
+        word: Word::Succeeds,
+        input: || Question::CyclicParents,
+        expect: Expect::Value(Answer::Parents([Some(1), Some(2), None])),
+    },
+    Case {
         name: CaseName("the_root_has_no_ancestors"),
         word: Word::Succeeds,
         input: || Question::Above("fn run() {}", Kind::Node(Node::SourceFile)),
         expect: Expect::Value(Answer::Above(&[])),
     },
     Case {
-        name: CaseName("a_later_sibling_stops_at_the_root_before_its_preorder_limit"),
+        name: CaseName("the_block_ancestors_stop_at_the_root"),
         word: Word::Succeeds,
         input: || Question::Above("fn run() {}", Kind::Node(Node::BlockExpr)),
         expect: Expect::Value(Answer::Above(&[

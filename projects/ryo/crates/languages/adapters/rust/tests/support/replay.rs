@@ -286,6 +286,11 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
         "rust",
         "ryo_rust::domain::syntax::service::kind_names",
     );
+    ryo_replay::vocabulary_case!(@ordered suite,
+        Path::new(manifest_dir).join("tests/fixtures/vocabulary/case.toml"),
+        Provider, "rust", "ryo_rust::domain::rust_syntax::service::RustSyntaxService.kind_names",
+        kinds, WalkKinds, "rust_syntax.kind_names", "ordered-kinds"
+    );
     ryo_replay::vocabulary_case!(fields;
         suite,
         Path::new(manifest_dir).join("tests/fixtures/field_names/case.toml"),

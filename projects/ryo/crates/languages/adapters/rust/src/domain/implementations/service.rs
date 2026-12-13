@@ -7,7 +7,7 @@ use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 use crate::domain::syntax::types::{Gap, Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::Tree;
+use ryo_language::{ElementReads as _, Tree};
 
 /// Read implementations with the worker selected at the provider root.
 #[derive(Clone, Debug)]
@@ -133,10 +133,7 @@ impl<
                 )));
             self.notes
                 .note_word(symbols, ryo_language::CellWord::from(0));
-            for at in self.reader.visited(
-                tree.elements,
-                crate::domain::file_view::types::VisitScope::OwnOnly,
-            ) {
+            for at in syntax.elements().positions(tree.elements) {
                 if !matches!(syntax.kind(tree, at), Kind::Node(Node::Struct | Node::Enum)) {
                     continue;
                 }

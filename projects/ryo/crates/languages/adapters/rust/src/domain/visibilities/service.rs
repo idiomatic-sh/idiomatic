@@ -9,7 +9,7 @@ use ryo_language::{ByteSpan, VisibilityRow};
 use crate::domain::nodes::types::Node;
 
 use crate::domain::syntax::types::Kind;
-use ryo_language::Tree;
+use ryo_language::{ElementReads as _, Tree};
 
 /// Write the visibility relation using the reader and recorder chosen for this walk.
 pub(crate) struct VisibilitiesService<V, I, D, N> {
@@ -115,9 +115,9 @@ impl<
         let element = syntax.kind(tree, holder);
         let used = element == Kind::Node(Node::Use);
         let until = syntax.end(tree, holder);
-        let leaves = self
-            .reader
-            .visited(tree.elements, VisitScope::OwnOnly)
+        let leaves = syntax
+            .elements()
+            .positions(tree.elements)
             .skip(if used {
                 usize::try_from(u32::from(holder))
                     .unwrap_or(usize::MAX)

@@ -18,6 +18,8 @@ use ryo_language::{ByteSlice, FileId, NO_SYMBOL, Symbol, Symbols};
 enum Scenario {
     /// Splits a `RustFile` and counts visited own elements.
     SplitAndVisit,
+    /// File-local traversal may skip a slot present in the complete table.
+    SparsePositions,
     /// Maps an out-of-range file-local symbol id to `NO_SYMBOL` instead of leaking into dictionary space.
     UnreadableSymbolBecomesNull,
 }
@@ -36,6 +38,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::SplitAndVisit,
         expect: Expect::Value("nonempty"),
+    },
+    Case {
+        name: CaseName("file_local_order_and_expanded_slot_coverage_are_distinct"),
+        word: Word::Succeeds,
+        input: || Scenario::SparsePositions,
+        expect: Expect::Value("ordered"),
     },
     Case {
         name: CaseName("unreadable_symbol_maps_to_no_symbol"),
@@ -73,6 +81,28 @@ fn subject(scenario: Scenario) -> &'static str {
                 ryo_language::Count::from(1_usize),
             );
             if count > 0 { "nonempty" } else { "empty" }
+        }
+        Scenario::SparsePositions => {
+            use crate::fixtures::detached::{ScriptedElements, Traversal};
+            let piece = crate::scripted_tree!(SourceFile {Name{Ident("x")}});
+            let (elements, _, _) = table_of(&piece);
+            let reader = crate::rust_reader(
+                ScriptedElements(ryo_language::ElementReadsService, Traversal::Sparse),
+                QuietKit,
+            );
+            assert!(
+                reader
+                    .visited(&elements, VisitScope::OwnOnly)
+                    .map(u32::from)
+                    .eq([0, 2])
+            );
+            assert!(
+                reader
+                    .visited(&elements, VisitScope::WithExpansions)
+                    .map(u32::from)
+                    .eq([0, 1, 2])
+            );
+            "ordered"
         }
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();

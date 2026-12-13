@@ -63,11 +63,16 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
                 Answer::Enclosed(u32::from(function))
             }),
         Question::Detached(of) => {
-            use crate::fixtures::{contract::QuietKit, detached::Detached};
-            let worker =
-                crate::walk_with_elements(Detached(ryo_language::ElementReadsService), QuietKit)
-                    .ports
-                    .files;
+            use crate::fixtures::{
+                contract::QuietKit,
+                detached::{ScriptedElements, Traversal},
+            };
+            let worker = crate::walk_with_elements(
+                ScriptedElements(ryo_language::ElementReadsService, Traversal::Detached),
+                QuietKit,
+            )
+            .ports
+            .files;
             worker
                 .writers
                 .scopes

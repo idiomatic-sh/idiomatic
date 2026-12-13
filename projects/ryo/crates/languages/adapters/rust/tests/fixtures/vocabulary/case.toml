@@ -13,19 +13,29 @@ roles = ["expected"]
 sha256 = "5a75adfe6953c36b9b64a12c60335d61c80779ae51f2b78e441251276376a5f3"
 
 [components]
+"rust_syntax.kind_names" = "src/domain/rust_syntax/service.rs"
 "syntax.kind_names" = "src/domain/syntax/service.rs"
 
 [operations]
+"rust_syntax.kind_names" = 1
 "syntax.kind_names" = 1
 
 [entry_clocks]
+"rust_syntax.kind_names" = "ryo_rust::domain::rust_syntax::service::RustSyntaxService.kind_names"
 "syntax.kind_names" = "ryo_rust::domain::syntax::service::kind_names"
 
 [expected_outputs]
+"rust_syntax.kind_names" = ["ordered-kinds"]
 "syntax.kind_names" = ["ordered-kinds"]
 
 [[points]]
 operation = "syntax.kind_names"
 point = "ryo_rust::domain::syntax::service::kind_names"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "rust_syntax.kind_names"
+point = "ryo_rust::domain::rust_syntax::service::RustSyntaxService.kind_names"
 calls = 1
 counts = {}

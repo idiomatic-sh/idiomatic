@@ -771,6 +771,7 @@ fn check_manifest_roles() -> Result<(), String> {
 
 /// Each vocabulary request gets exactly one ordered, complete field batch after its kind batch.
 fn check_field_names() -> Result<(), String> {
+    const READER: &str = "ryo_rust::domain::rust_syntax::service::RustSyntaxService.kind_names";
     const KINDS: &str = "ryo_rust::domain::syntax::service::kind_names";
     const FIELDS: &str = "ryo_rust::domain::labels::service::OrderedLabels.names";
     let log = PointLog::default();
@@ -783,11 +784,13 @@ fn check_field_names() -> Result<(), String> {
             .collect();
         let actual: Vec<_> = names.0.into_iter().map(<&str>::from).collect();
         assert_eq!(actual, expected, "ordered Rust field names");
-        let selected = log.selected(offset, |name| matches!(name, KINDS | FIELDS))?;
+        let selected = log.selected(offset, |name| matches!(name, READER | KINDS | FIELDS))?;
         if selected
             != [
+                Event::Enter(READER),
                 Event::Enter(KINDS),
                 Event::Leave(KINDS, 0),
+                Event::Leave(READER, 0),
                 Event::Enter(FIELDS),
                 Event::Leave(FIELDS, 0),
             ]

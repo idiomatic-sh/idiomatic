@@ -55,12 +55,15 @@ impl<Q: crate::domain::rust_syntax::interface::RustSyntax> ReadFile for Q {
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own = self.elements().positions(elements);
+        // Own traversal follows the reader's exact positions. Including expansions
+        // reads every physical slot through the end of the adopted segments.
+        let own = (scope == VisitScope::OwnOnly).then(|| self.elements().positions(elements));
         let end = match scope {
             VisitScope::WithExpansions => u32::from(self.elements().end_of(elements)),
             VisitScope::OwnOnly => 0,
         };
-        own.take_while(move |_| scope == VisitScope::OwnOnly)
+        own.into_iter()
+            .flatten()
             .chain((0_u32..end).map(Position::from))
     }
 

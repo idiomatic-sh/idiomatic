@@ -1,18 +1,31 @@
 //! Alternate tree topology for reader substitution tests.
 
-/// Treat all elements as their own parents so identifiers cannot have a token-tree parent.
+/// Alternate relationships and position selections used by the walk tests.
+#[derive(Clone, Copy)]
+pub(crate) enum Traversal {
+    /// Every element is its own parent.
+    Detached,
+    /// Positions one and two point to each other.
+    Cyclic,
+    /// Omit the second position from file-local traversal only.
+    Sparse,
+}
+/// Override one traversal property and preserve all other table operations.
 #[derive(Clone)]
-pub(crate) struct Detached(pub(crate) ryo_language::ElementReadsService);
+pub(crate) struct ScriptedElements(
+    pub(crate) ryo_language::ElementReadsService,
+    pub(crate) Traversal,
+);
 use ryo_language::{
     ChildOrdinal, Children, Count, Diagnostic, Elements, FirstToken, Flags, KindBits, Offset,
     Position, Symbol,
 };
-impl ryo_language::FirstTokens for Detached {
+impl ryo_language::FirstTokens for ScriptedElements {
     fn first_token_text(&self, elements: &Elements, of: Position) -> FirstToken {
         self.0.first_token_text(elements, of)
     }
 }
-impl ryo_language::ElementReads for Detached {
+impl ryo_language::ElementReads for ScriptedElements {
     fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e> {
         self.0.children(elements, parent)
     }
@@ -41,11 +54,18 @@ impl ryo_language::ElementReads for Detached {
     fn ordinal_at(&self, elements: &Elements, at: Position) -> ChildOrdinal {
         self.0.ordinal_at(elements, at)
     }
-    fn parent_at(&self, _: &Elements, at: Position) -> Position {
-        at
+    fn parent_at(&self, elements: &Elements, at: Position) -> Position {
+        match (self.1, u32::from(at)) {
+            (Traversal::Detached, _) => at,
+            (Traversal::Cyclic, 1) => Position::from(2),
+            (Traversal::Cyclic, 2) => Position::from(1),
+            _ => self.0.parent_at(elements, at),
+        }
     }
     fn positions(&self, elements: &Elements) -> impl Iterator<Item = Position> {
-        self.0.positions(elements)
+        self.0
+            .positions(elements)
+            .filter(move |at| !matches!(self.1, Traversal::Sparse) || u32::from(*at) != 1)
     }
     fn start_at(&self, elements: &Elements, position: Position) -> Offset {
         self.0.start_at(elements, position)

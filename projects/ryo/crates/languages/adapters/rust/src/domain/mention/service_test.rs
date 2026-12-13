@@ -300,7 +300,7 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
-use crate::fixtures::detached::Detached;
+use crate::fixtures::detached::{ScriptedElements, Traversal};
 
 fn detached_identifiers_do_not_produce_mentions() -> Value {
     use super::interface::Mention as _;
@@ -323,9 +323,12 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         .layer(&ryo_language::FrozenDictionary::default());
     let mut baseline = ColumnSink::default();
     let mut swapped = ColumnSink::default();
-    let selected = crate::walk_with_elements(Detached(ryo_language::ElementReadsService), QuietKit)
-        .ports
-        .mentions;
+    let selected = crate::walk_with_elements(
+        ScriptedElements(ryo_language::ElementReadsService, Traversal::Detached),
+        QuietKit,
+    )
+    .ports
+    .mentions;
     assert!(matches!(
         crate::build_walk(QuietKit)
             .ports
