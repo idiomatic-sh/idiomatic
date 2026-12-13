@@ -10,7 +10,7 @@ use instrumentation::{
 };
 use std::sync::PoisonError;
 
-/// In-process [`CachePort`] adapter keeping at most [`MAX_KEPT_SCOPES`] scopes.
+/// In-process [`CachePort`] adapter keeping at most [`KEPT_SCOPES`] scopes.
 #[derive(Debug)]
 pub(crate) struct CacheMemoryAdapter<I> {
     /// Bounded retained scopes owned by this adapter instance.

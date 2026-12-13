@@ -131,7 +131,7 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrument
         }
     }
 
-    /// Recursive helper for [`dec_constant`].
+    /// Recursive helper for [`OperatorCodec::dec_constant`].
     fn dec_constant_depth(
         &self,
         reader: &mut WireReader<'_>,
@@ -163,7 +163,7 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrument
         }
     }
 
-    /// Recursive helper for [`dec_expr`].
+    /// Recursive helper for [`OperatorCodec::dec_expr`].
     fn dec_expr_depth(
         &self,
         reader: &mut WireReader<'_>,

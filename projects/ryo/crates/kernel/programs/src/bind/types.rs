@@ -169,7 +169,7 @@ pub struct BindEntry {
 #[derive(Debug)]
 pub struct BoundPrograms(BoundState);
 
-/// Deterministic 128-bit content fingerprint identifying one [`Programs`] load and its compact
+/// Deterministic 128-bit content fingerprint identifying one [`crate::Programs`] load and its compact
 /// catalog for safe, pointer-free reuse of its shared `FileSlice` prepared graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SlicePlanFingerprint(pub [u64; 2]);

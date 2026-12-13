@@ -49,7 +49,9 @@ pub(crate) trait PrefixUnion {
     ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault>
     where
         S: Tables;
-    /// Resolve and materialize a [`MatcherPlan::Union`] node across all branches with full fault parity.
+    /// Resolve and materialize a
+    /// [`MatcherPlan::Union`](crate::prepare::concepts::prefix::types::MatcherPlan::Union)
+    /// node across all branches with full fault parity.
     fn materialize_union<S>(
         &self,
         ctx: &UnionMaterialize<'_>,

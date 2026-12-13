@@ -28,7 +28,8 @@ fn canonicalize_keys(keys: &[CrossingKey]) -> Box<[KeySignature]> {
         .collect()
 }
 
-/// Canonicalizes a [`NodeDemand`] tree by resolving per-rule step numbers to merged [`PlanNodeId`]s.
+/// Canonicalizes a [`NodeDemand`] tree by resolving per-rule step numbers to merged
+/// [`ryo_operators::PlanNodeId`]s.
 fn canonicalize_demand(
     bound: &BoundPrograms,
     binding: BindingNumber,
@@ -61,7 +62,8 @@ fn canonicalize_demand(
     }
 }
 
-/// Canonicalizes a [`CrossingBound`] by resolving per-rule step numbers to merged [`PlanNodeId`]s.
+/// Canonicalizes a [`CrossingBound`] by resolving per-rule step numbers to merged
+/// [`ryo_operators::PlanNodeId`]s.
 fn canonicalize_bound(
     bound: &BoundPrograms,
     binding: BindingNumber,

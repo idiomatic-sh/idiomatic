@@ -4,7 +4,9 @@ use crate::prepare::concepts::prefix::types::PrefixNodeBinding;
 
 /// Bind a deduplicated matcher to a group of compiled syntax branches.
 pub(crate) trait UnionRegistration {
-    /// Intern a deduplicated [`MatcherPlan::Union`] over already-registerable `Direct` branch chains.
+    /// Intern a deduplicated
+    /// [`MatcherPlan::Union`](crate::prepare::concepts::prefix::types::MatcherPlan::Union)
+    /// over already-registerable `Direct` branch chains.
     fn register_union_matcher(
         &self,
         branches: &[ChainState],

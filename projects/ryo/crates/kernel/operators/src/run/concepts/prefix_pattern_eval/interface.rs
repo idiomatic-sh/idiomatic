@@ -17,8 +17,8 @@ pub(crate) trait PatternEvaluation {
         scratch: &mut PrefixScratch,
     ) where
         T: TreeRead;
-    /// Evaluate one pending [`TreePattern`] matcher on demand (optionally bounded by `max_anchor_count`
-    /// when invoked speculatively from `StopsService::known`).
+    /// Evaluate a pending [`TreePattern`](crate::prepare::concepts::prefix::types::TreePattern)
+    /// on demand. Speculative calls from `StopsService::known` can set `max_anchor_count`.
     fn evaluate_pattern<T>(
         &self,
         program: &SyntaxPrefixProgram,

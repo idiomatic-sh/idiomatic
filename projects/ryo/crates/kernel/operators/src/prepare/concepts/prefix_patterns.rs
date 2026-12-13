@@ -1,4 +1,5 @@
-//! Compile 2-source `Select`, `Edges`, `Antijoin`, and `Axis` steps into multi-register [`ChainState`]s.
+//! Compile 2-source `Select`, `Edges`, `Antijoin`, and `Axis` steps into multi-register
+//! [`ChainState`](crate::prepare::concepts::prefix::schema::ChainState)s.
 
 pub(crate) mod interface;
 pub(crate) mod schema;

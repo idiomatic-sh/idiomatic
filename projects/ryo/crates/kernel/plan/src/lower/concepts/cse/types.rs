@@ -48,7 +48,8 @@ pub(crate) struct TreeColumnInfo {
     pub physical: ColumnNumber,
 }
 
-/// Precomputed per-rule consumer adjacency and resolved base metadata for [`super::service::build_widen_plan`].
+/// Precomputed per-rule consumer adjacency and resolved base metadata for
+/// [`super::service::ScanWidening::build_widen_plan`].
 #[derive(Debug, Default)]
 pub(crate) struct WidenedRuleMeta {
     /// For each step index, the downstream consumer steps that read it.

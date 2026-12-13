@@ -175,7 +175,7 @@ impl<P> Default for SharedHostTables<P> {
 }
 
 /// Shared immutable call preparation produced by `ScanWorkers::share`, pairing [`FrozenScan`] with
-/// once-materialized [`SharedHostTables`] lent across every worker.
+/// once-materialized `SharedHostTables` lent across every worker.
 pub struct SharedScan<'p, H, P, I> {
     /// Core frozen scan preparation borrowed by worker passes.
     pub(crate) frozen: FrozenScan<'p, H, I>,
@@ -199,7 +199,7 @@ where
 pub struct FrozenScan<'p, H, I> {
     /// Canonical call bindings indexed by [`BindingPlace`].
     pub(crate) bindings: &'p [ScanBinding],
-    /// Linked languages indexed by [`LanguageNumber`].
+    /// Linked languages indexed by [`ryo_language::LanguageNumber`].
     pub(crate) languages: &'p [ScanLanguage<'p, I>],
     /// Run-wide repository paths.
     pub(crate) paths: &'p [SourcePath<'p>],
@@ -389,7 +389,7 @@ where
     pub(crate) common_demands: FxHashMap<SelectionKey, FileDemand>,
     /// Setup counters observed once after `open`.
     pub(crate) open_counters: OpenCounters,
-    /// Opened per-language typed workers indexed by [`LanguageNumber`].
+    /// Opened per-language typed workers indexed by [`ryo_language::LanguageNumber`].
     pub(crate) workers: Vec<Option<W>>,
     /// Measuring adapter retained to record `execute.close` on `WorkerState::close`.
     pub(crate) instruments: I,

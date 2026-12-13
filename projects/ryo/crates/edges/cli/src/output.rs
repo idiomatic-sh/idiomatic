@@ -3,7 +3,7 @@
 //! what its `schemas.rs` writes ([`Encoded`]), markdown is its text, and terminal is its text,
 //! styled where stdout takes styles and paged through `less -FRX` on a terminal.
 //!
-//! Beside the answer, on stderr: an error with what to do next ([`fail`],
+//! Beside the answer, on stderr: an error with what to do next (`fail` on [`dyn Render`](Render),
 //! `crate::outcome::remedy`), and one line of progress while a long command works
 //! ([`progress`]); `--quiet` keeps only the error.
 

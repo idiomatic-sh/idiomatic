@@ -501,7 +501,7 @@ impl<S: Tables, F: FactAccess<I>, I: Instruments> FileInputs<'_, '_, S, F, I> {
             .flatten()
     }
 
-    /// Resolves `number` through the active binding's declared [`HostSource`]s so distinct
+    /// Resolves `number` through the active binding's declared [`crate::HostSource`]s so distinct
     /// suppliers sharing a [`HostedNumber`] in the same load never collide.
     fn hosted_entry(&self, number: HostedNumber) -> Option<&Result<S::Table, FileRefusal>> {
         let source = self.binding_hosted.iter().find(|src| src.table == number)?;
