@@ -28,6 +28,18 @@ The language migration introduced collaborator traits named `Fields`. Three exis
 
 Opus identified that a conditional derive does not remove the record. Three controls reproduced the false positive before the fix and now pass. The rule also checks shadowing in traits and implementations, qualified references and conditional declarations. It stays conservative for aliases, imports, block-local functions and enums. All 43 rule scenarios and 50 shared spec scenarios pass locally. Root validation covered 287 versions and Ryo validation covered 344. Keep the full migration scan and PR checks separate.
 
+### Common language roots
+
+Both direct linking and registration must use the same walk and project builders. The language spec discovers each provider directory. Ten initial root violations in CSS, JSON, Markdown, Python and TOML are resolved. All nine providers pass the focused check.
+
+| Evidence | Result |
+|---|---|
+| Published base | #788 at `f941ad0ca` |
+| Local full check at `d51a24d42` | 5,587 remaining, no additions relative to the base. Repository root clean. |
+| Local verification | 345 rule and spec versions, 171 adapter tests, 277 checked replays and wrong-answer controls. Formatting and strict Clippy passed. Three generated contract cases exercised the real interface with partial provider scaffolding. |
+| Review | Claude Opus reviewed the implementation before the parent test correction. The generated contract inherits its instrument type through Fillers. A complete generated provider build remains unverified. |
+| Remote | Verify each head separately. Earlier runs on superseded parent commits do not establish success. |
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
