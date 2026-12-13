@@ -12,6 +12,38 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 2. After that gate passes, finish whole-program profiling and replay verification. Confirm root-selected instruments reach nested components. Verify timing, heap attribution, observer overhead and output equivalence.
 3. Only then run the performance trials below. Keep existing behavior gates active and resume the broader interface test rollout after those trials.
 
+### Scaffolds and startup instructions
+
+At [f946cd766](https://github.com/idiomatic-sh/idiomatic/commit/f946cd766), `AGENTS.md` directs agents to the [architecture skill](https://github.com/idiomatic-sh/idiomatic/blob/f946cd766/.agents/skills/architecture/SKILL.md) before code changes. `CLAUDE.md` imports that guide. The root manifest places both files. Tastemaker emits startup instructions and contributor skill frontmatter. The interface and enforcement skills require scaffolding and fixing recurring patterns at the source. The shared declarations tell agents what to do. Verification still depends on the actual checks.
+
+#### How many templates does Ryo use?
+
+The Ryo manifest selects 15 distinct top-level specs. Nested composition resolves 42 spec names and 43 versions because two versions of `concept` are in use. Of the 43, 31 place files directly and 12 compose specs or enforce checks without a direct template placement.
+
+- The 701 file placement declarations refer to **265 template definitions**. The earlier count of 271 bundled files preceded consolidation of three shared assets and included three unreferenced files. A template can appear at many paths. For instance, the benchmark linter places one evidence template 238 times.
+- There are 268 template files in the resolved set. Three bundled local definitions have no direct spec reference in this scan. They are `document-module` in adapter and `bdd-feature` and `bdd-steps` in rust-crate. Check other consumers and version pins before retiring anything.
+- A temporary spec rendered each nonempty definition with one sample through `tm scaffold`. Of the 265 referenced definitions, 151 emitted Rust with code that rustfmt could parse, 63 emitted Rust containing only comments, 34 wrote other files, 14 had empty content and three wrote no file for the sample. Sample rendering omits alternative parameter branches and cannot establish compilation.
+- The language spec owns 85 referenced local templates, including 72 Rust code samples. The CLI spec owns another 31 local templates. Group shared services, ports, factories, item contracts and test runners by behavior. Keep the placements that enforce where those roles belong.
+- Five groups have identical nonempty bodies after trimming and the same parameter signatures. Four role headers, three public API test headers, two bench workloads, two crate bench entries and two fixture trees could share five definitions. That would eliminate eight copies if names, scenarios and selection behavior stay equivalent. A textual match alone does not justify sharing. Keep independently owned templates separate. Review comment-only roles for missing structure before reducing file count.
+
+#### Ownership and composition
+
+Use one scaffold entry point per spec. A spec owns the files that evolve together, including any file templates and their proofs. Other specs can apply shared rules. Every generated path should have one owner. A repeated shape can remain local when a change to one consumer should leave the other alone.
+
+A fresh `tm scaffold language-crate --at crates/languages/adapters/demo --set relation=mentions --set library=demo` wrote 79 distinct paths from the Ryo workspace. On a second run, both the generic concept and the language spec reported existing recognition files. Resolve that overlap without dropping the generic concept checks. Prove that changing declaration order leaves the same file contents.
+
+#### Verification and open work
+
+- All 352 Ryo and 295 repository definition versions validated. Root `tm check` and the three edited skill validators passed. The code migration has not started in this batch.
+- Isolated provider scaffolding produced 79 files. Its product check still reported 81 findings, including 68 module reachability findings, five missing replays and eight other findings. The check covered an incomplete scratch workspace. It did not establish that these files compile. The previous five direct dependency and role failures in the walk scaffold cleared.
+- The provider templates target the next worker, visit and fill session interfaces. Production still needs to implement them. The syntax service, test runners, recognition policy and benchmark must be compiled together after the interface migration.
+- Opus requested revisions on the scaffold review at `84e608fba`. Follow-ups changed the shared command and entry examples, application ports, workflow coordination, factory selection, foreign test imports and contract reuse. The public factory already existed. A fresh review of the integrated result is pending. The earlier rule audit remains open.
+- The asset commits are checkpoints on `checkpoint/ryo-workers`. They have not been published as a ready PR. Complete generated-code verification and the rule audit before refactoring. Do not update the baseline to hide failures.
+
+#### Latest Ryo code check
+
+At `f946cd766` the full Ryo check reports **5,296 findings in 1,196 files across 24 crates**, up 221 from the previous rule checkpoint below. All 52 reporting rule IDs are included in the inventory. The Rust sources are unchanged since `ff7a71069`. The full Ryo check is red. A passing root check does not validate the individual products.
+
 ### Dependency audit before the next migration
 
 The [checkpoint at 1dd4b7c5a](https://github.com/idiomatic-sh/idiomatic/commit/1dd4b7c5a) has **5,075 findings in 1,159 files across 24 crates**. The same Rust sources under the [older rules](https://github.com/idiomatic-sh/idiomatic/commit/ff7a71069) had 1,603. The net increase of 3,472 reflects changed enforcement. Findings can overlap and a single contract can affect many callers.
