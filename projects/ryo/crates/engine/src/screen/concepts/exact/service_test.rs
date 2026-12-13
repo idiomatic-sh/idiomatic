@@ -530,10 +530,10 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
 
 #[test]
 fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
-    let analyzer = exact_service();
     use ryo_language::{SegmentSeparator, Spelling};
     use ryo_symbols::Intern as _;
 
+    let analyzer = exact_service();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
     let pat_star_dot = dict.reserve(ryo_symbols::TextBytes::from(b"*.system".as_slice()));
