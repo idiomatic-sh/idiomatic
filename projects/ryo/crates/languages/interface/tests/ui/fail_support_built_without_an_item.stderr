@@ -18,3 +18,6 @@ help: you might have meant to use an associated function to build this type
 6 -     let _support: Support<()> = Support(());
 6 +     let _support: Support<()> = Support::absent(_);
   |
+6 -     let _support: Support<()> = Support(());
+6 +     let _support: Support<()> = Support::from_item();
+  |
