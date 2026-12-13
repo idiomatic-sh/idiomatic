@@ -1,6 +1,6 @@
 //! The `project` use case implementing `ryo_language::project::interface::ProjectUseCase`.
 
-use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
+use super::service::{ManifestReading, ProjectPorts, ReadPackages};
 use crate::domain::fact_notes::types::Note;
 use crate::domain::language::interface::Language as _;
 
@@ -31,28 +31,27 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I: Instruments, M, L, S, G, D, P, X> {
+pub(crate) struct ProjectContract<R, C, N, I: Instruments, M, L, S, D, P, X> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X>,
+    ports: ProjectPorts<R, C, N, I, M, L, S, D, P, X>,
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X> ProjectContract<R, C, N, I, M, L, S, G, D, P, X>
+impl<R, C, N, I, M, L, S, D, P, X> ProjectContract<R, C, N, I, M, L, S, D, P, X>
 where
-    R: ReaderFactory,
+    R: ManifestReading,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
     S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
-    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X>) -> Self {
+    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, M, L, S, D, P, X>) -> Self {
         Self { ports }
     }
 
@@ -171,17 +170,15 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X> PerFileProject
-    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X>
+impl<R, C, N, I, M, L, S, D, P, X> PerFileProject for ProjectContract<R, C, N, I, M, L, S, D, P, X>
 where
-    R: ReaderFactory,
+    R: ManifestReading,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
     S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
-    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
@@ -304,17 +301,15 @@ where
     }
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X> ProjectUseCase
-    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X>
+impl<R, C, N, I, M, L, S, D, P, X> ProjectUseCase for ProjectContract<R, C, N, I, M, L, S, D, P, X>
 where
-    R: ReaderFactory,
+    R: ManifestReading,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
     S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
-    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
@@ -328,7 +323,7 @@ where
     }
 
     fn manifests(&self) -> &'static [ManifestName] {
-        self.ports.readers.manifests()
+        self.ports.reading.manifests()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
@@ -370,7 +365,7 @@ where
                     ..
                 },
             mut consulted,
-        } = self.ports.read_packages(request);
+        } = self.ports.reading.read_packages(request);
         let refused = packages
             .refused
             .iter()
@@ -550,17 +545,16 @@ where
 /// Compile each manifest dispatch against the Python project model.
 pub(crate) struct PythonManifests;
 
-impl<R, C, N, I, M, L, S, G, D, P, X>
-    ryo_language::ManifestPlan<ProjectContract<R, C, N, I, M, L, S, G, D, P, X>> for PythonManifests
+impl<R, C, N, I, M, L, S, D, P, X>
+    ryo_language::ManifestPlan<ProjectContract<R, C, N, I, M, L, S, D, P, X>> for PythonManifests
 where
-    R: ReaderFactory,
+    R: ManifestReading,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
     M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
     L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
     S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
-    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,

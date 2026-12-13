@@ -28,15 +28,13 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into `ProjectContract::new`.
-pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X> {
+pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, D, P, X> {
     /// Manifest demand.
     pub(crate) manifests: M,
     /// Import resolution.
     pub(crate) links: L,
     /// Namespace membership.
     pub(crate) namespace: S,
-    /// Groups declarations by directory.
-    pub(crate) merging: G,
     /// Package dependency rows.
     pub(crate) dependencies: D,
     /// Workspace and placement rows.
@@ -46,8 +44,8 @@ pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X> {
     /// File classification, bound at provider construction.
     pub(crate) language:
         <crate::types::PythonSemantics as crate::types::SemanticProvider<I>>::Language,
-    /// Request-scoped manifest reader factory.
-    pub(crate) readers: R,
+    /// Manifest discovery and reading.
+    pub(crate) reading: R,
     /// Module context resolver.
     pub(crate) module_context: C,
     /// Per-file note codec.
@@ -58,21 +56,51 @@ pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X> {
 
 /// Manifest reading outputs bundled with all consulted manifest dependencies.
 #[derive(Default)]
-pub(super) struct ReadPackages {
+pub(crate) struct ReadPackages {
     /// Linked package and validation data.
     pub(super) linked: Linked,
     /// Manifest dependencies consulted during reading (such as `-r` includes).
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X> ProjectPorts<R, C, N, I, M, L, S, G, D, P, X>
+/// Discovers and reads the manifests required by a project request.
+pub(crate) trait ManifestReading: Send + Sync {
+    /// Manifest basenames recognized by the selected readers.
+    fn manifests(&self) -> &'static [ManifestName];
+
+    /// Reads packages and tracks every consulted manifest.
+    fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages;
+}
+
+/// Combines adapter readings under the configured package merging policy.
+pub(crate) struct ManifestReadingService<R, G, I> {
+    readers: R,
+    merging: G,
+    instruments: I,
+}
+
+impl<R, G, I> ManifestReadingService<R, G, I> {
+    /// Bind readers, merge policy and measurements at provider construction.
+    pub(crate) const fn new(readers: R, merging: G, instruments: I) -> Self {
+        Self {
+            readers,
+            merging,
+            instruments,
+        }
+    }
+}
+
+impl<R, G, I> ManifestReading for ManifestReadingService<R, G, I>
 where
     R: ReaderFactory,
     I: Instruments,
-    G: crate::domain::merging::interface::Merging,
+    G: crate::domain::merging::interface::Merging + Send + Sync,
 {
-    /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
-    pub(super) fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages {
+    fn manifests(&self) -> &'static [ManifestName] {
+        self.readers.manifests()
+    }
+
+    fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages {
         let Some(classification) = classify_demand(request.wanted) else {
             return ReadPackages::default();
         };

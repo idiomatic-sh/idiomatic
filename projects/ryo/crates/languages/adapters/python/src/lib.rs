@@ -11,7 +11,9 @@ mod types;
 
 use crate::domain::language::constants::PYTHON_MANIFESTS;
 use crate::domain::packages::types::MetadataDemand;
-use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
+use crate::inbound::use_cases::project::service::{
+    ManifestReadingService, ProjectPorts, ReaderFactory,
+};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
@@ -667,14 +669,13 @@ type Dependencies<I, W> = domain::dependencies::service::DependenciesService<
 >;
 /// Project graph used for both registration paths and test substitutions.
 type ProviderProject<R, C, N, I, W> = ProjectContract<
-    R,
+    ManifestReadingService<R, domain::merging::service::MergingService<Packages<I, W>, I>, I>,
     C,
     N,
     I,
     domain::manifests::service::ManifestsService<I>,
     LinksService<Packages<I, W>, I>,
     domain::project_namespace::service::ProjectNamespaceService<I>,
-    domain::merging::service::MergingService<Packages<I, W>, I>,
     Dependencies<I, W>,
     Packages<I, W>,
     ryo_language::ProjectContextService,
@@ -741,15 +742,15 @@ where
         namespace: domain::project_namespace::service::ProjectNamespaceService::new(
             instruments.clone(),
         ),
-        merging: domain::merging::service::MergingService::new(
-            packages.clone(),
+        reading: ManifestReadingService::new(
+            readers,
+            domain::merging::service::MergingService::new(packages.clone(), instruments.clone()),
             instruments.clone(),
         ),
         dependencies,
         packages,
         context: ryo_language::ProjectContextService,
         language: language(instruments.clone()),
-        readers,
         module_context,
         notes,
         instruments,
