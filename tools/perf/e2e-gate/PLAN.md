@@ -12,7 +12,26 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 2. After that gate passes, finish whole-program profiling and replay verification. Confirm root-selected instruments reach nested components. Verify timing, heap attribution, observer overhead and output equivalence.
 3. Only then run the performance trials below. Keep existing behavior gates active and resume the broader interface test rollout after those trials.
 
-### Current verified integration
+### Dependency audit before the next migration
+
+The [checkpoint at 1a4ab178f](https://github.com/idiomatic-sh/idiomatic/commit/1a4ab178f) has **4,511 findings in 1,150 files across 24 crates**. The same Rust sources under the [older rules](https://github.com/idiomatic-sh/idiomatic/commit/ff7a71069) had 1,603. The net increase of 2,908 reflects changed enforcement. Findings can overlap and a single contract can affect many callers.
+
+| Check | Reports | Files |
+|---|---:|---:|
+| Operations outside trait dispatch | 1,184 | 200 |
+| Dependency passed to an operation | 768 | 258 |
+| Trait name and architectural role | 756 | 493 |
+| Missing service or service port implementation | 476 | 463 |
+| Provider contract template | 315 | 18 |
+| Dependency carried in data | 154 | 53 |
+
+- The 476 service findings include 131 modules without a qualifying service and 345 services without a qualifying implementation. Of the exposed operations, 887 are free functions and 297 are inherent methods.
+- Local `tm validate` passed all 352 Ryo and 291 repository definition versions. The full code check fails. Asymptote 0.2.4 reported 4,498 new and 318 resolved against its lock. No baseline change was accepted.
+- Claude Opus requested revisions in both audits. Seven of 14 deliberately invalid patterns escaped six selected workspace checks. Seven were caught and both valid controls passed. Address associated bounds, collections, non-nominal implementation targets, externally defined records, external traits and consuming operations. Reconcile generated scaffolds before resuming crate changes.
+- The role checks and templates are on `checkpoint/ryo-workers`. [#808](https://github.com/idiomatic-sh/idiomatic/pull/808) is a separate runner update stacked on #807. On December 13 at 13:27 UTC the 74 linked heads had 33 successes, 40 failures and one in progress. This does not verify the unpublished architecture changes.
+
+### Previous verified integration
+
 
 The workspace scan at [`9420b9963`](https://github.com/idiomatic-sh/idiomatic/commit/9420b9963) has **1,627 findings across 13 crates**. Against `ff539c450`, 34 findings cleared and no new findings appeared. The baseline had 5,158 findings. The zero-finding gate remains closed.
 
