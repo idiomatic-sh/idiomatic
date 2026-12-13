@@ -3,42 +3,71 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! The `{{ library }}` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use super::adapter::Syntax{{ library | pascal }}Adapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
 
-/// {{ lang }} text.
-type Input = &'static str;
-/// The elements the adapter read it into, in order, each as its kind.
-type Value = &'static str;
+/// Compare source text or the pinned standard with a complete preorder sequence.
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+type Value = bool;
 type Failure = ();
+
+const STANDARD: &str = "tests/fixtures/standard";
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_is_its_root_alone"),
         word: Word::Succeeds,
-        input: || "",
-        expect: Expect::Value("source-file"),
+        input: || Input::Text("", "source-file"),
+        expect: Expect::Value(true),
     },
     Case {
         name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
         word: Word::Succeeds,
-        input: || "a",
-        expect: Expect::Value("source-file text"),
+        input: || Input::Text("a", "source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("pinned_standard_has_a_root_and_text"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_missing_token_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file"),
+        expect: Expect::Value(false),
     },
 ];
 
-fn subject(text: Input) -> Value {
-    let adapter = Syntax{{ library | pascal }}Adapter { instruments: crate::fixtures::contract::QuietKit };
-    check(&adapter);
-    let shown = elements_of(&adapter, text)
+fn subject(input: Input) -> Value {
+    let pinned;
+    let (text, expected) = match input {
+        Input::Text(text, expected) => (text, expected),
+        Input::Standard(expected) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD).join("README.md");
+            pinned = std::fs::read_to_string(path).expect("the pinned standard is readable");
+            (pinned.as_str(), expected)
+        }
+    };
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = Syntax{{ library | pascal }}Adapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
+    let shown = elements_of(&mut adapter, text)
         .iter()
         .map(|(kind, _)| <&str>::from(kind_name(*kind)))
         .collect::<Vec<_>>()
         .join(" ");
-    Box::leak(shown.into_boxed_str())
+    shown == expected
 }
 
 #[test]
@@ -60,41 +89,71 @@ scenario = 'The rendered template passes.'
 given.files.'src/outbound/syntax/adapters/demo_parser/adapter_test.rs' = '''
 //! The `demo_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use super::adapter::SyntaxDemoParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
 
-/// demo text.
-type Input = &'static str;
-/// The elements the adapter read it into, in order, each as its kind.
-type Value = &'static str;
+/// Compare source text or the pinned standard with a complete preorder sequence.
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+type Value = bool;
 type Failure = ();
+
+const STANDARD: &str = "tests/fixtures/standard";
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_is_its_root_alone"),
         word: Word::Succeeds,
-        input: || "",
-        expect: Expect::Value("source-file"),
+        input: || Input::Text("", "source-file"),
+        expect: Expect::Value(true),
     },
     Case {
         name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
         word: Word::Succeeds,
-        input: || "a",
-        expect: Expect::Value("source-file text"),
+        input: || Input::Text("a", "source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("pinned_standard_has_a_root_and_text"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_missing_token_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file"),
+        expect: Expect::Value(false),
     },
 ];
 
-fn subject(text: Input) -> Value {
-    check(&SyntaxDemoParserAdapter);
-    let shown = elements_of(&SyntaxDemoParserAdapter, text)
+fn subject(input: Input) -> Value {
+    let pinned;
+    let (text, expected) = match input {
+        Input::Text(text, expected) => (text, expected),
+        Input::Standard(expected) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD).join("README.md");
+            pinned = std::fs::read_to_string(path).expect("the pinned standard is readable");
+            (pinned.as_str(), expected)
+        }
+    };
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
+    let shown = elements_of(&mut adapter, text)
         .iter()
-        .map(|(kind, _)| kind_name(*kind).0)
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
         .collect::<Vec<_>>()
         .join(" ");
-    Box::leak(shown.into_boxed_str())
+    shown == expected
 }
 
 #[test]
@@ -109,41 +168,71 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/outbound/syntax/adapters/demo_parser/adapter_test.rs' = '''
 //! The `demo_parser` adapter of the syntax port: the port's contract rows run through it, then the cases specific to it.
 
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
 use super::adapter::SyntaxDemoParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
-use crate::outbound::syntax::fixtures::contract::{check, elements_of};
+use crate::outbound::syntax::fixtures::contract::{check, elements_of, output};
 
-/// demo text.
-type Input = &'static str;
-/// The elements the adapter read it into, in order, each as its kind.
-type Value = &'static str;
+/// Compare source text or the pinned standard with a complete preorder sequence.
+enum Input {
+    Text(&'static str, &'static str),
+    Standard(&'static str),
+}
+
+type Value = bool;
 type Failure = ();
+
+const STANDARD: &str = "tests/fixtures/standard";
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_file_is_its_root_alone"),
         word: Word::Succeeds,
-        input: || "",
-        expect: Expect::Value("source-file"),
+        input: || Input::Text("", "source-file"),
+        expect: Expect::Value(true),
     },
     Case {
         name: CaseName("the_text_of_a_file_is_a_token_under_its_root"),
         word: Word::Succeeds,
-        input: || "a",
-        expect: Expect::Value("source-file text"),
+        input: || Input::Text("a", "source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("pinned_standard_has_a_root_and_text"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file text"),
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_missing_token_is_a_difference"),
+        word: Word::Succeeds,
+        input: || Input::Standard("source-file"),
+        expect: Expect::Value(false),
     },
 ];
 
-fn subject(text: Input) -> Value {
-    check(&SyntaxDemoParserAdapter);
-    let shown = elements_of(&SyntaxDemoParserAdapter, text)
+fn subject(input: Input) -> Value {
+    let pinned;
+    let (text, expected) = match input {
+        Input::Text(text, expected) => (text, expected),
+        Input::Standard(expected) => {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD).join("README.md");
+            pinned = std::fs::read_to_string(path).expect("the pinned standard is readable");
+            (pinned.as_str(), expected)
+        }
+    };
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut adapter = SyntaxDemoParserAdapter::new(QuietKit, output(&mut tree));
+    check(&mut adapter);
+    let shown = elements_of(&mut adapter, text)
         .iter()
-        .map(|(kind, _)| kind_name(*kind).0)
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
         .collect::<Vec<_>>()
         .join(" ");
-    Box::leak(shown.into_boxed_str())
+    shown == expected
 }
 
 #[test]

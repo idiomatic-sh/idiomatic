@@ -59,8 +59,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem>();
-    reading::<SyntaxTreeItem>(source)
+    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
+    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
 }
 
 #[test]
@@ -134,8 +134,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem>();
-    reading::<SyntaxTreeItem>(source)
+    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
+    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
 }
 
 #[test]
@@ -206,8 +206,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    check::<SyntaxTreeItem>();
-    reading::<SyntaxTreeItem>(source)
+    check::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>();
+    reading::<SyntaxTreeItem<crate::fixtures::contract::QuietKit>>(source)
 }
 
 #[test]

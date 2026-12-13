@@ -2,29 +2,20 @@ description = "The syntax operations implemented by the scaffolded service."
 why = "A new provider starts with a trait beside its syntax service. Each provider keeps the operations its readers require and may use a shared interface."
 content = '''
 {% if scaffold | default(false) %}
-//! Operations over the language's syntax tree.
+//! Syntax operations used by the provider's relation items.
 
-use super::types::{Kind, Leaf};
-use ryo_language::{self, Tree};
+use ryo_language::{ByteSlice, FileId, FileTree, Instruments, NodeId, Position};
 
-/// The syntax operations used by this provider.
+/// Read one element of a finished tree.
 pub(crate) trait SyntaxServicePort {
-    /// The element's kind.
-    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind;
+    /// Encode the node's file and position.
+    fn node(&self, file: FileId, at: Position) -> NodeId;
 
-    /// Whether the element is a token.
-    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf;
+    /// Return the element's vocabulary name.
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str;
 
-    /// The element's kind as an interned name.
-    fn kind_symbol(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
-    ) -> ryo_language::Symbol;
-
-    /// The text of a token.
-    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol;
+    /// Token bytes at this position, empty for nodes.
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8];
 }
 {% endif %}
 '''

@@ -5,7 +5,7 @@ content = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
+use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -17,13 +17,26 @@ use super::types::Piece;
 
 /// The `{{ library }}` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct Syntax{{ library | pascal }}Adapter<I> {
-    /// Selected by the provider root.
-    pub(crate) instruments: I,
+pub(crate) struct Syntax{{ library | pascal }}Adapter<I, W> {
+    instruments: I,
+    writer: W,
 }
 
-impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for Syntax{{ library | pascal }}Adapter<I> {
-    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut FileTreeWriter<'_, I>) {
+impl<I, W> Syntax{{ library | pascal }}Adapter<I, W> {
+    /// Bind the worker's writer and the kit selected by the provider.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self { instruments, writer }
+    }
+}
+
+impl<I, W> SyntaxOutboundPort<I> for Syntax{{ library | pascal }}Adapter<I, W>
+where
+    I: ryo_language::Instruments,
+    W: TreeWriteServicePort<I>,
+{
+    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+        let builder = &mut self.writer;
+        builder.begin();
         let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(Syntax{{ library | pascal }}Adapter.read)).into());
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
@@ -43,6 +56,7 @@ impl<I: ryo_language::Instruments> SyntaxOutboundPort<I> for Syntax{{ library | 
         }
         builder.leave_node(length);
         self.instruments.leave(mark, &[]);
+        builder.finished()
     }
 }
 '''
@@ -58,44 +72,58 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{self, Count, Offset};
-
+use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
-
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
 /// The `demo_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxDemoParserAdapter;
+pub(crate) struct SyntaxDemoParserAdapter<I, W> {
+    instruments: I,
+    writer: W,
+}
 
+impl<I, W> SyntaxDemoParserAdapter<I, W> {
+    /// Bind the worker's writer and the kit selected by the provider.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self { instruments, writer }
+    }
+}
 
-impl SyntaxOutboundPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
+where
+    I: ryo_language::Instruments,
+    W: TreeWriteServicePort<I>,
+{
+    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+        let builder = &mut self.writer;
+        builder.begin();
+        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
-        let (valid, length) = (offset(Count(readable)), offset(Count(bytes.0.len())));
-        ryo_language::enter_node(builder, kind_bits(piece_kind(Piece::File)), Offset(0));
-        if valid > Offset(0) {
-            ryo_language::token(builder, kind_bits(piece_kind(Piece::Text)), Offset(0), valid);
+        let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let start = Offset::from(0_u32);
+        let field = FieldCode::from(0_u16);
+        builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
+        if valid > start {
+            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         if valid < length {
-            ryo_language::token(
-                builder,
-                kind_bits(Kind::Extra(Extra::Error)),
-                valid,
-                length,
-            );
-            ryo_language::diagnose(builder, ryo_language::ReportText(NOT_UTF8), valid, length);
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
+            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
         }
-        ryo_language::leave_node(builder, length);
+        builder.leave_node(length);
+        self.instruments.leave(mark, &[]);
+        builder.finished()
     }
 }
 '''
@@ -108,44 +136,58 @@ given.files.'src/outbound/syntax/adapters/demo_parser/adapter.rs' = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{self, Count, Offset};
-
+use ryo_language::{FieldCode, FileTree, NameText, Offset, TreeWriteServicePort};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::outbound::syntax::types::SyntaxSource;
-
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
 /// The `demo_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxDemoParserAdapter;
+pub(crate) struct SyntaxDemoParserAdapter<I, W> {
+    instruments: I,
+    writer: W,
+}
 
+impl<I, W> SyntaxDemoParserAdapter<I, W> {
+    /// Bind the worker's writer and the kit selected by the provider.
+    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+        Self { instruments, writer }
+    }
+}
 
-impl SyntaxOutboundPort for SyntaxDemoParserAdapter {
-    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+impl<I, W> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I, W>
+where
+    I: ryo_language::Instruments,
+    W: TreeWriteServicePort<I>,
+{
+    fn read(&mut self, bytes: SyntaxSource<'_>) -> &FileTree<I> {
+        let builder = &mut self.writer;
+        builder.begin();
+        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxDemoParserAdapter.read)).into());
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
-        let (valid, length) = (offset(Count(readable)), offset(Count(bytes.0.len())));
-        ryo_language::enter_node(builder, kind_bits(piece_kind(Piece::File)), Offset(0));
-        if valid > Offset(0) {
-            ryo_language::token(builder, kind_bits(piece_kind(Piece::Text)), Offset(0), valid);
+        let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let start = Offset::from(0_u32);
+        let field = FieldCode::from(0_u16);
+        builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
+        if valid > start {
+            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         if valid < length {
-            ryo_language::token(
-                builder,
-                kind_bits(Kind::Extra(Extra::Error)),
-                valid,
-                length,
-            );
-            ryo_language::diagnose(builder, ryo_language::ReportText(NOT_UTF8), valid, length);
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
+            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
         }
-        ryo_language::leave_node(builder, length);
+        builder.leave_node(length);
+        self.instruments.leave(mark, &[]);
+        builder.finished()
     }
 }
 

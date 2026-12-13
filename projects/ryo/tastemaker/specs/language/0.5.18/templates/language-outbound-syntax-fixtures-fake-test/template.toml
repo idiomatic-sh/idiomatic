@@ -3,12 +3,15 @@ why = "The language is complete or says what it lacks: this file is placed at co
 content = '''
 //! The `syntax` port's fake runs the port's contract.
 
-use super::super::contract::check;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
+use super::super::contract::{check, output};
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    check(&SyntaxFake);
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    check(&mut SyntaxFake::new(output(&mut tree)));
 }
 '''
 
@@ -21,12 +24,15 @@ scenario = 'The rendered template passes.'
 given.files.'src/outbound/syntax/fixtures/fake_test.rs' = '''
 //! The `syntax` port's fake runs the port's contract.
 
-use super::super::contract::check;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
+use super::super::contract::{check, output};
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    check(&SyntaxFake);
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    check(&mut SyntaxFake::new(output(&mut tree)));
 }
 '''
 
@@ -36,12 +42,15 @@ scenario = 'A file may carry more than its template.'
 given.files.'src/outbound/syntax/fixtures/fake_test.rs' = '''
 //! The `syntax` port's fake runs the port's contract.
 
-use super::super::contract::check;
+use crate::fixtures::contract::QuietKit;
+use ryo_language::{FileTreeFactory, FileTrees as _};
+use super::super::contract::{check, output};
 use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    check(&SyntaxFake);
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    check(&mut SyntaxFake::new(output(&mut tree)));
 }
 
 // More.

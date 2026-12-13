@@ -11,11 +11,8 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    let linked = ryo_{{ lang }}::linked();
-    support::allocations_of_linked(
-        &linked,
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-    );
+    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("allocation checks must pass");
 }
 '''
 
@@ -39,11 +36,8 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    let linked = ryo_demo::linked();
-    support::allocations_of_linked(
-        &linked,
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-    );
+    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("allocation checks must pass");
 }
 '''
 
@@ -57,11 +51,8 @@ given.files.'tests/allocation.rs' = '''
 mod support;
 
 fn main() {
-    let linked = ryo_demo::linked();
-    support::allocations_of_linked(
-        &linked,
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-    );
+    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("allocation checks must pass");
 }
 '''
 then.findings = [
@@ -81,11 +72,8 @@ static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 mod support;
 
 fn main() {
-    let linked = ryo_demo::linked();
-    support::allocations_of_linked(
-        &linked,
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-    );
+    support::run("allocation", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("allocation checks must pass");
 }
 
 #[test]

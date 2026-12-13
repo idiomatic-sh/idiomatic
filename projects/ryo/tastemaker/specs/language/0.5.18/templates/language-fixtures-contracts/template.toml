@@ -5,9 +5,9 @@ content = '''
 
 use super::contract::QuietKit;
 
-/// Build a walk using the real syntax adapter.
-pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
-    crate::build_walk(QuietKit)
+/// Use the production link and selected kit for policy and reader checks.
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    crate::linked(QuietKit)
 }
 '''
 
@@ -22,9 +22,9 @@ given.files.'src/fixtures/contracts.rs' = '''
 
 use super::contract::QuietKit;
 
-/// Build a walk using the real syntax adapter.
-pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
-    crate::build_walk(QuietKit)
+/// Use the production link and selected kit for policy and reader checks.
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    crate::linked(QuietKit)
 }
 '''
 
@@ -36,9 +36,9 @@ given.files.'src/fixtures/contracts.rs' = '''
 
 use super::contract::QuietKit;
 
-/// Build a walk using the real syntax adapter.
-pub(crate) fn walk() -> impl ryo_language::walk::interface::WalkUseCase<Instruments = QuietKit> {
-    crate::build_walk(QuietKit)
+/// Use the production link and selected kit for policy and reader checks.
+pub(crate) fn linked() -> Result<ryo_language::LanguageConnection<QuietKit>, ryo_language::FixedNamesError> {
+    crate::linked(QuietKit)
 }
 
 // More.

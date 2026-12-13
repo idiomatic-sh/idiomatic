@@ -1,6 +1,7 @@
 description = "The types.rs of the `syntax` concept: the kind of an element of a tree, its number and its name: its plain data: the types of the concept, with public fields and derives."
 why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
 content = '''
+{%- set stem = "TypeScript" if lang == "typescript" else (lang | pascal) -%}
 //! The types of the `syntax` concept: plain data, public fields and derives, with no constructor
 //! and no inherent impl. A kind of node or token is a node, a token or an extra, named in kebab case; the element table holds its number.
 
@@ -21,14 +22,24 @@ pub(crate) enum Kind {
 }
 
 {% if scaffold | default(false) %}
-/// Whether an element is a token, a leaf, or a node: what `is_token` of the scaffolded service answers. A language whose readers
-/// never ask it, as HTML's do not, keeps none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Leaf {
-    /// A token.
-    Token,
-    /// A node.
-    Node,
+/// Storage reused for the traversal of each finished file.
+#[derive(Debug, Default)]
+pub(crate) struct {{ stem }}Scratch {
+    /// Nodes still to visit in preorder.
+    pub(crate) pending: Vec<ryo_language::Position>,
+}
+
+/// Data lent to relation items during the current visit.
+#[derive(Debug)]
+pub(crate) struct {{ stem }}File<'f, I> {
+    /// Finished tree for this file.
+    pub(crate) table: &'f ryo_language::FileTree<I>,
+    /// Raw source bytes.
+    pub(crate) source: ryo_language::ByteSlice<'f>,
+    /// Source identifier.
+    pub(crate) file: ryo_language::FileId,
+    /// Reusable traversal storage borrowed from the worker.
+    pub(crate) pending: &'f mut Vec<ryo_language::Position>,
 }
 {% endif %}
 '''

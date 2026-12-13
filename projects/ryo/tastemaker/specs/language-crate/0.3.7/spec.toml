@@ -117,138 +117,80 @@ impl<I: ryo_language::Instruments> TokensServicePort for TokensService<I> {
 }
 '''
 given.files.'adapters/demo/src/domain/syntax/interface.rs' = '''
-//! Operations over the language's syntax tree.
+//! Syntax operations used by the provider's relation items.
 
-use super::types::{Kind, Leaf};
-use ryo_language::{self, Tree};
+use ryo_language::{ByteSlice, FileId, FileTree, Instruments, NodeId, Position};
 
-/// The syntax operations used by this provider.
+/// Read one element of a finished tree.
 pub(crate) trait SyntaxServicePort {
-    /// The element's kind.
-    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind;
+    /// Encode the node's file and position.
+    fn node(&self, file: FileId, at: Position) -> NodeId;
 
-    /// Whether the element is a token.
-    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf;
+    /// Return the element's vocabulary name.
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str;
 
-    /// The element's kind as an interned name.
-    fn kind_symbol(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
-    ) -> ryo_language::Symbol;
-
-    /// The text of a token.
-    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol;
+    /// Token bytes at this position, empty for nodes.
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8];
 }
 '''
 given.files.'adapters/demo/src/domain/syntax/service.rs' = '''
 //! The syntax service reads kinds and text from the language's syntax tree.
 
-use ryo_language::{self, Tree};
+use ryo_language;
 
-use super::types::{Kind, Leaf};
+use super::types::Kind;
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 
 ryo_language::kinds!(pub Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
-
 use super::interface::SyntaxServicePort;
+use ryo_language::{ByteSlice, Cells, ElementForm, FileId, FileTree, Instruments, NodeId, Position, TreeRead as _};
 
-/// Reads the kinds and text of syntax elements.
-pub(crate) struct SyntaxService<I, E, S> {
+/// Reads syntax using the provider's node encoding and kit.
+pub(crate) struct SyntaxService<I, C> {
     instruments: I,
-    elements: E,
-    table: S,
+    cells: C,
 }
 
-impl<I: ryo_language::Instruments, E: ryo_language::ElementReads, S: ryo_language::SymbolTable>
-    SyntaxService<I, E, S>
-{
-    /// Use the worker kit and collaborators selected by the provider.
-    pub(crate) fn new(instruments: I, elements: E, table: S) -> Self {
-        Self {
-            instruments,
-            elements,
-            table,
-        }
+impl<I: Instruments, C: Cells> SyntaxService<I, C> {
+    /// Bind the provider kit and cell encoder.
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
     }
 }
 
-impl<I: ryo_language::Instruments, E: ryo_language::ElementReads, S: ryo_language::SymbolTable> SyntaxServicePort
-    for SyntaxService<I, E, S>
-{
-    fn kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Kind {
+impl<I: Instruments, C: Cells> SyntaxServicePort for SyntaxService<I, C> {
+    fn node(&self, file: FileId, at: Position) -> NodeId {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.kind)
-            )),
-            || kind_of(self.elements.kind_at(tree.elements, at)),
+            concat!(module_path!(), "::SyntaxService.node").into(),
+            || self.cells.node_id(file, at),
         )
     }
 
-    fn is_token(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Leaf {
+    fn kind(&self, table: &FileTree<impl Instruments>, at: Position) -> &'static str {
         self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.is_token)
-            )),
+            concat!(module_path!(), "::SyntaxService.kind").into(),
+            || <&str>::from(kind_name(kind_of(table.kind_of(at)))),
+        )
+    }
+
+    fn token_text<'a>(&self, table: &FileTree<impl Instruments>, source: ByteSlice<'a>, at: Position) -> &'a [u8] {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), "::SyntaxService.token_text").into(),
             || {
-                if self.elements.flags_at(tree.elements, at).0 & ryo_language::TOKEN.0 == 0 {
-                    Leaf::Node
+                if table.form_of(at) == ElementForm::Token {
+                    let span = table.span_of(at);
+                    &<&[u8]>::from(source)[usize::from(span.start)..usize::from(span.end)]
                 } else {
-                    Leaf::Token
-                }
-            },
-        )
-    }
-
-    fn kind_symbol(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut ryo_language::Symbols,
-        at: ryo_language::Position,
-    ) -> ryo_language::Symbol {
-        self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.kind_symbol)
-            )),
-            || {
-                let element = self.kind(tree, at);
-                self.table.vocabulary_symbol(
-                    symbols,
-                    tree.source,
-                    kind_bits(element),
-                    kind_name(element),
-                )
-            },
-        )
-    }
-
-    fn token_text(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Symbol {
-        self.instruments.measure_leaf(
-            ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SyntaxService.token_text)
-            )),
-            || {
-                if self.is_token(tree, at) == Leaf::Token {
-                    self.elements.text_at(tree.elements, at)
-                } else {
-                    ryo_language::NO_SYMBOL
+                    &[]
                 }
             },
         )
     }
 }
+
 '''
 given.files.'adapters/demo/src/domain/extras/interface.rs' = 'pub(crate) trait Extras { fn classify(&self, kind: u8) -> bool; }'
 given.files.'adapters/demo/src/domain/extras/service.rs' = '''

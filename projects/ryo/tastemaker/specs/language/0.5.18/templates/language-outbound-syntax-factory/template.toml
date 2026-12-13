@@ -6,12 +6,15 @@ content = '''
 //! parameter from the edge that composes. A factory builds nothing else, chooses nothing, and is called
 //! only by an edge.
 
-/// The `{{ library }}` syntax adapter: the parser library the language reads with.
-pub(crate) fn {{ library }}<I>(instruments: I) -> impl crate::outbound::syntax::interface::SyntaxOutboundPort<I>
+use super::adapters::{{ library }}::adapter::Syntax{{ library | pascal }}Adapter;
+
+/// Bind the parser library to one worker's output and measuring kit.
+pub(crate) fn {{ library }}<I, W>(instruments: I, writer: W) -> impl super::interface::SyntaxOutboundPort<I>
 where
     I: ryo_language::Instruments,
+    W: ryo_language::TreeWriteServicePort<I>,
 {
-    super::adapters::{{ library }}::adapter::Syntax{{ library | pascal }}Adapter { instruments }
+    Syntax{{ library | pascal }}Adapter::new(instruments, writer)
 }
 '''
 
@@ -26,9 +29,15 @@ given.files.'src/outbound/syntax/factory.rs' = '''
 //! parameter from the edge that composes. A factory builds nothing else, chooses nothing, and is called
 //! only by an edge.
 
-/// The `library` syntax adapter: the parser library the language reads with.
-pub(crate) fn library() -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
-    super::adapters::library::adapter::SyntaxLibraryAdapter
+use super::adapters::library::adapter::SyntaxLibraryAdapter;
+
+/// Bind the parser library to one worker's output and measuring kit.
+pub(crate) fn library<I, W>(instruments: I, writer: W) -> impl super::interface::SyntaxOutboundPort<I>
+where
+    I: ryo_language::Instruments,
+    W: ryo_language::TreeWriteServicePort<I>,
+{
+    SyntaxLibraryAdapter::new(instruments, writer)
 }
 '''
 
@@ -40,10 +49,15 @@ given.files.'src/outbound/syntax/factory.rs' = '''
 //! parameter from the edge that composes. A factory builds nothing else, chooses nothing, and is called
 //! only by an edge.
 
-/// The `library` syntax adapter: the parser library the language reads with.
-#[must_use = "the syntax adapter is passed to the walk use case"]
-pub(crate) fn library() -> impl crate::outbound::syntax::interface::SyntaxOutboundPort {
-    super::adapters::library::adapter::SyntaxLibraryAdapter
+use super::adapters::library::adapter::SyntaxLibraryAdapter;
+
+/// Bind the parser library to one worker's output and measuring kit.
+pub(crate) fn library<I, W>(instruments: I, writer: W) -> impl super::interface::SyntaxOutboundPort<I>
+where
+    I: ryo_language::Instruments,
+    W: ryo_language::TreeWriteServicePort<I>,
+{
+    SyntaxLibraryAdapter::new(instruments, writer)
 }
 
 // More.

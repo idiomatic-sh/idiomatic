@@ -8,11 +8,8 @@ content = '''
 mod support;
 
 fn main() {
-    support::conformance(
-        &ryo_{{ lang }}::linked(),
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-        &support::expected(),
-    );
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("conformance checks must pass");
 }
 '''
 
@@ -33,11 +30,8 @@ given.files.'tests/conformance.rs' = '''
 mod support;
 
 fn main() {
-    support::conformance(
-        &ryo_example::linked(),
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-        &support::expected(),
-    );
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("conformance checks must pass");
 }
 '''
 
@@ -69,11 +63,8 @@ given.files.'tests/conformance.rs' = '''
 mod support;
 
 fn main() {
-    support::conformance(
-        &ryo_example::linked(),
-        support::ManifestDir(env!("CARGO_MANIFEST_DIR")),
-        &support::expected(),
-    );
+    support::run("conformance", support::ManifestDir(env!("CARGO_MANIFEST_DIR")))
+        .expect("conformance checks must pass");
 }
 
 #[test]
