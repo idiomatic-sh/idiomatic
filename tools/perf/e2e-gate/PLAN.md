@@ -22,6 +22,12 @@ The CLI and SDK choose the worker instruments, table and tree factories and proj
 | Local verification | On `d15d8afa6`, strict all-target Clippy, formatting and 2,469 library tests passed. All 1,769 replays passed with wrong-answer controls and all 1,549 baseline comparisons against #786 remained available. Five instrumentation contract tests passed. The end-to-end runner compiled. EditorConfig and Taplo passed. |
 | Remote evidence | The original #787 and #788 heads failed root CI because the shared replay tool imported Ryo symbols in a test. Keep the recorder isolation test in the shared tool and exercise the real dictionary in the symbols contract. The fixed root scan had zero findings, all six symbols contracts passed and the existing TypeScript audit verified 1,079 checks including the production fill and its nested symbol calls. Require fresh CI on both heads. |
 
+### Local record names in the collaborator rule
+
+The language migration introduced collaborator traits named `Fields`. Three existing operator parameters also use that name for a local data record. The new rule checks the enclosing Rust module before attributing a collaborator. It removed exactly those three findings on the migration snapshot. The initial full scan on the worker parent remained at 5,587.
+
+Opus identified that a conditional derive does not remove the record. Three controls reproduced the false positive before the fix and now pass. The rule also checks shadowing in traits and implementations, qualified references and conditional declarations. It stays conservative for aliases, imports, block-local functions and enums. All 43 rule scenarios and 50 shared spec scenarios pass locally. Root validation covered 287 versions and Ryo validation covered 344. Keep the full migration scan and PR checks separate.
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
