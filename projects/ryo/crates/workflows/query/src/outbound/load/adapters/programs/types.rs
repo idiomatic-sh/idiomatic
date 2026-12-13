@@ -67,7 +67,7 @@ pub(in crate::outbound::load) enum PackFrameFault {
     TooShort,
     /// Leading `blake3` digest did not match the body bytes.
     ChecksumMismatch,
-    /// Magic header did not match `PACK_FILE_HEADER`.
+    /// Magic header did not match the selected envelope.
     InvalidHeader,
     /// Header length prefix, slice, or group key was truncated.
     Truncated,
@@ -77,7 +77,7 @@ pub(in crate::outbound::load) enum PackFrameFault {
     BuildMismatch,
     /// Embedded group key did not match the requested `LoadGroup`.
     KeyMismatch,
-    /// Postcard or binary payload failed to decode or left trailing unconsumed bytes.
+    /// Payload serialization or decoding failed, or trailing bytes remained.
     InvalidPayload,
     /// Deserialized snapshot failed domain validation (`restore_programs`).
     InvalidDomain,

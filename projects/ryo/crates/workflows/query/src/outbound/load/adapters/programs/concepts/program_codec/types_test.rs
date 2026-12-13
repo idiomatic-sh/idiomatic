@@ -2,7 +2,6 @@
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::WireTag;
 use super::types::AdmissionTags;
-use ryo_programs::Admission;
 
 #[test]
 fn every_admission_flag_accepts_only_binary_tags() {
@@ -10,7 +9,7 @@ fn every_admission_flag_accepts_only_binary_tags() {
         for value in 0..=u8::MAX {
             let mut tags = [WireTag(0); 4];
             tags[index] = WireTag(value);
-            let result = Admission::try_from(AdmissionTags(tags));
+            let result = AdmissionTags(tags).decode();
             if value < 2 {
                 assert_eq!(AdmissionTags::from(result.expect("binary flags")).0, tags);
             } else {

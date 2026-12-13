@@ -214,28 +214,29 @@ fn hash_hosted(hasher: &mut blake3::Hasher, rel: &HostedRelation) {
 
 /// Computes persisted cache addresses with the recorder chosen by the load adapter's caller.
 #[derive(Debug)]
-pub(in crate::outbound::load) struct PackKeyService<C, I> {
+pub(in crate::outbound::load) struct PackKeyService<C, V, I> {
     /// Relation numbering used by the loader.
     catalog: C,
+    /// Closed catalog defining the original persistent identities.
+    canonical: V,
     /// Only non-v1 catalogs require an additional address discriminator.
     numbering: Option<blake3::Hash>,
     /// Shared load instrumentation.
     instruments: I,
 }
 
-impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
+impl<C: PackRelations, V: ryo_relations::Catalog, I: instrumentation::Instruments>
+    PackKeyService<C, V, I>
+{
     /// Bind the selected relation catalog and recorder when the cache is configured.
     /// The v1 order enumerates every variant of the closed `Relation` enum, even for
     /// groups with no supplies. Extra lookup slots can only alias existing variants.
     /// The decoder rejects aliases by checking the ordinal in both directions.
     #[must_use = "supply the keys to the cached programs adapter"]
-    pub(in crate::outbound::load) fn new(catalog: C, instruments: I) -> Self {
+    pub(in crate::outbound::load) fn new(catalog: C, canonical: V, instruments: I) -> Self {
         let mut hash = blake3::Hasher::new();
         let mut original = true;
-        for (index, relation) in ryo_relations::catalog::service::ALL_RELATIONS
-            .iter()
-            .enumerate()
-        {
+        for (index, relation) in canonical.all().iter().enumerate() {
             let ordinal = catalog.ordinal(*relation);
             original &=
                 usize::from(ordinal) == index && catalog.relation_at(ordinal) == Some(*relation);
@@ -248,6 +249,7 @@ impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
         };
         Self {
             catalog,
+            canonical,
             numbering,
             instruments,
         }
@@ -277,11 +279,7 @@ impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
             // the affected relation. Keep the declared identity in the address too.
             // Canonical numbering is injective and retains the original v1 bytes.
             if self.numbering.is_some() {
-                let identity = ryo_relations::catalog::service::ALL_RELATIONS
-                    .iter()
-                    .position(|relation| *relation == supply.relation)
-                    .unwrap_or(usize::MAX);
-                hash_len(hasher, Count::from(identity));
+                hash_len(hasher, self.canonical.ordinal(supply.relation));
             }
             let supply_tag = match supply.supply {
                 Supply::Embedded => 0_u8,
@@ -299,8 +297,11 @@ impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
     }
 }
 
-impl<C: PackRelations + Send + Sync, I: instrumentation::Instruments> PackKey
-    for PackKeyService<C, I>
+impl<
+    C: PackRelations + Send + Sync,
+    V: ryo_relations::Catalog + Send + Sync,
+    I: instrumentation::Instruments,
+> PackKey for PackKeyService<C, V, I>
 {
     type Instruments = I;
 

@@ -56,9 +56,20 @@ fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, PackFrameFaul
     Ok(LengthSchema(len))
 }
 
-impl TryFrom<AdmissionTags> for Admission {
+/// Four binary admission flags in their persisted order.
+struct AdmissionSchema(AdmissionTags);
+
+impl AdmissionTags {
+    /// Validate each tag before converting it to a domain policy.
+    pub(in crate::outbound::load::adapters::programs) fn decode(
+        self,
+    ) -> Result<Admission, PackDecodeFault> {
+        Admission::try_from(AdmissionSchema(self))
+    }
+}
+impl TryFrom<AdmissionSchema> for Admission {
     type Error = PackDecodeFault;
-    fn try_from(tags: AdmissionTags) -> Result<Self, Self::Error> {
+    fn try_from(AdmissionSchema(tags): AdmissionSchema) -> Result<Self, Self::Error> {
         let [files_tag, slice_tag, inv_tag, layout_tag] = tags.0;
         let file_cells = match files_tag.0 {
             0_u8 => HostFiles::Keyed,
@@ -133,11 +144,11 @@ impl FrameEnvelope for PostcardEnvelope {
     /// Verify the entire frame before borrowing the embedded bytes.
     fn checked_payload<'a>(
         &self,
-        frame: &'a [u8],
+        frame: WireBytes<'a>,
         expected_build: &PackBuildIdentity,
         expected_key: PackGroupKey,
     ) -> Result<WireBytes<'a>, PackFrameFault> {
-        let Some((checksum, body)) = frame.split_at_checked(PACK_CHECKSUM_BYTES) else {
+        let Some((checksum, body)) = frame.0.split_at_checked(PACK_CHECKSUM_BYTES) else {
             return Err(PackFrameFault::TooShort);
         };
         if blake3::hash(body).as_bytes().as_slice() != checksum {
