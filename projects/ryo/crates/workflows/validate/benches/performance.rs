@@ -20,13 +20,92 @@ mod outbound {
 }
 
 use inbound::use_cases::validate::{
-    BASE_INPUTS, SingleValidationReplay, ValidateReplay, subject_dir, validate_growth,
+    CorpusLanguage, SingleValidationReplay, ValidateReplay, check_service, lower_service,
 };
 use outbound::check::{CheckReplay, DeclarationReplay};
 use outbound::judge::JudgeReplay;
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use instrumentation::Off;
+use ryo_relations::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_ryoql::{QueryView, RyoQlQuery};
+use ryo_validate::ValidateRequest;
+use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
+use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
+use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
+use ryo_validate::outbound::check::factory::ryoql as check_adapter;
+use ryo_validate::outbound::judge::factory::plan as judge_adapter;
+use std::hint::black_box;
+
+/// Distinct syntax kinds populated for paired N/4N growth benchmarks.
+const GROWTH_KINDS: &[&str] = &[
+    "function_item",
+    "struct_item",
+    "enum_item",
+    "trait_item",
+    "impl_item",
+    "call_expression",
+    "field_expression",
+    "let_declaration",
+];
+
+/// Measure [`ValidateUseCaseImpl::validate`] across `size` distinct queries for paired N/4N growth.
+fn validate_growth(
+    bencher: divan::Bencher<'_, '_>,
+    size: u16,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut template_requests = Vec::with_capacity(usize::from(size));
+    for index in 0..usize::from(size) {
+        let kind = GROWTH_KINDS
+            .get(index % GROWTH_KINDS.len())
+            .copied()
+            .ok_or("GROWTH_KINDS is non-empty")?;
+        let source = format!(
+            "let nodes_{index} = select id, kind from \"syntax-tree\" where kind = \"{kind}\";\nemit nodes_{index} subject id key(id);",
+        );
+        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))?;
+        template_requests.push(ValidateRequest {
+            observations: Vec::new(),
+            text: query,
+            named: Vec::new(),
+            hosted: Vec::new(),
+        });
+    }
+    let kinds = KindVocabularies(vec![KindVocabulary {
+        language: LanguageName::from(String::from("growth")),
+        kinds: GROWTH_KINDS
+            .iter()
+            .map(|word| KindWord::from((*word).to_owned()))
+            .collect(),
+        fields: Vec::new(),
+        fixed: Vec::new(),
+    }]);
+    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+        check_adapter(check_service(), Off),
+        judge_adapter(lower_service(), Off),
+        ValidationLanguagesService::new(CorpusLanguage::new(kinds, &[]), Off),
+        Off,
+    );
+    bencher
+        .with_inputs(|| template_requests.clone())
+        .bench_local_values(|requests| {
+            for request in requests {
+                let verdict = validator.validate(black_box(request));
+                drop(black_box(verdict));
+            }
+        });
+    Ok(())
+}
+
+/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
+const BASE_INPUTS: u16 = 4;
+
+/// Locate the multi-corpus replay subject directory.
+fn subject_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validate")
+}
 
 /// Public operations measured in Divan growth benchmarks.
 const SUBJECTS: &[&str] = &["validate"];

@@ -30,7 +30,7 @@ use ryo_ryoql::syntax::service::{
 use ryo_ryoql::{
     CheckEnv, CheckService, NamedRelationSchema, ProgramIdentityService, ProgramLineService,
     ProgramTextService, QueryModuleCatalog, QueryRequest, QuerySyntaxService, QueryTokensService,
-    QueryView, RyoQlQuery, SyntaxEnv, SyntaxService,
+    QueryView, SyntaxEnv, SyntaxService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -39,30 +39,8 @@ use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, Valida
 use ryo_validate::outbound::check::factory::ryoql as check_adapter;
 use ryo_validate::outbound::judge::factory::plan as judge_adapter;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
-use std::hint::black_box;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
-
-/// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
-pub(crate) const BASE_INPUTS: u16 = 4;
-
-/// Distinct syntax kinds populated for paired N/4N growth benchmarks.
-const GROWTH_KINDS: &[&str] = &[
-    "function_item",
-    "struct_item",
-    "enum_item",
-    "trait_item",
-    "impl_item",
-    "call_expression",
-    "field_expression",
-    "let_declaration",
-];
-
-/// Locate the multi-corpus replay subject directory.
-pub(crate) fn subject_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/validate")
-}
 
 /// Borrow the UTF-8 text of one verified capture file.
 pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, ReplayError> {
@@ -732,54 +710,6 @@ impl<I: Instruments + 'static> ReplayCase<I> for ValidateReplay<I> {
         }
         matches_rows(checks, "validate-verdicts", &expected.rows, &found);
     }
-}
-
-/// Measure [`ValidateUseCaseImpl::validate`] across `size` distinct queries for paired N/4N growth.
-pub(crate) fn validate_growth(
-    bencher: divan::Bencher<'_, '_>,
-    size: u16,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut template_requests = Vec::with_capacity(usize::from(size));
-    for index in 0..usize::from(size) {
-        let kind = GROWTH_KINDS
-            .get(index % GROWTH_KINDS.len())
-            .copied()
-            .ok_or("GROWTH_KINDS is non-empty")?;
-        let source = format!(
-            "let nodes_{index} = select id, kind from \"syntax-tree\" where kind = \"{kind}\";\nemit nodes_{index} subject id key(id);",
-        );
-        let query = RyoQlQuery::try_from(QueryView::from(source.as_str()))?;
-        template_requests.push(ValidateRequest {
-            observations: Vec::new(),
-            text: query,
-            named: Vec::new(),
-            hosted: Vec::new(),
-        });
-    }
-    let kinds = KindVocabularies(vec![KindVocabulary {
-        language: LanguageName::from(String::from("growth")),
-        kinds: GROWTH_KINDS
-            .iter()
-            .map(|word| KindWord::from((*word).to_owned()))
-            .collect(),
-        fields: Vec::new(),
-        fixed: Vec::new(),
-    }]);
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
-        check_adapter(check_service(), Off),
-        judge_adapter(lower_service(), Off),
-        ValidationLanguagesService::new(CorpusLanguage::new(kinds, &[]), Off),
-        Off,
-    );
-    bencher
-        .with_inputs(|| template_requests.clone())
-        .bench_local_values(|requests| {
-            for request in requests {
-                let verdict = validator.validate(black_box(request));
-                drop(black_box(verdict));
-            }
-        });
-    Ok(())
 }
 
 /// Isolate the first complete validation call, retaining the multi-query workflow separately.
