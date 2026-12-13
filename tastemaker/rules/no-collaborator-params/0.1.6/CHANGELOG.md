@@ -2,7 +2,7 @@
 
 ## 0.1.6
 
-Check how a helper uses each generic bound. A type argument used only in a worker payload or an associated type equality can describe call data. Match argument positions to stored fields, including enum variants and aliases. Keep diagnostics for directly supplied collaborators, accessible wrappers, mixed uses and unknown holders.
+Check how a helper uses each generic bound. A type argument used only in a worker payload or an associated type equality can describe call data. Match argument positions to stored fields, including enum variants and aliases. Keep diagnostics for directly supplied collaborators, accessible wrappers, mixed uses and unknown holders. Check return types for access to a generic field or an associated type. Keep enum and alias storage analysis separate from service discovery.
 
 ## 0.1.5
 
