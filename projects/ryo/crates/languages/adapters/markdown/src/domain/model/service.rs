@@ -4,7 +4,7 @@ use super::interface::Model;
 use super::types::{Scoped, Sections};
 use ryo_language::{Instruments, PointName, Position};
 
-/// Scope reader bound to the requesting worker.
+/// Scope reader bound at provider composition.
 #[derive(Debug)]
 pub(crate) struct ModelService<I> {
     /// The provider's instrumentation kit.

@@ -242,7 +242,7 @@ fn assert_writer_order(
     source: &str,
     writers: &[(ryo_language::Relation, &str); 4],
 ) {
-    const SETTLE: &str = "ryo_markdown::domain::walked_model::service::WalkedModelService.settle";
+    const SETTLE: &str = "ryo_markdown::domain::walked_model::service::FileViews.settle";
     const RUNS: &str = "ryo_markdown::domain::inline_prose::service::InlineProseService.visit_runs";
     const ANCHORS: &str = "ryo_markdown::domain::labels::service::LabelsService.visit_anchors";
     assert_lifo_and_paired(events, 1);

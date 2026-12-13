@@ -31,22 +31,35 @@ pub(super) struct NumberedWriter<'b, 'w, 'd, 's, I, R> {
     end: Offset,
 }
 
-impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, R: RecordDecoded>
-    NumberedWriter<'b, 'w, 'd, 's, I, R>
-{
+/// Binds the recorder once, lending it to each file's writer.
+#[derive(Debug)]
+pub(super) struct NumberedWriters<R> {
+    /// Token text recorder chosen at provider composition.
+    decoded: R,
+}
+
+impl<R: RecordDecoded> NumberedWriters<R> {
+    /// Select the recorder for all files.
+    pub(super) const fn new(decoded: R) -> Self {
+        Self { decoded }
+    }
+
     /// Opens a numbered writer whose document root node is already entered on `builder`.
-    pub(super) fn new(
+    pub(super) fn open<'b, 'w, 'd, 's, I>(
+        &'d self,
         builder: &'b mut FileTreeWriter<'w, I>,
         source: ByteSlice<'s>,
         decodings: &'d mut Decodings,
         walk: &'d mut WalkBuffers,
-        decoded: &'d R,
-    ) -> Self {
+    ) -> NumberedWriter<'b, 'w, 'd, 's, I, R>
+    where
+        I: ryo_language::Instruments,
+    {
         walk.numbered_open.clear();
         walk.numbered_open.push(Kind::Node(Node::Root));
-        Self {
+        NumberedWriter {
             builder,
-            decoded,
+            decoded: &self.decoded,
             source,
             decodings,
             walk,
@@ -54,7 +67,9 @@ impl<'b, 'w, 'd, 's, I: ryo_language::Instruments, R: RecordDecoded>
             end: Offset::from(0_u32),
         }
     }
+}
 
+impl<I: ryo_language::Instruments, R: RecordDecoded> NumberedWriter<'_, '_, '_, '_, I, R> {
     /// Computes the field code for `kind` under the currently open parent node.
     fn field(&self, kind: Kind) -> FieldCode {
         let role = self

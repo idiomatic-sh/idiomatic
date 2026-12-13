@@ -3,7 +3,7 @@
 //! caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk, PendingCarry};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::interface::Language;
@@ -91,7 +91,8 @@ impl WalkScratch for MarkdownScratch {
     }
 }
 
-impl<S, L: Language, V: OpenFile<I>, I, D> WalkUseCase for MarkdownWalk<WalkPorts<S, L, V>, I, D>
+impl<S, L: Language, V: FileView<Instruments = I>, I, D> WalkUseCase
+    for MarkdownWalk<WalkPorts<S, L, V>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

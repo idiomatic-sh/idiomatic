@@ -9,7 +9,7 @@ mod types;
 
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{MarkdownScratch, MarkdownWalk};
+use crate::domain::file_view::types::MarkdownWalk;
 use crate::domain::inline_prose::service::InlineProseService;
 use crate::domain::labels::{interface::Labels, service::LabelsService};
 use crate::domain::model::{interface::Model, service::ModelService};
@@ -19,7 +19,7 @@ use crate::domain::walked_prose::{interface::WalkedProse, service::WalkedProseSe
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::pulldown_cmark;
-use ryo_language::walk::interface::WalkUseCase;
+use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{
     DiagnosticRows, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
 };
@@ -64,8 +64,34 @@ impl<V: FileView, S: WalkedModel, M: Model, P: WalkedProse, D: DiagnosticRows> R
     }
 }
 
+/// The provider's syntax reader, shared by the parser and the relation readers.
+type ProviderView<I> = FileViewService<I, ryo_language::CellsService, ryo_language::TargetsService>;
+
+/// Composition of the Markdown walk and the readers dispatched by its fillers.
+type ProviderWalk<S, I, L> = MarkdownWalk<
+    WalkPorts<S, domain::language::service::LanguageService<I>, ProviderView<I>>,
+    I,
+    ryo_language::FillService<
+        I,
+        ryo_language::CatalogService,
+        FileReaders<
+            ProviderView<I>,
+            WalkedModelService<I, ProviderView<I>>,
+            ModelService<I>,
+            WalkedProseService<
+                I,
+                ProviderView<I>,
+                WalkedModelService<I, ProviderView<I>>,
+                InlineProseService<I, ProviderView<I>>,
+                L,
+            >,
+            ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+        >,
+    >,
+>;
+
 /// Select the same Markdown readers for linking and registration.
-fn build_walk<I>(instruments: I) -> impl WalkUseCase<Instruments = I, Scratch = MarkdownScratch>
+fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort<I>, I, LabelsService<I>>
 where
     I: Instruments,
 {
@@ -73,12 +99,10 @@ where
 }
 
 /// Wire the parser and all dependent relation readers to one kit.
-fn bind_walk<I>(
-    instruments: I,
-    labels: impl Labels + Send + Sync + 'static,
-) -> impl WalkUseCase<Instruments = I, Scratch = MarkdownScratch>
+fn bind_walk<I, L>(instruments: I, labels: L) -> ProviderWalk<impl SyntaxPort<I>, I, L>
 where
     I: Instruments,
+    L: Labels + Send + Sync + 'static,
 {
     let view = FileViewService::new(
         instruments.clone(),

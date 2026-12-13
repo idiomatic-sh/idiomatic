@@ -11,7 +11,7 @@ use super::types::{AnchorText, Attribute, AttributeName, AttributeValue, HtmlSpa
 
 use ryo_language::{Instruments, PointName, Position};
 
-/// HTML label reader bound to the requesting worker.
+/// HTML label reader bound at provider composition.
 #[derive(Debug)]
 pub(crate) struct LabelsService<I> {
     /// The provider's instrumentation kit.

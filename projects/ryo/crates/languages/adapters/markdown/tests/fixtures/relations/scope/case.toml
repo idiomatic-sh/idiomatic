@@ -35,17 +35,17 @@ counts = {}
 
 [entry_clocks]
 "sections.scopes" = "ryo_markdown::domain::model::service::ModelService.visit_scopes"
-"sections.settle" = "ryo_markdown::domain::walked_model::service::WalkedModelService.settle"
+"sections.settle" = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 
 [[points]]
 operation = "sections.settle"
-point = "ryo_markdown::domain::walked_model::service::WalkedModelService.settle"
+point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "fill.scope"
-point = "ryo_markdown::domain::walked_model::service::WalkedModelService.settle"
+point = "ryo_markdown::domain::walked_model::service::FileViews.settle"
 calls = 1
 counts = {}
 

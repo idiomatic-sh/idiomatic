@@ -7,7 +7,10 @@ use crate::domain::syntax::types::{Kind, Level};
 use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol};
 
 /// Operations over a walked Markdown file view and its decoded token store.
-pub(crate) trait FileView {
+pub(crate) trait FileView: RecordDecoded {
+    /// Measuring kit used by the provider and its file tree.
+    type Instruments: ryo_language::Instruments;
+
     /// The kind of the element at `at`.
     fn kind(
         &self,
@@ -95,21 +98,17 @@ pub(crate) trait FileView {
         joined: &mut JoinedTarget,
         parts: &mut Vec<TextSlice>,
     );
+    /// Commit the syntax tree and bind the file's reusable side tables.
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Instruments>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut MarkdownScratch,
+    ) -> MarkdownFile<'f, Self::Instruments>;
 }
 
 /// Stores the decoded text attached to syntax tokens.
 pub(crate) trait RecordDecoded {
     /// Records decoded text for the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>);
-}
-
-/// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile<I: ryo_language::Instruments>: Sized {
-    /// Commit the syntax tree and bind the file's reusable side tables.
-    fn open<'f>(
-        &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
-        request: &ryo_language::WalkRequest<'f>,
-        scratch: &'f mut MarkdownScratch,
-    ) -> MarkdownFile<'f, I>;
 }

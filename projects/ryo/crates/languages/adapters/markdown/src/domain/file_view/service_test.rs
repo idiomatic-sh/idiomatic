@@ -173,3 +173,107 @@ fn subject(scenario: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |scenario| Ok(subject(scenario)));
 }
+
+/// Keeps links to a generated site outside the repository.
+struct SiteTargets;
+
+impl ryo_language::Targets for SiteTargets {
+    fn reach_of(&self, written: ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach {
+        if <&str>::from(written.0).starts_with("site/") {
+            ryo_language::TargetReach::Outside
+        } else {
+            ryo_language::TargetsService.reach_of(written)
+        }
+    }
+
+    fn resolve_target(
+        &self,
+        located: SourcePath<'_>,
+        written: ryo_language::WrittenTarget<'_>,
+    ) -> ryo_language::ResolvedTarget {
+        if self.reach_of(written) == ryo_language::TargetReach::Outside {
+            ryo_language::ResolvedTarget::from(<&str>::from(written.0).to_owned())
+        } else {
+            ryo_language::TargetsService.resolve_target(located, written)
+        }
+    }
+}
+
+#[test]
+fn uses_bound_target_policy_before_joining_relative_links() {
+    let reader = super::FileViewService::new(
+        crate::fixtures::contract::QuietKit,
+        ryo_language::CellsService,
+        SiteTargets,
+    );
+    let mut out = RowText::default();
+    let mut joined = JoinedTarget::default();
+    let mut parts = Vec::new();
+    for (written, expected) in [
+        ("site/guide.md", "site/guide.md"),
+        ("guide.md", "docs/guide.md"),
+    ] {
+        reader.resolve_target(
+            SourcePath::from("docs/a.md"),
+            NameText::from(written),
+            &mut out,
+            &mut joined,
+            &mut parts,
+        );
+        assert_eq!(out.0, expected);
+    }
+}
+
+/// Marks each decoded token to distinguish the selected recorder from the parser defaults.
+struct MarkedTokens<R>(R);
+
+impl<R: super::RecordDecoded> super::RecordDecoded for MarkedTokens<R> {
+    fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: NameText<'_>) {
+        let marked = format!("recorded-{}", <&str>::from(text));
+        self.0
+            .record(decodings, start, end, NameText::from(marked.as_str()));
+    }
+}
+
+#[test]
+fn parser_records_decoded_text_for_the_file_reader() {
+    use crate::fixtures::contract::QuietKit;
+    use crate::outbound::syntax::interface::SyntaxPort as _;
+    use crate::outbound::syntax::types::SyntaxSource;
+    use ryo_language::TreeRead as _;
+
+    let reader = view();
+    let parser = crate::outbound::syntax::factory::pulldown_cmark(
+        QuietKit,
+        MarkedTokens(reader.clone()),
+        ryo_language::SourceTextService::owned(QuietKit),
+    );
+    let source = b"` code `";
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut builder = writer(&mut tree, Count::from(64_usize));
+    let mut decodings = Decodings::default();
+    parser.read(
+        SyntaxSource(source),
+        &mut decodings,
+        &mut crate::domain::file_view::types::WalkBuffers::default(),
+        &mut builder,
+    );
+    let syntax = MarkdownSyntax {
+        table: finished(&mut builder),
+        text: ByteSlice::from(&source[..]),
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.md"),
+        decodings: &decodings,
+    };
+    let code = syntax
+        .table
+        .ids_of_kind(kind_bits(Kind::Node(Node::InlineCode)));
+    let [at] = code else {
+        panic!("expected exactly one inline code node");
+    };
+    assert_eq!(reader.written(&syntax, *at), NameText::from("` code `"));
+    assert_eq!(
+        reader.decoded(&syntax, *at),
+        Some(NameText::from("recorded-code"))
+    );
+}

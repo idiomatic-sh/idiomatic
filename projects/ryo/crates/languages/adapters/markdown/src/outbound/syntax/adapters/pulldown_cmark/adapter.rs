@@ -10,7 +10,7 @@
 use super::constants::{NOT_UTF8, OPTIONS};
 use super::schemas::{depth_of, event_kind, level_of, tag_kind};
 use super::types::{Closing, MarkdownText, Stretch, Within};
-use super::writer::NumberedWriter;
+use super::writer::{NumberedWriter, NumberedWriters};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::RecordDecoded;
 use crate::domain::file_view::types::{
@@ -32,7 +32,7 @@ pub(crate) struct SyntaxPulldownCmarkAdapter<I, R, T> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Token text recorder shared by all numbered writers.
-    decoded: R,
+    writers: NumberedWriters<R>,
     /// Reads the valid UTF-8 source prefix.
     source: T,
 }
@@ -42,7 +42,7 @@ impl<I: ryo_language::Instruments, R: RecordDecoded, T: Trees> SyntaxPulldownCma
     pub(crate) const fn new(instruments: I, decoded: R, source: T) -> Self {
         Self {
             instruments,
-            decoded,
+            writers: NumberedWriters::new(decoded),
             source,
         }
     }
@@ -255,13 +255,9 @@ impl<I: ryo_language::Instruments, R: RecordDecoded + Send + Sync, T: Trees + Se
         walk.sections.clear();
         walk.pending_state = PendingCarry::Empty;
 
-        let mut writer = NumberedWriter::new(
-            builder,
-            ByteSlice::from(text.0),
-            decodings,
-            walk,
-            &self.decoded,
-        );
+        let mut writer = self
+            .writers
+            .open(builder, ByteSlice::from(text.0), decodings, walk);
         let mut within = Within::Prose;
         for (each, range) in parser.into_offset_iter() {
             let stretch = Stretch {

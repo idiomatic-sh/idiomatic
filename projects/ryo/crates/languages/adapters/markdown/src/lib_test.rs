@@ -288,3 +288,50 @@ fn defines_dispatch_uses_the_bound_html_label_reader() -> Result<(), ryo_languag
     assert_eq!(usize::from(custom.rows), 2);
     Ok(())
 }
+
+/// Records requests for the exact project observation receipt.
+#[derive(Clone, Default)]
+struct ObservedReceipts(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl ryo_language::ProjectContext for ObservedReceipts {
+    fn entries<'o>(&self, entries: &'o ObservedEntries) -> &'o [EntryObservation] {
+        ProjectContextService.entries(entries)
+    }
+
+    fn receipt(&self, entries: &ObservedEntries) -> Vec<EntryObservation> {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.entries(entries).to_vec()
+    }
+
+    fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState {
+        ProjectContextService.state(entries, path)
+    }
+}
+
+#[test]
+fn project_resolution_uses_the_bound_receipt_reader() -> Result<(), ryo_language::ProjectError> {
+    let receipts = ObservedReceipts::default();
+    let project = crate::inbound::use_cases::project::use_case::ProjectContract::new(
+        QuietKit,
+        ryo_language::FilesService::new(QuietKit),
+        receipts.clone(),
+    );
+    let expected = vec![EntryObservation {
+        path: FilePath::from("guide.md".to_owned()),
+        state: ObservedEntryState::File,
+    }];
+    let resolved = project.resolve(&ProjectRequest {
+        root: &RootPath::from(String::new()),
+        repository: Repository::Disk,
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::new(expected.clone()),
+        manifests: &[],
+        files: &[],
+        notes: &[],
+        wanted: &[],
+    })?;
+    assert!(receipts.0.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(resolved.observed_entries, expected);
+    Ok(())
+}

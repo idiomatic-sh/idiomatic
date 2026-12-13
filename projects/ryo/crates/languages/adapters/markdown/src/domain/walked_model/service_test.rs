@@ -114,7 +114,7 @@ impl ryo_language::Instruments for CountedKit {
         assert_eq!(
             point,
             ryo_language::PointName::from(
-                "ryo_markdown::domain::walked_model::service::WalkedModelService.settle"
+                "ryo_markdown::domain::walked_model::service::FileViews.settle"
             )
         );
         assert_eq!(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 0);

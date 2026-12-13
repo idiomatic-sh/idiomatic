@@ -2,7 +2,7 @@
 //! store, link target resolution, and per-file dictionary interning.
 
 use super::constants::{CURRENT_SEGMENT, EMPTY_DIRECTORY, PARENT_SEGMENT};
-use super::interface::{FileView, OpenFile, RecordDecoded};
+use super::interface::{FileView, RecordDecoded};
 use super::types::{
     Decodings, JoinedTarget, MarkdownFile, MarkdownScratch, MarkdownSyntax, Modelled, RowText,
     TextSlice, TokenSpan,
@@ -39,6 +39,8 @@ impl<I: ryo_language::Instruments, C: Cells, T: Targets> FileViewService<I, C, T
 }
 
 impl<I: ryo_language::Instruments, C: Cells, T: Targets> FileView for FileViewService<I, C, T> {
+    type Instruments = I;
+
     fn kind(
         &self,
         syntax: &MarkdownSyntax<'_, impl ryo_language::Instruments>,
@@ -222,13 +224,6 @@ impl<I: ryo_language::Instruments, C: Cells, T: Targets> FileView for FileViewSe
         }
         out.0.push_str(rest);
     }
-}
-
-#[cfg(test)]
-#[path = "service_test.rs"]
-mod tests;
-
-impl<I: ryo_language::Instruments, C, T> OpenFile<I> for FileViewService<I, C, T> {
     fn open<'f>(
         &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
@@ -272,3 +267,7 @@ impl<I, C, T> RecordDecoded for FileViewService<I, C, T> {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "service_test.rs"]
+mod tests;

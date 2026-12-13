@@ -11,7 +11,7 @@ use std::collections::HashMap;
 pub(crate) struct MarkdownWalk<P, I, D> {
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
-    /// Measuring kit shared by walk and relation dispatch.
+    /// Provider kit for walk and fill entry points.
     pub(crate) instruments: I,
     /// The ports the walk calls.
     pub(crate) ports: P,
