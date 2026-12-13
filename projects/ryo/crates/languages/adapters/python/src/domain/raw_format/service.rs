@@ -20,6 +20,9 @@ use ryo_language::{Missing, ReportText};
 pub(crate) struct RawFormatService;
 
 impl RawFormat for RawFormatService {
+    type Writer<'i, I: ryo_language::Instruments + 'i, S: SegmentStream> =
+        super::types::RawFieldWriter<'i, I, S, Self>;
+
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
         let unavailable = |parsed: &Option<FormatParseResult>| {
@@ -76,13 +79,15 @@ impl RawFormat for RawFormatService {
     }
 }
 
-impl<'i, I, S> WriteRawFields<'i, I, S> for super::types::RawFieldWriter<'i, I, S>
+impl<'i, I, S, P> WriteRawFields<'i, I, S, P> for super::types::RawFieldWriter<'i, I, S, P>
 where
+    P: RawFormat,
     I: ryo_language::Instruments,
     S: SegmentStream,
 {
-    fn new(instruments: &'i I, strings: S) -> Self {
+    fn new(policy: &'i P, instruments: &'i I, strings: S) -> Self {
         Self {
+            policy,
             instruments,
             strings,
         }
@@ -102,10 +107,10 @@ where
                 stringify!(::),
                 stringify!(RawFieldWriter.field_rows)
             )));
-        let source = RawFormatService.source_whole(syntax);
+        let source = self.policy.source_whole(syntax);
         let mut whole = source;
         while let Some(RawSegments { id, tokens, parses }) = self.strings.next_segments() {
-            if RawFormatService.segments_whole(parses) == SyntaxCompleteness::Incomplete {
+            if self.policy.segments_whole(parses) == SyntaxCompleteness::Incomplete {
                 whole = SyntaxCompleteness::Incomplete;
                 continue;
             }

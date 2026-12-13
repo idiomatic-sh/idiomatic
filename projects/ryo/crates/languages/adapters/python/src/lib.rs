@@ -402,6 +402,7 @@ type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
         <PythonSemantics as SemanticProvider<I>>::Builder,
         ryo_language::FillService<I, ryo_language::CatalogService, R>,
         A,
+        domain::raw_format::service::RawFormatService,
     >,
 >;
 
@@ -491,6 +492,7 @@ where
             },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(instruments.clone()),
+            raw_format: domain::raw_format::service::RawFormatService,
             format_syntax: ruff_literal_cformat(instruments.clone()),
             literal_expression: ruff_string_annotation(instruments),
         },
@@ -613,10 +615,6 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type RawFields<'i, S: domain::raw_format::interface::SegmentStream>
-        = domain::raw_format::types::RawFieldWriter<'i, I, S>
-    where
-        I: 'i;
     type AnnotationEvaluation = AnnotationEvaluationService<I, NodeService>;
     type ShapeFacts = domain::shape_facts::service::ShapeFactsService<
         I,

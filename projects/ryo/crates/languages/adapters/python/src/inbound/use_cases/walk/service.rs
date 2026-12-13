@@ -387,10 +387,11 @@ fn vocabulary_of(
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>
+impl<S, N, I, B, F, L, M, D, A, P>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>
 where
+    P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -416,8 +417,9 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A>>
+impl<S, N, I, B, F, L, M, D, A, P> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>
 where
+    P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -568,6 +570,7 @@ where
         let port = &self.ports.format_syntax;
         file.with_python_file(|target| {
             RawFormatReader {
+                policy: &self.ports.raw_format,
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
@@ -585,6 +588,7 @@ where
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let reader = RawFieldReader {
+            policy: &self.ports.raw_format,
             port: &self.ports.format_syntax,
             instruments: &self.ports.instruments,
         };

@@ -163,7 +163,9 @@ pub(crate) struct RawSegments<'a> {
 }
 
 /// The raw-field pass bound to the caller's stream and instruments.
-pub(crate) struct RawFieldWriter<'i, I, S> {
+pub(crate) struct RawFieldWriter<'i, I, S, P> {
+    /// Grammar selected by the provider.
+    pub(crate) policy: &'i P,
     /// Kit selected by the worker.
     pub(crate) instruments: &'i I,
     /// Reads the next literal only once the previous one has been written.

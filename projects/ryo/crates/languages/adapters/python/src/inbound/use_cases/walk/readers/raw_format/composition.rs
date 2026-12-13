@@ -7,11 +7,9 @@ use crate::domain::literal_facts::interface::LiteralFacts;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::node::interface::NodeIdentity;
 use crate::domain::node::interface::{NodeRows, NodeWords, SemanticNodes};
-use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream, WriteRawFields as _};
-use crate::domain::raw_format::service::RawFormatService;
+use crate::domain::raw_format::interface::{RawFormat, SegmentStream, WriteRawFields as _};
 use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
-use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::format_syntax::types::{
     DynamicInput, FormatDialect, FormatInput, FormatParseResult,
@@ -34,7 +32,9 @@ use ryo_language::{
 };
 
 /// Fills `raw-format-segment` and `raw-format-field` rows through an injected `FormatSyntaxPort`.
-pub(crate) struct RawFormatReader<'p, F, T, R, W> {
+pub(crate) struct RawFormatReader<'p, F, T, R, W, P> {
+    /// Grammar selected by the walk.
+    pub(crate) policy: &'p P,
     /// Syntax projections for the provider.
     pub(crate) nodes: &'p R,
     /// Fixed relation names.
@@ -56,8 +56,13 @@ struct SegmentRead<'m> {
     parses: &'m mut Vec<Option<FormatParseResult>>,
 }
 
-impl<F, T: LiteralFacts, R: SemanticNodes + NodeWords + NodeRows + NodeIdentity, W: ModelNames>
-    RawFormatReader<'_, F, T, R, W>
+impl<
+    P: RawFormat,
+    F,
+    T: LiteralFacts,
+    R: SemanticNodes + NodeWords + NodeRows + NodeIdentity,
+    W: ModelNames,
+> RawFormatReader<'_, F, T, R, W, P>
 where
     F: FormatSyntaxPort,
 {
@@ -76,7 +81,7 @@ where
                 ryo_language::TokenText::Decoded(text) => text,
                 ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
             };
-            RawFormatService
+            self.policy
                 .body(RawFormatToken(<&str>::from(spelling)))
                 .map(|raw| {
                     self.port
@@ -135,7 +140,7 @@ where
                 span: self.nodes.span_at(syntax, *token),
             });
         }
-        RawFormatService.segments_whole(read.parses)
+        self.policy.segments_whole(read.parses)
     }
 
     /// Fills `raw-format-segment`, supporting keyed fills by `RawFormatSegmentColumn::Id`.
@@ -151,7 +156,7 @@ where
         rows: &mut impl Rows<RawFormatSegmentRow>,
     ) -> Fill {
         let syntax = file.syntax;
-        let mut whole = RawFormatService.source_whole(&syntax);
+        let mut whole = self.policy.source_whole(&syntax);
         if let Demand::Key { column, key } = demand {
             let key_pos =
                 <ryo_language::RawFormatSegment as ryo_language::RelationsItem>::columns()
@@ -212,9 +217,9 @@ where
 }
 
 /// Each step borrows the buffers until the consumer requests the next literal.
-struct RawStrings<'a, 'f, F, N, I, T, R, W> {
+struct RawStrings<'a, 'f, F, N, I, T, R, W, P> {
     /// Parser chosen when the provider was assembled.
-    reader: RawFormatReader<'a, F, T, R, W>,
+    reader: RawFormatReader<'a, F, T, R, W, P>,
     /// Walked source whose token spellings the parser receives.
     syntax: &'a SyntaxFile<'f, I>,
     /// Unconsumed constants in semantic order.
@@ -229,11 +234,12 @@ impl<
     'f,
     F,
     N,
+    P: RawFormat,
     R: SemanticNodes + NodeWords + NodeRows + NodeIdentity,
     W: ModelNames,
     T: LiteralFacts,
     I: ryo_language::Instruments,
-> SegmentStream for RawStrings<'_, 'f, F, N, I, T, R, W>
+> SegmentStream for RawStrings<'_, 'f, F, N, I, T, R, W, P>
 where
     F: FormatSyntaxPort,
     N: Iterator<Item = Numbered<'f>>,
@@ -253,14 +259,16 @@ where
 }
 
 /// Link the grammar and field projection to the worker that requested raw fields.
-pub(crate) struct RawFieldReader<'p, F, I> {
+pub(crate) struct RawFieldReader<'p, F, I, P> {
+    /// Grammar selected by the walk.
+    pub(crate) policy: &'p P,
     /// Injected percent-format grammar.
     pub(crate) port: &'p F,
     /// Project the entire source with one worker kit.
     pub(crate) instruments: &'p I,
 }
 
-impl<F, I> RawFieldReader<'_, F, I>
+impl<F, I, P: RawFormat> RawFieldReader<'_, F, I, P>
 where
     F: FormatSyntaxPort,
     I: ryo_language::Instruments,
@@ -281,6 +289,7 @@ where
         file.buffers.format_parses.clear();
         let strings = RawStrings {
             reader: RawFormatReader {
+                policy: self.policy,
                 port: self.port,
                 literals: file.literals,
                 nodes: file.nodes,
@@ -293,7 +302,11 @@ where
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };
-        <PythonSemantics as SemanticProvider<I>>::RawFields::new(self.instruments, strings)
-            .field_rows(&syntax, words, &mut file.model.words.get_mut().fixed, rows);
+        P::Writer::new(self.policy, self.instruments, strings).field_rows(
+            &syntax,
+            words,
+            &mut file.model.words.get_mut().fixed,
+            rows,
+        );
     }
 }

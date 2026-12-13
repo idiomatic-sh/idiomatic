@@ -333,7 +333,8 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
         .connect()
         .expect("all registered languages link");
 
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let scratch = instrumentation::recording::Recorder::default();
+    let stores = Stores::new(ColumnPoolService::new(scratch.clone()), scratch.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = Shape::from(
         CatalogService
@@ -349,17 +350,20 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
     );
     let prepared = store.prepare(&shape);
 
+    let mut providers = std::collections::BTreeSet::new();
     for connection in &registered.languages.0 {
         let name: &str = connection.name().as_ref();
         // Rust projects diagnostics from its native syntax tree in a separate reader.
         if name == "rust" {
             continue;
         }
+        assert!(providers.insert(name), "duplicate registration for {name}");
         let (path, clean) = clean_sample_for(name);
         let mut source = clean.to_vec();
         source.push(0xff);
-        let calls = || -> u64 {
-            kit.snapshot()
+        let calls = |recorder: &instrumentation::recording::Recorder| -> u64 {
+            recorder
+                .snapshot()
                 .expect("balanced provider spans")
                 .threads
                 .values()
@@ -367,9 +371,10 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
                 .map(|point| point.calls)
                 .sum()
         };
-        let before = calls();
+        let before = calls(&kit);
         let mut reader = connection.walk().open();
-        let mut tree = registered.trees.empty();
+        let mut tree = ryo_language::FileTreeFactory::new(scratch.clone()).empty();
+        let mut visits = 0_usize;
         let mut symbols = Symbols::default();
         let visit = VisitRequest {
             request: WalkRequest {
@@ -384,6 +389,7 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
         };
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
+                visits += 1;
                 let mut output = store.write_filled(&prepared);
                 let answer = file.facts.fill(
                     Relation::SyntaxError,
@@ -403,12 +409,23 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
                 );
             })
             .unwrap_or_else(|err| panic!("walk failed for {name}: {err:?}"));
+        assert_eq!(visits, 1, "one visit for {name}");
         assert_eq!(
-            calls(),
+            calls(&scratch),
+            0,
+            "diagnostic batch escaped to the scratch recorder for {name}"
+        );
+        assert_eq!(
+            calls(&kit),
             before + 1,
             "one diagnostic batch on the selected recorder for {name}"
         );
     }
+    assert_eq!(
+        providers.len(),
+        8,
+        "each shared diagnostic provider visited"
+    );
 }
 
 /// HTML fragments include implied nodes and properties without source bytes.

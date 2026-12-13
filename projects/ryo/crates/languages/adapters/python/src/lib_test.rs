@@ -223,22 +223,37 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
             Relation::ExpressionShape,
             "ryo_python::domain::model::service::KeyTablePreparer.prepare_key_table",
         ),
+        (
+            Relation::RawFormatField,
+            "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows",
+        ),
         (Relation::SyntaxError, "language.diagnostics.rows"),
     ] {
         let source = if relation == Relation::SyntaxError {
             "x =\n"
+        } else if relation == Relation::RawFormatField {
+            "name = '%s' % value\n"
         } else {
             "x: int = 42\nname = 'abc'\nprint(x)\n"
         };
         kit.0.lock().expect("points").clear();
+        let tree_kit = RecordingKit::default();
         let result = read_relation(
             &language,
-            kit.clone(),
+            tree_kit.clone(),
             SourcePath::from("input.py"),
             SampleText(source),
             relation,
         )
         .expect("read relation");
+        assert!(
+            !tree_kit
+                .0
+                .lock()
+                .expect("tree points")
+                .contains(&PointName::from(expected)),
+            "provider recorded on tree for {relation:?}"
+        );
         assert!(result.rows > 0, "empty {relation:?}");
         let points = kit.0.lock().expect("points");
         assert!(
