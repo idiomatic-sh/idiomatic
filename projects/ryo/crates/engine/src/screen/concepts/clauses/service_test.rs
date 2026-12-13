@@ -1,6 +1,6 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
 
-use super::interface::Clauses as _;
+use super::interface::Clauses;
 use super::service::{ClausesService, intern_shape_clause, intern_word_clause};
 use super::types::{
     BindingClausePlan, ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, RawClause,
@@ -593,6 +593,13 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
 
 #[test]
 fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
+    assert_contents_verdicts(&ClausesService::new(Off));
+    assert_contents_verdicts(&ClausesService::new(
+        crate::screen::service_test::RecordingKit::default(),
+    ));
+}
+
+fn assert_contents_verdicts(service: &impl Clauses) {
     let mut table = ClauseTable::default();
     let mut shape_dedup = FxHashMap::default();
     let kinds_vocab = [NameText::from("left")];
@@ -644,7 +651,6 @@ fn incomplete_alternatives_cannot_prove_absence_and_sparse_field_codes_work() {
         },
         field_words,
     );
-    let service = ClausesService::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
     service.contents(

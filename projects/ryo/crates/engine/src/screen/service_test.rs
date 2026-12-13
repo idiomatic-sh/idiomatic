@@ -1,5 +1,20 @@
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
 
+use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
+use crate::screen::concepts::compile::types::{
+    DomainId, ExactProjectionSpec, ExactRowState, FactSlot, NeedId, RootCertificate, TargetOffer,
+};
+use crate::screen::concepts::exact::types::{
+    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
+};
+use ryo_operators::{BoundSource, OperatorName, PlanNodeId, PreparedProgram};
+use ryo_relations::{FactForm, RowScope, TreeCoverage, TreeReading};
+
+use crate::screen::concepts::exact::interface::{
+    BindingRequirements, ColumnAnalysis, ExactAnalysis, ExactRows, ProjectExact, RelationFacts,
+    SourceMetadata,
+};
+
 use super::concepts::clauses::interface::Clauses as _;
 use super::concepts::clauses::service::ClausesService;
 use super::concepts::clauses::types::{
@@ -240,7 +255,7 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let mut owner_dict = DictionaryFactory::new(Off).layer(&frozen);
     let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
     let bound = ryo_programs::bound_programs(
-        ryo_operators::PreparedProgram::default(),
+        PreparedProgram::default(),
         ryo_plan::lower::service::step_nodes(BTreeMap::new()),
         Vec::new(),
         Vec::<BindEntry>::new(),
@@ -703,7 +718,7 @@ fn intern_kind_words(dict: &mut Dictionary<Off>, kind_names: &[&str]) -> Cow<'st
 
 type CatalogExact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
 struct ParityEnv<A = CatalogExact>(std::marker::PhantomData<A>);
-impl<A: crate::ExactAnalysis + Send + Sync> ScreenEnv for ParityEnv<A> {
+impl<A: ExactAnalysis + Send + Sync> ScreenEnv for ParityEnv<A> {
     type Price = PriceService<Off>;
     type Clauses = ClausesService<Off>;
     type WitnessRun = WitnessRunService<Off>;
@@ -752,7 +767,7 @@ fn new_screen_service() -> ScreenService<ParityEnv> {
 
 fn with_analysis<A>(exact: A) -> ScreenService<ParityEnv<A>>
 where
-    A: crate::ExactAnalysis + Send + Sync,
+    A: ExactAnalysis + Send + Sync,
 {
     ScreenService::<ParityEnv<A>>::new(ScreenParts {
         price: PriceService::new(Off),
@@ -823,7 +838,7 @@ fn sel(from: usize, columns: SelectedColumns, condition: RowCondition) -> Operat
 
 fn bind_merged_entries(
     plan: &Plan,
-    merged: &ryo_operators::PreparedProgram,
+    merged: &PreparedProgram,
     step_nodes: &ryo_plan::StepNodes,
 ) -> Vec<BindEntry> {
     let mut bind_entries = Vec::new();
@@ -2401,10 +2416,7 @@ fn aliased_item(alias: &str, src: &str, out: &str) -> ryo_operators::SelectItem 
     }
 }
 
-fn domain_contains_fact_scalar(
-    program: &WitnessProgram,
-    root: super::concepts::compile::types::DomainId,
-) -> Presence {
+fn domain_contains_fact_scalar(program: &WitnessProgram, root: DomainId) -> Presence {
     let mut stack = vec![root];
     while let Some(dom_id) = stack.pop() {
         match program.domains.get(dom_id.0) {
@@ -2648,9 +2660,142 @@ fn c3a_two_source_select_scalar_filter_after_join_narrows_certified_domain() {
     );
 }
 
-/// A second exact policy uses the same provenance rules but withholds certificates.
-/// The real evaluator must still be able to produce every result.
-mod uncertified;
+/// Analyze the plan normally, but require evaluation even for a proven root.
+struct EvaluateAll<A>(A, Arc<std::sync::atomic::AtomicUsize>);
+
+impl<A: RelationFacts> RelationFacts for EvaluateAll<A> {
+    fn scope_of(&self, relation: Relation) -> RowScope {
+        self.0.scope_of(relation)
+    }
+    fn fact_form(&self, relation: Relation) -> FactForm {
+        self.0.fact_form(relation)
+    }
+}
+impl<A: SourceMetadata> SourceMetadata for EvaluateAll<A> {
+    fn operator_name(&self, call: &OperatorCall) -> OperatorName {
+        self.0.operator_name(call)
+    }
+    fn covers_own_tree(&self, relation: Relation, expands: Expansions) -> TreeCoverage {
+        self.0.covers_own_tree(relation, expands)
+    }
+    fn tree_reading(&self, relation: Relation) -> TreeReading {
+        self.0.tree_reading(relation)
+    }
+    fn key_column_for(&self, relation: Relation, form: FactForm) -> FactKeyColumn {
+        self.0.key_column_for(relation, form)
+    }
+}
+impl<A: ColumnAnalysis> ColumnAnalysis for EvaluateAll<A> {
+    fn find_source_column(
+        &self,
+        plan: &PreparedProgram,
+        source: &BoundSource,
+        name: &ColumnName,
+    ) -> Proof<SourceColumnInfo> {
+        self.0.find_source_column(plan, source, name)
+    }
+    fn input_column_kind(
+        &self,
+        plan: &PreparedProgram,
+        source: &BoundSource,
+        column: ColumnNumber,
+    ) -> Proof<CellKind> {
+        self.0.input_column_kind(plan, source, column)
+    }
+    fn trace_column_provenance(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        input: InputNumber,
+        column: ColumnNumber,
+        offers: &FxHashMap<Relation, TargetOffer>,
+    ) -> ColumnProvenance {
+        self.0
+            .trace_column_provenance(plan, node, input, column, offers)
+    }
+    fn domain_column_alignment(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        input: InputNumber,
+        test_column: ColumnNumber,
+        domain_column: ColumnNumber,
+        offers: &FxHashMap<Relation, TargetOffer>,
+    ) -> DomainColumnAlignment {
+        self.0
+            .domain_column_alignment(plan, node, input, test_column, domain_column, offers)
+    }
+}
+impl<A: BindingRequirements> BindingRequirements for EvaluateAll<A> {
+    fn derive_binding_requirements(
+        &self,
+        programs: &Programs,
+        requirements: &ScreenRequirements,
+        bound: &BoundPrograms,
+        admitted: &[ClauseBinding],
+        target: ScreenTarget<'_>,
+    ) -> DerivedRequirements {
+        self.0
+            .derive_binding_requirements(programs, requirements, bound, admitted, target)
+    }
+}
+impl<A: ExactRows> ExactRows for EvaluateAll<A> {
+    fn source_exact_row(
+        &self,
+        source: &BoundSource,
+        node_domain: DomainId,
+        program: &WitnessProgram,
+    ) -> Proof<ExactRowState> {
+        self.0.source_exact_row(source, node_domain, program)
+    }
+    fn propagate_exact_row(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        node_domain: DomainId,
+        input_rows: &[&ExactRowState],
+    ) -> Proof<ExactRowState> {
+        self.0
+            .propagate_exact_row(plan, node, node_domain, input_rows)
+    }
+}
+impl<A: ProjectExact> ProjectExact for EvaluateAll<A> {
+    fn project_exact_from_input(
+        &self,
+        plan: &PreparedProgram,
+        spec: ExactProjectionSpec<'_>,
+    ) -> Proof<ExactRowState> {
+        self.0.project_exact_from_input(plan, spec)
+    }
+    fn project_exact_same_node(
+        &self,
+        plan: &PreparedProgram,
+        node: PlanNodeId,
+        inputs: [&ExactRowState; 2],
+        out_domain: DomainId,
+        guard: NeedId,
+        extra_facts: Box<[FactSlot]>,
+    ) -> Proof<ExactRowState> {
+        self.0
+            .project_exact_same_node(plan, node, inputs, out_domain, guard, extra_facts)
+    }
+}
+impl<A: ExactAnalysis> ExactAnalysis for EvaluateAll<A> {
+    fn build_certificate(
+        &self,
+        program: &WitnessProgram,
+        root: RootIndex,
+        row: &ExactRowState,
+    ) -> Proof<RootCertificate> {
+        if matches!(
+            self.0.build_certificate(program, root, row),
+            Proof::Proven(_)
+        ) {
+            let _previous = self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        Proof::Unproven
+    }
+}
 
 #[test]
 fn selected_analysis_can_withhold_a_valid_root_certificate() {
@@ -2667,15 +2812,29 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
         1,
     );
     let (programs, bound, mut owner, _) = build_and_bind_c3a(&[Relation::SyntaxTree], vec![rule]);
+    let baseline = new_screen_service();
     let certified = prepare_c3a_screens(
-        &new_screen_service(),
+        &baseline,
         &programs,
         &bound,
         &[RuleOrdinal::from(0_u32)],
         &mut owner,
     );
     assert_eq!(certified.certified_roots(), Count::from(1_usize));
-    let service = with_analysis(uncertified::EvaluateAll(catalog_exact()));
+    let file = ParityFile::new(&programs, b"fn_body", &[(2_u16, 0, 7)]);
+    let binding = BindingNumber(Count::from(0_usize));
+    assert_eq!(
+        screen_single_binding(
+            &baseline,
+            &certified,
+            binding,
+            &file,
+            &mut ScreenScratch::default()
+        ),
+        Verdict::ExactCandidate
+    );
+    let withheld = Arc::new(std::sync::atomic::AtomicUsize::default());
+    let service = with_analysis(EvaluateAll(catalog_exact(), Arc::clone(&withheld)));
     let screens = prepare_c3a_screens(
         &service,
         &programs,
@@ -2683,9 +2842,8 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
         &[RuleOrdinal::from(0_u32)],
         &mut owner,
     );
+    assert_eq!(withheld.load(std::sync::atomic::Ordering::Relaxed), 1);
     assert_eq!(screens.certified_roots(), Count::from(0_usize));
-    let file = ParityFile::new(&programs, b"fn_body", &[(2_u16, 0, 7)]);
-    let binding = BindingNumber(Count::from(0_usize));
     assert_eq!(
         screen_single_binding(
             &service,
