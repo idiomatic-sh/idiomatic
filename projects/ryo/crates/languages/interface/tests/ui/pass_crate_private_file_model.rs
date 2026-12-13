@@ -161,6 +161,7 @@ mod private_language {
             "private-model",
             walk: HiddenWalk,
             project: HiddenProject,
+            dictionaries: ryo_language::DictionaryFactory::new(Off),
             instruments: Off,
         )
         .expect("private model links")

@@ -313,7 +313,12 @@ fn alloc_languages() -> LanguageRegistrations<InstrumentsOff> {
         .register(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            NumberedWalk::new(AllocDemoWalk, InstrumentsOff).expect("walk links"),
+            NumberedWalk::new(
+                AllocDemoWalk,
+                ryo_language::DictionaryFactory::new(InstrumentsOff),
+                InstrumentsOff,
+            )
+            .expect("walk links"),
             AllocProject,
         )
         .expect("unique registration");

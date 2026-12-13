@@ -1095,11 +1095,16 @@ fn check_public_api_and_settings() {
     }
 
     let mut registrar = CapturingRegistrar::default();
-    let reg1 = ryo_python::register(QuietKit, &mut registrar);
+    let reg1 = ryo_python::register(
+        QuietKit,
+        ryo_language::DictionaryFactory::new(QuietKit),
+        &mut registrar,
+    );
     assert!(reg1.is_ok(), "register failed: {:?}", reg1.err());
     let reg2 = ryo_python::register_with_settings(
         PythonParserSettings::new(PythonTargetVersion::Py312),
         QuietKit,
+        ryo_language::DictionaryFactory::new(QuietKit),
         &mut registrar,
     );
     assert!(

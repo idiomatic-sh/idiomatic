@@ -513,6 +513,7 @@ impl EntryInput {
         let connection = ryo_language::link!(
             "entries",walk:crate::connection_fake::ConnWalk(std::marker::PhantomData),
             project:BenchProject{manifests:fixture.manifests},
+            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments:kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -565,6 +566,7 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
         let connection = ryo_language::link!(
             "delivery",walk:crate::connection_fake::ConnWalk(std::marker::PhantomData),
             project:crate::connection_fake::ConnProject,
+            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments:kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;

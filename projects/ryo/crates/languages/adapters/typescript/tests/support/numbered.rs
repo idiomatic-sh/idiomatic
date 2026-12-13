@@ -72,8 +72,12 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     );
 
     let mut registrar = RecordingRegistrar::default();
-    let registered = ryo_typescript::register(QuietKit, &mut registrar)
-        .map_err(|err| format!("ryo_typescript::register failed: {err}"))?;
+    let registered = ryo_typescript::register(
+        QuietKit,
+        ryo_language::DictionaryFactory::new(QuietKit),
+        &mut registrar,
+    )
+    .map_err(|err| format!("ryo_typescript::register failed: {err}"))?;
     assert_eq!(
         registrar.names,
         vec![registered],

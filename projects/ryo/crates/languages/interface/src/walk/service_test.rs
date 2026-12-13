@@ -402,6 +402,7 @@ fn link_macro_and_unavailable_capability_constant() {
         "sample",
         walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
         register: &mut RecordingRegistrar,
     )
@@ -416,6 +417,7 @@ fn link_macro_and_unavailable_capability_constant() {
         "sample",
         walk: CountingWalk { parses: Arc::new(AtomicUsize::new(0_usize)), instruments: Off },
         project: StubProjectUseCase,
+        dictionaries: DictionaryFactory::new(Off),
         instruments: Off,
     )
     .expect("link! builds ordinary LanguageConnection<Off>");
@@ -556,12 +558,36 @@ impl Instruments for RegistrationProbe {
     fn outcome(&self, _point: Self::Start, _outcome: instrumentation::OutcomeName) {}
 }
 
+#[derive(Clone)]
+struct RegistrationDictionaries {
+    factory: DictionaryFactory<RegistrationProbe>,
+    layers: Arc<AtomicUsize>,
+}
+
+impl crate::Dictionaries for RegistrationDictionaries {
+    type Instruments = RegistrationProbe;
+
+    fn layer(&self, base: &ryo_symbols::FrozenDictionary) -> Dictionary<Self::Instruments> {
+        self.layers.fetch_add(1, Ordering::SeqCst);
+        self.factory.layer(base)
+    }
+
+    fn seeded(&self, words: &ryo_symbols::FrozenDictionary) -> Dictionary<Self::Instruments> {
+        self.factory.seeded(words)
+    }
+}
+
 #[test]
 fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engines() {
     let kit = RegistrationProbe::default();
+    let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
         walk:CountingWalk{parses:Arc::new(AtomicUsize::new(0)),instruments:kit.clone()},
         project:StubProjectUseCase,
+        dictionaries: RegistrationDictionaries {
+            factory: DictionaryFactory::new(kit.clone()),
+            layers: Arc::clone(&layers),
+        },
         instruments:kit.clone(),
     )
     .expect("valid registration");
@@ -573,6 +599,9 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     assert!(std::ptr::eq(original.walk(), linked.walk()));
     assert!(std::ptr::eq(original.project(), linked.project()));
     assert_eq!(kit.0.load(Ordering::SeqCst), 2);
+    assert_eq!(layers.load(Ordering::SeqCst), 1, "fixed vocabulary");
+    let _reader = linked.walk().open();
+    assert_eq!(layers.load(Ordering::SeqCst), 3, "fact and named layers");
 }
 
 #[test]

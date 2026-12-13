@@ -139,6 +139,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             "bench-lang",
             walk: walk,
             project: ConnProject,
+            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;

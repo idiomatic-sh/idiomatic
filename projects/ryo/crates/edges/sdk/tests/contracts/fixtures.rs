@@ -704,7 +704,8 @@ where
     K: Instruments,
 {
     let mut bundle = LanguageRegistrations::<K>::default();
-    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let numbered = NumberedWalk::new(walk, ryo_language::DictionaryFactory::new(Off), Off)
+        .map_err(|err| err.to_string())?;
     let _ordinal = bundle
         .register(
             LanguageName::from(String::from("demo")),
@@ -819,7 +820,8 @@ where
         uses_project: true,
         ..DemoWalk::default()
     };
-    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let numbered = NumberedWalk::new(walk, ryo_language::DictionaryFactory::new(Off), Off)
+        .map_err(|err| err.to_string())?;
     let _ordinal = bundle
         .register(
             LanguageName::from(String::from("demo")),
@@ -841,7 +843,8 @@ where
         uses_project: true,
         ..DemoWalk::default()
     };
-    let numbered = NumberedWalk::new(walk, Off).map_err(|err| err.to_string())?;
+    let numbered = NumberedWalk::new(walk, ryo_language::DictionaryFactory::new(Off), Off)
+        .map_err(|err| err.to_string())?;
     let _ordinal = bundle
         .register(
             LanguageName::from(String::from("demo")),
@@ -860,8 +863,14 @@ where
     K: Instruments,
 {
     let mut bundle = LanguageRegistrations::<K>::default();
-    let demo_walk = NumberedWalk::new(DemoWalk::default(), Off).map_err(|err| err.to_string())?;
-    let beta_walk = NumberedWalk::new(BetaWalk, Off).map_err(|err| err.to_string())?;
+    let demo_walk = NumberedWalk::new(
+        DemoWalk::default(),
+        ryo_language::DictionaryFactory::new(Off),
+        Off,
+    )
+    .map_err(|err| err.to_string())?;
+    let beta_walk = NumberedWalk::new(BetaWalk, ryo_language::DictionaryFactory::new(Off), Off)
+        .map_err(|err| err.to_string())?;
     let demo_ord = bundle
         .register(
             LanguageName::from(String::from("demo")),

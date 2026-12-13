@@ -413,6 +413,7 @@ where
         "bench-lang",
         walk: ConnWalk(std::marker::PhantomData),
         project: ConnProject,
+        dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
     ) else {
         return (0_u64, false);

@@ -37,15 +37,16 @@ impl<K: Instruments> LanguageRegistrations<K> {
     ///
     /// Returns [`RegistrationError`] if `name` is already registered, if any named relation
     /// conflicts in columns with an earlier language, or if registration capacity is exceeded.
-    pub fn register_walk<W, P>(
+    pub fn register_walk<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, K>,
+        walk: NumberedWalk<W, K, D>,
         project: P,
     ) -> Result<LanguageNumber, RegistrationError>
     where
-        W: WalkUseCase,
+        W: WalkUseCase<Instruments = K>,
+        D: ryo_language::Dictionaries<Instruments = K>,
         P: ProjectEngine + 'static,
     {
         self.push_connection(walk.into_connection(name, build, project))
@@ -53,14 +54,14 @@ impl<K: Instruments> LanguageRegistrations<K> {
 
     /// Consumes the bundle and returns a shared immutable slice of its registered connections.
     #[must_use = "share the registered language connections across openers and language ports"]
-    pub(crate) fn into_shared(self) -> Arc<[LanguageConnection]> {
+    pub(crate) fn into_shared(self) -> Arc<[LanguageConnection<K>]> {
         Arc::from(self.connections)
     }
 
     /// Validates uniqueness and named-relation compatibility before appending a new connection.
     fn push_connection(
         &mut self,
-        connection: LanguageConnection,
+        connection: LanguageConnection<K>,
     ) -> Result<LanguageNumber, RegistrationError> {
         if self
             .connections
@@ -99,19 +100,19 @@ impl<K: Instruments> LanguageRegistrations<K> {
     }
 }
 
-impl<K: Instruments> LanguageRegistration for LanguageRegistrations<K> {
+impl<K: Instruments> LanguageRegistration<K> for LanguageRegistrations<K> {
     type Registered = Result<LanguageNumber, RegistrationError>;
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, K, D>,
         project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = K>,
+        D: ryo_language::Dictionaries<Instruments = K>,
         P: ProjectEngine + 'static,
     {
         self.push_connection(walk.into_connection(name, build, project))

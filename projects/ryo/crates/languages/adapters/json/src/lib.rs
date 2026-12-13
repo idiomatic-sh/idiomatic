@@ -49,6 +49,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
 }
@@ -58,7 +59,11 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+pub fn register<I, R>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
     R: LanguageRegistration<I>,
@@ -69,6 +74,7 @@ where
         domain::language::constants::NAME,
         walk: walk,
         project: project,
+        dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
     )

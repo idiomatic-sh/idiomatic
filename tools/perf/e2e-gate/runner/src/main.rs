@@ -772,9 +772,10 @@ fn build_registrations<K: Instruments>(
         "latest" => PythonTargetVersion::Latest,
         other => return Err(format!("unsupported py-target: {other}")),
     };
+    let dictionaries = ryo_language::DictionaryFactory::new(kit.clone());
     macro_rules! reg {
         ($crate_ident:ident, $name:literal) => {
-            $crate_ident::register(kit.clone(), &mut regs)
+            $crate_ident::register(kit.clone(), dictionaries.clone(), &mut regs)
                 .map_err(|e| format!("{} register vocab: {e}", $name))?
                 .map_err(|e| format!("{} register: {e}", $name))?;
         };
@@ -784,7 +785,7 @@ fn build_registrations<K: Instruments>(
     reg!(ryo_html, "html");
     reg!(ryo_json, "json");
     reg!(ryo_markdown, "markdown");
-    ryo_python::register_with_settings(PythonParserSettings::new(tv), kit.clone(), &mut regs)
+    ryo_python::register_with_settings(PythonParserSettings::new(tv), kit.clone(), dictionaries.clone(), &mut regs)
         .map_err(|e| format!("python register vocab: {e}"))?
         .map_err(|e| format!("python register: {e}"))?;
     reg!(ryo_rust, "rust");

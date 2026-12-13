@@ -36,7 +36,7 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
 enum Scenario {
     /// Links the language via `linked(QuietKit)` and confirms its fixed vocabulary succeeds.
     Linked,
-    /// Registers the concrete walk and project via `register(QuietKit, &mut registrar)`.
+    /// Registers the concrete walk and project with the selected dictionary factory.
     Registered,
     /// Maps every `GoPoint` variant into its exact `PointName`.
     Points,
@@ -85,7 +85,11 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
         }
         Scenario::Registered => {
             let mut registrar = CaptureRegistrar;
-            let name = register(QuietKit, &mut registrar)?;
+            let name = register(
+                QuietKit,
+                ryo_language::DictionaryFactory::new(QuietKit),
+                &mut registrar,
+            )?;
             Ok(if name.as_ref() == "go" { "go" } else { "other" })
         }
         Scenario::Points => {

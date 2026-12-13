@@ -35,8 +35,12 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistration {
 /// Runs the numbered visit integration check.
 pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let mut registrar = CaptureRegistration;
-    let (reg_name, reg_kinds) = ryo_go::register(QuietKit, &mut registrar)
-        .map_err(|err| format!("ryo_go::register failed: {err}"))?;
+    let (reg_name, reg_kinds) = ryo_go::register(
+        QuietKit,
+        ryo_language::DictionaryFactory::new(QuietKit),
+        &mut registrar,
+    )
+    .map_err(|err| format!("ryo_go::register failed: {err}"))?;
     assert_eq!(
         reg_name.as_ref(),
         "go",

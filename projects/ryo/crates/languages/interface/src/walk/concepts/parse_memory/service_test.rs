@@ -258,6 +258,7 @@ where
         "fake",
         walk: walk,
         project: NoProject,
+        dictionaries: crate::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
     .expect("fake walk must link cleanly")

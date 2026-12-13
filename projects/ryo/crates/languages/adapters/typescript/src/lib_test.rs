@@ -61,8 +61,12 @@ fn linked_succeeds() {
 #[test]
 fn register_delivers_typescript_walk() {
     let mut registrar = RootCapturingRegistrar::default();
-    let registered =
-        crate::register(RootQuietInstruments, &mut registrar).expect("register() must succeed");
+    let registered = crate::register(
+        RootQuietInstruments,
+        ryo_language::DictionaryFactory::new(RootQuietInstruments),
+        &mut registrar,
+    )
+    .expect("register() must succeed");
     assert_eq!(registered.as_ref(), "typescript");
     assert_eq!(registrar.names.len(), 1_usize);
     assert_eq!(registrar.project_uses, vec![ProjectUse::Ignores]);

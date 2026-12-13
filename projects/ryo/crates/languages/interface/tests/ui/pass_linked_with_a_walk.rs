@@ -155,6 +155,7 @@ fn main() {
         "words",
         walk: WordsWalk,
         project: WordsProject,
+        dictionaries: ryo_language::DictionaryFactory::new(Off),
         instruments: Off,
     )
     .expect("words links");

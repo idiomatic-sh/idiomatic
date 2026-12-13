@@ -908,7 +908,12 @@ fn multi_language_registrations_and_unclaimed_files_work_together() {
     let dup = langs.register(
         LanguageName::from(String::from("demo")),
         LanguageBuild::from(String::from("0.2.0")),
-        NumberedWalk::new(DemoWalk::default(), InstrumentsOff).expect("walk"),
+        NumberedWalk::new(
+            DemoWalk::default(),
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk"),
         fixtures::NoopProjectEngine,
     );
     assert!(matches!(

@@ -319,10 +319,11 @@ ryo_relations::each_relation!(file_source_answers);
 macro_rules! link {
     (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
     (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
+            let dictionaries = $dictionaries;
             let instruments = $instruments;
-            $crate::NumberedWalk::new($walk, $crate::DictionaryFactory::new(::core::clone::Clone::clone(&instruments)), ::core::clone::Clone::clone(&instruments)).map(
+            $crate::NumberedWalk::new($walk, dictionaries, ::core::clone::Clone::clone(&instruments)).map(
                 |walk| {
                     $crate::LanguageRegistration::register(
                         $registrar,
@@ -337,7 +338,7 @@ macro_rules! link {
             )
         }
     };
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? instruments: $instruments:expr $(,)?) => {
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, instruments: $instruments:expr $(,)?) => {
         {
             struct OrdinaryRegistration;
             impl<I: $crate::Instruments> $crate::LanguageRegistration<I> for OrdinaryRegistration {
@@ -363,6 +364,7 @@ macro_rules! link {
                 walk: $walk,
                 project: $project,
                 $(manifests: $plan,)?
+                dictionaries: $dictionaries,
                 instruments: $instruments,
                 register: &mut OrdinaryRegistration,
             )

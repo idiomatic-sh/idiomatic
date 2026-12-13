@@ -232,6 +232,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
+        dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
 }
@@ -241,7 +242,11 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if the language's fixed vocabulary contains an empty or duplicate entry.
-pub fn register<I, R>(instruments: I, registrar: &mut R) -> Result<R::Registered, FixedNamesError>
+pub fn register<I, R>(
+    instruments: I,
+    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
+    registrar: &mut R,
+) -> Result<R::Registered, FixedNamesError>
 where
     I: Instruments,
     R: LanguageRegistration<I>,
@@ -253,6 +258,7 @@ where
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
+        dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,
     )

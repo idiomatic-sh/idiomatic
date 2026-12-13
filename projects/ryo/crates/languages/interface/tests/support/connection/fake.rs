@@ -538,6 +538,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
             instruments: kit.clone(),
         },
         project: ConnProject,
+        dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
@@ -547,6 +548,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
             facts,
             walk: ConnWalk(std::marker::PhantomData),
             project: ConnProject,
+            dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;

@@ -214,6 +214,7 @@ fn language_enters_every_point() {
         "fixture",
         walk: FixtureWalk::new(kit.clone()),
         project: FixtureProject::primary(ProjectMode::Normal),
+        dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
     )
     .expect("fixture language links");
@@ -250,6 +251,7 @@ fn multi_language_linking_and_shared_skips() {
         "alpha",
         walk: FixtureWalk::new(kit.clone()),
         project: FixtureProject::primary(ProjectMode::Normal),
+        dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
     )
     .expect("alpha links");
@@ -257,6 +259,7 @@ fn multi_language_linking_and_shared_skips() {
         "beta",
         walk: SecondWalk(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
+        dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
     )
     .expect("beta links");

@@ -954,13 +954,23 @@ fn check_headings_spec_parity() -> RunVerdict {
     let conn_a = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
+        NumberedWalk::new(
+            NamedWalkA,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk a"),
         MiniProjectEngine,
     );
     let conn_b = ryo_language::LanguageConnection::new(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkB, InstrumentsOff).expect("walk b"),
+        NumberedWalk::new(
+            NamedWalkB,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk b"),
         MiniProjectEngine,
     );
     let conflicting_named_refused = matches!(
@@ -1421,7 +1431,12 @@ fn check_run_over_disk_repo() -> RunVerdict {
         .register_walk(
             LanguageName::from(String::from("mini")),
             LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(MiniWalk, InstrumentsOff).expect("valid walk"),
+            NumberedWalk::new(
+                MiniWalk,
+                ryo_language::DictionaryFactory::new(InstrumentsOff),
+                InstrumentsOff,
+            )
+            .expect("valid walk"),
             MiniProjectEngine,
         )
         .expect("unique registration");
@@ -1512,7 +1527,12 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let first = bundle.register(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
+        NumberedWalk::new(
+            NamedWalkA,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk a"),
         MiniProjectEngine,
     );
     assert!(
@@ -1523,7 +1543,12 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let duplicate = bundle.register(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("2.0")),
-        NumberedWalk::new(NamedWalkA, InstrumentsOff).expect("walk a"),
+        NumberedWalk::new(
+            NamedWalkA,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk a"),
         MiniProjectEngine,
     );
     let duplicate_rejected = matches!(
@@ -1534,7 +1559,12 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let conflict = bundle.register(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(NamedWalkB, InstrumentsOff).expect("walk b"),
+        NumberedWalk::new(
+            NamedWalkB,
+            ryo_language::DictionaryFactory::new(InstrumentsOff),
+            InstrumentsOff,
+        )
+        .expect("walk b"),
         MiniProjectEngine,
     );
     let conflict_rejected = matches!(
