@@ -334,10 +334,12 @@ fn externs() -> Value {
         },
     ];
     let mut actual = Vec::new();
-    DependenciesService
-        .batch(&crate::fixtures::contract::QuietKit)
-        .visit_externs(&dependencies, &libraries, |_, _, _, name| {
+    crate::dependency_batch(crate::fixtures::contract::QuietKit).visit_externs(
+        &dependencies,
+        &libraries,
+        |_, _, _, name| {
             actual.push(name.0);
-        });
+        },
+    );
     Box::leak(actual.join(", ").into_boxed_str())
 }

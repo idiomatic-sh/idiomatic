@@ -169,13 +169,25 @@ where
     )
 }
 
+/// External dependency bindings for the project worker.
+type CargoBatch<I> = <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Batch<I,domain::rust_targets::service::RustTargetsService>;
+
+/// Resolve Cargo renames with the same crate naming rules as target discovery.
+fn dependency_batch<I>(kit: I) -> CargoBatch<I>
+where
+    I: Instruments,
+{
+    use domain::dependencies::interface::Batch as _;
+    CargoBatch::new(domain::rust_targets::service::RustTargetsService, kit)
+}
+
 /// Per-project module traversal and link resolution selected for Rust.
 type CargoLinker<I> = <LinksService as domain::links::interface::Links>::Merger<
     I,
     <domain::module_tree::service::ModuleTreeService as domain::module_tree::interface::ModuleTree>::Builder<I, PathsService>,
     domain::fact_notes::service::FactNotesService<I>,
     PathsService,
-    domain::dependencies::service::DependenciesService,
+    CargoBatch<I>,
     PackageIndexService,
     domain::module_tree::service::ModuleTreeService,
 >;
@@ -187,7 +199,7 @@ where
 {
     LinkMerger::new(
         PathsService,
-        domain::dependencies::service::DependenciesService,
+        dependency_batch(kit.clone()),
         PackageIndexService,
         domain::module_tree::service::ModuleTreeService,
         domain::module_tree::types::TreeBuilder::new(PathsService, kit.clone()),

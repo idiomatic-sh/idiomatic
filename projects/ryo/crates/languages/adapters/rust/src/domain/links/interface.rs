@@ -1,7 +1,7 @@
 //! Contract for the `links` domain concept.
 
 use super::types::{ExternCrate, TargetRole};
-use crate::domain::dependencies::interface::Dependencies;
+use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
 use crate::domain::package_index::interface::PackageIndex;
@@ -24,7 +24,7 @@ pub(crate) trait Links {
     T: BuildTree,
     N: FactNotes,
     P: Paths,
-    D: Dependencies,
+    D: Batch,
     X: PackageIndex,
     M: ResolveModules>: MergeLinks;
     /// The place of a file among the repository's, as the number the rows hold it by.

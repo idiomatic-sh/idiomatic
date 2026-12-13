@@ -3,8 +3,8 @@
 use super::constants::INHERITED;
 use super::types::{DeclaredDependency, Shared};
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::rust_targets::interface::RustTargets as _;
-use crate::domain::rust_targets::service::RustTargetsService;
+use crate::domain::rust_targets::interface::RustTargets;
+
 use crate::domain::rust_targets::types::{Library, TargetName};
 
 use crate::domain::paths::types::RepoPath;
@@ -191,13 +191,7 @@ impl super::interface::Dependencies for DependenciesService {
         P: crate::domain::paths::interface::Paths,
         C: crate::domain::conditions::interface::Conditions,
     > = DeclarationReader<P, C>;
-    type Batch<'i, I: ryo_language::Instruments + 'i> = super::types::DependencyBatch<'i, I>;
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::DependencyBatch { instruments }
-    }
+    type Batch<I: ryo_language::Instruments, T: RustTargets> = super::types::DependencyBatch<I, T>;
 
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a> {
         requirement_text(requirement)
@@ -220,9 +214,17 @@ impl super::interface::Dependencies for DependenciesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::Batch
-    for super::types::DependencyBatch<'_, I>
+impl<I: ryo_language::Instruments, T: RustTargets> super::interface::Batch
+    for super::types::DependencyBatch<I, T>
 {
+    type Targets = T;
+    type Instruments = I;
+    fn new(targets: T, instruments: I) -> Self {
+        Self {
+            targets,
+            instruments,
+        }
+    }
     fn visit_externs(
         &self,
         dependencies: &[super::types::Dependency],
@@ -250,7 +252,8 @@ impl<I: ryo_language::Instruments> super::interface::Batch
                     let name = if dependency.binding.0 == dependency.package.0 {
                         library.name.clone()
                     } else {
-                        RustTargetsService.crate_name(&PackageName(dependency.binding.0.clone()))
+                        self.targets
+                            .crate_name(&PackageName(dependency.binding.0.clone()))
                     };
                     emit(dependency, target, library, name);
                 }

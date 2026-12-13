@@ -2,7 +2,7 @@
 //! the paths each file writes are resolved against the trees, with no IO and no ports. How the work spreads over the machine is the use
 //! case's: each function here works on one package, one file or one note.
 
-use crate::domain::dependencies::interface::{Batch as _, Dependencies};
+use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
 use crate::domain::package_index::interface::PackageIndex;
@@ -242,7 +242,7 @@ impl super::interface::Links for LinksService {
         T: BuildTree,
         N: FactNotes,
         P: Paths,
-        D: Dependencies,
+        D: Batch,
         X: PackageIndex,
         M: ResolveModules,
     > = LinkMerger<I, T, N, P, D, X, M>;
@@ -281,7 +281,7 @@ impl<
     T: BuildTree,
     N: FactNotes,
     P: Paths,
-    D: Dependencies,
+    D: Batch,
     X: PackageIndex,
     M: ResolveModules,
 > super::interface::MergeLinks for LinkMerger<I, T, N, P, D, X, M>
@@ -452,7 +452,7 @@ impl<
 
     fn externs_in(&self, packages: &Packages) -> Externs {
         let mut externs = Externs::default();
-        self.dependencies.batch(&self.instruments).visit_externs(
+        self.dependencies.visit_externs(
             &packages.dependencies,
             &packages.libraries,
             |dependency, target, library, name| {

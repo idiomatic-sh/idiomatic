@@ -14,11 +14,7 @@ pub(crate) trait Dependencies {
     /// The reader bound to the collaborators chosen for this provider.
     type Reader<P: crate::domain::paths::interface::Paths, C: crate::domain::conditions::interface::Conditions>: ReadDeclarations;
     /// The batch operation bound to one worker.
-    type Batch<'i, I: ryo_language::Instruments + 'i>: Batch;
-    /// Bind the project operation to the requesting worker.
-    fn batch<'i, I>(&self, instruments: &'i I) -> Self::Batch<'i, I>
-    where
-        I: ryo_language::Instruments;
+    type Batch<I:ryo_language::Instruments,T:crate::domain::rust_targets::interface::RustTargets>:Batch;
 
     /// The version requirement as the manifest writes it, empty when it writes none.
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a>;
@@ -40,6 +36,12 @@ pub(crate) trait Dependencies {
 
 /// Perform the file-wide dependencies operation.
 pub(crate) trait Batch {
+    /// Crate names for Cargo aliases.
+    type Targets;
+    /// The provider's measurement kit.
+    type Instruments;
+    /// Select naming and measurement once for a link pass.
+    fn new(targets: Self::Targets, instruments: Self::Instruments) -> Self;
     /// Emit the bindings of local, non-self library dependencies, including their insertion into the caller's index.
     fn visit_externs(
         &self,
