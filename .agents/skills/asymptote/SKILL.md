@@ -5,12 +5,25 @@ description: Run Asymptote checks and ratchet the project's checked-in baseline 
 
 # Asymptote
 
+## Run the same checks locally and in CI
+
+Use the pinned CLI and the tool IDs in the project manifest. Repeat `--tool` to focus on several checks during development. For a stacked PR, check the committed diff against its actual parent.
+
+```sh
+asymptote check --root projects/ryo --tool cargo-fmt --tool cargo-clippy
+asymptote check --root projects/ryo --tool tastemaker
+asymptote check --root projects/ryo --groups pr --diff "origin/$PR_BASE" --format github
+```
+
+Set `PR_BASE` to the PR's base branch. Add `--plan` to inspect selection. A focused pass only covers the selected tools.
+
 ## How checks pass or fail
 
 Asymptote runs project checks against a checked-in baseline.
 
 - **SARIF findings** use `output = "sarif"`, and any new finding fails the check.
 - **BMF benchmarks** with `output = "bmf"` fail when a measurement has no baseline or its lower bound exceeds the recorded best plus its tolerance.
+- **JUnit tests** use `output = "junit"`. Write the XML report to stdout and diagnostics to stderr.
 - **Pass/fail commands** such as `cargo test` omit `output` and must succeed every run.
 
 ## Ratcheting the baseline
