@@ -1,5 +1,7 @@
 # nu-hex workflow proposal
 
+This example keeps weighing private to Atlas. See [external composition](composition.md) for the verified split that lets the final caller replace the whole weighing service as well as its source.
+
 The workflow crate composes `idiomatic.arch/nu-hex`. In an isolated workspace with the spec registered at `workflows/{workflow}`, name the inbound operation and the application service independently. Select the domain features and generate their complete roles. The filled tree includes the application’s own types and errors.
 
 ```sh

@@ -13,7 +13,7 @@ params = { product = "beacon", library = "beacon", probe = "light", languages = 
 tm scaffold idiomatic.arch/cli --at apps/prism --set resource=lamp --set command=light
 ```
 
-The proposed target tree includes the private component factory and interface. The current generator still needs those two placements.
+The local scaffold generated the component factory and interface. Its behavior slots still need the owning domain’s types and implementation.
 
 ```text
 apps/prism

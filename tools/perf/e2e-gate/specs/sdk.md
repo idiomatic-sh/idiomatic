@@ -7,7 +7,7 @@ tm scaffold sdk --at api --set resource=maps --set entry=locate
 tm scaffold idiomatic.arch/entry --at api/src/resources/maps/locate
 ```
 
-The proposed target tree includes the private component factory and interface. The current generator still needs those two placements.
+The local scaffold generated the component factory and interface. Its behavior slots still need the owning domain’s types and implementation.
 
 ```text
 api/src/

@@ -1,6 +1,6 @@
 # Ryo crate designs
 
-Start with [the workflow example](workflow.md#public-contract-and-construction) to see a complete graph. The final caller chooses the dependencies on the public contract, the settings and the instruments. Production, replay and profiling enter through the same constructor.
+Start with [the external caller experiment](composition.md) to see the edge swap an entire service and a nested dependency. [Atlas](workflow.md#public-contract-and-construction) shows the original single-crate graph. The final caller chooses the dependencies on the public contract, the settings and the instruments. Production, replay and profiling enter through the same constructor.
 
 ```rust
 // The edge opens the client and selects the offset and kit.
@@ -40,7 +40,7 @@ pub(crate) fn new(
 
 The crate exports one `factory::new`. Each injectable component exposes one crate-private `factory::new`, and its implementation module stays private. The component returns a contract. Callers cannot select a concrete service by importing an internal file. Operations receive runtime data only. Borrow inputs when the caller retains ownership, use nominal types for settings, and keep dispatch static. The layers themselves require no runtime registry or heap allocation. Individual collaborators may allocate. The [instrumentation contract](../../instrumentation/interface/src/interface.rs) requires `Clone + Send + Sync + 'static`, so each component can receive a handle to the same recorder.
 
-## What a caller can replace
+## Where the original Atlas example stops
 
 | Scope | What the caller supplies | What stays fixed |
 |---|---|---|
@@ -48,7 +48,7 @@ The crate exports one `factory::new`. Each injectable component exposes one crat
 | Application service test | An implementation of `ArchiveOutboundPort` and the instruments | The real weighing service |
 | Inbound component test | An implementation of `WeighServicePort` and the instruments | The real plan use case |
 
-The operation is an instance passed to `plan::factory::new`. The edge cannot pass a different weighing algorithm to the current public Atlas constructor. That would require an inbound contract the edge can name. Never export an application module merely to make a test possible.
+The operation is an instance passed to `plan::factory::new`. The edge cannot pass a different weighing algorithm to the current public Atlas constructor. The [external caller experiment](composition.md#construction) fixes this by accepting the public domain contract. Never export an application module merely to make a test possible.
 
 ```rust
 // src/application/weigh/service_test.rs

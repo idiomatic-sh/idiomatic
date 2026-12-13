@@ -16,7 +16,9 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 
 **Keep designs canonical and closed.** Only domain needs determine which features exist. A crate may have no collections. Once a collection exists its contract, items and proofs follow the spec. Never offer a choice of architecture, wiring path or test obligation.
 
-All six designs require exactly one public `factory::new(...)` in `src/factory.rs`. Declare `pub mod factory;` in `src/lib.rs`. The composition root selects typed dependencies, settings and instruments. Production, tests, replay and profiling use the same graph. Only the injected instances change. Each injectable component exposes its contract and a crate-private `factory::new` returning that contract. Only that component can name its implementation. Pass edge choices through unchanged. Forbid alternate constructors and factories on grouping directories.
+**The final caller chooses the graph.** Depend on the consumer's contract (DIP). Supply the chosen instance through `factory::new` (DI). Every crate exports one `pub mod factory;`. Each injectable component has a crate-private factory and a private implementation. A factory binds its direct inputs. Only the composition root chooses which implementations, settings and instruments to inject.
+
+**Check who can swap it.** If the external caller must choose an implementation, expose the required contract and typed inputs at the public boundary. Keep the implementation private. A private constructor alone supports only an internal swap. [Prove the swap](../interface-ownership/SKILL.md#prove-a-swap) from the intended caller.
 
 Before editing assets, follow [Writing Tastemaker specs, templates and rules](../enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules). Keep templates local when designs can evolve independently. Share a template only when every consumer must change together. Compose common rules across specs. Prove overlapping generators and wiring outside the composition root are rejected.
 

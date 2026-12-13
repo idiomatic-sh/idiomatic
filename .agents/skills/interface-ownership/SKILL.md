@@ -9,9 +9,9 @@ Follow the [Tastemaker scaffold workflow](../enforce-with-tools/SKILL.md#start-f
 
 ## Define the contract
 
-Apply the dependency inversion principle (DIP) at every behavior boundary. Call through the smallest trait the consumer needs, even with one implementation. Reuse existing contracts and prefer static dispatch. Keep adapter types out of consumer fields, signatures, aliases, defaults and imports. Core stays independent of providers, rules and benchmarks. Providers stay independent of rules and benchmarks.
+Apply the dependency inversion principle (DIP) at every behavior boundary. Call through the smallest trait the consumer needs, even with one implementation. Reuse the owning contract across implementations. Use static dispatch through generics, associated types and `impl Trait`. Keep concrete adapter types out of consumer fields, signatures, aliases, defaults and imports. Core stays independent of providers, rules and benchmarks. Providers stay independent of rules and benchmarks.
 
-- Name inbound contracts `*UseCase`, outbound contracts `*OutboundPort`, internal behavior (including callbacks) `*ServicePort`, and collection contracts `*Item`. Each `service.rs`, including nested concepts, defines a `*Service`. Outbound implementations end in `*Adapter`. Generated items follow the same contracts.
+- Name inbound contracts `*UseCase`, outbound contracts `*OutboundPort`, domain and application services (including callbacks) `*ServicePort`, and collection contracts `*Item`. Each `service.rs`, including nested concepts, defines a `*Service`. Outbound implementations end in `*Adapter`. Generated items follow the same contracts.
 - Keep pure helpers private. They cannot choose dependencies or bypass contracts. Data and declarations stay passive.
 
 ## Minimize the public surface
@@ -22,15 +22,27 @@ Borrow call data or move buffers. Prefer producing the public result directly. T
 
 ## Wire at the edge
 
-Each CLI or SDK composition root selects implementations, settings, lifetimes and instruments in `composition.rs`. Pass these choices to the crate’s sole public `factory::new`. Each injectable component exposes a crate-private `factory::new` returning its contract. Keep the implementation module private. A factory may bind the caller’s choices and may never substitute its own. Use static dispatch and nominal settings. Each constructor receives its direct collaborators. The application service can own the outbound port while the inbound use case owns only the application service and its instruments.
+1. **Dependency inversion (DIP).** The consumer specifies the capability it needs. Its domain owns the shared trait and vocabulary. The provider depends on that contract and implements it. The domain must build without the adapter. A second trait with the same methods is a different contract.
+2. **Dependency injection (DI).** The final caller selects implementations, typed settings, lifetimes and instruments. It passes instances to the crate’s sole public `factory::new`. If the caller chooses a service, accept that service through its contract. Choosing the service’s client alone leaves the service fixed.
+3. **Construction.** Each injectable component exposes `pub(crate) fn new` in `factory.rs`, returns its contract and keeps its implementation module private. The factory binds direct collaborators once. No fallback, global lookup, mode switch, alternate constructor or new recorder. A grouping directory has no factory.
+4. **Execution.** Store dependencies on the owner. Bind readers, writers, visitors and factories when building a worker or session. Keep reusable scratch there. Operations take only runtime data. Never hide a dependency in a request.
 
-Use dependency injection (DI) through constructors or typed parts. Store collaborators privately. Operations use `self` and take only call data. Never resolve dependencies through globals or service locators. Require the selected kit, even `Off`, through nested components or their bound workers. Never substitute a default, `None` or a fresh recorder.
+In the [external caller example](../../../tools/perf/e2e-gate/specs/composition.md), the edge chooses both the archive and the weighing service.
 
-Bind readers, writers, visitors and factories when building the worker or session. Keep reusable scratch on its owner. Pass only runtime values to operations. Never hide a dependency inside a request. Test the shared rule once per structural pattern and let Tastemaker discover instances.
+```rust
+let archive = storage::factory::new(source, position, kit.clone());
+let operation = weighing::factory::new(archive, kit.clone());
+let planner = atlas::factory::new(operation, kit);
+let report = planner.plan(request)?;
+```
+
+Expose the contract through its owner’s public API. Never make an internal application or outbound module public to reach its constructor.
 
 ## Prove a swap
 
-Change one binding at the edge. Run the same production entry on a small fixed workload and a one-file edit. Verify the chosen component ran, compare exact results and spans to an independent expectation, and measure time and allocations. Switching implementations or observers must leave consumers and the workload unchanged. Keep the oracle in the harness.
+Test at the boundary that promises the choice. Use a separate caller crate to swap a public dependency. For a private collaborator, inject a second instance in its component test. Run the same production entry, fixture and independent expected results. Verify which implementation and recorder ran. A caller that imports an implementation must fail to compile.
+
+For performance work, also compare exact findings and spans on a fixed workload and a one-file edit. Measure time and allocations. Keep the oracle in the harness.
 
 ## Keep one owner
 
