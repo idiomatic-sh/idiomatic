@@ -150,7 +150,10 @@ fn notes_and_name_rows_record_on_the_linked_worker() {
                 .note_in(file.notes.as_slice())
                 .expect("linked project note");
             assert_eq!(note.imports.len(), 1);
-            assert_eq!(String::from(note.imports[0].specifier.0.clone()), "./base");
+            let import = &note.imports[0];
+            assert_eq!(&*import.specifier.0, "./base");
+            assert_eq!(u32::from(import.start), 0);
+            assert_eq!(u32::from(import.end), 28);
             for relation in [Relation::Parameter, Relation::Annotates, Relation::Inherits] {
                 let mut sink = ColumnSink::default();
                 let answer = file

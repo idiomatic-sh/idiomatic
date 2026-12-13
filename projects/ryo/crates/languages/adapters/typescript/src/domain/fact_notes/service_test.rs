@@ -5,13 +5,21 @@ use super::interface::FactNotes as _;
 use super::service::FactNotesService;
 use super::types::Note;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::types::{Dialect, PatternNode};
+use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
-use ryo_language::{ByteSlice, FileId, FileTreeFactory, FileTrees as _};
+use crate::outbound::syntax::factory::oxc_parser;
+use crate::outbound::syntax::interface::SyntaxPort as _;
+use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
+use ryo_language::{ByteSlice, Count, FileId, FileTreeFactory, FileTrees as _, finished, writer};
+use strum::EnumCount as _;
 
 /// What a case starts from: a file, its path and its text: its notes, read back, each import shown as `specifier start..end`.
 #[derive(Clone, Copy, Debug)]
@@ -91,22 +99,49 @@ fn leaked(lines: Vec<String>) -> Value {
 }
 
 fn subject(Given(path, text): Input) -> Result<Value, Failure> {
-    if text.is_empty() {
+    let raw = notes_of(path, text);
+    let note = postcard(QuietKit).note_in(raw.as_slice()).map_err(drop)?;
+    // TypeScript inputs exercise the extractor directly as well as the registered
+    // codec. Vue uses the walk's embedded script extraction and offset mapping.
+    if path
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ts"))
+    {
         let reader = FactNotesService::new(crate::name_facts(QuietKit), QuietKit);
+        let syntax = oxc_parser(
+            QuietKit,
+            crate::domain::fields::service::FieldsService,
+            crate::numbered_fields(QuietKit),
+            ryo_language::DecodedService,
+            ryo_language::TreesService,
+            ryo_language::SourceTextService::owned(QuietKit),
+        );
+        let mut tree = FileTreeFactory::new(QuietKit).empty();
+        let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
+        let mut builder = writer(&mut tree, kinds);
+        let mut buffers = WalkBuffers::default();
+        let mut scratch = Default::default();
+        syntax
+            .read(
+                SyntaxSource(text.as_bytes()),
+                Dialect::TypeScript,
+                &mut builder,
+                &mut buffers,
+                &mut scratch,
+            )
+            .map_err(drop)?;
         let file = TypeScriptFile {
-            table: &FileTreeFactory::new(QuietKit).empty(),
+            table: finished(&mut builder),
             source: ByteSlice::from(text.as_bytes()),
             file: FileId::from(0_u32),
             model: &mut ReadIndexes::default(),
             semantics: None,
             flow: None,
             patterns: None,
-            decoded: &TokenSpellings::default(),
+            decoded: &buffers.decoded,
         };
-        return Ok(leaked(shown(&reader.noted(&file))));
+        assert_eq!(reader.noted(&file), note);
     }
-    let raw = notes_of(path, text);
-    let note = postcard(QuietKit).note_in(raw.as_slice()).map_err(drop)?;
     Ok(leaked(shown(&note)))
 }
 
