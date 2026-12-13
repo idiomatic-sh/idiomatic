@@ -7,7 +7,7 @@ use ryo_language::Position;
 
 /// The `model_declarations` concept interface.
 pub(crate) trait ModelDeclarations {
-    /// Linked whole-file pass over the provider's selected semantic operations.
+    /// Whole-file declaration pass. Its lexical input controls statement traversal, separate from binding lookup.
     type Builder<I: ryo_language::Instruments, L: ModelLexical>: BuildDeclarations;
 
     /// The scope whose namespace the node `at` binds in, before any `global` or `nonlocal`: a named expression's target binds

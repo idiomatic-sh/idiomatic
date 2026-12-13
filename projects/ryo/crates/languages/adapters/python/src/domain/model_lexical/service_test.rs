@@ -1,12 +1,14 @@
 //! The `lexical` service's cases: what a class of node is to the name rules, on values, and the scope a node of a parsed
 //! source is evaluated in.
 
-use super::interface::ModelLexical as _;
+use super::interface::{BuildLexical as _, ModelLexical as _};
 use super::service::ModelLexicalService;
 use super::types::{NodeClass, ScopeForm, SyntaxForm};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_names::types::{NameCode, NameTable};
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, Position};
 
@@ -22,6 +24,8 @@ enum Question {
     Class(NodeClass),
     /// The class of the scope each name expression of the source is evaluated in, in source order.
     Scopes(&'static str),
+    /// Import facts and interner order when supplied with a replacement interner.
+    Wildcard,
 }
 
 /// What the class is, or the classes of the scopes.
@@ -31,6 +35,8 @@ enum Answer {
     Class(Option<ScopeForm>, SyntaxForm),
     /// The classes of the scopes.
     Scopes(&'static [NodeClass]),
+    /// Module, imported name, head, and the matching hazard's name.
+    Wildcard(NameCode, NameCode, NameCode, NameCode),
 }
 type Failure = ();
 
@@ -79,7 +85,33 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             NodeClass::ListComp,
         ])),
     },
+    Case {
+        name: CaseName("a_wildcard_uses_the_linked_interner_and_records_its_hazard"),
+        word: Word::Succeeds,
+        input: || Question::Wildcard,
+        expect: Expect::Value(Answer::Wildcard(
+            NameCode(41),
+            NameCode(42),
+            NameCode(42),
+            crate::domain::model_names::constants::NO_NAME,
+        )),
+    },
 ];
+
+/// Gives the module and star distinguishable codes, recording their order.
+struct ImportNames<'a>(&'a std::cell::RefCell<Vec<String>>);
+
+impl crate::domain::model_names::interface::InternNames for ImportNames<'_> {
+    fn intern(&self, _table: &mut NameTable, text: ryo_language::NameText<'_>) -> NameCode {
+        let value = <&str>::from(text);
+        self.0.borrow_mut().push(value.to_owned());
+        match value {
+            "source" => NameCode(41),
+            "*" => NameCode(42),
+            _ => NameCode(43),
+        }
+    }
+}
 
 fn subject(input: Input) -> Value {
     match input {
@@ -87,12 +119,39 @@ fn subject(input: Input) -> Value {
             ModelLexicalService.scope_form(class),
             ModelLexicalService.syntax_form(class),
         ),
+        Question::Wildcard => {
+            let calls = std::cell::RefCell::new(Vec::new());
+            let builder = super::types::LexicalBuilder {
+                lexical: ModelLexicalService,
+                names: ImportNames(&calls),
+                instruments: QuietKit,
+            };
+            let mut model = super::types::LexicalModel::default();
+            let mut names = NameTable::default();
+            viewed(
+                &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+                "from source import *\n",
+                FileId::from(0),
+                &mut |view| {
+                    builder.build(&mut model, &mut names, view.tree);
+                },
+            );
+            assert!(
+                calls
+                    .borrow()
+                    .windows(3)
+                    .any(|slice| slice == ["source", "*", "*"])
+            );
+            let ([origin], [hazard]) = (model.imports.as_slice(), model.hazards.as_slice()) else {
+                panic!("expected a single wildcard import and hazard");
+            };
+            assert_eq!(origin.at, hazard.at);
+            Answer::Wildcard(origin.module, origin.name, origin.head, hazard.name)
+        }
         Question::Scopes(source) => {
             let mut scopes = Vec::new();
             viewed(
-                &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-                    crate::fixtures::contract::QuietKit,
-                )),
+                &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
                 source,
                 FileId::from(0),
                 &mut |view| {

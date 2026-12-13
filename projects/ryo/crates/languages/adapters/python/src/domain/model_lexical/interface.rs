@@ -1,7 +1,7 @@
 //! The `model_lexical` concept's interface.
 
-use super::types::{LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
-use crate::domain::model_names::interface::ModelNames;
+use super::types::{ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
+use crate::domain::model_names::interface::InternNames;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{ByteSpan, Count, Position};
@@ -9,7 +9,7 @@ use ryo_language::{ByteSpan, Count, Position};
 /// The `model_lexical` concept interface.
 pub(crate) trait ModelLexical {
     /// Whole-file writer with the provider's selected interner.
-    type Builder<I: ryo_language::Instruments, N: ModelNames>: BuildLexical;
+    type Builder<I: ryo_language::Instruments, N: InternNames>: BuildLexical;
 
     /// Converts a node position to a slice index.
     #[must_use = "the caller indexes into per-node vectors with this offset"]
@@ -60,13 +60,15 @@ pub(crate) trait ModelLexical {
     #[must_use = "returns a value that should be used by the caller"]
     fn syntax_form(&self, class: NodeClass) -> SyntaxForm;
 
-    /// Record the lexical properties of one node in source order, after interning its name.
+    /// Record one node, including its import origin when it is an alias. The caller interns
+    /// names before opening each node and visits earlier positions, including the parent, first.
     fn opened(
         &self,
         model: &mut LexicalModel,
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
+        origin: Option<ImportOrigin>,
     );
 }
 

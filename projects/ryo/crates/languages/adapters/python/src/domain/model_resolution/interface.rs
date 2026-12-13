@@ -9,7 +9,7 @@ use ryo_language::Position;
 
 /// The `model_resolution` concept interface.
 pub(crate) trait ModelResolution {
-    /// Linked whole-file pass over the provider's selected semantic operations.
+    /// Whole-file resolution pass. Its lexical input selects reads and its resolver handles scope lookup.
     type Builder<I: ryo_language::Instruments, L: ModelLexical>: BuildResolution;
 
     /// The one definition the name `name` read at `at` resolves to, by the static rule this file's header states.

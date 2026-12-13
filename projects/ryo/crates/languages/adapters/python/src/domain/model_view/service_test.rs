@@ -4,7 +4,11 @@ use super::interface::BuildModel as _;
 use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::FileId;
+use ryo_language::{FileId, Instruments, MeasurementCount, OutcomeName, PointName};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// The parts asked for, in order.
 type Input = Request;
@@ -148,7 +152,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 reads_by_name: PartState::Ready,
                 ..PENDING
             },
-            1,
+            2,
         )),
     },
 ];
@@ -208,8 +212,56 @@ impl crate::domain::model_schedule::interface::ModelSchedule for SelectedSchedul
             model.steps.push(crate::domain::model::types::BindingStep {
                 occurrence: root,
                 phase: root,
+                action: crate::domain::model::types::BindingAction::BeginPhase,
+            });
+            model.steps.push(crate::domain::model::types::BindingStep {
+                occurrence: root,
+                phase: root,
                 action,
             });
+        }
+    }
+}
+
+/// Only the selected flow pass and its nested stages contribute to this counter.
+#[derive(Clone, Debug, Default)]
+struct FlowProbe(Arc<AtomicUsize>);
+
+impl Instruments for FlowProbe {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.check(point, true);
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        self.check(start, false);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+impl FlowProbe {
+    /// Assert proper nesting on both successful traversal and an incomplete schedule.
+    fn check(&self, point: PointName, entering: bool) {
+        let flow = PointName::from("ryo_python::domain::model_flow::service::FlowBuilder.build");
+        let mutations = PointName::from(
+            "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations",
+        );
+        let frames = PointName::from(
+            "ryo_python::domain::model_frames::service::FrameInterpreter.interpret",
+        );
+        if [flow, mutations, frames].contains(&point) {
+            let events = [
+                (flow, true),
+                (mutations, true),
+                (mutations, false),
+                (frames, true),
+                (frames, false),
+                (flow, false),
+            ];
+            assert_eq!(
+                events.get(self.0.fetch_add(1, Ordering::SeqCst)),
+                Some(&(point, entering))
+            );
         }
     }
 }
@@ -224,20 +276,21 @@ fn with_schedule(
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
-    let bound = crate::model_builder(QuietKit);
+    let probe = FlowProbe::default();
+    let bound = crate::model_builder(probe.clone());
     let custom = ModelBuilder {
-        lexical: bound.lexical.clone(),
-        declarations: bound.declarations.clone(),
-        definitions: bound.definitions.clone(),
-        resolution: bound.resolution.clone(),
+        lexical: bound.lexical,
+        declarations: bound.declarations,
+        definitions: bound.definitions,
+        resolution: bound.resolution,
         schedule: SelectedSchedule {
             calls: &calls,
             action,
         },
-        flow: bound.flow.clone(),
+        flow: bound.flow,
         names: bound.names,
         routing: bound.routing,
-        instruments: QuietKit,
+        instruments: probe.clone(),
     };
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
@@ -246,13 +299,19 @@ fn with_schedule(
         &mut |view| {
             let mut standard = SemanticModel::default();
             let mut original = Built::default();
-            bound.built(&mut standard, &mut original, ModelPart::Flow, view.tree);
+            crate::model_builder(QuietKit).built(
+                &mut standard,
+                &mut original,
+                ModelPart::Flow,
+                view.tree,
+            );
             assert_eq!(standard.flow.reads.len(), 1);
             custom.built(&mut model, &mut state, ModelPart::Lexical, view.tree);
             assert_eq!(calls.get(), 0);
             custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
             assert_eq!(calls.get(), 1);
             assert_eq!(model.flow.state, expected);
+            assert_eq!(probe.0.load(Ordering::SeqCst), 6);
             custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
             custom.built(&mut model, &mut state, ModelPart::ReadsByName, view.tree);
             assert_eq!(calls.get(), 1);

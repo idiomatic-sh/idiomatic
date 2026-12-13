@@ -6,7 +6,7 @@ use crate::domain::qualification::types::Version;
 use ryo_language::{Dictionary, NameText, Symbol};
 
 /// The `model_names` concept interface.
-pub(crate) trait ModelNames {
+pub(crate) trait ModelNames: InternNames {
     /// Ordered word batches tied to the requesting worker.
     type Batch<'i, I: ryo_language::Instruments + 'i>: BatchNames;
     /// Bind the worker kit for one batch of fixed names.
@@ -17,9 +17,6 @@ pub(crate) trait ModelNames {
     /// The code `text` has in the table, when it is a name of the file.
     #[must_use = "returns a value that should be used by the caller"]
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode>;
-
-    /// The code of `text`, added to the table when the file has not named it yet.
-    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode;
 
     /// The text of the name `code`; none for the code of no name and for the unknown names of a wildcard import.
     #[must_use = "returns a value that should be used by the caller"]
@@ -72,4 +69,10 @@ pub(crate) trait BatchNames {
         known: &mut FixedWords,
         names: [NameText<'static>; N],
     ) -> [Symbol; N];
+}
+
+/// Intern the spellings observed during one pass over a file.
+pub(crate) trait InternNames {
+    /// The code of `text`, added to the table when the file has not named it yet.
+    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode;
 }

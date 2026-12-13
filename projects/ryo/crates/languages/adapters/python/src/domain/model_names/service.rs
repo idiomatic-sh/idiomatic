@@ -114,25 +114,6 @@ impl ModelNames for ModelNamesService {
         found(table, text, hashed(text))
     }
 
-    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
-        let hash = hashed(text);
-        if let Some(code) = found(table, text, hash) {
-            return code;
-        }
-        grow(table);
-        let code = NameCode(u32::try_from(table.entries.len()).unwrap_or(u32::MAX));
-        let start = Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX));
-        table.texts.0.push_str(<&str>::from(text));
-        table.entries.push(NameEntry {
-            start,
-            end: Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX)),
-            hash,
-            builtin: QualificationService.builtin_named(text),
-        });
-        place(table, code, hash);
-        code
-    }
-
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
         if code >= UNKNOWN_NAME {
             return None;
@@ -263,5 +244,26 @@ impl<I: ryo_language::Instruments> super::interface::BatchNames for super::types
         let symbols = names.map(|name| ModelNamesService.fixed_word(words, known, name));
         self.instruments.leave(mark, &[]);
         symbols
+    }
+}
+
+impl super::interface::InternNames for ModelNamesService {
+    fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
+        let hash = hashed(text);
+        if let Some(code) = found(table, text, hash) {
+            return code;
+        }
+        grow(table);
+        let code = NameCode(u32::try_from(table.entries.len()).unwrap_or(u32::MAX));
+        let start = Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX));
+        table.texts.0.push_str(<&str>::from(text));
+        table.entries.push(NameEntry {
+            start,
+            end: Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX)),
+            hash,
+            builtin: QualificationService.builtin_named(text),
+        });
+        place(table, code, hash);
+        code
     }
 }

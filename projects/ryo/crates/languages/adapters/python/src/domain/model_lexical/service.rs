@@ -1,6 +1,5 @@
-//! One pass in id order says what each
-//! node is, the scope it is evaluated in (a definition's decorators, defaults, annotations and bases are evaluated around it, a
-//! comprehension's first iterable around the comprehension), the names of the file, and its declarations and hazards.
+//! The `model_lexical` pass records each node's class, evaluation scope, names and import hazards.
+//! It visits in tree order, so parents and preceding siblings are available when a node opens.
 
 use super::constants::{MODULE, WILDCARD};
 use super::interface::ModelLexical;
@@ -9,7 +8,7 @@ use super::types::{
     NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::constants::NO_NAME;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::InternNames;
 use crate::domain::model_names::types::NameSlot;
 
 use crate::domain::model_names::types::{NameCode, NameTable};
@@ -255,7 +254,7 @@ impl ModelLexicalService {
     }
 }
 impl ModelLexical for ModelLexicalService {
-    type Builder<I: ryo_language::Instruments, N: ModelNames> =
+    type Builder<I: ryo_language::Instruments, N: InternNames> =
         super::types::LexicalBuilder<I, Self, N>;
 
     fn index_of(&self, at: Position) -> Count {
@@ -389,6 +388,7 @@ impl ModelLexical for ModelLexicalService {
         tree: TypedTree<'_, '_>,
         at: Position,
         name: NameCode,
+        origin: Option<ImportOrigin>,
     ) {
         let nodes = tree.nodes;
         let parents = tree.parents;
@@ -440,10 +440,11 @@ impl ModelLexical for ModelLexicalService {
         };
         model.scope_of.push(scope);
         self.read(model, nodes, at, scope);
+        model.imports.extend(origin);
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, N: ModelNames> super::interface::BuildLexical
+impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::interface::BuildLexical
     for super::types::LexicalBuilder<I, L, N>
 {
     fn named(&self, names: &mut NameTable, node: AnyNodeRef<'_>) -> NameCode {
@@ -472,8 +473,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, N: ModelNames> super::interf
         for (index, node) in tree.nodes.iter().copied().enumerate() {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
             let name = self.named(names, node);
-            self.lexical.opened(model, tree, at, name);
-            if let AnyNodeRef::Alias(alias) = node {
+            let origin = if let AnyNodeRef::Alias(alias) = node {
                 let written = alias.name.as_str();
                 let head = written.split(DOT).next().unwrap_or_default();
                 let parent = self.lexical.parent_of(tree, at);
@@ -489,7 +489,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, N: ModelNames> super::interf
                 } else {
                     (None, NO_NAME)
                 };
-                model.imports.push(ImportOrigin {
+                Some(ImportOrigin {
                     at,
                     level,
                     module,
@@ -500,8 +500,11 @@ impl<I: ryo_language::Instruments, L: ModelLexical, N: ModelNames> super::interf
                     } else {
                         ImportRename::Kept
                     },
-                });
-            }
+                })
+            } else {
+                None
+            };
+            self.lexical.opened(model, tree, at, name, origin);
         }
         self.instruments.leave(mark, &[]);
     }

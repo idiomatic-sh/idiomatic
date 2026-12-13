@@ -14,7 +14,7 @@ use ryo_language::Position;
 
 /// The `model_definitions` concept interface.
 pub(crate) trait ModelDefinitions {
-    /// Linked whole-file pass over the provider's selected semantic operations.
+    /// Whole-file definition pass. Its direct inputs are independent of the lookup rules used by routing.
     type Builder<
         I: ryo_language::Instruments,
         L: ModelLexical,
