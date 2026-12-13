@@ -78,7 +78,7 @@ impl Destination {
 /// Production calls that render a command result.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RenderPoint {
-    /// Encode and deliver the rows of a finished query.
+    /// Encode rows, including writes and flush for streamed output. Buffered delivery runs later.
     Rows,
     /// Write the JSON document and trailing newline.
     Json,
