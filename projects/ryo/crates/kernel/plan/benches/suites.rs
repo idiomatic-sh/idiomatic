@@ -197,12 +197,13 @@ where
 }
 
 impl DecodingInput {
-    /// Bind direct requests to the same collaborators as full expansion.
+    /// Share the selected parser and text builder across direct requests and operator calls.
     fn new(projection: Vec<Argument>, kind: String, kit: RecordingKit) -> Self {
         let reader = ArgumentsService::new(kit.clone());
         let parser = ParsersService::new(reader.clone(), kit.clone());
         let text_builder = TextOpsService::new(reader.clone(), parser.clone(), kit.clone());
-        let calls = operator_calls(reader.clone(), kit);
+        let calls =
+            OperatorsService::new(reader.clone(), parser.clone(), text_builder.clone(), kit);
         Self {
             projection,
             kind,

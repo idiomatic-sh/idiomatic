@@ -21,7 +21,7 @@ use ryo_operators::{
 };
 
 /// Build span, text and tree operator calls.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TextOpsService<A, P, I> {
     /// Read primitive values in written order.
     arguments: A,
