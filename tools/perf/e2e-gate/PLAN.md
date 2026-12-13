@@ -14,7 +14,7 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`288ea13b4`](https://github.com/idiomatic-sh/idiomatic/commit/288ea13b4) has **2,699 findings across 22 crates**. Compared with `ae997b32f`, 289 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
+The workspace scan at [`077c62365`](https://github.com/idiomatic-sh/idiomatic/commit/077c62365) has **2,699 findings across 22 crates**. Compared with `ae997b32f`, 289 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
@@ -43,8 +43,8 @@ The workspace scan at [`288ea13b4`](https://github.com/idiomatic-sh/idiomatic/co
 - A separate Divan workload checks two requests with fixed expected symbols, rank and answer location before measuring repeated requests. This checks method coverage and reuse. It adds no saved repository capture.
 - An intermediate scan found a cycle between catalog items and their kernel owner. Moving the concrete implementations to the kernel removed the reverse dependency. A width mismatch in ordered keys now has a focused test.
 - [PR #800](https://github.com/idiomatic-sh/idiomatic/pull/800) is a separate published step on #799. Its full local scan cleared 47 findings with zero additions, leaving 4,747. Its 2,485 library tests and 1,777 captures with wrong-answer controls passed. Claude Opus passed its cumulative code review at `88eb4c96c`.
-- Local verification passed formatting, strict workspace Clippy, 2,509 library tests across 26 packages, the language suite (241 unit, 30 compile cases, 17 contracts) and 1784 replay captures with wrong-answer controls. Library totals include the language unit tests.
-- Remote checks at 2026-12-13 09:25 UTC on 66 linked PR heads show 33 successful, 31 failed and 2 other. A pushed integration branch is separate from a reviewed PR and its CI verdict.
+- Local verification passed formatting, strict workspace Clippy, 2,510 library tests across 26 packages, the language suite (241 unit, 30 compile cases, 17 contracts) and 1,784 replay captures with wrong-answer controls. Library totals include the language unit tests.
+- Remote checks at 2026-12-13 09:27 UTC on 66 linked PR heads show 33 successful, 32 failed and 1 still running. A pushed integration branch is separate from a reviewed PR and its CI verdict.
 
 **Language contracts.** All nine adapters implement one `WalkUseCase` and one `ProjectUseCase`. The file walk owns file visits and lazy fills. The project reader handles project information and manifests. Python's direct link and registration paths use the same two builders and pass through the selected instruments. The Ryo contract, language and language-crate spec descriptions now agree with the existing rules. All three scoped Tastemaker validations passed. A comparison of 126 TOML definitions found no changes to behavior after excluding documentation and version pins.
 
@@ -54,7 +54,11 @@ The workspace scan at [`288ea13b4`](https://github.com/idiomatic-sh/idiomatic/co
 
 **Review and rollout.** Opus caught the blanket worker factory, an incomplete public screen contract and thread checks that could fail for the wrong reason. The integration changes address those findings. The worker builders in CLI and SDK remain separate and require continued parity checks. The worker checkpoint is ahead of the PR stack and still needs issue-level publication, cumulative review and remote CI. Timings and memory targets remain unverified. Continue workspace cleanup before profiling.
 
-**Open store review at this checkpoint.** The pool contract accepts concrete buffer data. Opus flagged the need to prove that an implementation outside the store crate can fill and drain those buffers. A direct distinct-key reuse test and the public pool contract follow-up still need verification. No production speedup is claimed from the new checks.
+**Store follow-up.** Opus passed the pool revisions at `077c62365`. External pool implementations can use standard conversions to supply, mutate and reclaim columns. Store tests exercise a counting pool and prove that a key iterator clone keeps the scratch allocation alive until the last handle drops, after which the worker can reclaim it. The new scratch workload uses 64 and 256 entries. The pool clears the length on both checkout and return. No historical comparison is claimed for these new subjects.
+
+**Remote failures and next action.** [#799 Linux Ryo job](https://github.com/idiomatic-sh/idiomatic/actions/runs/49088063352/job/150998143278) failed. The log includes architecture and ignore diagnostics, plus 12 distinct timing alerts over four operations. The screen prepare point on Django and Python's disabled compiler feature fill, invalid pip manifest and comment walk crossed the paired threshold in both five-pair windows. Some measurements cover the same invocation at the operation and point levels. Preserve the pairs, investigate the first failing stack head and reproduce before assigning cause. [#800](https://github.com/idiomatic-sh/idiomatic/actions/runs/49090570283) has its own run. Do not change thresholds or promote a local result to a CI pass.
+
+**Remaining architecture work.** The workspace has 1,496 exposed service operations across 255 files. The largest groups are operators (444 findings across rules), engine (405), Python (235), plan (233) and the language interface (217). Store has 18 exposed operations and three missing concrete service implementations left. Those findings predate this batch. Keep profiling, baseline runs and Agy’s three performance changes on hold until the whole architecture check passes.
 
 ### Operator selection, Python projections, expansion and query codecs at ae997b32f
 
