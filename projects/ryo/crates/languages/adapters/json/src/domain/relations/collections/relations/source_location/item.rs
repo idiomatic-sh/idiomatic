@@ -2,8 +2,8 @@
 //! its lines, its columns and its bytes.
 
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{FileViews, JsonFile};
+use crate::domain::file_view::types::JsonFile;
+use crate::domain::relations::interface::ReadFile;
 use ryo_language::{
     ByteSlice, Integer, Offset, Position, RelationsItem, SourceLocation, TreeRead as _,
 };
@@ -50,7 +50,7 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, file('f, JsonFile<'f, FileViews<I>, I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, JsonFile<'f, I>) readers(readers: ReadFile) |file, _words, rows| {
         /// One row of the relation.
         type Row = <SourceLocation as RelationsItem>::Row;
         let syntax = file.syntax;
@@ -61,11 +61,11 @@ ryo_language::fills! {
         let count = u32::try_from(usize::from(syntax.table.element_count())).unwrap_or(u32::MAX);
         for raw in 0..count {
             let id = Position::from(raw);
-            let span = FileViewService.span_at(&syntax, id);
+            let span = readers.view().span_at(&syntax, id);
             let begin = place(starts, span.start);
             let finish = place(starts, span.end);
             rows.write(Row {
-                id: FileViewService.node_cell(&syntax, id),
+                id: readers.view().node_cell(&syntax, id),
                 file: syntax.file,
                 span,
                 start_line: begin.line,

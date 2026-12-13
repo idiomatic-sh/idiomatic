@@ -9,43 +9,110 @@ mod types;
 
 pub use types::JsonPoint;
 
-use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::JsonWalk;
+use crate::domain::relations::interface::ReadFile;
+use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::jsonc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
-/// File worker and its reader for diagnostics from the parser.
-type ProviderFills<I> = ryo_language::FillService<
+/// Readers shared by all relation fills for a linked provider.
+#[derive(Debug)]
+struct FileReaders<V, W, D> {
+    /// Operations on syntax elements.
+    view: V,
+    /// Writers of file relations.
+    values: W,
+    /// Reader for recovered parse errors.
+    diagnostics: D,
+}
+
+impl<V: FileView, W: WalkedValues, D: ryo_language::DiagnosticRows> ReadFile
+    for FileReaders<V, W, D>
+{
+    type View = V;
+    type Values = W;
+    type Diagnostics = D;
+
+    fn view(&self) -> &V {
+        &self.view
+    }
+    fn values(&self) -> &W {
+        &self.values
+    }
+    fn diagnostics(&self) -> &D {
+        &self.diagnostics
+    }
+}
+
+/// File access selected at the provider root.
+type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
+/// Bound walk used by registration, linking and contract tests.
+type ProviderWalk<S, I, D> = JsonWalk<
+    WalkPorts<
+        S,
+        domain::language::service::LanguageService<I>,
+        ProviderView<I>,
+        domain::model::service::ModelService<I>,
+    >,
     I,
-    ryo_language::CatalogService,
-    ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+    ryo_language::FillService<
+        I,
+        ryo_language::CatalogService,
+        FileReaders<
+            ProviderView<I>,
+            WalkedValuesService<ProviderView<I>, D, I>,
+            ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+        >,
+    >,
 >;
 
-/// Builds the concrete JSON walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> JsonWalk<WalkPorts<impl SyntaxPort<I>, I>, I, ProviderFills<I>>
+/// Wire the walk once for each provider, including parser and relation readers.
+fn build_walk<I>(
+    instruments: I,
+) -> ProviderWalk<impl SyntaxPort<I>, I, ryo_language::DecodedService>
 where
     I: Instruments,
 {
+    walk_with(instruments, ryo_language::DecodedService)
+}
+
+/// Bind the selected decoder for object members and array elements.
+fn walk_with<I, D>(instruments: I, decode: D) -> ProviderWalk<impl SyntaxPort<I>, I, D>
+where
+    I: Instruments,
+    D: ryo_language::Decoded,
+{
+    let view = FileViewService::new(ryo_language::CellsService, instruments.clone());
+    let readers = FileReaders {
+        view: view.clone(),
+        values: WalkedValuesService::new(view.clone(), decode, instruments.clone()),
+        diagnostics: ryo_language::DiagnosticRowsService::new(
+            ryo_language::CellsService,
+            instruments.clone(),
+        ),
+    };
     JsonWalk {
         fills: ryo_language::FillService::with_readers(
             ryo_language::CatalogService,
             instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(
-                ryo_language::CellsService,
-                instruments.clone(),
-            ),
+            readers,
         ),
-        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
             model: domain::model::service::ModelService::new(instruments.clone()),
-            syntax: jsonc_parser(instruments.clone()),
-            instruments,
+            syntax: jsonc_parser(
+                instruments.clone(),
+                view.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
+            ),
+            opener: view,
         },
+        instruments,
     }
 }
 

@@ -1,18 +1,13 @@
 //! The contracts of the JSON language over its own ports, for this crate's unit tests.
 
-use crate::domain::file_view::types::JsonWalk;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxPort;
 
 /// The `walk` use case over JSON's real `jsonc_parser` syntax adapter.
 #[must_use = "builds the concrete JSON walk for crate unit tests"]
-pub(crate) fn walk() -> JsonWalk<
-    WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
-    QuietKit,
-    crate::ProviderFills<QuietKit>,
-> {
+pub(crate) fn walk()
+-> crate::ProviderWalk<impl SyntaxPort<QuietKit>, QuietKit, ryo_language::DecodedService> {
     crate::build_walk(QuietKit)
 }
 

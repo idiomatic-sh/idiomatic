@@ -11,13 +11,20 @@ use crate::domain::relations::collections::relations::{
 use crate::fixtures::contract::{OracleRows, QuietKit, Shape};
 use crate::fixtures::contracts::project;
 use crate::fixtures::reading::reading;
+use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+use crate::outbound::syntax::types::SyntaxSource;
 use crate::{JsonPoint, linked, register};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
+    Count, Decoded, DecodedText, Elements, Entry, Flag, FloatBits, FloatBuffer, NameText, Position,
+    PropertyId, RelationsItem as _, SequenceElement, SourcePath,
+};
+use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk,
     PointName, ProjectEngine,
 };
+use std::sync::{Arc, Mutex};
 
 /// Test registrar verifying that `register` passes concrete walk and project implementations.
 struct CaptureRegistrar;
@@ -170,4 +177,71 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Captures each float spelling requested by a production relation.
+struct RecordingDecoder<D> {
+    /// Decoder providing the normal JSON number spelling.
+    inner: D,
+    /// Formatted floats in request order.
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl<D: Decoded> Decoded for RecordingDecoder<D> {
+    fn binary64_text<'b>(&self, bits: FloatBits, buffer: &'b mut FloatBuffer) -> NameText<'b> {
+        let text = self.inner.binary64_text(bits, buffer);
+        self.seen
+            .lock()
+            .expect("float spellings")
+            .push(<&str>::from(text).to_owned());
+        text
+    }
+
+    fn decoded_at<'e>(&self, elements: &'e Elements, at: Position) -> DecodedText<'e> {
+        self.inner.decoded_at(elements, at)
+    }
+
+    fn exact_digits(&self, written: NameText<'_>, bits: FloatBits) -> Flag {
+        self.inner.exact_digits(written, bits)
+    }
+
+    fn property_at<'e>(
+        &self,
+        elements: &'e Elements,
+        at: Position,
+        property: PropertyId,
+    ) -> DecodedText<'e> {
+        self.inner.property_at(elements, at, property)
+    }
+}
+
+#[test]
+fn selected_decoder_formats_object_and_array_floats() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let decoder = RecordingDecoder {
+        inner: ryo_language::DecodedService,
+        seen: Arc::clone(&seen),
+    };
+    let walk = crate::walk_with(QuietKit, decoder);
+    for (relation, columns, spelling) in [
+        (Entry::relation(), Entry::columns().len(), "1000.0"),
+        (
+            SequenceElement::relation(),
+            SequenceElement::columns().len(),
+            "-0.5",
+        ),
+    ] {
+        let summary = fill_with(
+            &walk,
+            SourcePath::from("values.json"),
+            SyntaxSource(br#"{"limit":1e3,"samples":[7,-0.5]}"#),
+            relation,
+            &all_columns(Count::from(columns)),
+        )
+        .expect("walk and fill JSON values");
+        assert_eq!(summary.rows, Count::from(2_usize));
+        let mut calls = seen.lock().expect("float spellings");
+        assert_eq!(calls.as_slice(), [spelling]);
+        calls.clear();
+    }
 }

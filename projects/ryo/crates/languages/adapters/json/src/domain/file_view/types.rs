@@ -12,8 +12,8 @@ use std::collections::HashMap;
 pub(crate) struct JsonWalk<P, I, D> {
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
-    /// Bound file operations shared across visits.
-    pub(crate) views: FileViews<I>,
+    /// Timer for relation dispatch and syntax visits.
+    pub(crate) instruments: I,
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -99,9 +99,7 @@ impl<I> Clone for JsonSyntax<'_, I> {
 /// One walked file as the fillers read it: its syntax in place, and its model, worked out by the
 /// first fill that needs it.
 #[derive(Debug)]
-pub(crate) struct JsonFile<'f, V, I> {
-    /// Borrowed operations for computing the model only if a filler asks for it.
-    pub(crate) views: &'f V,
+pub(crate) struct JsonFile<'f, I> {
     /// The file tree and the text.
     pub(crate) syntax: JsonSyntax<'f, I>,
     /// The model, lent from the worker's buffers.
@@ -143,11 +141,4 @@ pub(crate) struct JsonScratch {
     pub(crate) open: Vec<OpenConstruct>,
     /// The model's reusable ordinal and line-start tables.
     pub(crate) model: JsonModel,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }

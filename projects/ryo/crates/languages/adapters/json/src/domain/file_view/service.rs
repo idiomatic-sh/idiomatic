@@ -1,31 +1,35 @@
-//! Stateless service implementing `FileView` over a walked JSON file tree.
+//! Service implementing `FileView` over a walked JSON file tree.
 
-use super::interface::{FileView, OpenFile};
+use super::interface::FileView;
 use super::types::{
-    ByteBounds, DecodedString, Decodings, ElementText, FileViews, JsonFile, JsonScratch,
-    JsonSyntax, Modelled, TextSliceBounds,
+    ByteBounds, DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax, Modelled,
+    TextSliceBounds,
 };
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Count, Dictionary, Intern as _, NodeId, Offset, Position,
-    Symbol, TextBytes, TreeRead as _,
+    ByteSpan, Cells, Count, Dictionary, Intern as _, NodeId, Offset, Position, Symbol, TextBytes,
+    TreeRead as _,
 };
 
-/// Stateless service providing syntax tree lookups, string decoding lookups, and dictionary interning.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Opens files and reads syntax with the provider's cell encoding.
+#[derive(Clone, Debug)]
+pub(crate) struct FileViewService<C, I> {
+    /// Node identifier encoding.
+    cells: C,
+    /// Measures file completion.
+    instruments: I,
+}
 
-impl FileView for FileViewService {
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
+impl<C: Cells, I: ryo_language::Instruments> FileViewService<C, I> {
+    /// Bind the provider's cells and kit before the first walk.
+    pub(crate) const fn new(cells: C, instruments: I) -> Self {
+        Self { cells, instruments }
     }
+}
 
+impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> {
+    type Instruments = I;
     fn kind(&self, syntax: &JsonSyntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
@@ -95,7 +99,7 @@ impl FileView for FileViewService {
         syntax: &JsonSyntax<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+        self.cells.node_id(syntax.file, at)
     }
 
     fn word(
@@ -121,21 +125,18 @@ impl FileView for FileViewService {
             .places
             .insert(ByteBounds { start, end }, TextSliceBounds { from, to });
     }
-}
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     fn open<'f>(
         &'f self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut JsonScratch,
-    ) -> JsonFile<'f, Self, I> {
+    ) -> JsonFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::JsonPoint::WalkFinished,
         ));
         let finished_tree = ryo_language::finished(writer);
         let view = JsonFile {
-            views: self,
             syntax: JsonSyntax {
                 table: finished_tree,
                 text: request.source,

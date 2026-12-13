@@ -151,6 +151,11 @@ fn read(bytes: &[u8], dialect: Dialect) -> FileTree<crate::fixtures::contract::Q
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();
     SyntaxJsoncParserAdapter {
+        view: crate::domain::file_view::service::FileViewService::new(
+            ryo_language::CellsService,
+            crate::fixtures::contract::QuietKit,
+        ),
+        trees: ryo_language::SourceTextService::owned(crate::fixtures::contract::QuietKit),
         instruments: crate::fixtures::contract::QuietKit,
     }
     .read(
@@ -270,6 +275,11 @@ fn evaluate(given: Input) -> Result<String, Failure> {
     match given {
         Given::Tree(text) => Ok(elements_of(
             &SyntaxJsoncParserAdapter {
+                view: crate::domain::file_view::service::FileViewService::new(
+                    ryo_language::CellsService,
+                    crate::fixtures::contract::QuietKit,
+                ),
+                trees: ryo_language::SourceTextService::owned(crate::fixtures::contract::QuietKit),
                 instruments: crate::fixtures::contract::QuietKit,
             },
             text,
@@ -335,6 +345,11 @@ fn subject(given: Input) -> Result<&'static str, Failure> {
 #[test]
 fn succeeds() {
     check(&SyntaxJsoncParserAdapter {
+        view: crate::domain::file_view::service::FileViewService::new(
+            ryo_language::CellsService,
+            crate::fixtures::contract::QuietKit,
+        ),
+        trees: ryo_language::SourceTextService::owned(crate::fixtures::contract::QuietKit),
         instruments: crate::fixtures::contract::QuietKit,
     });
     run(CASES, Word::Succeeds, subject);

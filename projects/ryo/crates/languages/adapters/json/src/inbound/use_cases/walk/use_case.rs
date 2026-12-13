@@ -3,12 +3,11 @@
 //! file to the caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{JsonScratch, JsonWalk};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
-use crate::domain::model::interface::Model as _;
-use crate::domain::model::service::ModelService;
+use crate::domain::language::interface::Language;
+use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -25,18 +24,15 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, L, O, M> {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Per-file model reset.
-    pub(crate) model: ModelService<I>,
+    pub(crate) model: M,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
+    /// Opens the finished file for relation reads.
+    pub(crate) opener: O,
 }
 
 /// Maximum decoded-token map capacity retained in `JsonScratch` across files.
@@ -80,15 +76,12 @@ impl WalkScratch for JsonScratch {
     }
 }
 
-impl<S, I, D> WalkUseCase for JsonWalk<WalkPorts<S, I>, I, D>
+impl<S, L: Language, O: FileView<Instruments = I>, M: Model, I, D> WalkUseCase
+    for JsonWalk<WalkPorts<S, L, O, M>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
-            File<'f> = crate::domain::file_view::types::JsonFile<
-                'f,
-                crate::domain::file_view::types::FileViews<I>,
-                I,
-            >,
+            File<'f> = crate::domain::file_view::types::JsonFile<'f, I>,
         >,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
@@ -230,7 +223,6 @@ where
         scratch.decodings.text.0.clear();
         {
             let start = self
-                .ports
                 .instruments
                 .enter(PointName::from(JsonPoint::WalkSyntax));
             self.ports.syntax.read(
@@ -240,10 +232,10 @@ where
                 &mut scratch.open,
                 tree,
             );
-            self.ports.instruments.leave(start, &[]);
+            self.instruments.leave(start, &[]);
         }
         {
-            let mut file = self.views.open(tree, &request, scratch);
+            let mut file = self.ports.opener.open(tree, &request, scratch);
             let finished_tree = file.syntax.table;
             visit.visit(ParsedFile {
                 tree: finished_tree,

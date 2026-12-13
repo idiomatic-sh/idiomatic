@@ -12,7 +12,7 @@ pub(crate) struct ModelService<I> {
     instruments: I,
 }
 
-impl<I> ModelService<I> {
+impl<I: Instruments> ModelService<I> {
     /// Bind the provider's instruments once for all files.
     #[must_use = "inject this service into the walk"]
     pub(crate) const fn new(instruments: I) -> Self {

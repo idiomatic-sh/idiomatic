@@ -8,10 +8,9 @@ use ryo_language::{Dictionary, Flag, Integer, MappingKind, Position, Symbol, Val
 /// Value, container, and ordinal queries over a walked JSON syntax tree.
 pub(crate) trait WalkedValues {
     /// Populates the container model lazily on first call and returns immutable views.
-    fn modelled<'a, V, K>(&self, file: &'a mut JsonFile<'_, V, K>) -> ModelledFile<'a, K>
+    fn modelled<'a, K>(&self, file: &'a mut JsonFile<'_, K>) -> ModelledFile<'a, K>
     where
-        K: ryo_language::Instruments,
-        V: BuildPlaces;
+        K: ryo_language::Instruments;
 
     /// What a value is: nothing for an element that is no value.
     fn value_kind(
@@ -126,10 +125,7 @@ pub(crate) trait WalkedValues {
         model: &JsonModel,
         object: Position,
     ) -> Integer;
-}
 
-/// Build the ordinal table on first demand for a walked file.
-pub(crate) trait BuildPlaces {
     /// Populates `model.places` with the ordinal of every object member and array value once per file.
     fn places(
         &self,

@@ -29,6 +29,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Writes a single string token into a `FileTree`, records its decoded text, and reads it back.
 fn subject((raw, decoded_text): Input) -> Value {
+    let view = FileViewService::new(
+        ryo_language::CellsService,
+        crate::fixtures::contract::QuietKit,
+    );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
@@ -49,7 +53,7 @@ fn subject((raw, decoded_text): Input) -> Value {
     let built = finished(&mut sink);
 
     let mut decodings = Decodings::default();
-    FileViewService.record(
+    view.record(
         &mut decodings,
         Offset::from(0_u32),
         end,
@@ -61,7 +65,7 @@ fn subject((raw, decoded_text): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
-    let got = FileViewService.decoded(&syntax, Position::from(1_u32));
+    let got = view.decoded(&syntax, Position::from(1_u32));
     if got == Some(DecodedString(decoded_text)) {
         decoded_text
     } else {

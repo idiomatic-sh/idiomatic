@@ -2,7 +2,7 @@
 //! JSON fills it from a walked file (its `fills!` item), or why it is absent; and the vocabulary
 //! JSON states for the whole run: its kinds and its fields. JSON's fillers write no fixed name.
 
-use crate::domain::file_view::types::{FileViews, JsonFile, JsonWalk};
+use crate::domain::file_view::types::{JsonFile, JsonWalk};
 use crate::domain::relations::collections::relations::{
     comment::item::CommentItem, entry::item::EntryItem, mapping::item::MappingItem,
     sequence_element::item::SequenceElementItem, source_location::item::SourceLocationItem,
@@ -47,7 +47,7 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let instruments = &self.views.instruments;
+                let instruments = &self.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -84,7 +84,7 @@ where
 {
     type Instruments = I;
     type File<'f>
-        = JsonFile<'f, FileViews<I>, I>
+        = JsonFile<'f, I>
     where
         Self: 'f;
 
@@ -300,7 +300,7 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: kind_names(&self.views.instruments),
+            kinds: kind_names(&self.instruments),
             fields: FieldNames(fields().map(field_name).collect()),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }

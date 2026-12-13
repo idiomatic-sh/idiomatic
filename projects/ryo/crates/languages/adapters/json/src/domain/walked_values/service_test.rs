@@ -70,6 +70,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Builds a single-token tree, extracts its float or comment text, and compares it against expected text.
 fn subject((token_kind, raw): Input) -> Value {
+    let kit = crate::fixtures::contract::QuietKit;
+    let view =
+        crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
+    let values = WalkedValuesService::new(view, ryo_language::DecodedService, kit);
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
@@ -101,13 +105,13 @@ fn subject((token_kind, raw): Input) -> Value {
         &FrozenDictionary::default(),
     );
     let pos = Position::from(1_u32);
-    if WalkedValuesService.value_kind(&syntax, pos) == Some(ryo_language::ValueKind::Integer) {
-        return Cow::Owned(i64::from(WalkedValuesService.integer(&syntax, pos)).to_string());
+    if values.value_kind(&syntax, pos) == Some(ryo_language::ValueKind::Integer) {
+        return Cow::Owned(i64::from(values.integer(&syntax, pos)).to_string());
     }
     let sym = match token_kind {
-        Kind::Token(Token::Number) => WalkedValuesService.float(&syntax, &mut words, pos),
+        Kind::Token(Token::Number) => values.float(&syntax, &mut words, pos),
         Kind::Extra(Extra::LineComment | Extra::BlockComment) => {
-            WalkedValuesService.comment_text(&syntax, &mut words, pos)
+            values.comment_text(&syntax, &mut words, pos)
         }
         Kind::Node(_) | Kind::Token(_) | Kind::Extra(Extra::Error) => {
             return Cow::Borrowed("unexpected");

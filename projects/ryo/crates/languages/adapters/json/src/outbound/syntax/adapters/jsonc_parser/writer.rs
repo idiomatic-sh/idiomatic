@@ -5,8 +5,7 @@
 use super::constants::UNREAD_TEXT;
 use super::schemas::{piece_kind, token_piece};
 use super::types::{DiagnosticCount, JsoncText, Piece, Reporting};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{DecodedString, Decodings, MemberNaming, OpenConstruct};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, is_value, kind_bits};
@@ -31,7 +30,9 @@ pub(super) trait Sink {
 }
 
 /// The tree written into the builder of a file's tree, and where its last token ends.
-pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I> {
+pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I, V> {
+    /// Records the parser's decoded strings.
+    view: &'b V,
     /// What the tree is written through.
     pub(super) builder: &'b mut FileTreeWriter<'w, I>,
     /// Where the last token written ends.
@@ -48,9 +49,12 @@ pub(super) struct Numbered<'b, 'w, 't, 'd, 'o, I> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, 'o, I> {
+impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments, V: FileView>
+    Numbered<'b, 'w, 't, 'd, 'o, I, V>
+{
     /// A tree written through `builder`, whose file node is open.
     pub(super) fn new(
+        view: &'b V,
         builder: &'b mut FileTreeWriter<'w, I>,
         decodings: &'d mut Decodings,
         open: &'o mut Vec<OpenConstruct>,
@@ -63,6 +67,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, 
             named: MemberNaming::Unnamed,
         });
         Self {
+            view,
             builder,
             end: Offset::from(0_u32),
             open,
@@ -128,7 +133,7 @@ impl<'b, 'w, 't, 'd, 'o, I: ryo_language::Instruments> Numbered<'b, 'w, 't, 'd, 
     }
 }
 
-impl<I: ryo_language::Instruments> Sink for Numbered<'_, '_, '_, '_, '_, I> {
+impl<I: ryo_language::Instruments, V: FileView> Sink for Numbered<'_, '_, '_, '_, '_, I, V> {
     fn enter(&mut self, piece: Piece, start: Offset) {
         self.fill_to(start);
         let kind = piece_kind(piece);
@@ -158,7 +163,8 @@ impl<I: ryo_language::Instruments> Sink for Numbered<'_, '_, '_, '_, '_, I> {
         match &scanned.token {
             Scanned::String(decoded) => {
                 self.builder.token(kind_bits(kind), field, start, end);
-                FileViewService.record(self.decodings, start, end, DecodedString(decoded));
+                self.view
+                    .record(self.decodings, start, end, DecodedString(decoded));
             }
             Scanned::OpenBrace
             | Scanned::CloseBrace

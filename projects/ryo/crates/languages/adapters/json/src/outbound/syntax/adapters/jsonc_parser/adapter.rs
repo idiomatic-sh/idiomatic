@@ -31,13 +31,16 @@ use jsonc_parser::{
     parse_to_ast,
 };
 use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, SyntaxAcceptance,
-    TreeWrite as _, Trees as _,
+    ByteSlice, Count, FileTreeWriter, NameText, Offset, SyntaxAcceptance, TreeWrite as _, Trees,
 };
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxJsoncParserAdapter<I> {
+pub(crate) struct SyntaxJsoncParserAdapter<I, V, T> {
+    /// Records decoded strings in the selected file view.
+    pub(crate) view: V,
+    /// Supplies the readable source prefix.
+    pub(crate) trees: T,
     /// The instrument kit supplied by the language composition root.
     pub(crate) instruments: I,
 }
@@ -238,7 +241,12 @@ fn refusal(error: &ParseError, builder: &mut impl Sink) {
     );
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxJsoncParserAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    V: crate::domain::file_view::interface::FileView + Send + Sync,
+    T: Trees + Send + Sync,
+> SyntaxPort<I> for SyntaxJsoncParserAdapter<I, V, T>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -254,8 +262,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxJsoncParserAdapter<I>
                 stringify!(::),
                 stringify!(SyntaxJsoncParserAdapter.read)
             )));
-        let readable =
-            SourceTextService::new(&self.instruments).readable_text(ByteSlice::from(text.0));
+        let readable = self.trees.readable_text(ByteSlice::from(text.0));
         let content = JsoncText(<&str>::from(readable.0));
         builder.enter_node(
             kind_bits(piece_kind(Piece::File)),
@@ -263,7 +270,14 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxJsoncParserAdapter<I>
             Offset::from(0_u32),
         );
         let outcome = parsed(content);
-        let mut writer = Numbered::new(builder, decodings, open, content, reporting_of(&outcome));
+        let mut writer = Numbered::new(
+            &self.view,
+            builder,
+            decodings,
+            open,
+            content,
+            reporting_of(&outcome),
+        );
         write(
             &mut writer,
             &outcome,
