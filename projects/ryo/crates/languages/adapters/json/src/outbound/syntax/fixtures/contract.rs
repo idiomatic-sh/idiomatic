@@ -78,7 +78,7 @@ pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKi
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
-fn with_table<T>(
+pub(crate) fn with_table<T>(
     adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
     text: &str,
     dialect: Dialect,

@@ -342,7 +342,7 @@ use crate::domain::syntax::types::{Field, Kind};
 /// Marks the selected field vocabulary and counts classifications on a real walk.
 #[derive(Clone)]
 struct GrammarProbe {
-    /// Grammar for the language's unchanged numeric codes and kinds.
+    /// Production grammar for kind names and field classification.
     grammar: crate::SyntaxService<QuietKit>,
     /// Shared across the vocabulary and parser bindings.
     visits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -353,7 +353,7 @@ impl Syntax for GrammarProbe {
         self.grammar.names()
     }
     fn fields(&self) -> impl Iterator<Item = Field> {
-        self.grammar.fields()
+        [Field::Checked, Field::Value, Field::Children, Field::None].into_iter()
     }
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
         if field == Field::Value {
@@ -363,7 +363,14 @@ impl Syntax for GrammarProbe {
         }
     }
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.grammar.field_bits(field)
+        // Give every role a distinct replacement code, including the document root.
+        let code = match field {
+            Field::Checked => 0_u16,
+            Field::Value => 1_u16,
+            Field::Children => 2_u16,
+            Field::None => 3_u16,
+        };
+        ryo_language::field_code_from_le_bytes(code.to_le_bytes())
     }
 
     fn field_between(&self, parent: Kind, element: Kind) -> Field {
@@ -378,9 +385,15 @@ impl Syntax for GrammarProbe {
 
 #[test]
 fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language::WalkError> {
+    use crate::domain::extras::types::Extra;
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::service::kind_of;
     use crate::inbound::use_cases::walk::fixtures::{all_columns, fill_with};
+    use crate::outbound::syntax::fixtures::contract::with_table;
     use crate::outbound::syntax::types::SyntaxSource;
     use ryo_language::Fillers as _;
+    use ryo_language::Position;
+    use ryo_language::TreeRead as _;
     use ryo_language::{Count, Defines, RelationsItem as _, SourcePath};
 
     let visits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -391,9 +404,9 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
     let walk = crate::bind_walk(QuietKit, crate::LabelsService::new(QuietKit), grammar);
     let names = walk.vocabulary();
     assert_eq!(
-        names.fields.0.get(2).copied(),
-        Some(ryo_language::NameText::from("selected-value")),
-        "the walk must use the selected field spelling"
+        names.fields.0,
+        ["checked", "selected-value", "children", "none"].map(ryo_language::NameText::from),
+        "the walk must use the selected field names in numeric order"
     );
     assert_eq!(names.fixed.0.len(), 0, "no fixed names");
     let result = fill_with(
@@ -409,5 +422,26 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
         1,
         "the parser assigns one heading role"
     );
+
+    // Inspect the stored codes from the document root through each child.
+    with_table(&walk.ports.syntax, "# Heading", |tree| {
+        let expected = [
+            (Kind::Node(Node::Root), 3_u16),
+            (Kind::Extra(Extra::Section), 3_u16),
+            (Kind::Node(Node::Heading), 2_u16),
+            (Kind::Extra(Extra::Markup), 3_u16),
+            (Kind::Node(Node::Text), 2_u16),
+        ];
+        assert_eq!(usize::from(tree.element_count()), expected.len());
+        for (raw, (kind, code)) in (0_u32..).zip(expected) {
+            let at = Position::from(raw);
+            assert_eq!(kind_of(tree.kind_of(at)), kind, "kind at {raw}");
+            assert_eq!(
+                u16::from(tree.field_of(at)),
+                code,
+                "field at {raw} ({kind:?})"
+            );
+        }
+    });
     Ok(())
 }

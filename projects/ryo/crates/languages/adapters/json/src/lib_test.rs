@@ -252,7 +252,7 @@ use crate::domain::syntax::types::{Field, Kind};
 /// Marks the selected field vocabulary and counts classifications on a real walk.
 #[derive(Clone)]
 struct GrammarProbe {
-    /// Grammar for the language's unchanged numeric codes and kinds.
+    /// Production grammar for kind names and field classification.
     grammar: crate::SyntaxService<QuietKit>,
     /// Shared across the vocabulary and parser bindings.
     visits: Arc<std::sync::atomic::AtomicUsize>,
@@ -263,7 +263,7 @@ impl Syntax for GrammarProbe {
         self.grammar.names()
     }
     fn fields(&self) -> impl Iterator<Item = Field> {
-        self.grammar.fields()
+        [Field::Name, Field::Value, Field::None].into_iter()
     }
     fn field_name(&self, field: Field) -> NameText<'static> {
         if field == Field::Value {
@@ -273,7 +273,13 @@ impl Syntax for GrammarProbe {
         }
     }
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.grammar.field_bits(field)
+        // Give every role a distinct replacement code, including the document root.
+        let code = match field {
+            Field::Name => 0_u16,
+            Field::Value => 1_u16,
+            Field::None => 2_u16,
+        };
+        ryo_language::field_code_from_le_bytes(code.to_le_bytes())
     }
 
     fn is_value(&self, kind: Kind) -> crate::domain::syntax::types::Valueness {
@@ -288,7 +294,12 @@ impl Syntax for GrammarProbe {
 
 #[test]
 fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language::WalkError> {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::service::kind_of;
+    use crate::domain::tokens::types::Token;
+    use crate::outbound::syntax::fixtures::contract::with_table;
     use ryo_language::Fillers as _;
+    use ryo_language::TreeRead as _;
 
     let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let grammar = GrammarProbe {
@@ -298,9 +309,9 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
     let walk = crate::walk_with(QuietKit, ryo_language::DecodedService, grammar);
     let names = walk.vocabulary();
     assert_eq!(
-        names.fields.0.get(2).copied(),
-        Some(NameText::from("selected-value")),
-        "the walk must use the selected field spelling"
+        names.fields.0,
+        ["name", "selected-value", "none"].map(NameText::from),
+        "the walk must use the selected field names in numeric order"
     );
     assert_eq!(names.fixed.0.len(), 0, "no fixed names");
     let result = fill_with(
@@ -315,6 +326,35 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
         visits.load(std::sync::atomic::Ordering::Relaxed),
         2,
         "the parser and the ordinal pass each classify the number once"
+    );
+
+    // Inspect the stored codes from the document root through each child.
+    with_table(
+        &walk.ports.syntax,
+        r#"{"n":7}"#,
+        crate::domain::syntax::types::Dialect::Strict,
+        |tree| {
+            let expected = [
+                (Kind::Node(Node::JsonText), 2_u16),
+                (Kind::Node(Node::Object), 1_u16),
+                (Kind::Node(Node::Member), 2_u16),
+                (Kind::Token(Token::BeginObject), 2_u16),
+                (Kind::Token(Token::String), 0_u16),
+                (Kind::Token(Token::NameSeparator), 2_u16),
+                (Kind::Token(Token::Number), 1_u16),
+                (Kind::Token(Token::EndObject), 2_u16),
+            ];
+            assert_eq!(usize::from(tree.element_count()), expected.len());
+            for (raw, (kind, code)) in (0_u32..).zip(expected) {
+                let at = Position::from(raw);
+                assert_eq!(kind_of(tree.kind_of(at)), kind, "kind at {raw}");
+                assert_eq!(
+                    u16::from(tree.field_of(at)),
+                    code,
+                    "field at {raw} ({kind:?})"
+                );
+            }
+        },
     );
     Ok(())
 }
