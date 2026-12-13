@@ -2,7 +2,7 @@
 
 ## 0.1.6
 
-Follow qualified associated types returned directly or exposed to callbacks.
+Follow qualified associated types returned directly or exposed to callbacks, matching both the trait and the associated type. The spec includes composition and factory files as evidence while leaving root functions free to wire dependencies.
 
 Read Cargo manifests alongside Rust sources to resolve worker types by their library name, explicit dependency alias or public library reexport. Follow public fields, accessor returns and forwarded associated types together, including inherited slots and implementation aliases. Distinguish references to `Self` from another type’s projections, and check `where Self` supertraits. A known generic trait that uses a slot solely for incoming data can constrain a helper without providing that type to it.
 

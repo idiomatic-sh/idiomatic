@@ -1673,6 +1673,7 @@ edition = "2024"
 '''
 given.files.'worker/src/lib.rs' = '''
 mod composition;
+mod factory;
 pub mod types;
 pub mod interface;
 '''
@@ -1690,6 +1691,11 @@ impl<P> Payload<P> {
     pub fn pool(&self) -> &P { &self.pool }
 }
 fn wire<P: ColumnPool>(pool: P) -> Payload<P> { Payload { pool } }
+fn probe<P: ColumnPool>(pool: &P) -> usize { pool.allocate() }
+'''
+given.files.'worker/src/factory.rs' = '''
+use crate::interface::ColumnPool;
+fn probe<P: ColumnPool>(pool: &P) -> usize { pool.allocate() }
 '''
 given.files.'demo/Cargo.toml' = '''
 [package]

@@ -640,13 +640,21 @@ let returned-paths = select l."owner" as "owner", l."ty" as "ty", r."target" as 
 let short-self = select * from returned-paths where starts_with(target, "Self::");
 let qualifier-kids = select l."anchor" as "anchor", r."child" as "child" from anchor-as as l join "syntax-child" as r on l."anchor" = r."parent" where r."ordinal" < l."as_ord";
 let self-anchors = select l."anchor" as "anchor" from qualifier-kids as l join ptype-refs as r on l."child" = r."ptype" where r."target" = "Self";
-let self-segments = select r."parent" as "seg" from self-anchors as l join "syntax-child" as r on l."anchor" = r."child";
-let self-qualifiers = select r."parent" as "qual" from self-segments as l join "syntax-child" as r on l."seg" = r."child";
-let qualified-self-paths = select r."parent" as "path" from self-qualifiers as l join "syntax-child" as r on l."qual" = r."child";
-let qualified-self-types = select r."ptype" as "ty" from qualified-self-paths as l join ptype-paths as r on l."path" = r."path";
-let long-self = select l."owner" as "owner", l."ty" as "ty", l."target" as "target", l."name" as "name" from returned-paths as l join qualified-self-types as r on l."ty" = r."ty";
-let returned-self = union(left=short-self, right=long-self);
-let returned-aliases = select l."ty" as "ty", r."sid" as "slot" from returned-self as l join available-aliases as r on l."owner" = r."owner" and l."name" = r."name";
+let trait-kids = select l."anchor" as "anchor", r."child" as "child" from anchor-as as l join "syntax-child" as r on l."anchor" = r."parent" where r."ordinal" > l."as_ord";
+let projection-names = select l."anchor" as "anchor", r."leaf_name" as "trait_name" from trait-kids as l join ptype-leaf as r on l."child" = r."ptype";
+let self-projections = select l."anchor" as "anchor", r."trait_name" as "trait_name" from self-anchors as l join projection-names as r on l."anchor" = r."anchor";
+let self-segments = select r."parent" as "seg", l."trait_name" as "trait_name" from self-projections as l join "syntax-child" as r on l."anchor" = r."child";
+let self-qualifiers = select r."parent" as "qual", l."trait_name" as "trait_name" from self-segments as l join "syntax-child" as r on l."seg" = r."child";
+let qualified-self-paths = select r."parent" as "path", l."trait_name" as "trait_name" from self-qualifiers as l join "syntax-child" as r on l."qual" = r."child";
+let qualified-self-types = select r."ptype" as "ty", l."trait_name" as "trait_name" from qualified-self-paths as l join ptype-paths as r on l."path" = r."path";
+let qualified-returns = select l."owner" as "owner", l."ty" as "ty", r."trait_name" as "trait_name", l."name" as "name" from returned-paths as l join qualified-self-types as r on l."ty" = r."ty";
+let impl-names = select impl_id as id, trait_name from trait-impl-traits;
+let projection-owners = union(left=accessor-traits, right=impl-names);
+let alias-traits = select l."owner" as "owner", l."sid" as "sid", l."name" as "name", r."trait_name" as "trait_name" from alias-owners as l join projection-owners as r on l."owner" = r."id";
+let qualified-aliases = select l."owner" as "owner", l."sid" as "sid", l."name" as "name", r."trait_name" as "trait_name" from available-aliases as l join alias-traits as r on l."sid" = r."sid";
+let qualified-slots = select l."ty" as "ty", r."sid" as "slot" from qualified-returns as l join qualified-aliases as r on l."owner" = r."owner" and l."name" = r."name" and l."trait_name" = r."trait_name";
+let shorthand-slots = select l."ty" as "ty", r."sid" as "slot" from short-self as l join available-aliases as r on l."owner" = r."owner" and l."name" = r."name";
+let returned-aliases = union(left=shorthand-slots, right=qualified-slots);
 let returned-params = select l."ty" as "ty", r."slot" as "slot" from returned-paths as l join parameter-slots as r on l."owner" = r."owner" and l."target" = r."name";
 let return-slots = union(left=returned-aliases, right=returned-params);
 let nominal-fields = select l."arg" as "id", r."tp" as "slot" from nominal-parents as l join field-struct-slots as r on l."ptype" = r."ptype";
@@ -2106,6 +2114,13 @@ trait Visit { type Meter; fn peek(&self, f: impl FnOnce(&<Self as Visit>::Meter)
 fn use_visit<I: Instruments>(_: &impl Visit<Meter = I>) {}
 trait Other { type Meter; fn peek(&self) -> &<Different as Qualified>::Meter; }
 fn other_owner<I: Instruments>(_: &impl Other<Meter = I>) {}
+trait Foreign { type Meter; }
+trait Local { type Meter; fn peek(&self) -> &<Self as Foreign>::Meter where Self: Foreign; }
+fn distinct_owner<I: Instruments>(_: &impl Local<Meter = I>) {}
+trait WithArg<X> { type Meter; fn peek(&self) -> Option<&<Self as WithArg<X>>::Meter>; }
+fn with_arg<I: Instruments>(_: &impl WithArg<u8, Meter = I>) {}
+trait Accept { type Meter; fn read<F>(&self, f: F) where F: FnOnce(&<Self as Accept>::Meter); }
+fn accept<I: Instruments>(_: &impl Accept<Meter = I>) {}
 '''
 then.findings = [
   { path = 'reader/src/service.rs', line = 5 },
@@ -2115,6 +2130,8 @@ then.findings = [
   { path = 'reader/src/service.rs', line = 12 },
   { path = 'reader/src/service.rs', line = 14 },
   { path = 'reader/src/service.rs', line = 16 },
+  { path = 'reader/src/service.rs', line = 23 },
+  { path = 'reader/src/service.rs', line = 25 },
 ]
 
 [[scenarios]]
