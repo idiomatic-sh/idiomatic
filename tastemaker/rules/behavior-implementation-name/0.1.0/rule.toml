@@ -1,5 +1,5 @@
 description = "The concrete type that implements a behavior contract names its implementation role."
-why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and local type aliases. A blanket impl over a type parameter has no concrete owner to name. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve reexports or cross-file type aliases, or infer generic substitutions."
+why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and local type aliases. A blanket impl over a type parameter has no concrete owner to name. Tuples, arrays, slices, pointers and trait objects need a named wrapper to implement a role. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve reexports or cross-file type aliases, or infer generic substitutions."
 
 query = '''
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
@@ -14,12 +14,14 @@ let tokens = select l.parent as id, l.ordinal as pos, r.text as word from "synta
 let negative = select id from tokens where word = "!";
 let positive = antijoin(left=impls, right=negative, left-on=["id"], right-on=["id"]);
 let separators = select l.id as id, l.file as file, l.span as span, r.pos as sep from positive as l join tokens as r on l.id = r.id where r.word = "for";
-let headers = select l.id as id, l.file as file, l.span as span, l.sep as sep, r.pos as pos, r.id as ty from separators as l join children as r on l.id = r.parent where glob_any(r.kind,"{path-type,ref-type,paren-type}");
+let headers = select l.id as id, l.file as file, l.span as span, l.sep as sep, r.pos as pos, r.id as ty from separators as l join children as r on l.id = r.parent where ends_with(r.kind,"-type");
 
-let wrappers = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind,"{ref-type,paren-type}") and glob_any(r.kind,"{path-type,ref-type,paren-type}");
+let wrappers = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind,"{ref-type,paren-type}") and ends_with(r.kind,"-type");
 let paths = select l.id as ty, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
 let written = select l.ty as ty, r.file as file, r.target as target from paths as l join "reference" as r on l.path = r.occurrence;
-let imported = select l.ty as ty, l.file as file, r.target as target from written as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let bindings = select occurrence as id, file, binding, target from "static-import";
+let imports = antijoin(left=bindings, right=tests, left-on=["id"], right-on=["id"]);
+let imported = select l.ty as ty, l.file as file, r.target as target from written as l join imports as r on l.file = r.file and l.target = r.binding;
 let direct = antijoin(left=written, right=imported, left-on=["ty"], right-on=["ty"]);
 let resolved = union(left=direct, right=imported);
 let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="name");
@@ -27,7 +29,7 @@ let names = replace(from=resolved, text="target", pattern="^.*::", replacement="
 let aliases = select l.id as id, l.file as file, r.name as name from live as l join "defines" as r on l.id = r.id where l.kind = "type-alias";
 let associated = select r.id as id from children as l join children as r on l.id = r.parent where l.kind = "assoc-item-list" and r.kind = "type-alias";
 let local = antijoin(left=aliases, right=associated, left-on=["id"], right-on=["id"]);
-let values = select l.file as file, l.name as name, r.id as ty from local as l join children as r on l.id = r.parent where glob_any(r.kind,"{path-type,ref-type,paren-type}");
+let values = select l.file as file, l.name as name, r.id as ty from local as l join children as r on l.id = r.parent where ends_with(r.kind,"-type");
 let links = select l.ty as src, r.ty as dst from names as l join values as r on l.file = r.file and l.name = r.name where l.target = l.name or l.target = concat("self::",l.name);
 let edges = union(left=links, right=wrappers);
 let chain = closure(edges=edges, source="src", destination="dst");
@@ -36,7 +38,11 @@ let all = union(left=headers, right=inner);
 let leaves = antijoin(left=all, right=edges, left-on=["ty"], right-on=["src"]);
 let sides = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.target as target, r.name as name from leaves as l join names as r on l.ty = r.ty;
 let traits = select id, name as trait from sides where pos < sep and glob_any(name,"{?*ServicePort,?*OutboundPort,?*UseCase,?*Item}");
-let owners = select id, file, span, target, name from sides where pos > sep;
+let nominal = select id, file, span, target, name from sides where pos > sep;
+let unnamed = antijoin(left=separators, right=nominal, left-on=["id"], right-on=["id"]);
+let anonymous = project(from=unnamed, columns=["id","file","span"]);
+let structural = extend(from=anonymous, values={"target":"<unnamed>", "name":"<unnamed>"});
+let owners = union(left=nominal, right=structural);
 
 let params = select l.parent as id, r.id as param from children as l join children as r on l.id = r.parent where l.kind = "generic-param-list" and r.kind = "type-param";
 let identifiers = select l.id as id, r.id as ident from params as l join children as r on l.param = r.parent where r.kind = "name";
@@ -151,3 +157,38 @@ impl !GateServicePort for Closed {}
 mod inner { impl GateServicePort for Door {} }
 '''
 then.findings = [{ path = "demo/src/lib.rs", line = 4 }]
+
+[[scenarios]]
+id = "structural-owners"
+scenario = "A role needs a named owner even behind a reference, parentheses or a local alias. A role name inside a tuple or function type belongs to its component."
+given.files.'demo/src/service.rs' = '''
+impl DrawServicePort for (CanvasWriter,) {}
+impl DrawServicePort for fn(CanvasWriter) {}
+impl FetchOutboundPort for [StoreAdapter; 4] {}
+impl FetchOutboundPort for &[StoreAdapter] {}
+impl ReadUseCase for dyn ReadServicePort {}
+impl EntriesItem for *mut EntryItem {}
+type MaskService = (u8, u8);
+impl DrawServicePort for MaskService {}
+impl<T> DrawServicePort for (T,) {}
+impl Marker for (CanvasWriter,) {}
+impl<T> DrawServicePort for &T {}
+impl DrawServicePort for &mut (CanvasWriter) {}
+#[cfg(all(not(miri), test))] impl DrawServicePort for [u32] {}
+#[cfg(any(not(miri), test))] impl DrawServicePort for [u32] {}
+#[cfg(test)] use crate::CanvasWriter as Swatch;
+impl DrawServicePort for Swatch {}
+#[cfg(not(test))] struct Swatch;
+'''
+then.findings = [
+  { path = "demo/src/service.rs", line = 1 },
+  { path = "demo/src/service.rs", line = 2 },
+  { path = "demo/src/service.rs", line = 3 },
+  { path = "demo/src/service.rs", line = 4 },
+  { path = "demo/src/service.rs", line = 5 },
+  { path = "demo/src/service.rs", line = 6 },
+  { path = "demo/src/service.rs", line = 8 },
+  { path = "demo/src/service.rs", line = 9 },
+  { path = "demo/src/service.rs", line = 14 },
+  { path = "demo/src/service.rs", line = 16 },
+]
