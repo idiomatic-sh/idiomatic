@@ -1,8 +1,8 @@
 description = "One contract a language fulfils: the struct implementing a trait the engine declares, and its test."
-why = "Ryo owns the concepts and the language fulfils them. `parse` and `project` are not use cases: they have no method named for them, no interface of their own and no fakes, only a trait of the engine (`ryo_language::walk::interface::WalkUseCase`, `Project`) that the language implements. A contract part is that and nothing else: `use_case.rs` imports the engine's trait and implements it for one struct, and `use_case_test.rs` is the language's own cases beside the engine's conformance. A language whose contract file does not implement its trait is a finding (`contract-implements`), and a contract part declares no trait of its own, so the engine's trait is the one definition."
+why = "Ryo owns the concepts and the language fulfils them. `parse` and `project` are not use cases: they have no method named for them, no interface of their own and no fakes, only a trait of the engine (`ryo_language::walk::interface::WalkUseCase`, `Project`) that the language implements. A contract part is that and nothing else: `use_case.rs` imports the engine's trait and implements it for one struct, and `use_case_test.rs` is the language's own cases through the engine's current entry points. A language whose contract file does not implement its trait is a finding (`contract-implements`), and a contract part declares no trait of its own, so the engine's trait is the one definition."
 templates = [
   { template = "contract", file = "use_case.rs", params = { lang = { param = "lang" }, trait = { param = "trait" } }, description = "The contract's body: the struct that implements the engine's trait, imported by its path." },
-  { template = "contract-test", file = "use_case_test.rs", description = "The language's own cases of the contract, beside the engine's conformance, in the one test shape." },
+  { template = "contract-test", file = "use_case_test.rs", description = "The language's own cases of the contract, through the engine's current entry points, in the one test shape." },
   { template = "semantics", file = "semantics.rs", count = { min = 0 }, params = { trait = { param = "trait" } }, description = "The parse contract's answers to the catalog's optional relations, `ryo_language::Semantics` implemented for the contract's struct, when the language answers any of them." },
   { template = "idiomatic.arch/constants@0.1.0", alias = "contract-constants", file = "constants.rs", count = { min = 0 }, description = "The words the contract's code uses: no literal sits in code." },
   { template = "idiomatic.arch/service@0.1.0", alias = "contract-service", file = "service.rs", count = { min = 0 }, params = { concept = "contract" }, description = "The contract's pure operations: free functions the contract calls." },
@@ -49,29 +49,52 @@ scenario = 'A complete contract: its body implementing the engine trait and its 
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::language::interface::Language;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, FileVisit,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
+use strum::EnumCount as _;
 
-pub(crate) struct WalkPorts<S, I> {
+/// The ports the walk calls, which the edge injects.
+pub(crate) struct WalkPorts<S, I, C, L> {
+    /// The bridge between the visited file and the engine.
+    pub(crate) connection: C,
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
     pub(crate) syntax: S,
+    /// The measuring kit.
     pub(crate) instruments: I,
 }
 
-impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+where
+    S: SyntaxPort<I> + 'static,
+    I: Instruments,
+    C: Connection + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+{
     type Scratch = DemoScratch;
 
-    const KIND_COUNT: Count = Count(1);
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
+        ParseConfigurationIdentity::default()
     }
 
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
@@ -82,12 +105,12 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
+        crate::domain::language::constants::SKIPS
     }
 
     fn source_words(&self) -> SourceWords {
@@ -95,7 +118,7 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
+        crate::domain::language::constants::UNKNOWN_REASONS
     }
 
     fn uses_project(&self) -> ProjectUse {
@@ -104,11 +127,31 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
 
     fn walk(
         &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.ports
+            .syntax
+            .read(SyntaxSource(request.source.into()), tree);
+        let table = ryo_language::finished(tree);
+        let mut file = DemoFile {
+            table,
+            source: request.source,
+            file: request.file,
+        };
+        let mut source = self
+            .ports
+            .connection
+            .file_source::<Self, I>(&mut file, &self.ports.instruments);
+        visit.visit(FileFacts {
+            tree: table,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut source,
+        });
         Ok(())
     }
 }
@@ -120,60 +163,69 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, SourcePath,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
-/// The provider's policy or a file submitted for detection.
-#[derive(Clone, Copy, Debug)]
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
 enum Given {
-    Policy,
-    Read(&'static str),
+    Named,
+    Detected,
 }
 
 type Input = Given;
-type Value = ProjectUse;
+type Value = (ProjectUse, Recognition, usize, usize);
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ignores_project_context"),
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
         word: Word::Succeeds,
-        input: || Given::Policy,
-        expect: Expect::Value(ProjectUse::Ignores),
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
     },
     Case {
         name: CaseName("declines_an_unrecognized_file"),
         word: Word::Refuses,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
 ];
 
 fn subject(given: Input) -> Result<Value, Failure> {
-    if let Given::Read(path) = given {
-        let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
-        let mut reader = linked.walk().open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-        let mut symbols = ryo_language::Symbols::default();
-        reader.visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(path),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(b"source".as_slice()),
-                    fields: FieldRequest::Unwanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Unwanted,
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
             },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        )?;
-    }
-    Ok(crate::fixtures::contracts::walk().uses_project())
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| {
+            visits += 1;
+            elements = usize::from(file.tree.element_count());
+        },
+    )?;
+    let walk = crate::fixtures::contracts::walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
 }
 
 #[test]
@@ -206,29 +258,52 @@ given.files.'src/inbound/use_cases/walk/readers/format/composition.rs' = '''
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::language::interface::Language;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, FileVisit,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
+use strum::EnumCount as _;
 
-pub(crate) struct WalkPorts<S, I> {
+/// The ports the walk calls, which the edge injects.
+pub(crate) struct WalkPorts<S, I, C, L> {
+    /// The bridge between the visited file and the engine.
+    pub(crate) connection: C,
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
     pub(crate) syntax: S,
+    /// The measuring kit.
     pub(crate) instruments: I,
 }
 
-impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+where
+    S: SyntaxPort<I> + 'static,
+    I: Instruments,
+    C: Connection + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+{
     type Scratch = DemoScratch;
 
-    const KIND_COUNT: Count = Count(1);
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
+        ParseConfigurationIdentity::default()
     }
 
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
@@ -239,12 +314,12 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
+        crate::domain::language::constants::SKIPS
     }
 
     fn source_words(&self) -> SourceWords {
@@ -252,7 +327,7 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
+        crate::domain::language::constants::UNKNOWN_REASONS
     }
 
     fn uses_project(&self) -> ProjectUse {
@@ -261,11 +336,31 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
 
     fn walk(
         &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.ports
+            .syntax
+            .read(SyntaxSource(request.source.into()), tree);
+        let table = ryo_language::finished(tree);
+        let mut file = DemoFile {
+            table,
+            source: request.source,
+            file: request.file,
+        };
+        let mut source = self
+            .ports
+            .connection
+            .file_source::<Self, I>(&mut file, &self.ports.instruments);
+        visit.visit(FileFacts {
+            tree: table,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut source,
+        });
         Ok(())
     }
 }
@@ -277,60 +372,69 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, SourcePath,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
-/// The provider's policy or a file submitted for detection.
-#[derive(Clone, Copy, Debug)]
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
 enum Given {
-    Policy,
-    Read(&'static str),
+    Named,
+    Detected,
 }
 
 type Input = Given;
-type Value = ProjectUse;
+type Value = (ProjectUse, Recognition, usize, usize);
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ignores_project_context"),
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
         word: Word::Succeeds,
-        input: || Given::Policy,
-        expect: Expect::Value(ProjectUse::Ignores),
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
     },
     Case {
         name: CaseName("declines_an_unrecognized_file"),
         word: Word::Refuses,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
 ];
 
 fn subject(given: Input) -> Result<Value, Failure> {
-    if let Given::Read(path) = given {
-        let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
-        let mut reader = linked.walk().open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-        let mut symbols = ryo_language::Symbols::default();
-        reader.visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(path),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(b"source".as_slice()),
-                    fields: FieldRequest::Unwanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Unwanted,
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
             },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        )?;
-    }
-    Ok(crate::fixtures::contracts::walk().uses_project())
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| {
+            visits += 1;
+            elements = usize::from(file.tree.element_count());
+        },
+    )?;
+    let walk = crate::fixtures::contracts::walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
 }
 
 #[test]
@@ -366,29 +470,52 @@ given.files.'src/inbound/use_cases/walk/readers/format/helpers.rs' = '''
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::language::interface::Language;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, FileVisit,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
+use strum::EnumCount as _;
 
-pub(crate) struct WalkPorts<S, I> {
+/// The ports the walk calls, which the edge injects.
+pub(crate) struct WalkPorts<S, I, C, L> {
+    /// The bridge between the visited file and the engine.
+    pub(crate) connection: C,
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
     pub(crate) syntax: S,
+    /// The measuring kit.
     pub(crate) instruments: I,
 }
 
-impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+where
+    S: SyntaxPort<I> + 'static,
+    I: Instruments,
+    C: Connection + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+{
     type Scratch = DemoScratch;
 
-    const KIND_COUNT: Count = Count(1);
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
+        ParseConfigurationIdentity::default()
     }
 
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
@@ -399,12 +526,12 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
+        crate::domain::language::constants::SKIPS
     }
 
     fn source_words(&self) -> SourceWords {
@@ -412,7 +539,7 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
+        crate::domain::language::constants::UNKNOWN_REASONS
     }
 
     fn uses_project(&self) -> ProjectUse {
@@ -421,11 +548,31 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
 
     fn walk(
         &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.ports
+            .syntax
+            .read(SyntaxSource(request.source.into()), tree);
+        let table = ryo_language::finished(tree);
+        let mut file = DemoFile {
+            table,
+            source: request.source,
+            file: request.file,
+        };
+        let mut source = self
+            .ports
+            .connection
+            .file_source::<Self, I>(&mut file, &self.ports.instruments);
+        visit.visit(FileFacts {
+            tree: table,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut source,
+        });
         Ok(())
     }
 }
@@ -437,60 +584,69 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, SourcePath,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
-/// The provider's policy or a file submitted for detection.
-#[derive(Clone, Copy, Debug)]
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
 enum Given {
-    Policy,
-    Read(&'static str),
+    Named,
+    Detected,
 }
 
 type Input = Given;
-type Value = ProjectUse;
+type Value = (ProjectUse, Recognition, usize, usize);
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ignores_project_context"),
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
         word: Word::Succeeds,
-        input: || Given::Policy,
-        expect: Expect::Value(ProjectUse::Ignores),
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
     },
     Case {
         name: CaseName("declines_an_unrecognized_file"),
         word: Word::Refuses,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
 ];
 
 fn subject(given: Input) -> Result<Value, Failure> {
-    if let Given::Read(path) = given {
-        let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
-        let mut reader = linked.walk().open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-        let mut symbols = ryo_language::Symbols::default();
-        reader.visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(path),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(b"source".as_slice()),
-                    fields: FieldRequest::Unwanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Unwanted,
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
             },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        )?;
-    }
-    Ok(crate::fixtures::contracts::walk().uses_project())
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| {
+            visits += 1;
+            elements = usize::from(file.tree.element_count());
+        },
+    )?;
+    let walk = crate::fixtures::contracts::walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
 }
 
 #[test]
@@ -513,29 +669,52 @@ scenario = 'A contract with no test.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::language::interface::Language;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, FileVisit,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
+use strum::EnumCount as _;
 
-pub(crate) struct WalkPorts<S, I> {
+/// The ports the walk calls, which the edge injects.
+pub(crate) struct WalkPorts<S, I, C, L> {
+    /// The bridge between the visited file and the engine.
+    pub(crate) connection: C,
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
     pub(crate) syntax: S,
+    /// The measuring kit.
     pub(crate) instruments: I,
 }
 
-impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+where
+    S: SyntaxPort<I> + 'static,
+    I: Instruments,
+    C: Connection + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+{
     type Scratch = DemoScratch;
 
-    const KIND_COUNT: Count = Count(1);
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
+        ParseConfigurationIdentity::default()
     }
 
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
@@ -546,12 +725,12 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
+        crate::domain::language::constants::SKIPS
     }
 
     fn source_words(&self) -> SourceWords {
@@ -559,7 +738,7 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
+        crate::domain::language::constants::UNKNOWN_REASONS
     }
 
     fn uses_project(&self) -> ProjectUse {
@@ -568,11 +747,31 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
 
     fn walk(
         &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.ports
+            .syntax
+            .read(SyntaxSource(request.source.into()), tree);
+        let table = ryo_language::finished(tree);
+        let mut file = DemoFile {
+            table,
+            source: request.source,
+            file: request.file,
+        };
+        let mut source = self
+            .ports
+            .connection
+            .file_source::<Self, I>(&mut file, &self.ports.instruments);
+        visit.visit(FileFacts {
+            tree: table,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut source,
+        });
         Ok(())
     }
 }
@@ -591,60 +790,69 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, SourcePath,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
-/// The provider's policy or a file submitted for detection.
-#[derive(Clone, Copy, Debug)]
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
 enum Given {
-    Policy,
-    Read(&'static str),
+    Named,
+    Detected,
 }
 
 type Input = Given;
-type Value = ProjectUse;
+type Value = (ProjectUse, Recognition, usize, usize);
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ignores_project_context"),
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
         word: Word::Succeeds,
-        input: || Given::Policy,
-        expect: Expect::Value(ProjectUse::Ignores),
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
     },
     Case {
         name: CaseName("declines_an_unrecognized_file"),
         word: Word::Refuses,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
 ];
 
 fn subject(given: Input) -> Result<Value, Failure> {
-    if let Given::Read(path) = given {
-        let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
-        let mut reader = linked.walk().open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-        let mut symbols = ryo_language::Symbols::default();
-        reader.visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(path),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(b"source".as_slice()),
-                    fields: FieldRequest::Unwanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Unwanted,
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
             },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        )?;
-    }
-    Ok(crate::fixtures::contracts::walk().uses_project())
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| {
+            visits += 1;
+            elements = usize::from(file.tree.element_count());
+        },
+    )?;
+    let walk = crate::fixtures::contracts::walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
 }
 
 #[test]
@@ -681,60 +889,69 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, SourcePath,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
-/// The provider's policy or a file submitted for detection.
-#[derive(Clone, Copy, Debug)]
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
 enum Given {
-    Policy,
-    Read(&'static str),
+    Named,
+    Detected,
 }
 
 type Input = Given;
-type Value = ProjectUse;
+type Value = (ProjectUse, Recognition, usize, usize);
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ignores_project_context"),
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
         word: Word::Succeeds,
-        input: || Given::Policy,
-        expect: Expect::Value(ProjectUse::Ignores),
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
     },
     Case {
         name: CaseName("declines_an_unrecognized_file"),
         word: Word::Refuses,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
 ];
 
 fn subject(given: Input) -> Result<Value, Failure> {
-    if let Given::Read(path) = given {
-        let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
-        let mut reader = linked.walk().open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-        let mut symbols = ryo_language::Symbols::default();
-        reader.visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(path),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(b"source".as_slice()),
-                    fields: FieldRequest::Unwanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Unwanted,
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
             },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        )?;
-    }
-    Ok(crate::fixtures::contracts::walk().uses_project())
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| {
+            visits += 1;
+            elements = usize::from(file.tree.element_count());
+        },
+    )?;
+    let walk = crate::fixtures::contracts::walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
 }
 
 #[test]
@@ -771,29 +988,52 @@ scenario = 'A contract test with a row of a case word that has no runner.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::language::interface::Language;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, FileVisit,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
+use strum::EnumCount as _;
 
-pub(crate) struct WalkPorts<S, I> {
+/// The ports the walk calls, which the edge injects.
+pub(crate) struct WalkPorts<S, I, C, L> {
+    /// The bridge between the visited file and the engine.
+    pub(crate) connection: C,
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
     pub(crate) syntax: S,
+    /// The measuring kit.
     pub(crate) instruments: I,
 }
 
-impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+where
+    S: SyntaxPort<I> + 'static,
+    I: Instruments,
+    C: Connection + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+{
     type Scratch = DemoScratch;
 
-    const KIND_COUNT: Count = Count(1);
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
+        ParseConfigurationIdentity::default()
     }
 
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
@@ -804,12 +1044,12 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
+        crate::domain::language::constants::SKIPS
     }
 
     fn source_words(&self) -> SourceWords {
@@ -817,7 +1057,7 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
+        crate::domain::language::constants::UNKNOWN_REASONS
     }
 
     fn uses_project(&self) -> ProjectUse {
@@ -826,11 +1066,31 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
 
     fn walk(
         &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.ports
+            .syntax
+            .read(SyntaxSource(request.source.into()), tree);
+        let table = ryo_language::finished(tree);
+        let mut file = DemoFile {
+            table,
+            source: request.source,
+            file: request.file,
+        };
+        let mut source = self
+            .ports
+            .connection
+            .file_source::<Self, I>(&mut file, &self.ports.instruments);
+        visit.visit(FileFacts {
+            tree: table,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut source,
+        });
         Ok(())
     }
 }
@@ -842,66 +1102,75 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
-    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, SourcePath,
+    ByteSlice, FieldRequest, FileId, LanguageNaming, NoteRequest, ProjectUse, Recognition, SourcePath, TreeRead as _,
     VisitRequest, WalkError, WalkRequest, WordRequest,
 };
 
-/// The provider's policy or a file submitted for detection.
-#[derive(Clone, Copy, Debug)]
+/// How the caller selects the language for a path without an extension.
+#[derive(Clone, Copy)]
 enum Given {
-    Policy,
-    Read(&'static str),
+    Named,
+    Detected,
 }
 
 type Input = Given;
-type Value = ProjectUse;
+type Value = (ProjectUse, Recognition, usize, usize);
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: CaseName("ignores_project_context"),
+        name: CaseName("explicitly_named_language_visits_the_finished_tree_once"),
         word: Word::Succeeds,
-        input: || Given::Policy,
-        expect: Expect::Value(ProjectUse::Ignores),
+        input: || Given::Named,
+        expect: Expect::Value((ProjectUse::Ignores, Recognition::Declines, 1, 2)),
     },
     Case {
         name: CaseName("declines_an_unrecognized_file"),
         word: Word::Refuses,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
     Case {
         name: CaseName("rejects"),
         word: Word::Rejects,
-        input: || Given::Read("source"),
+        input: || Given::Detected,
         expect: Expect::Error(WalkError::Unsupported),
     },
 ];
 
 fn subject(given: Input) -> Result<Value, Failure> {
-    if let Given::Read(path) = given {
-        let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
-        let mut reader = linked.walk().open();
-        let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
-        let mut symbols = ryo_language::Symbols::default();
-        reader.visit(
-            VisitRequest {
-                request: WalkRequest {
-                    path: SourcePath::from(path),
-                    file: FileId::from(0_u32),
-                    source: ByteSlice::from(b"source".as_slice()),
-                    fields: FieldRequest::Unwanted,
-                },
-                naming: LanguageNaming::Detected,
-                notes: NoteRequest::Unwanted,
-                words: WordRequest::Unwanted,
+    let naming = match given {
+        Given::Named => LanguageNaming::Named,
+        Given::Detected => LanguageNaming::Detected,
+    };
+    let path = SourcePath::from("source");
+    let linked = crate::linked(QuietKit).map_err(|_err| WalkError::Library)?;
+    let mut reader = linked.walk().open();
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut symbols = ryo_language::Symbols::default();
+    let mut visits = 0_usize;
+    let mut elements = 0_usize;
+    reader.visit(
+        VisitRequest {
+            request: WalkRequest {
+                path,
+                file: FileId::from(0_u32),
+                source: ByteSlice::from(b"source".as_slice()),
+                fields: FieldRequest::Unwanted,
             },
-            &mut tree,
-            &mut symbols,
-            &mut |_, _| {},
-        )?;
-    }
-    Ok(crate::fixtures::contracts::walk().uses_project())
+            naming,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        },
+        &mut tree,
+        &mut symbols,
+        &mut |file, _| {
+            visits += 1;
+            elements = usize::from(file.tree.element_count());
+        },
+    )?;
+    let walk = crate::fixtures::contracts::walk();
+    Ok((walk.uses_project(), walk.recognizes(path), visits, elements))
 }
 
 #[test]
@@ -924,29 +1193,52 @@ scenario = 'A contract test runs an empty table of cases.'
 given.files.'src/inbound/use_cases/walk/use_case.rs' = '''
 //! The `walk` use case implementing `ryo_language::walk::interface::WalkUseCase`.
 
+use crate::domain::extras::types::Extra;
+use crate::domain::file_view::types::{DemoFile, DemoScratch, DemoWalk};
+use crate::domain::language::interface::Language;
+use crate::domain::nodes::types::Node;
+use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::interface::SyntaxPort;
+use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    Count, Expansions, FileRelation, FileTreeWriter, FileVisit,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
     OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
     SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
+use strum::EnumCount as _;
 
-pub(crate) struct WalkPorts<S, I> {
+/// The ports the walk calls, which the edge injects.
+pub(crate) struct WalkPorts<S, I, C, L> {
+    /// The bridge between the visited file and the engine.
+    pub(crate) connection: C,
+    /// The provider's path recognition policy.
+    pub(crate) language: L,
+    /// The parser adapter.
     pub(crate) syntax: S,
+    /// The measuring kit.
     pub(crate) instruments: I,
 }
 
-impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
+impl<S, I, C, L> WalkUseCase for DemoWalk<WalkPorts<S, I, C, L>>
+where
+    S: SyntaxPort<I> + 'static,
+    I: Instruments,
+    C: Connection + Send + Sync + 'static,
+    L: Language + Send + Sync + 'static,
+{
     type Scratch = DemoScratch;
 
-    const KIND_COUNT: Count = Count(1);
+    const KIND_COUNT: Count =
+        count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
+        ParseConfigurationIdentity::default()
     }
 
     fn includes_expansions(&self, _relation: Relation) -> Expansions {
@@ -957,12 +1249,12 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
         &[]
     }
 
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Declines
+    fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
+        self.ports.language.recognizes(path)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
+        crate::domain::language::constants::SKIPS
     }
 
     fn source_words(&self) -> SourceWords {
@@ -970,7 +1262,7 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
     }
 
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
+        crate::domain::language::constants::UNKNOWN_REASONS
     }
 
     fn uses_project(&self) -> ProjectUse {
@@ -979,11 +1271,31 @@ impl<S, I> WalkUseCase for DemoWalk<WalkPorts<S, I>> {
 
     fn walk(
         &self,
-        _request: WalkRequest<'_>,
-        _tree: &mut FileTreeWriter<'_, I>,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
         _scratch: &mut Self::Scratch,
-        _visit: &mut impl FileVisit<Instruments = I>,
+        visit: &mut impl FileVisit<Instruments = I>,
     ) -> Result<(), WalkError> {
+        self.ports
+            .syntax
+            .read(SyntaxSource(request.source.into()), tree);
+        let table = ryo_language::finished(tree);
+        let mut file = DemoFile {
+            table,
+            source: request.source,
+            file: request.file,
+        };
+        let mut source = self
+            .ports
+            .connection
+            .file_source::<Self, I>(&mut file, &self.ports.instruments);
+        visit.visit(FileFacts {
+            tree: table,
+            source: request.source,
+            file: request.file,
+            path: request.path,
+            facts: &mut source,
+        });
         Ok(())
     }
 }
