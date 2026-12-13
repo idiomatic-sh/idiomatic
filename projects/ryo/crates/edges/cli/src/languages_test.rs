@@ -2,7 +2,7 @@
 //! declarations, not a list a test hands in.
 
 use instrumentation::Off;
-use ryo_language::{LanguagePort as _, RootPath};
+use ryo_language::RootPath;
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
 use ryo_ryoql::{QueryView, RyoQlQuery};
@@ -105,7 +105,7 @@ fn the_linked_languages_declare_their_directories() {
         .connect()
         .expect("all nine languages link");
     assert_eq!(
-        registered.port.connections().len(),
+        registered.languages.0.len(),
         9_usize,
         "all nine v2 languages are linked"
     );
@@ -156,7 +156,7 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         .connect()
         .expect("all registered languages link");
 
-    for connection in registered.port.connections() {
+    for connection in &registered.languages.0 {
         let lang_name: &str = connection.name().as_ref();
         let (path, source) = clean_sample_for(lang_name);
         let mut reader = connection.walk().open();

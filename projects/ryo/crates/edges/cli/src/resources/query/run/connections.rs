@@ -391,13 +391,15 @@ impl<S: Scan> WholeFileWorker<S::Store, S::Locate, S::Host, S::Project> for CliW
 
 /// Opener registry indexing the registered language connections by [`LanguageNumber`].
 #[derive(Clone, Debug)]
-pub(crate) struct CliOpeners<I> {
+pub(crate) struct CliOpeners<L> {
     /// Registered connections in provider order, matching `LanguagePortService`.
-    pub(super) registered: Arc<ryo_language::LanguagePortService<I>>,
+    pub(super) registered: Arc<L>,
 }
 
-impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S>
-    for CliOpeners<S::Instruments>
+impl<S, L> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S> for CliOpeners<L>
+where
+    S: Scan,
+    L: LanguagePort<Instruments = S::Instruments>,
 {
     type Instruments = S::Instruments;
     type Worker<'s>

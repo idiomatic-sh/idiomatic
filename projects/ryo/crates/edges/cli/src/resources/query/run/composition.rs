@@ -14,9 +14,7 @@ use ryo_engine::{
     ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts,
     ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
-use ryo_language::{
-    LanguageConnection, LanguagePort as _, LanguagePortService, RootPath, SymbolTableService,
-};
+use ryo_language::{LanguageConnection, LanguagePortService, RootPath, SymbolTableService};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
@@ -242,7 +240,7 @@ impl<I: Instruments> ScanEnv for CliScanEnv<I> {
     type Project = CliProjectPopulation<I>;
     type Stores = CliStores<I>;
     type Locate = LocateService<I>;
-    type Openers = CliOpeners<I>;
+    type Openers = CliOpeners<LanguagePortService<I>>;
     type ScreeningPass = ScreeningPassService<CliPassEnv<I>>;
     type Run = CliRun<I>;
     type Bind = BindService<CliBind<I>>;
@@ -381,6 +379,8 @@ struct ScanBuildInputs<I>
 where
     I: Instruments,
 {
+    /// Language port shared by openers and cross-file execution.
+    port: Arc<LanguagePortService<I>>,
     /// Shared plan lowerer.
     lower: SharedLower<LowerService<CliLower<I>>>,
     /// Prepared operator builder.
@@ -439,7 +439,7 @@ where
         operators: inputs.operators,
         symbols: SymbolTableService,
         openers: CliOpeners {
-            registered: Arc::clone(&registered.port),
+            registered: inputs.port,
         },
         dictionaries: registered.dictionaries.clone(),
         trees: registered.trees.clone(),
@@ -546,7 +546,7 @@ where
     S: SchedulerPort + 'static,
 {
     let kit = registered.kit.clone();
-    let named = collect_named_declarations(registered.port.connections())
+    let named = collect_named_declarations(&registered.languages.0)
         .map_err(|reason| RowsError::Query { reason })?;
     let ProbedMemory {
         shared: shared_memory,
@@ -558,7 +558,8 @@ where
         captured: captured_budget,
     };
 
-    let language = SharedLanguage(Arc::clone(&registered.port));
+    let languages = registered.languages.clone();
+    let language = SharedLanguage(Arc::new(LanguagePortService::new(languages, kit.clone())));
     let tools = build_query_tools(&kit);
 
     let loader = LoadService::<CliLoad<I>>::new(
@@ -588,6 +589,7 @@ where
     let locate = LocateService::new(kit.clone());
     let scan = build_scan(
         ScanBuildInputs {
+            port: Arc::clone(&language.0),
             lower: tools.lower,
             prepare: tools.prepare,
             run: tools.run.clone(),

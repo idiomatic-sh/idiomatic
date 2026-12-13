@@ -19,15 +19,14 @@ use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
-    LanguagePort as _, LanguagePortService, Languages, NumberedWalk, ProjectEngine,
+    Languages, NumberedWalk, ProjectEngine,
 };
-use std::sync::Arc;
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
 pub(crate) struct Registered<I> {
     /// Ordered connections shared by validation, scan and cross-file execution.
-    pub(crate) port: Arc<LanguagePortService<I>>,
+    pub(crate) languages: Languages<I>,
     /// Dictionary factory selected for every walk and worker.
     pub(crate) dictionaries: ryo_language::DictionaryFactory<I>,
     /// Factory for the worker trees.
@@ -39,8 +38,8 @@ pub(crate) struct Registered<I> {
 impl<I: Instruments> Registered<I> {
     /// Directory exclusions declared by the registered languages in stable order.
     pub(crate) fn skipped(&self) -> std::collections::BTreeSet<&'static str> {
-        self.port
-            .connections()
+        self.languages
+            .0
             .iter()
             .flat_map(|language| language.walk().skips())
             .map(|directory| <&'static str>::from(*directory))
@@ -103,10 +102,7 @@ impl<I: Instruments> LanguageRegistry<I> {
 
 /// The end of the generated file.
 const TAIL: &str = "        Ok(Registered {
-            port: Arc::new(LanguagePortService::new(
-                Languages(registrar.connections),
-                self.kit.clone(),
-            )),
+            languages: Languages(registrar.connections),
             dictionaries,
             trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
             kit: self.kit,
