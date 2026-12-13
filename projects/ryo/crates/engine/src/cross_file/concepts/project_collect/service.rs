@@ -141,7 +141,7 @@ impl DigestState {
     }
 }
 
-use ryo_relations::cells::interface::EncodedRows;
+use ryo_relations::form::interface::EncodedRows;
 use ryo_relations::row_writer::types::ReportScope;
 
 impl EncodedRows for ProjectRowCollector {

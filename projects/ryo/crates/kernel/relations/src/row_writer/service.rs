@@ -1,53 +1,35 @@
-//! Forward encoded rows and record delivery of partial reports.
+//! Deliver partial reports to the current batch destination.
 
-use super::types::{Missing, ReportScope, ReportText, RowKind};
-use crate::catalog::types::Relation;
-use crate::cells::interface::EncodedRows;
+use super::interface::{ReportDelivery, Rows};
+use super::types::{Missing, ReportScope, ReportText};
 use instrumentation::Instruments;
 
-/// Constructs a row kind from UTF-8 bytes.
-///
-/// # Panics
-///
-/// Invalid UTF-8 cannot name a catalog entry.
-#[must_use = "use the decoded catalog spelling"]
-pub const fn row_kind_literal<const N: usize>(
-    bytes: &'static super::types::RowKindBytes<N>,
-) -> RowKind {
-    super::types::wrap_row_kind(crate::catalog::service::checked_spelling(bytes))
+/// Records partial reports without adding a clock to ordinary row delivery.
+#[derive(Clone, Copy, Debug)]
+pub struct RowWriterService<I> {
+    /// Worker recording capability chosen at composition.
+    instruments: I,
 }
 
-/// Borrow the destination for one batch. Ordinary rows pass through without a clock.
-pub(crate) struct ReportWriter<'a, W, I> {
-    /// Destination for both words and diagnostics in their original order.
-    out: &'a mut W,
-    /// Instruments borrowed from the batch projector.
-    instruments: &'a I,
-}
-
-impl<'a, W: EncodedRows, I: Instruments> ReportWriter<'a, W, I> {
-    /// Bind the batch destination and the worker's measurement capability.
-    pub(crate) const fn new(out: &'a mut W, instruments: &'a I) -> Self {
-        Self { out, instruments }
+impl<I: Instruments> RowWriterService<I> {
+    /// Bind the worker's instruments for all batches it processes.
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<W: EncodedRows, I: Instruments> EncodedRows for ReportWriter<'_, W, I> {
-    #[inline]
-    fn words(&mut self, relation: Relation, words: &[ryo_table::CellWord]) {
-        self.out.words(relation, words);
-    }
-
-    fn report(
-        &mut self,
-        relation: Relation,
+impl<I: Instruments> ReportDelivery for RowWriterService<I> {
+    fn deliver<R>(
+        &self,
+        out: &mut impl Rows<R>,
         scope: ReportScope,
         report: ReportText<'_>,
         missing: Missing,
     ) {
         self.instruments
-            .measure(super::constants::PARTIAL.into(), || {
-                self.out.report(relation, scope, report, missing);
+            .measure(super::constants::PARTIAL.into(), || match scope {
+                ReportScope::Project => out.partial(report, missing),
+                ReportScope::File(file) => out.partial_at(file, report, missing),
             });
     }
 }

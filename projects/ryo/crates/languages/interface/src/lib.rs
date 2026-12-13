@@ -139,7 +139,6 @@ pub use ryo_operators::{
 };
 pub use ryo_relations::catalog::service::name_ref_literal;
 pub use ryo_relations::cells::service::{file_id_from_le_bytes, integer_from_le_bytes};
-pub use ryo_relations::row_writer::service::row_kind_literal;
 pub use ryo_relations::terms::service::{
     reason_name_literal, symbol_from_le_bytes, unknown_reason_from_le_bytes,
 };

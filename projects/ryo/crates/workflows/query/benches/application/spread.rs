@@ -221,6 +221,11 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<InnerOff>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = RunService<
         KernelsService<CompareService<InnerOff>, InnerOff>,
         StopsService<InnerOff>,
@@ -363,6 +368,11 @@ where
             spread: SchedulerCrossFileSpread::new(sched, state.kit.clone()),
             budget: UnboundedBudget::new(InnerOff),
             missing: ReplayMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(InnerOff),
+                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
+                InnerOff,
+            ),
             instruments: InnerOff,
         });
         let root = RootPath::from("/repo".to_owned());

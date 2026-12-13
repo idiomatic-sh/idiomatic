@@ -159,6 +159,11 @@ where
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
     type Locate = LocateService<Off>;
     type Spread = SchedulerCrossFileSpread<S, Recorder>;
@@ -194,6 +199,11 @@ where
         spread: SchedulerCrossFileSpread::new(scheduler, recorder),
         budget,
         missing: EmptyMissing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
         instruments: Off,
     })
 }

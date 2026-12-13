@@ -21,14 +21,6 @@ fn embedded_coverage_depends_on_language_expansions() {
     );
 }
 
-#[test]
-fn optionality_changes_only_the_stored_flag() {
-    use super::service::optionality_flag;
-    use crate::{Flag, Optionality};
-    assert_eq!(optionality_flag(Optionality::Optional), Flag::Raised);
-    assert_eq!(optionality_flag(Optionality::Required), Flag::Lowered);
-}
-
 /// Each item's declared form determines its two effective coverage answers.
 #[test]
 fn own_tree_coverage_matches_every_declared_form_and_expansion() {
@@ -65,12 +57,12 @@ fn relation_row_checks_reject_reordering_extra_cells_and_short_rows() {
     }
 }
 
-use super::service::TypedBatchProjector;
-use crate::cells::interface::{EncodedRows, ProjectRows as _, TypedBatch};
+use super::service::FormService;
 use crate::cells::service::RowEncoder;
 use crate::filesystem_line_count::FilesystemLineCountRow;
+use crate::form::interface::{EncodedRows, ProjectRows as _, TypedBatch};
 use crate::row_writer::types::ReportScope;
-use crate::{CellsService, FileId, Missing, ReportText, RowWriter, Rows};
+use crate::{FileId, Missing, ReportText, RowWriter, Rows};
 struct Batch;
 impl TypedBatch for Batch {
     fn drain(&mut self, out: &mut impl RowWriter) {
@@ -130,20 +122,57 @@ impl EncodedRows for Sink {
 #[test]
 fn typed_batches_preserve_partial_scope_and_row_order() {
     let kit = instrumentation::recording::Recorder::default();
-    let projector = TypedBatchProjector::new(RowEncoder::new(kit.clone()), kit.clone());
+    let projector = FormService::new(
+        RowEncoder::new(kit.clone()),
+        crate::row_writer::service::RowWriterService::new(kit.clone()),
+        kit.clone(),
+    );
     let mut sink = Sink::default();
     projector.project_rows(&mut Batch, &mut sink);
     assert_eq!(
         sink.0,
         ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
     );
-    let mut direct = Sink::default();
-    CellsService.project_rows(&mut Batch, &mut direct);
-    assert_eq!(direct.0, sink.0);
+
     let snapshot = kit.snapshot().expect("batch completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.row_writer.partial"].calls, 2);
     assert_eq!(points.len(), 3);
     assert_eq!(points["relations.cells.encode-row"].calls, 2);
     assert_eq!(points["relations.form.project"].calls, 1);
+}
+
+struct ObservedDelivery<'a>(&'a std::cell::RefCell<Vec<ReportScope>>);
+
+impl crate::row_writer::interface::ReportDelivery for ObservedDelivery<'_> {
+    fn deliver<R>(
+        &self,
+        out: &mut impl Rows<R>,
+        scope: ReportScope,
+        report: ReportText<'_>,
+        missing: Missing,
+    ) {
+        self.0.borrow_mut().push(scope);
+        match scope {
+            ReportScope::Project => out.partial(report, missing),
+            ReportScope::File(file) => out.partial_at(file, report, missing),
+        }
+    }
+}
+
+#[test]
+fn projection_uses_the_selected_delivery_for_both_report_scopes() {
+    let scopes = std::cell::RefCell::default();
+    let kit = instrumentation::Off;
+    let projector = FormService::new(RowEncoder::new(kit), ObservedDelivery(&scopes), kit);
+    let mut sink = Sink::default();
+    projector.project_rows(&mut Batch, &mut sink);
+    assert_eq!(
+        scopes.into_inner(),
+        [ReportScope::Project, ReportScope::File(FileId::from(4))]
+    );
+    assert_eq!(
+        sink.0,
+        ["None missing", "[4, 19]", "Some(4) short", "[8, 9]"]
+    );
 }

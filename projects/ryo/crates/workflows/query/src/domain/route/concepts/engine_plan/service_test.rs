@@ -701,7 +701,16 @@ impl ScreeningPassEnv for FullPassEnv {
     type Instruments = Off;
 }
 
-type FullProjectPopulation = ProjectPopulation<FakeAnswers, Off, SymbolTableService>;
+type FullProjectPopulation = ProjectPopulation<
+    FakeAnswers,
+    Off,
+    SymbolTableService,
+    ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Off>,
+        ryo_relations::row_writer::service::RowWriterService<Off>,
+        Off,
+    >,
+>;
 type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
 pub(crate) struct FullWorker<'s> {
@@ -796,6 +805,11 @@ impl CrossFileEnv for FullCfEnv {
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
     type Run = FullRun;
     type Locate = LocateService<Off>;
     type Spread = SerialSpread<Off>;
@@ -873,6 +887,11 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
         spread: SerialSpread::new(Off),
         budget: UnboundedBudget::new(Off),
         missing: NoopMissing,
+        projector: ryo_relations::form::service::FormService::new(
+            ryo_relations::cells::service::RowEncoder::new(Off),
+            ryo_relations::row_writer::service::RowWriterService::new(Off),
+            Off,
+        ),
         instruments: Off,
     })
 }

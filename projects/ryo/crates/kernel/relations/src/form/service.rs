@@ -117,19 +117,15 @@ macro_rules! relation_row {
     };
 }
 
-use crate::catalog::types::{
-    Column, ColumnKeyness, Expansions, FactForm, NodeExtent, Relation, RowScope, TreeCoverage,
-    TreeReading,
-};
+use crate::catalog::types::{Column, Relation};
 
-use super::interface::Form;
 use crate::catalog::collections::relations::interface::{ErasedColumns, RelationsItem};
 use crate::cells::types::Flag;
 use crate::terms::service::term_symbol;
 use crate::terms::types::Optionality;
 
 /// Convert the declared dependency optionality to its stored flag.
-pub(super) fn optionality_flag(optionality: Optionality) -> Flag {
+fn optionality_flag(optionality: Optionality) -> Flag {
     match optionality {
         Optionality::Optional => Flag::Raised,
         Optionality::Required => Flag::Lowered,
@@ -143,62 +139,11 @@ macro_rules! implement_rows {
     };
 }
 each_relation!(implement_rows);
-/// Implement form lookup through the relation declarations.
-macro_rules! form_service {
-    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
-        impl Form for crate::catalog::service::CatalogService {
-            fn fact_form(&self, relation: Relation) -> FactForm {
-                match relation { $($(Relation::$item => crate::$module::$item::FORM,)*)* }
-            }
-            fn scope_of(&self, relation: Relation) -> RowScope {
-                match relation { $($(Relation::$item => crate::$module::$item::SCOPE,)*)* }
-            }
-            fn key_columns(&self, relation: Relation) -> &'static [Column] {
-                match relation { $($(Relation::$item => crate::$module::$item::KEYS,)*)* }
-            }
-            fn is_key(&self, column: Column) -> ColumnKeyness {
-                const UNIQUE: &[Option<core::num::NonZeroU32>] = &[$($(crate::$module::$item::UNIQUE_ORDINAL,)*)*];
-                let relation = crate::Catalog::relation_of(self, column);
-                let index = usize::from(crate::Catalog::number_of(self, relation));
-                let Some(key) = UNIQUE.get(index).copied().flatten() else { return ColumnKeyness::Plain; };
-                let ordinal = match column {
-                    $($( Column::$item(typed) => crate::$module::$item::ordinal(typed), )*)*
-                };
-                let unique = key.get() == u32::from(ordinal) + 1;
-                if unique { ColumnKeyness::Key } else { ColumnKeyness::Plain }
-            }
-            fn effective_extent(&self, extent: NodeExtent, expansions: Expansions) -> NodeExtent {
-                match expansions { Expansions::Included => extent, Expansions::Excluded => NodeExtent::Own }
-            }
-            fn covers_own_tree_for(&self,relation: Relation,expansions: Expansions) -> TreeCoverage {
-                match relation {
-                    $($(Relation::$item => match crate::$module::$item::FORM {
-                        FactForm::NodeTable(NodeExtent::Own) => TreeCoverage::OwnTree,
-                        FactForm::NodeTable(NodeExtent::Embedded) if expansions == Expansions::Excluded => TreeCoverage::OwnTree,
-                        FactForm::NodeTable(NodeExtent::Embedded) | FactForm::Filled { .. } => TreeCoverage::NotOwnTree,
-                    },)*)*
-                }
-            }
-            fn tree_reading(&self,relation: Relation) -> TreeReading {
-                match relation {
-                    Relation::SyntaxTree | Relation::SemanticSyntax => TreeReading::Nodes,
-                    Relation::SyntaxChild | Relation::SemanticChild => TreeReading::Edges,
-                    Relation::SourceLocation => TreeReading::Places,
-                    Relation::TokenLink => TreeReading::TokenLinks,
-                    _ => TreeReading::Filled,
-                }
-            }
-        }
-    };
-}
-each_relation!(form_service);
-
+use super::interface::{EncodedRows, ProjectRows, TypedBatch};
 use super::types::ProjectionPoint;
 use crate::cells::interface::EncodeRow;
-use crate::cells::interface::{EncodedRows, ProjectRows, TypedBatch};
 use crate::cells::types::FileId;
-use crate::row_writer::interface::Rows;
-use crate::row_writer::service::ReportWriter;
+use crate::row_writer::interface::{ReportDelivery, Rows};
 use crate::row_writer::types::ReportScope;
 use crate::row_writer::types::{Missing, ReportText};
 
@@ -210,30 +155,36 @@ impl From<ProjectionPoint> for instrumentation::PointName {
 
 /// Project typed rows into a worker's existing staging buffers.
 #[derive(Clone, Copy, Debug)]
-pub struct TypedBatchProjector<E, I> {
+pub struct FormService<E, D, I> {
     /// Typed row encoder for the admitted catalog.
     encoder: E,
+    /// Delivery of partial reports to this batch's destination.
+    reports: D,
     /// Worker measurement capability.
     instruments: I,
 }
-impl<E: EncodeRow, I: instrumentation::Instruments> TypedBatchProjector<E, I> {
-    /// Bind a row encoder and the worker's instruments.
-    pub const fn new(encoder: E, instruments: I) -> Self {
+impl<E: EncodeRow, D: ReportDelivery, I: instrumentation::Instruments> FormService<E, D, I> {
+    /// Bind the worker's encoder, report delivery and instruments.
+    pub const fn new(encoder: E, reports: D, instruments: I) -> Self {
         Self {
             encoder,
+            reports,
             instruments,
         }
     }
 }
 
-impl<E: EncodeRow, I: instrumentation::Instruments> ProjectRows for TypedBatchProjector<E, I> {
+impl<E: EncodeRow, D: ReportDelivery, I: instrumentation::Instruments> ProjectRows
+    for FormService<E, D, I>
+{
     #[inline]
     fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
         self.instruments.measure(ProjectionPoint::Batch.into(), || {
-            batch.drain(&mut Projection {
+            let sink = Projection {
                 encoder: &self.encoder,
-                out: &mut ReportWriter::new(out, &self.instruments),
-            });
+                out,
+            };
+            batch.drain(&mut Reporting::with(&self.reports, sink));
         });
     }
 }
@@ -268,8 +219,34 @@ macro_rules! project_items {
 }
 each_relation!(project_items);
 
-impl<C: crate::cells::interface::Cells> ProjectRows for C {
-    fn project_rows(&self, batch: &mut impl TypedBatch, out: &mut impl EncodedRows) {
-        batch.drain(&mut Projection { encoder: self, out });
+/// Couple the partial-report service to this batch's typed sink.
+struct Reporting<'a, D, W> {
+    /// The worker's selected delivery service.
+    reports: &'a D,
+    /// The row encoder and destination for this drain.
+    sink: W,
+}
+
+impl<'a, D, W> Reporting<'a, D, W> {
+    /// Borrow the configured report service for the lifetime of this drain.
+    pub(crate) const fn with(reports: &'a D, sink: W) -> Self {
+        Self { reports, sink }
+    }
+}
+
+impl<R, D: ReportDelivery, W: Rows<R>> Rows<R> for Reporting<'_, D, W> {
+    #[inline]
+    fn write(&mut self, row: R) {
+        self.sink.write(row);
+    }
+
+    fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
+        self.reports
+            .deliver::<R>(&mut self.sink, ReportScope::Project, report, missing);
+    }
+
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
+        self.reports
+            .deliver::<R>(&mut self.sink, ReportScope::File(file), report, missing);
     }
 }

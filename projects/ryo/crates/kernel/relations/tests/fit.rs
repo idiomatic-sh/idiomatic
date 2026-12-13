@@ -35,7 +35,6 @@ fn submit(writer: &mut dyn RowWriter, row: SyntaxChildRow, file: FileId, missing
 
 #[test]
 fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
-    const FIELD_KIND: RowKind = ryo_relations::row_writer::service::row_kind_literal(b"field");
     const ORDINAL: ryo_relations::Integer =
         ryo_relations::cells::service::integer_from_le_bytes(7_i64.to_le_bytes());
     let file = FileId::from(19);
@@ -47,7 +46,7 @@ fn a_project_writer_accepts_a_typed_row_and_file_scoped_partial() {
         file,
     };
     let mut sink = FileSink::default();
-    submit(&mut sink, row, file, Missing::Kind(FIELD_KIND));
+    submit(&mut sink, row, file, Missing::Kind("field".into()));
     assert_eq!(sink.total_rows, 1);
     assert_eq!(
         sink.partials,

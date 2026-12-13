@@ -101,7 +101,12 @@ impl ScanWorkers for AllocScan {
     type Locate = LocateService<AllocOff>;
     type Store = AllocStore;
     type Host = RequestHosts;
-    type Project = ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService>;
+    type Project = ProjectPopulation<
+        AllocAnswers,
+        AllocOff,
+        SymbolTableService,
+        <AllocCrossFile as CrossFile>::Projector,
+    >;
     type Shared<'p>
         = ()
     where
@@ -235,13 +240,18 @@ impl CrossFile for AllocCrossFile {
     type Host = RequestHosts;
     type Instruments = AllocOff;
     type Symbols = SymbolTableService;
+    type Projector = ryo_relations::form::service::FormService<
+        ryo_relations::cells::service::RowEncoder<Self::Instruments>,
+        ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
 
     fn project_population<O>(
         &self,
         _programs: &ryo_programs::Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService>
+    ) -> ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService, Self::Projector>
     where
         O: FileProject,
     {
@@ -254,6 +264,7 @@ impl CrossFile for AllocCrossFile {
             type Description = DescriptionService;
             type Operators = OperatorCatalogService<AllocOff>;
             type Symbols = SymbolTableService;
+            type Projector = <AllocCrossFile as CrossFile>::Projector;
             type Run = RunService<
                 KernelsService<CompareService<AllocOff>, AllocOff>,
                 StopsService<AllocOff>,
@@ -281,6 +292,11 @@ impl CrossFile for AllocCrossFile {
             spread: SerialSpread::new(AllocOff),
             budget: UnboundedBudget::new(AllocOff),
             missing: AllocMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(AllocOff),
+                ryo_relations::row_writer::service::RowWriterService::new(AllocOff),
+                AllocOff,
+            ),
             instruments: AllocOff,
         });
         let empty = programs(

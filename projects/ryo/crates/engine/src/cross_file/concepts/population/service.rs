@@ -40,9 +40,6 @@ use ryo_language::{
 };
 use ryo_operators::RuleOrdinal;
 use ryo_programs::Programs;
-use ryo_relations::cells::interface::ProjectRows as _;
-use ryo_relations::cells::service::RowEncoder;
-use ryo_relations::form::service::TypedBatchProjector;
 use ryo_relations::{
     Catalog, Description, FileId, NameRef, Relation, RelationLookup, RelationNotes, RowScope,
 };
@@ -167,11 +164,12 @@ impl VisitContext {
     }
 }
 
-impl<K, I, Sym> ProjectPopulation<K, I, Sym>
+impl<K, I, Sym, P> ProjectPopulation<K, I, Sym, P>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
     /// Answers whether `rule` may read the project per file (`PerFile`) or only in the cross-file
     /// run (`WholeProject`).
@@ -299,7 +297,7 @@ fn fill_empty_visits<W>(
 
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
-pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
+pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Shared table store factory.
@@ -313,25 +311,28 @@ pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
     /// Relation description metadata (`needs_notes`).
     description: Desc,
     /// Project typed rows into the existing staging buffers.
-    projector: TypedBatchProjector<RowEncoder<I>, I>,
+    projector: P,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<L, F, Cat, Desc, Sym, I> fmt::Debug for ProjectPopulationService<L, F, Cat, Desc, Sym, I> {
+impl<L, F, Cat, Desc, Sym, I, P> fmt::Debug
+    for ProjectPopulationService<L, F, Cat, Desc, Sym, I, P>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ProjectPopulationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I> ProjectPopulationService<L, F, Cat, Desc, Sym, I>
+impl<L, F, Cat, Desc, Sym, I, P> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P>
 where
     L: LanguagePort,
     F: StoreFactory,
     Cat: Catalog,
     Desc: Description,
     Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
     I: Instruments + Clone,
 {
     /// Constructs a per-file project population service owning its collaborators.
@@ -341,7 +342,7 @@ where
         catalog: Arc<Cat>,
         description: Desc,
         symbols: Arc<Sym>,
-        projector: TypedBatchProjector<RowEncoder<I>, I>,
+        projector: P,
         instruments: I,
     ) -> Self {
         let writers = ProjectWriterService::new(Arc::clone(&catalog), Arc::clone(&symbols));
@@ -363,7 +364,7 @@ where
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: &ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym>
+    ) -> ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P>
     where
         O: FileProject,
     {
@@ -826,11 +827,12 @@ where
     }
 }
 
-impl<K, I, Sym> ProjectTables for ProjectPopulation<K, I, Sym>
+impl<K, I, Sym, P> ProjectTables for ProjectPopulation<K, I, Sym, P>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
     Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync,
 {
     fn reads_in_visit(&self) -> NoteRequest {
         if self.visit.is_some() {

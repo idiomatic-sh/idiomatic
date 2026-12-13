@@ -42,6 +42,7 @@ pub trait RowsEnv: Send + Sync {
                 <<Self::CrossFile as CrossFile>::Store as PackTables>::Packed,
                 <Self::CrossFile as CrossFile>::Instruments,
                 <Self::CrossFile as CrossFile>::Symbols,
+                <Self::CrossFile as CrossFile>::Projector,
             >,
         >;
     /// Linked languages port.

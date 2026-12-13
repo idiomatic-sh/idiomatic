@@ -511,7 +511,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDeclarations
                     {
                         rows.partial(
                             ReportText::from(NAME_LIKE_CONSTANT),
-                            Missing::Kind(VARIABLE),
+                            Missing::Kind(VARIABLE.into()),
                         );
                     }
                 }
