@@ -10,8 +10,7 @@ use ryo_engine::{ExecutablePermission, HostTables as _};
 use ryo_language::FilePath;
 use ryo_operators::HostedNumber;
 use ryo_relations::{FileId, HostColumnName, HostKind, HostRelationName, HostedColumn};
-use ryo_symbols::FrozenDictionary;
-use ryo_symbols::intern::service::layer;
+use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary};
 use ryo_table::CellWord;
 use std::collections::BTreeMap;
 
@@ -175,7 +174,7 @@ fn request_hosts_fills_file_number_and_text_columns() {
     );
     assert_eq!(hosts.shapes().len(), 1_usize, "one host shape built");
 
-    let mut dict = layer(&FrozenDictionary::default());
+    let mut dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let mut sink = CaptureSink::default();
     let () = hosts
         .fill(HostedNumber::from(0_u32), &mut dict, &mut sink)

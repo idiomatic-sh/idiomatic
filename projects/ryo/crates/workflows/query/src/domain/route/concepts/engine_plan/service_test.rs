@@ -245,7 +245,7 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
 pub(crate) struct ExtWalk;
 
 pub(crate) struct ExtFileState<'f> {
-    tree: &'f FileTree,
+    tree: &'f FileTree<Off>,
     file: FileId,
     source: &'f [u8],
 }
@@ -288,6 +288,7 @@ macro_rules! all_but_function {
 }
 
 impl Fillers for ExtWalk {
+    type Instruments = Off;
     type File<'f> = ExtFileState<'f>;
     type Renderer = ryo_language::NoSyntaxRenderer;
     ryo_language::each_relation!(all_but_function);
@@ -295,7 +296,7 @@ impl Fillers for ExtWalk {
     fn function(
         instruments: &impl ryo_language::Instruments,
         file: &mut Self::File<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<Off>,
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
@@ -407,9 +408,9 @@ impl WalkUseCase for ExtWalk {
     fn walk(
         &self,
         request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_>,
+        tree: &mut FileTreeWriter<'_, Off>,
         _scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit,
+        visit: &mut impl FileVisit<Instruments = Off>,
     ) -> Result<(), WalkError> {
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
@@ -512,12 +513,13 @@ impl ProjectEngine for NoopProjectEngine {
 }
 
 pub(crate) struct ExtLanguagePort {
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<Off>>,
 }
 
 impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
-        let walk = NumberedWalk::new(ExtWalk, Off).expect("ext walk links");
+        let walk = NumberedWalk::new(ExtWalk, ryo_symbols::DictionaryFactory::new(Off), Off)
+            .expect("ext walk links");
         let conn = LanguageConnection::new(
             LanguageName::from("ext".to_owned()),
             LanguageBuild::from("ext-test-1".to_owned()),
@@ -531,7 +533,8 @@ impl ExtLanguagePort {
 }
 
 impl LanguagePort for ExtLanguagePort {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Off;
+    fn connections(&self) -> &[LanguageConnection<Off>] {
         &self.connections
     }
 
@@ -715,12 +718,13 @@ type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService
 
 pub(crate) struct FullWorker<'s> {
     scan: &'s ScanService<FullScanEnv>,
-    walk: &'s NumberedWalk<ExtWalk, Off>,
+    walk: &'s NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>,
 }
 
 impl WholeFileWorker<FakeStore, LocateService<Off>, RequestHosts, FullProjectPopulation>
     for FullWorker<'_>
 {
+    type Instruments = Off;
     fn scan<O>(
         &mut self,
         file: WorkerFile<
@@ -731,6 +735,7 @@ impl WholeFileWorker<FakeStore, LocateService<Off>, RequestHosts, FullProjectPop
             RequestHosts,
             FullProjectPopulation,
             O,
+            Off,
         >,
     ) -> ScanResult
     where
@@ -742,13 +747,16 @@ impl WholeFileWorker<FakeStore, LocateService<Off>, RequestHosts, FullProjectPop
 }
 
 pub(crate) struct FullOpeners {
-    walk: Arc<NumberedWalk<ExtWalk, Off>>,
+    walk: Arc<NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>>,
 }
 
 impl FullOpeners {
     fn new() -> Self {
         Self {
-            walk: Arc::new(NumberedWalk::new(ExtWalk, Off).expect("ext walk links")),
+            walk: Arc::new(
+                NumberedWalk::new(ExtWalk, ryo_symbols::DictionaryFactory::new(Off), Off)
+                    .expect("ext walk links"),
+            ),
         }
     }
 }
@@ -762,6 +770,7 @@ impl
         ScanService<FullScanEnv>,
     > for FullOpeners
 {
+    type Instruments = Off;
     type Worker<'s> = FullWorker<'s>;
 
     fn open<'s>(
@@ -792,6 +801,8 @@ impl ScanEnv for FullScanEnv {
     type Terms = TermsService;
     type Operators = OperatorCatalogService<Off>;
     type Symbols = SymbolTableService;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
     type Instruments = Off;
 }
 
@@ -815,6 +826,8 @@ impl CrossFileEnv for FullCfEnv {
     type Spread = SerialSpread<Off>;
     type Budget = UnboundedBudget<Off>;
     type Missing = NoopMissing;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
+    type Trees = ryo_tree::FileTreeFactory<Off>;
     type Instruments = Off;
 }
 
@@ -855,6 +868,8 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
         Off,
     );
     ScanService::new(ScanParts {
+        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         pass: ScreeningPassService::new(build_screen_service(), SymbolTableService, Off),
         run,
         stores: FakeStore,
@@ -872,6 +887,8 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
 
 pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
     CrossFileService::new(CrossFileParts {
+        dictionaries: ryo_symbols::DictionaryFactory::new(Off),
+        trees: ryo_tree::FileTreeFactory::new(Off),
         language: ExtLanguagePort::new(),
         stores: FakeStore,
         catalog: CatalogService,
@@ -896,7 +913,7 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
     })
 }
 
-fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary) -> Vec<LoadEntry> {
+fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary<Off>) -> Vec<LoadEntry> {
     let lower = build_lower_service();
     let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
     let mut entries = Vec::with_capacity(plan.rules.len());
@@ -967,7 +984,10 @@ pub(crate) struct FullProgramsLoad;
 
 impl Load for FullProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut dict = ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(Off),
+            &FrozenDictionary::default(),
+        );
         let absent = dict.reserve(TextBytes::from(&b""[..]));
         let relations = vec![
             PlanRelation {
