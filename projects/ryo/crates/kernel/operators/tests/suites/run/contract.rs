@@ -631,13 +631,16 @@ fn selected_predicate_is_bound_during_preparation() {
 }
 
 #[derive(Clone)]
-struct PatternChain(ops::FunctionItems);
+struct PatternChain(ops::FunctionItems, Arc<AtomicUsize>);
 impl<Owner> ops::ScalarSelection<Owner> for PatternChain
 where
     ops::FunctionItems: ops::ScalarSelection<Owner>,
 {
     fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
         use ops::Function;
+        if function == Function::GlobAny {
+            let _previous = self.1.fetch_add(1, Ordering::Relaxed);
+        }
         self.0.select(
             if matches!(function, Function::StartsWith | Function::GlobAny) {
                 Function::Matches
@@ -655,7 +658,7 @@ fn dynamic_pattern_binds_the_requested_name_once() {
     let mut work = scalar_work(
         column(),
         lower("^a."),
-        PatternChain(ops::FunctionItems::all()),
+        PatternChain(ops::FunctionItems::all(), Arc::default()),
     );
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
@@ -694,7 +697,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
 #[test]
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     use ops::Stops as _;
-    let items = PatternChain(ops::FunctionItems::all());
+    let items = PatternChain(ops::FunctionItems::all(), Arc::default());
     let compare = ops::CompareService::new(items.clone(), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
@@ -716,6 +719,8 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
         lower("never"),
         items.clone(),
     );
+    let requests = Arc::clone(&items.1);
+    let before = requests.load(Ordering::Relaxed);
     assert_eq!(
         ops::StopsService::new(items, Off).stopped(
             &file.plan,
@@ -725,6 +730,10 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
             &mut file.context
         ),
         ops::StopAnswer::Proceed
+    );
+    assert!(
+        requests.load(Ordering::Relaxed) > before,
+        "stop policy must consult the configured glob selector"
     );
     assert!(matches!(
         compare.bind(ops::Function::GlobAny, b"never".as_slice().into()),

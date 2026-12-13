@@ -121,6 +121,10 @@ fn swapped_shape_routes_only_the_selected_operator() {
     use crate::OperatorShape as _;
     let (_, project, union) = unary();
     let primary = test_worker::kernels(Off);
+    assert!(!matches!(
+        primary.shape_of(&project, &[]),
+        Err(OperatorFault::WrongBinding)
+    ));
     let normal_union = primary.shape_of(&union, &[]);
     assert!(!matches!(normal_union, Err(OperatorFault::WrongBinding)));
     let swapped = primary.with(OperatorName::Project, RefusingProject);
