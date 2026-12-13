@@ -327,3 +327,12 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Local verification | `9f0e622b9` binds project readers, path and catalog policies at provider construction. TypeScript fell from 512 to 460 findings and the full workspace from 4,977 to 4,925. All 52 removals concerned dependency selection or parameter passing. No additions. |
 | Checks | Formatting, strict Clippy on TypeScript and CLI, the full TypeScript suite including 63 library tests, four CLI language tests, six collection contracts and 99 replay checks passed. Opus passed the revised candidate. Substitution tests cover the four manifest adapter families and project lookup. CLI tests check that kind enumeration runs within the registered worker's vocabulary measurement. |
 | Outstanding | Remote CI for this candidate starts on publication. The separate integration branch contains additional unstacked work. Keep profiling paused until the full architecture scan passes. |
+
+### HTML fragment source locations · 2026-12-13
+
+| Evidence | Result |
+|---|---|
+| Parent | [#795](https://github.com/idiomatic-sh/idiomatic/pull/795) at `e891b6f91`. |
+| Correctness | A CLI source-location query for `<p>sample</p>` failed on an implied element. Native location projection now excludes the exact missing-span sentinel, including count-only queries. Invalid real offsets still fail. |
+| Verified locally | `798f58b49` passed 659 operator and 52 CLI unit tests, 48 contracts, 106 component and seven workflow replays, formatting, strict Clippy and Opus review. The production change left the workspace scan at 4,925 findings, including 586 in operators. The tests include a located embedded row. |
+| Outstanding | Remote CI starts on publication. Architecture work continues separately. |
