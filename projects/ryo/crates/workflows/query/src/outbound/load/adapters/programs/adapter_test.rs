@@ -566,7 +566,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let recorder = Recorder::default();
     let loader = MockLoad::default();
     let snapshots = ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::factory::prepared_snapshots(recorder.clone()),
+        crate::outbound::load::fixtures::contract::prepared_snapshots(recorder.clone()),
         recorder.clone(),
     );
     let adapter = LoadProgramsAdapter::with_cache(
@@ -795,7 +795,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::factory::prepared_snapshots(Off),
+                crate::outbound::load::fixtures::contract::prepared_snapshots(Off),
                 Off,
             );
             move |snapshot| snapshots.restore_programs(snapshot)
@@ -1221,7 +1221,7 @@ where
     I: instrumentation::Instruments,
 {
     ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::factory::prepared_snapshots(kit.clone()),
+        crate::outbound::load::fixtures::contract::prepared_snapshots(kit.clone()),
         kit,
     )
 }

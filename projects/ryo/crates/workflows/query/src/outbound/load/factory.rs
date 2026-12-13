@@ -111,7 +111,7 @@ where
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
         let kit = self.kit.clone();
         self.codec_with(ryo_programs::ProgramSnapshotService::new(
-            prepared_snapshots(kit.clone()),
+            super::fixtures::contract::prepared_snapshots(kit.clone()),
             kit,
         ))
     }
@@ -143,19 +143,4 @@ where
         );
         ProgramCodecService::new(wire, operators, calls, plans, snapshots, kit)
     }
-}
-
-#[cfg(test)]
-/// Bind node and prefix conversion to the same format and recorder.
-#[must_use = "keep the configured graph"]
-pub(super) fn prepared_snapshots<I>(
-    kit: I,
-) -> impl ryo_operators::PreparedSnapshots + Clone + Send + Sync
-where
-    I: Instruments,
-{
-    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
-    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
-    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
-    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }
