@@ -254,3 +254,50 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         assert!(saw_visit, "walk consumer must run for `{lang_name}`");
     }
 }
+
+/// HTML fragments include implied nodes and properties without source bytes.
+#[test]
+fn source_locations_report_the_html_fragment_file() {
+    let directory = tempfile::tempdir().expect("sample directory");
+    std::fs::write(directory.path().join("sample.html"), "<p>sample</p>")
+        .expect("write HTML sample");
+    let registered = LanguageRegistry::new(Off)
+        .connect()
+        .expect("registered walks");
+    let edge = Edge::new(
+        RootPath::from(directory.path().to_string_lossy().into_owned()),
+        WorkerCount::from(1_u32),
+        registered,
+        render(
+            Format::Quiet,
+            ProgressSlot::default(),
+            crate::output::render::types::Destination::Console,
+            Off,
+        ),
+    );
+    let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
+    let reader = build(
+        &settings,
+        &edge.registered,
+        build_pool(settings.machine, Off),
+    )
+    .expect("query worker");
+    let query = RyoQlQuery::try_from(QueryView::from(
+        r#"let f = select file from "source-location"; emit f subject "file" key("file");"#,
+    ))
+    .expect("source location query");
+    let report = reader
+        .rows(RunRequest {
+            root: directory.path().to_path_buf(),
+            queries: vec![query],
+            limit: RowLimit::default(),
+        })
+        .expect("read HTML source locations");
+    let [row] = report.rows.as_slice() else {
+        panic!("expected one keyed file")
+    };
+    let Some(ryo_query::Slot::Value(ryo_query::Cell::File(path))) = row.cells.first() else {
+        panic!("expected the file cell")
+    };
+    assert_eq!(AsRef::<str>::as_ref(path), "sample.html");
+}
