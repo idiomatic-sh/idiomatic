@@ -25,46 +25,45 @@ use std::sync::Arc;
 
 /// Paired language connections registered once from the nine linked providers.
 #[derive(Clone, Debug)]
-pub(crate) struct Registered {
+pub(crate) struct Registered<I> {
     /// Registered language connections in deterministic provider order.
-    connections: Arc<[LanguageConnection]>,
+    connections: Arc<[LanguageConnection<I>]>,
 }
 
-impl Registered {
+impl<I: Instruments> Registered<I> {
     /// Borrows the registered language connections slice in provider order.
     #[must_use = \"pass registered connections to LanguagePortService or RegisteredOpeners\"]
-    pub(crate) fn shared(&self) -> Arc<[LanguageConnection]> {
+    pub(crate) fn shared(&self) -> Arc<[LanguageConnection<I>]> {
         Arc::clone(&self.connections)
     }
 
     /// Builds a [`Languages`] collection from the registered connections.
     #[must_use = \"pass Languages to LanguagePortService or Edge::new\"]
-    pub(crate) fn languages(&self) -> Languages {
+    pub(crate) fn languages(&self) -> Languages<I> {
         Languages(self.connections.to_vec())
     }
 }
 
 /// Collector implementing [`LanguageRegistration`] to erase each provider's checked walk and
 /// project engine into a [`LanguageConnection`] in registration order.
-#[derive(Default)]
-struct CliRegistration {
+struct CliRegistration<I> {
     /// Accumulated language connections.
-    connections: Vec<LanguageConnection>,
+    connections: Vec<LanguageConnection<I>>,
 }
 
-impl LanguageRegistration for CliRegistration {
+impl<I: Instruments> LanguageRegistration<I> for CliRegistration<I> {
     type Registered = ();
 
-    fn register<W, I, P>(
+    fn register<W, P, D>(
         &mut self,
         name: LanguageName,
         build: LanguageBuild,
-        walk: NumberedWalk<W, I>,
+        walk: NumberedWalk<W, I, D>,
         project: P,
     ) -> Self::Registered
     where
-        W: WalkUseCase,
-        I: Instruments,
+        W: WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
         self.connections
@@ -74,27 +73,35 @@ impl LanguageRegistration for CliRegistration {
 
 /// Registry binding the process instrumentation kit once to connect every linked language provider.
 #[derive(Clone, Debug)]
-pub(crate) struct LanguageRegistry<I> {
+pub(crate) struct LanguageRegistry<I, D> {
     /// Measuring kit injected into every linked language registration.
     kit: I,
+    /// Shared dictionary factory selected by the command line.
+    dictionaries: D,
 }
 
-impl<I> LanguageRegistry<I> {
+impl<I, D> LanguageRegistry<I, D> {
     /// Creates a language registry holding `kit`.
     #[must_use = \"call connect() on LanguageRegistry to register the linked languages\"]
-    pub(crate) fn new(kit: I) -> Self {
-        Self { kit }
+    pub(crate) fn new(kit: I, dictionaries: D) -> Self {
+        Self { kit, dictionaries }
     }
 }
 
-impl<I: Instruments> LanguageRegistry<I> {
+impl<I, D> LanguageRegistry<I, D>
+where
+    I: Instruments,
+    D: ryo_language::Dictionaries<Instruments = I>,
+{
     /// Registers every language provider this build links, in deterministic directory order.
     ///
     /// # Errors
     ///
     /// Returns [`FixedNamesError`] if any linked language declares invalid fixed vocabulary names.
-    pub(crate) fn connect(&self) -> Result<Registered, FixedNamesError> {
-        let mut registrar = CliRegistration::default();
+    pub(crate) fn connect(&self) -> Result<Registered<I>, FixedNamesError> {
+        let mut registrar = CliRegistration {
+            connections: Vec::new(),
+        };
 ";
 
 /// The end of the generated file.
@@ -143,7 +150,7 @@ fn main() -> Result<(), String> {
         }
         writeln!(
             text,
-            "        ryo_{name}::register(self.kit.clone(), &mut registrar)?;"
+            "        ryo_{name}::register(self.kit.clone(), self.dictionaries.clone(), &mut registrar)?;"
         )
         .map_err(|error| error.to_string())?;
     }
