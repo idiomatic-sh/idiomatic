@@ -133,11 +133,7 @@ where
 
 /// Share the lexical policies across whole fills, keyed lookups and annotations.
 fn lexical_facts<I>(
-    view: impl domain::model_view::interface::ModelView
-    + domain::model_view::interface::BuildModel<Instruments = I>
-    + Clone
-    + Send
-    + Sync,
+    view: impl domain::model_view::interface::ModelView<Instruments = I> + Clone + Send + Sync,
     names: impl ModelNames + Clone + Send + Sync,
     instruments: I,
 ) -> impl LexicalFacts + Clone + Send + Sync

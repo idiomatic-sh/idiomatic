@@ -12,7 +12,7 @@ use ryo_language::{
 
 /// The `lexical_facts` concept interface.
 pub(crate) trait LexicalFacts:
-    WriteLexicalFacts + QualifyName + crate::domain::model_view::interface::ModelView
+    WriteLexicalFacts + QualifyName + crate::domain::model_view::interface::ReadModel
 {
     /// The bytes of the node `at`.
     fn span_at(

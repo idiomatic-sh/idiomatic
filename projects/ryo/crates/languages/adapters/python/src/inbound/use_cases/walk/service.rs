@@ -7,7 +7,7 @@ use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
+use crate::domain::model_view::interface::BuildModel;
 use crate::domain::model_view::types::{ModelInput, PythonWalk};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
@@ -41,16 +41,15 @@ use ryo_language::{
     RenderRequest, Rows, SyntaxCompleteness, TextCarriage, WalkError, WalkVocabulary,
 };
 
-impl<I: Instruments, M> SemanticsAccess for PythonFile<'_, I, M> {
-    type Instruments = I;
-    fn input(&mut self) -> ModelInput<'_, I> {
-        ModelInput {
-            model: self.model,
-            built: &mut self.built,
-            table: self.syntax.table,
-            tree: self.syntax.tree,
-            file: self.syntax.file,
-            syntax: self.syntax.completeness.syntax,
+impl<'v, I: Instruments, M> From<&'v mut PythonFile<'_, I, M>> for ModelInput<'v, I> {
+    fn from(file: &'v mut PythonFile<'_, I, M>) -> Self {
+        Self {
+            model: file.model,
+            built: &mut file.built,
+            table: file.syntax.table,
+            tree: file.syntax.tree,
+            file: file.syntax.file,
+            syntax: file.syntax.completeness.syntax,
         }
     }
 }

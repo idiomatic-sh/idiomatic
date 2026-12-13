@@ -3,16 +3,11 @@
 use super::types::{Built, ModelInput, ModelPart, ModelRead, SemanticModel};
 use crate::domain::model_lexical::types::TypedTree;
 
-/// The per-file view as the semantic fillers read it.
-pub(crate) trait SemanticsAccess {
-    /// Instrumentation of the borrowed file table.
-    type Instruments: ryo_language::Instruments;
-    /// Borrow the file data for a lazy request.
-    fn input(&mut self) -> ModelInput<'_, Self::Instruments>;
-}
+/// The model worker builds semantic passes and lends their results to relation readers.
+pub(crate) trait ModelView: BuildModel + ReadModel {}
 
-/// The `model_view` concept interface.
-pub(crate) trait ModelView {
+/// Read access to a file's lazy model without the ability to choose a different builder.
+pub(crate) trait ReadModel {
     /// Build only the requested passes, then lend the resulting data to the writer.
     fn read<'v, I>(&self, input: ModelInput<'v, I>, part: ModelPart) -> ModelRead<'v, I>
     where

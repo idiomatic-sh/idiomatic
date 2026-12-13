@@ -7,7 +7,6 @@ use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::BuildModel as _;
 use crate::types::{PythonSemantics, SemanticProvider};
 
-use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{Built, ModelInput, ModelPart, ModelRead, SemanticModel};
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
@@ -55,15 +54,14 @@ pub(crate) struct FixtureView<'f> {
     pub(crate) asked: Count,
 }
 
-impl SemanticsAccess for FixtureView<'_> {
-    type Instruments = crate::fixtures::contract::QuietKit;
-    fn input(&mut self) -> ModelInput<'_, crate::fixtures::contract::QuietKit> {
-        ModelInput {
-            model: self.model,
-            built: &mut self.built,
-            table: self.table,
-            tree: self.tree,
-            file: self.file,
+impl<'v> From<&'v mut FixtureView<'_>> for ModelInput<'v, crate::fixtures::contract::QuietKit> {
+    fn from(file: &'v mut FixtureView<'_>) -> Self {
+        Self {
+            model: file.model,
+            built: &mut file.built,
+            table: file.table,
+            tree: file.tree,
+            file: file.file,
             syntax: ryo_language::SyntaxCompleteness::Complete,
         }
     }

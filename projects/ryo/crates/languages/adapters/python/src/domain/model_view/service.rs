@@ -1,6 +1,6 @@
 //! Lazily build and read the provider's selected semantic stages.
 
-use super::interface::{BuildModel, ModelView};
+use super::interface::{BuildModel, ModelView, ReadModel};
 use super::types::{
     Built, ModelInput, ModelPart, ModelPasses, ModelRead, PartState, SemanticModel,
 };
@@ -43,7 +43,9 @@ impl<P, I: ryo_language::Instruments> ModelViewService<P, I> {
     }
 }
 
-impl<P, I> ModelView for ModelViewService<P, I>
+impl<P, I> ModelView for ModelViewService<P, I> where Self: BuildModel<Instruments = I> {}
+
+impl<P, I> ReadModel for ModelViewService<P, I>
 where
     Self: BuildModel<Instruments = I>,
 {

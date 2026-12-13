@@ -5,7 +5,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_names::interface::{FindName, InternNames, ModelNames};
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::{FactWords, FixedWords, NameCode, NameTable, NameWords};
-use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::domain::qualification::types::Version;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -239,7 +238,7 @@ fn subject(source: Input) -> usize {
             ModelNamesService,
             QuietKit,
         )
-        .scope_rows_of(view.input(), key, &mut sink);
+        .scope_rows_of((&mut *view).into(), key, &mut sink);
         count = sink.0.len();
     });
     count
@@ -269,7 +268,7 @@ fn succeeds() {
             );
             for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
                 let mut rows = KeyedSink::<BindingReadRow>(Vec::new());
-                reader.binding_read_rows_of(view.input(), &mut words, text, &mut rows);
+                reader.binding_read_rows_of((&mut *view).into(), &mut words, text, &mut rows);
                 assert_eq!(rows.0.len(), expected);
             }
         },

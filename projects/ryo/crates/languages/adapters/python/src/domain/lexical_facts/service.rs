@@ -12,7 +12,7 @@ use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::{BatchNames, ModelNames};
 use crate::domain::model_resolution::interface::ModelResolution;
-use crate::domain::model_view::interface::ModelView;
+use crate::domain::model_view::interface::ReadModel;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeIdentity;
@@ -92,7 +92,7 @@ pub(crate) struct LexicalFactsService<L, N, R, T, C, B, Q, U, M, I> {
     instruments: I,
 }
 
-impl<L, N, R, T, C, B, Q, U, M: ModelView, I> ModelView
+impl<L, N, R, T, C, B, Q, U, M: ReadModel, I> ReadModel
     for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
     fn read<'v, K>(&self, input: ModelInput<'v, K>, part: ModelPart) -> ModelRead<'v, K>
@@ -112,7 +112,7 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
-    M: ModelView,
+    M: ReadModel,
     I: ryo_language::Instruments,
 > LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
@@ -298,7 +298,7 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
-    M: ModelView,
+    M: ReadModel,
     I: ryo_language::Instruments,
 > LexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
@@ -421,7 +421,7 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
-    M: ModelView,
+    M: ReadModel,
     I: ryo_language::Instruments,
 > QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
@@ -485,7 +485,7 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
-    M: ModelView,
+    M: ReadModel,
     I: ryo_language::Instruments,
 > super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {

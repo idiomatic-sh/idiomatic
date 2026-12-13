@@ -2,7 +2,6 @@
 
 use super::interface::WriteLexicalFacts as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::{FileId, Missing, ReportText, Rows, ScopeRow};
 
@@ -53,7 +52,7 @@ fn subject(source: Input) -> usize {
             crate::domain::model_names::service::ModelNamesService,
             crate::fixtures::contract::QuietKit,
         )
-        .scope_rows(view.input(), &mut sink);
+        .scope_rows((&mut *view).into(), &mut sink);
         count = sink.0.len();
     });
     count
