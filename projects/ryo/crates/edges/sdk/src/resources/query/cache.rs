@@ -14,5 +14,5 @@ mod entry_test;
 mod composition_test;
 
 pub use crate::domain::cache::types::KeptRun;
-pub use entry::{at, at_with, memory, memory_with, off};
+pub use entry::{at, at_with, memory, memory_with, off, off_with};
 pub use types::{FileCache, MemoryCache, OffCache};

@@ -122,9 +122,18 @@ fn store_skip_with(
 /// Builds the discard findings store that keeps nothing across calls.
 #[must_use = "pass the constructed cache store into Linter::new or Linter::instrumented"]
 pub(crate) fn build_off() -> OffCache<InstrumentsOff, impl CachePort> {
+    build_off_with(InstrumentsOff)
+}
+
+/// Builds the discard adapter on the caller's kit without enabling persistence.
+#[must_use = "pass the constructed cache store into Linter::new or Linter::instrumented"]
+pub(crate) fn build_off_with<I>(kit: I) -> OffCache<I, impl CachePort>
+where
+    I: Instruments,
+{
     OffCache {
         inner: compose(QueryCacheParts {
-            store: ryo_query::outbound::cache::factory::discard(InstrumentsOff),
+            store: ryo_query::outbound::cache::factory::discard(kit),
         }),
         kit: PhantomData,
     }

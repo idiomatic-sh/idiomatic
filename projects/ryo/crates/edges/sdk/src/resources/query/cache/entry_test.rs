@@ -1,6 +1,6 @@
 //! Unit tests for `query cache` store selection, walk skips, and closed-worker limits.
 
-use super::entry::{at, at_with, memory, memory_with, off};
+use super::entry::{at, at_with, memory, memory_with, off, off_with};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::cache::types::{KeptRun, SharedKeptRun};
 use instrumentation::Off as InstrumentsOff;
@@ -19,6 +19,8 @@ use std::path::Path;
 enum CacheChoice {
     /// Selects `cache::off()`.
     Off,
+    /// Selects the instrumented discard adapter.
+    OffWith,
     /// Selects `cache::memory()`.
     Memory,
     /// Selects `cache::memory_with(InstrumentsOff)`.
@@ -53,6 +55,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("off reads empty, skips nothing, preserves workers"),
         word: Word::Succeeds,
         input: || CacheChoice::Off,
+        expect: Expect::Value(CacheBehavior {
+            persistence: CachePersistence::Discard,
+            first_skip: None,
+            closed_workers: [4, 9],
+        }),
+    },
+    Case {
+        name: CaseName("off_with discards writes, skips nothing and preserves workers"),
+        word: Word::Succeeds,
+        input: || CacheChoice::OffWith,
         expect: Expect::Value(CacheBehavior {
             persistence: CachePersistence::Discard,
             first_skip: None,
@@ -168,6 +180,7 @@ fn subject(choice: CacheChoice) -> Result<CacheBehavior, Failure> {
     let root = Path::new("/workspace/repo");
     match choice {
         CacheChoice::Off => observe(off(), root, &PackCachePolicy::Disabled),
+        CacheChoice::OffWith => observe(off_with(InstrumentsOff), root, &PackCachePolicy::Disabled),
         CacheChoice::Memory => observe(memory(), root, &PackCachePolicy::Disabled),
         CacheChoice::MemoryWith => observe(
             memory_with(InstrumentsOff),

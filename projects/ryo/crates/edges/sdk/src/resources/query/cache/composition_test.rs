@@ -43,11 +43,20 @@ enum CompositionInput {
     /// End-to-end cold run populating `.ryopack` -> delete `findings.bin` -> second `Linter` hits
     /// `.ryopack` and produces identical findings.
     PackCacheColdToWarm,
+    /// Caller-supplied instrumentation on the discard store.
+    InstrumentedDiscard,
 }
 
 /// Output observed by one composition test row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum CompositionOutcome {
+    /// Counts of empty reads and ignored writes on the injected observer.
+    DiscardOutcomes {
+        /// Reads that returned an empty snapshot.
+        empty: usize,
+        /// Writes that left the store unchanged.
+        unchanged: usize,
+    },
     /// Computed skip path (or `None` when not beneath root).
     Skip(Option<&'static str>),
     /// Observed symlinked-root skip pairs.
@@ -96,6 +105,15 @@ type Failure = &'static str;
 
 /// Rows proving all `store_skip` normalization/symlink cases and REQ-SDK-9 unidentified-build behavior.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("discard store reports empty reads and unchanged writes to the caller"),
+        word: Word::Succeeds,
+        input: || CompositionInput::InstrumentedDiscard,
+        expect: Expect::Value(CompositionOutcome::DiscardOutcomes {
+            empty: 1,
+            unchanged: 1,
+        }),
+    },
     Case {
         name: CaseName("a store beneath the current directory root is skipped"),
         word: Word::Succeeds,
@@ -531,6 +549,18 @@ fn subject(input: Input) -> Result<Value, Failure> {
         CompositionInput::StoreSkip { store, root } => {
             let actual = store_skip(&connect(), &store, &root).map(|path| path.as_ref().to_owned());
             Ok(CompositionOutcome::Skip(classify_skip(actual.as_deref())?))
+        }
+        CompositionInput::InstrumentedDiscard => {
+            let spy = OutcomeSpy::default();
+            let store = super::composition::build_off_with(spy.clone());
+            let _empty = store.read().map_err(|_err| "discard read failed")?;
+            store
+                .keep(&Kept::default())
+                .map_err(|_err| "discard write failed")?;
+            Ok(CompositionOutcome::DiscardOutcomes {
+                empty: spy.count("cache.read", "empty"),
+                unchanged: spy.count("cache.keep", "unchanged"),
+            })
         }
         CompositionInput::SymlinkedRootSkip => eval_symlinked_root_skip(),
         CompositionInput::UnidentifiedBuild => eval_unidentified_build(),

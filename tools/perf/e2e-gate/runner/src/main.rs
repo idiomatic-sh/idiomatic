@@ -793,11 +793,12 @@ fn build_registrations<K: Instruments>(
     Ok(regs)
 }
 
-fn build_worker_pool(
+fn build_worker_pool<K: Instruments>(
     workers: usize,
-) -> Result<WorkerPool<ryo::query::DefaultScheduler<InstrumentsOff>>, String> {
+    kit: K,
+) -> Result<WorkerPool<ryo::query::DefaultScheduler<K>>, String> {
     let nz = NonZeroUsize::new(workers).ok_or("workers must be >= 1")?;
-    Ok(WorkerPool::with_workers(Workers(nz), InstrumentsOff))
+    Ok(WorkerPool::with_workers(Workers(nz), kit))
 }
 
 struct PassMeta<'a> {
@@ -1004,7 +1005,7 @@ fn run_once<K: Instruments>(
     kit: K,
 ) -> Result<PassSummary, String> {
     let regs = build_registrations(py_target, kit.clone())?;
-    let pool = build_worker_pool(workers)?;
+    let pool = build_worker_pool(workers, kit.clone())?;
     let collector = TallyCollector::default();
 
     let t0 = Instant::now();
@@ -1014,14 +1015,20 @@ fn run_once<K: Instruments>(
             let linter = Linter::instrumented(
                 regs,
                 pool,
-                cache::at(dir.to_path_buf()),
+                cache::at_with(dir.to_path_buf(), kit.clone()),
                 kit,
                 collector.clone(),
             );
             linter.lint(requests)
         }
         None => {
-            let linter = Linter::instrumented(regs, pool, cache::off(), kit, collector.clone());
+            let linter = Linter::instrumented(
+                regs,
+                pool,
+                cache::off_with(kit.clone()),
+                kit,
+                collector.clone(),
+            );
             linter.lint(requests)
         }
     };
@@ -1923,5 +1930,115 @@ mod tests {
                 .as_ref(),
             tricky
         );
+    }
+
+    #[derive(Clone, Default)]
+    struct Completed(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Instruments for Completed {
+        type Start = PointName;
+
+        fn enter(&self, point: PointName) -> PointName {
+            point
+        }
+
+        fn leave(&self, point: PointName, _counts: &[MeasurementCount]) {
+            self.0
+                .lock()
+                .expect("record completed call")
+                .push(point.into());
+        }
+
+        fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+    }
+
+    impl Completed {
+        fn count(&self, point: &str) -> usize {
+            self.0
+                .lock()
+                .expect("completed calls")
+                .iter()
+                .filter(|&&name| name == point)
+                .count()
+        }
+    }
+
+    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Completed) {
+        let kit = Completed::default();
+        let request = QueryRequest {
+                project_inputs: ProjectAuthorityInputs {
+                    repository: RepositorySource::FromCorpus,
+                    inventory: ClosedInventory::FromCorpus,
+                },
+                given_project_inventory: GivenProjectInventory::default(),
+                source_language: SourceLanguage::Recognized,
+                root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+                project_search_scope: ProjectSearchScope::Undeclared,
+                rules: BTreeMap::from([(
+                    RuleId::try_from(WrittenText::from(String::from("list-files"))).expect("rule id"),
+                    NamedQuery {
+                        query: RyoQlQuery::try_from(QueryText::from(String::from(
+                            "let f = select path from \"filesystem.file\";\nemit f subject \"path\" key(\"path\");",
+                        )))
+                        .expect("file query"),
+                        applicability: QueryApplicability::Always,
+                        parameters: BTreeMap::new(),
+                        include: Vec::new(),
+                        exclude: Vec::new(),
+                        observations: Vec::new(),
+                    },
+                )]),
+                files: Vec::new(),
+                hosted: Vec::new(),
+                corpus: Corpus::Disk(CorpusListing::Listed(PathList::from(vec![FilePath::from(
+                    String::from("Cargo.toml"),
+                )]))),
+                beside: Vec::new(),
+            };
+        let summary = run_once(
+            &PassMeta {
+                pass_name: "list-files",
+                rules_loaded: 1,
+                files_listed: 1,
+                dump_jsonl: None,
+                dump_dedup_jsonl: None,
+            },
+            "3.10",
+            2,
+            cache_dir,
+            vec![request],
+            kit.clone(),
+        )
+        .expect("run one file");
+        assert_eq!(summary.refused_error, None);
+        assert_eq!(summary.rows_emitted, 1);
+        assert_eq!(
+            (summary.unknowns, summary.unread, summary.skipped),
+            (0, 0, 0)
+        );
+        (summary, kit)
+    }
+
+    #[test]
+    fn run_once_reports_scheduler_and_discard_cache_on_the_supplied_kit() {
+        let (_, kit) = list_runner_manifest(None);
+        assert!(kit.count("scheduler.on_owner") > 0);
+        assert_eq!(kit.count("cache.read"), 1);
+        assert_eq!(kit.count("cache.keep"), 0);
+    }
+
+    #[test]
+    fn run_once_reports_cold_and_warm_file_cache_operations_on_each_pass_kit() {
+        let dir = std::env::temp_dir().join(format!("ryo-gate-cache-{}", std::process::id()));
+        fs::create_dir(&dir).expect("fresh cache directory");
+        let (cold, first) = list_runner_manifest(Some(&dir));
+        let (warm, second) = list_runner_manifest(Some(&dir));
+        fs::remove_dir_all(&dir).expect("remove test cache");
+        assert_eq!(cold.sha256_all, warm.sha256_all);
+        assert_eq!(first.count("cache.read"), 1);
+        assert_eq!(first.count("cache.keep"), 1);
+        assert_eq!(second.count("cache.read"), 1);
+        assert_eq!(second.count("cache.read.decode"), 1);
+        assert_eq!(second.count("cache.keep"), 0);
     }
 }
