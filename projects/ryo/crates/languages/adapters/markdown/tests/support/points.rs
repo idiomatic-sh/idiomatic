@@ -7,8 +7,12 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
-/// Declared provider point names emitted by `ryo_markdown`.
-const MARKDOWN_POINTS: [&str; 2] = ["markdown.walk.syntax", "markdown.walk.finished"];
+/// Walk and source-reader points expected once per accepted file.
+const MARKDOWN_POINTS: [&str; 3] = [
+    "markdown.walk.syntax",
+    "language.source.prefix",
+    "markdown.walk.finished",
+];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]

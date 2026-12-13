@@ -7,8 +7,12 @@ use ryo_language::{
 };
 use std::sync::{Arc, Mutex};
 
-/// Declared provider point names emitted by `ryo_toml`.
-const PROVIDER_POINTS: [&str; 2] = ["toml.walk.syntax", "toml.walk.finished"];
+/// Walk and source-reader points expected once per accepted file.
+const PROVIDER_POINTS: [&str; 3] = [
+    "toml.walk.syntax",
+    "language.source.prefix",
+    "toml.walk.finished",
+];
 
 /// One recorded enter or leave event.
 #[derive(Clone, Debug)]
