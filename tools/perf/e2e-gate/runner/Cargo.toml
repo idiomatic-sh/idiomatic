@@ -8,6 +8,7 @@ publish = false
 resolver = "3"
 
 [dependencies]
+ryo_profiler = { package = "idiomatic-sh-ryo-profiler", path = "../../runners/profiler", optional = true }
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
 ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
 ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/adapters/go" }
@@ -29,6 +30,7 @@ sha2 = "0.10"
 cpu-time = "1"
 
 [features]
+profile = ["dep:ryo_profiler"]
 jemalloc = ["dep:tikv-jemallocator"]
 
 [[bin]]

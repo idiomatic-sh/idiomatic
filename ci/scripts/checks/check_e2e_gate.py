@@ -221,7 +221,12 @@ def run_checks(repo_root: Path, workspace_root: Path) -> int:
         ]
         print(f"check_e2e_gate: command={shlex.join(command)}")
         completed = subprocess.run(command, cwd=workspace_root, check=False)
-        return completed.returncode
+        if completed.returncode:
+            return completed.returncode
+        # The profiling instrumentation is opt-in and invisible to the default check.
+        test_command = ["cargo", "test", *command[2:], "--features", "profile"]
+        print(f"check_e2e_gate: command={shlex.join(test_command)}")
+        return subprocess.run(test_command, cwd=workspace_root, check=False).returncode
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:

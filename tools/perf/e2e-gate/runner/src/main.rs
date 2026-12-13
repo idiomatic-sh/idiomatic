@@ -2,6 +2,9 @@
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
+#[cfg(feature = "profile")]
+mod profiling;
+
 use cpu_time::ProcessTime;
 use instrumentation::{
     Instruments, MeasurementCount, OutcomeName, PointName, outcome_literal, point_literal,
@@ -272,6 +275,10 @@ impl<'a> Workload<'a> {
 }
 
 struct Cli {
+    #[cfg(feature = "profile")]
+    profile_dir: Option<PathBuf>,
+    #[cfg(feature = "profile")]
+    profile_leaves: bool,
     print_workload: bool,
     mode: String,
     repo_root: PathBuf,
@@ -298,7 +305,12 @@ struct Cli {
 }
 
 fn parse_cli() -> Result<Cli, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    parse_args(std::env::args().skip(1).collect())
+}
+
+fn parse_args(args: Vec<String>) -> Result<Cli, String> {
+    let mut profile_dir = None;
+    let mut profile_leaves = false;
     let mut print_workload = false;
     let mut mode = String::new();
     let mut repo_root = PathBuf::new();
@@ -334,6 +346,8 @@ fn parse_cli() -> Result<Cli, String> {
                 .ok_or_else(|| format!("missing value for {arg}"))
         };
         match arg {
+            "--profile-dir" => profile_dir = Some(PathBuf::from(next(&mut i)?)),
+            "--profile-leaves" => profile_leaves = true,
             "--print-workload" => print_workload = true,
             "--mode" => mode = next(&mut i)?,
             "--repo-root" => repo_root = PathBuf::from(next(&mut i)?),
@@ -396,7 +410,20 @@ fn parse_cli() -> Result<Cli, String> {
             "--incremental-file and --incremental-scope require --incremental-edit-one-file".into(),
         );
     }
+    if profile_leaves && profile_dir.is_none() {
+        return Err("--profile-leaves requires --profile-dir".into());
+    }
+    if profile_dir.is_some() && print_workload {
+        return Err("--print-workload does not execute the profiled workload".into());
+    }
+    if profile_dir.is_some() && !cfg!(feature = "profile") {
+        return Err("--profile-dir requires a runner built with --features profile".into());
+    }
     Ok(Cli {
+        #[cfg(feature = "profile")]
+        profile_dir,
+        #[cfg(feature = "profile")]
+        profile_leaves,
         print_workload,
         mode,
         repo_root,
@@ -1722,6 +1749,29 @@ fn apply_incremental_edit(
     Err("no disk corpus request available for --incremental-edit-one-file".into())
 }
 
+/// Select instruments once per pass. Ordinary benchmark runs retain their original kit.
+fn execute_pass(
+    cli: &Cli,
+    meta: &PassMeta<'_>,
+    py_target: &str,
+    requests: Vec<QueryRequest>,
+) -> Result<PassSummary, String> {
+    #[cfg(feature = "profile")]
+    if let Some(directory) = &cli.profile_dir {
+        return profiling::execute(directory, cli, meta, py_target, requests);
+    }
+    if cli.incremental_edit_one_file {
+        let kit = PackHitInstruments::default();
+        let mut summary = run_once(meta, py_target, cli.workers, cli.cache_dir.as_deref(), requests, kit.clone())?;
+        let (hits, misses) = kit.counts();
+        summary.ryopack_hits = Some(hits);
+        summary.ryopack_misses = Some(misses);
+        Ok(summary)
+    } else {
+        run_once(meta, py_target, cli.workers, cli.cache_dir.as_deref(), requests, InstrumentsOff)
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = parse_cli().map_err(|e| format!("CLI error: {e}"))?;
     let (mut requests, rules_loaded, files_listed, py_target) = match cli.mode.as_str() {
@@ -1791,30 +1841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dump_jsonl: cli.dump_jsonl.as_deref(),
         dump_dedup_jsonl: cli.dump_dedup_jsonl.as_deref(),
     };
-    let mut pass1 = if incremental_info.is_some() {
-        let pack_kit = PackHitInstruments::default();
-        let mut summary = run_once(
-            &pass1_meta,
-            &py_target,
-            cli.workers,
-            cli.cache_dir.as_deref(),
-            requests.clone(),
-            pack_kit.clone(),
-        )?;
-        let (hits, misses) = pack_kit.counts();
-        summary.ryopack_hits = Some(hits);
-        summary.ryopack_misses = Some(misses);
-        summary
-    } else {
-        run_once(
-            &pass1_meta,
-            &py_target,
-            cli.workers,
-            cli.cache_dir.as_deref(),
-            requests.clone(),
-            InstrumentsOff,
-        )?
-    };
+    let mut pass1 = execute_pass(&cli, &pass1_meta, &py_target, requests.clone())?;
     if let Some((ref edited_file, ref scope)) = incremental_info {
         pass1.edited_file = Some(edited_file.clone());
         pass1.incremental_scope = Some(scope.clone());
@@ -1829,30 +1856,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dump_jsonl: None,
             dump_dedup_jsonl: None,
         };
-        let mut pass2 = if incremental_info.is_some() {
-            let pack_kit = PackHitInstruments::default();
-            let mut summary = run_once(
-                &pass2_meta,
-                &py_target,
-                cli.workers,
-                cli.cache_dir.as_deref(),
-                requests,
-                pack_kit.clone(),
-            )?;
-            let (hits, misses) = pack_kit.counts();
-            summary.ryopack_hits = Some(hits);
-            summary.ryopack_misses = Some(misses);
-            summary
-        } else {
-            run_once(
-                &pass2_meta,
-                &py_target,
-                cli.workers,
-                cli.cache_dir.as_deref(),
-                requests,
-                InstrumentsOff,
-            )?
-        };
+        let mut pass2 = execute_pass(&cli, &pass2_meta, &py_target, requests)?;
         if let Some((edited_file, scope)) = incremental_info {
             pass2.edited_file = Some(edited_file);
             pass2.incremental_scope = Some(scope);
@@ -1966,9 +1970,8 @@ mod tests {
         }
     }
 
-    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Completed) {
-        let kit = Completed::default();
-        let request = QueryRequest {
+    fn manifest_request() -> QueryRequest {
+        QueryRequest {
                 project_inputs: ProjectAuthorityInputs {
                     repository: RepositorySource::FromCorpus,
                     inventory: ClosedInventory::FromCorpus,
@@ -1997,7 +2000,12 @@ mod tests {
                     String::from("Cargo.toml"),
                 )]))),
                 beside: Vec::new(),
-            };
+            }
+    }
+
+    fn list_runner_manifest(cache_dir: Option<&Path>) -> (PassSummary, Completed) {
+        let kit = Completed::default();
+        let request = manifest_request();
         let summary = run_once(
             &PassMeta {
                 pass_name: "list-files",
@@ -2020,6 +2028,52 @@ mod tests {
             (0, 0, 0)
         );
         (summary, kit)
+    }
+
+    fn profile_args(extra: &[&str]) -> Result<Cli, String> {
+        let args = ["--mode", "python", "--repo-root", ".", "--workers", "2"];
+        parse_args(args.iter().chain(extra).map(|arg| (*arg).to_owned()).collect())
+    }
+
+    #[test]
+    fn profile_flags_must_select_a_supported_measurement() {
+        assert!(profile_args(&["--profile-leaves"]).is_err());
+        assert!(profile_args(&["--print-workload", "--profile-dir", "."]).is_err());
+        assert_eq!(profile_args(&["--profile-dir", "."]).is_ok(), cfg!(feature = "profile"));
+    }
+
+    #[cfg(feature = "profile")]
+    #[test]
+    fn profiled_and_unprofiled_queries_have_identical_findings() {
+        let root = std::env::temp_dir().join(format!("ryo-profile-{}", std::process::id()));
+        fs::create_dir(&root).expect("new profile directory");
+        let path = root.to_str().expect("profile path");
+        let cli = profile_args(&["--profile-dir", path, "--profile-leaves"]).expect("profile arguments");
+        let meta = PassMeta {
+            pass_name: "comparison",
+            rules_loaded: 1,
+            files_listed: 1,
+            dump_jsonl: None,
+            dump_dedup_jsonl: None,
+        };
+        let plain = run_once(&meta, "3.10", 2, None, vec![manifest_request()], InstrumentsOff).expect("baseline");
+        let timed = execute_pass(&cli, &meta, "3.10", vec![manifest_request()]).expect("profiled");
+        assert_eq!(timed.refused_error, None);
+        assert_eq!(timed.rows_emitted, 1);
+        assert_eq!(timed.sha256_all, plain.sha256_all);
+        assert_eq!(timed.sha256_dedup, plain.sha256_dedup);
+        let report = root.join("comparison.timing.json");
+        let bytes = fs::read(&report).expect("profile report");
+        let observed: serde_json::Value = serde_json::from_slice(&bytes).expect("readable report");
+        assert_eq!(observed["sha256_all"], plain.sha256_all);
+        assert_eq!(observed["leaves"], true);
+        let workers = observed["workers"].as_array().expect("worker observations");
+        for name in ["query.call", "scheduler.on_owner", "cache.read"] {
+            assert!(workers.iter().any(|w| w["points"][name]["calls"].as_u64().is_some_and(|v| v > 0)), "missing {name}");
+        }
+        assert!(execute_pass(&cli, &meta, "3.10", vec![manifest_request()]).is_err());
+        assert_eq!(fs::read(&report).expect("original report"), bytes);
+        fs::remove_dir_all(root).expect("remove temporary profile");
     }
 
     #[test]

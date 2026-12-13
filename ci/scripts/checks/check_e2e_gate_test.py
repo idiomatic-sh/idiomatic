@@ -28,6 +28,7 @@ def test_runner_direct_path_deps_reads_real_manifest() -> None:
         "projects/ryo/crates/kernel/ryoql",
         "projects/ryo/crates/workflows/query",
         "tools/perf/instrumentation/interface",
+        "tools/perf/runners/profiler",
     }
 
 
@@ -93,6 +94,7 @@ def test_dry_run_against_real_ryo_workspace_watches_sdk_and_skips_cli() -> None:
         "projects/ryo/crates/languages/adapters/css/src/lib.rs",
         "tools/perf/instrumentation/interface/src/lib.rs",
         "tools/perf/e2e-gate/e2e-gate.py",
+        "tools/perf/runners/profiler/src/timing.rs",
     ):
         done = subprocess.run(
             [sys.executable, str(script), "--dry-run", "--files", path],
@@ -113,3 +115,23 @@ def test_dry_run_against_real_ryo_workspace_watches_sdk_and_skips_cli() -> None:
     )
     assert skipped.returncode == 0, skipped.stderr
     assert "; skipping" in skipped.stdout, skipped.stdout
+
+
+def test_check_runs_the_profile_contract_and_keeps_the_default_build(tmp_path, monkeypatch):
+    gate = tmp_path / "tools/perf/e2e-gate"
+    (gate / "runner").mkdir(parents=True)
+    (gate / "e2e-gate.py").write_text("pass\n")
+    (gate / "runner/Cargo.toml").write_text('[package]\nname = "gate"\n')
+    (tmp_path / "Cargo.lock").touch()
+    commands = []
+
+    def invoke(command, **kwargs):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, int(command[1] == "test"))
+
+    monkeypatch.setattr(check_e2e_gate.subprocess, "run", invoke)
+    assert check_e2e_gate.run_checks(tmp_path, tmp_path) == 1
+    assert [cmd[1] for cmd in commands] == ["check", "test"]
+    assert "--features" not in commands[0]
+    assert commands[1][commands[1].index("--features") + 1] == "profile"
+    assert all("--offline" in cmd for cmd in commands)

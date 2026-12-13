@@ -1,6 +1,9 @@
 //! Attach a recorder to a Ryo workload and keep its unmodified application result.
 #[cfg(test)]
 mod profile_test;
+pub mod timing;
+#[cfg(test)]
+mod timing_test;
 use instrumentation::recording::{Recorder, RecordingError, Snapshot};
 use ryo_replay::{Elapsed, sample};
 

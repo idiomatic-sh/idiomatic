@@ -1491,8 +1491,10 @@ dependencies = [
 name = "idiomatic-sh-ryo-profiler"
 version = "0.2.0"
 dependencies = [
+ "cpu-time",
  "idiomatic-instrumentation",
  "idiomatic-sh-ryo-replay",
+ "serde",
 ]
 
 [[package]]

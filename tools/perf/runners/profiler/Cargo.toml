@@ -17,6 +17,8 @@ name = "ryo-profile"
 path = "src/main.rs"
 
 [dependencies]
+cpu-time.workspace = true
+serde.workspace = true
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../replay" }
 
