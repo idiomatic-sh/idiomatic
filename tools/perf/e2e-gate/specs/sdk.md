@@ -33,6 +33,17 @@ Declare `pub mod factory;` in `src/lib.rs`. The only public constructor is `fact
 
 The SDK owns `resources.rs`, `maps.rs` and `locate.rs`. The nested entry owns the files under `locate/`. Crate packaging and the library root remain with the crate spec. Keep the operation module private. Publish the request, report and error through the resource module.
 
+The library keeps the resource list private and exports the named resource. The compiled consumer checks the exported trait against the owning operation directory. A sibling’s trait with the same name fails.
+
+```rust
+// src/lib.rs
+pub mod factory;
+mod resources;
+pub use resources::maps;
+```
+
+The filled scaffold compiled with warnings denied. Its external caller exercised success, an input refusal and a substituted workflow failure. The boundary probe accepted eight imports and found no missing publications.
+
 ## How the caller keeps a configured operation
 
 This single-file example groups the entry files under the resource name. Save it as `maps.rs` and run `rustc --edition=2024 maps.rs && ./maps`. Here the caller supplies a checked addition workflow. In a workspace, pass an operation built by the workflow crate’s own `factory::new`.

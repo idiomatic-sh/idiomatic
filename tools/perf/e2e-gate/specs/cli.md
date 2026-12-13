@@ -65,15 +65,25 @@ apps/prism
     └── smoke.rs
 ```
 
-Declare `pub mod factory;` in `src/lib.rs`. The single public constructor `factory::new` accepts the caller’s workflow, settings and output and returns an opaque contract. The final caller chooses the dependencies in `src/resources/<resource>/<command>/composition.rs`.
+The binary selects each workflow, typed settings and output once. The library exports `factory::new`, the command tree, and the typed startup and command-line values. Its private resource dispatchers keep these choices until the user selects a command. Only that command opens its connections. A refusal during argument parsing opens none.
 
-Fill the allocator and process startup in `main.rs`. Define the project, working directory, store, build and write policy types that the CLI needs in `Edge`. Parse options once in `resources.rs`, build the edge and dispatch to the selected resource. The composition code passes its chosen operation, settings and output to the constructor. A multi-command CLI returns a single dispatch contract. It owns the commands returned by their private factories and routes typed arguments to the selected command. The CLI owns no shared composition module.
+```rust
+// main.rs, after startup has selected the dependencies
+let run = beacon::factory::new(
+    beacon::resources::StartDirectory(start),
+    beacon::resources::BuildIdentity(env!("CARGO_PKG_VERSION")),
+    (operation, settings, output),
+);
+run(beacon::resources::CommandLine(std::env::args_os().collect()))
+```
+
+The public factory returns `impl FnOnce(CommandLine) -> ExitCode`. Each resource dispatches to a command through its own `factory::new`. The command receives only its arguments.
 
 Implement presentation, error remedies, timing, progress, paging and dry-run behavior. Supply the parser and runtime dependencies in the owning crate. Complete the unit, binary, tree, README and installation tests. The tree test writes the required `tests/command_tree/surface.txt` when run with `SNAPSHOTS=overwrite`. The example below injects a caller-owned test output. A CLI that owns a renderer uses the [outbound adapter layout](workflow.md#outbound-port-and-adapter) under `src/outbound/output/adapters/<implementation>/`. The renderer factory returns `impl OutputOutboundPort`.
 
 ## How the command receives its operation
 
-This single-file example groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation supplies only the parsed arguments.
+This single-file example isolates the command contract below the binary runner. It groups the command files under the resource name. Save it as `lamp.rs` and run `rustc --edition=2024 lamp.rs && ./lamp`. The binary supplies the workflow, output and settings once. In a workspace, construct the workflow with `lighting::factory::new(client, kit)` before passing it to the CLI. Each invocation supplies only the parsed arguments.
 
 ```rust
 // The workflow owns LightUseCase, its request, report and failure.
@@ -182,5 +192,7 @@ fn main() {
 ```
 
 ## Verification
+
+A separate filled scaffold compiled with warnings denied. An external caller ran two choices through the generated runner and confirmed refusal before connection setup. The compiled API check accepted seven imports and found no missing publications. The parser, output and workflow were simplified for this trial.
 
 The single-file example compiled with warnings denied and passed the caller assertions. Importing the private command from the caller failed with E0603. This checks Rust visibility and execution. The generated multi-file layout and the complete product build still need verification.

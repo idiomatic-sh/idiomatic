@@ -21,18 +21,17 @@ providers/grove/
 │   ├── cases.rs
 │   ├── domain/
 │   │   ├── extras/
-│   │   ├── language/{factory,interface,service}.rs
+│   │   ├── language/{factory,service}.rs
 │   │   ├── nodes/
 │   │   ├── relations/collections/relations/
-│   │   ├── syntax/{factory,interface,service}.rs
+│   │   ├── syntax/{factory,service}.rs
 │   │   └── tokens/
 │   ├── fixtures/
 │   ├── inbound/use_cases/
 │   │   ├── project/{factory,use_case}.rs
 │   │   └── walk/{factory,use_case}.rs
 │   └── outbound/syntax/
-│       ├── interface.rs
-│       ├── types.rs
+│       ├── adapters.rs
 │       ├── adapters/willow.rs
 │       ├── adapters/willow/
 │       │   ├── factory.rs
@@ -93,30 +92,51 @@ where
 }
 ```
 
-For an ordinary connection, the edge can implement the same conversion as the default branch of `ryo_language::link!`. This small registrar lives with the caller.
+The registrar chooses the result. Its associated `Pending` type binds the selected workers, project, dictionaries and instruments in the shared crate’s constructor. In the proof, `link!` calls this constructor and invokes `register()` on the resulting session. No dependency enters through the operation.
 
 ```rust
-struct OrdinaryRegistration;
+// Shared registration contracts
+pub trait RegistrationServicePort {
+    type Registered;
+    fn register(self) -> Self::Registered;
+}
 
-impl<I: Instruments> LanguageRegistration<I> for OrdinaryRegistration {
-    type Registered = LanguageConnection<I>;
-
-    fn register<W, P, D>(
-        &mut self,
-        name: LanguageName,
-        build: LanguageBuild,
-        walk: NumberedWalk<W, I, D>,
-        project: P,
-    ) -> Self::Registered
+pub trait LanguageRegistration<I> {
+    type Registered;
+    type Pending<'a, W, P, D>: From<(&'a mut Self, W, P, D, I)>
+        + RegistrationServicePort<Registered = Self::Registered>
     where
-        W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
-        D: Dictionaries<Instruments = I>,
-        P: ProjectEngine + 'static,
-    {
-        RegisteredWalk::into_connection(walk, name, build, project)
-    }
+        Self: 'a,
+        W: WalkFactoryServicePort<Worker: walk::interface::WalkUseCase<Instruments = I>>,
+        P: project::interface::ProjectUseCase,
+        D: Dictionaries<Instruments = I>;
 }
 ```
+
+```rust
+// Shared language interface crate, src/factory.rs
+use crate::project::interface::ProjectUseCase;
+use crate::walk::interface::WalkUseCase;
+use crate::{Dictionaries, LanguageRegistration, RegistrationServicePort, WalkFactoryServicePort};
+
+pub fn new<I, R, W, P, D>(
+    registrar: &mut R,
+    walk: W,
+    project: P,
+    dictionaries: D,
+    kit: I,
+) -> impl RegistrationServicePort<Registered = R::Registered>
+where
+    R: LanguageRegistration<I>,
+    W: WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>,
+    P: ProjectUseCase,
+    D: Dictionaries<Instruments = I>,
+{
+    R::Pending::from((registrar, walk, project, dictionaries, kit))
+}
+```
+
+An ordinary registrar returns a connection. A test registrar can instead return checked results from its configured workers. The isolated proof used a three-value result to verify two visits on one worker and a third visit on a fresh worker.
 
 For typed registration, supply the edge’s own `LanguageRegistration` implementation. It receives the validated `NumberedWalk` and project engine before conversion to a connection. The two calls below illustrate independent choices of inputs.
 
@@ -133,27 +153,28 @@ let registered = ryo_grove::factory::new(
 
 ## From a connection to a worker
 
-If a provider needs walk settings, accept the typed settings as the fifth argument to `factory::new` and forward them as the third argument to `build_walk`. Grove needs only the instruments and dependencies for this step. The private `build_walk` in `src/factory.rs` selects Willow’s local constructor. The caller’s dependency implementation supplies each worker’s writer, visitor, cells, catalog and preallocated scratch in one call. This extends the proposed worker interface. `WalkScratch` is a shared input type visible to the edge. The example uses a fill reader under `walk/readers/fills`, which the first render does not generate. The outbound module stays private to the crate.
+The edge chooses the parser, recognition service, visitor and fill dispatcher. It binds the writer to the parser and the syntax reader to the dispatcher. The provider calls `parts()` once per worker. This keeps the scratch allocation local to one worker and the public operation limited to its request.
 
 ```rust
-fn build_walk<I: Instruments, D: WalkDependenciesServicePort<I>>(
+// src/factory.rs
+fn build_walk<I, D>(
     instruments: I,
     dependencies: D,
-) -> WalkFactory<I, D, impl WalkUseCase<Instruments = I>> {
-    WalkFactory {
+) -> impl WalkFactoryServicePort<Worker: WalkUseCase<Instruments = I>>
+where
+    I: Instruments,
+    D: WalkDependenciesServicePort<I>,
+{
+    let selected = D::Bound::from((
         dependencies,
-        instruments,
-        build: |kit, parts| {
-            let WalkWorkerParts { writer, visit, cells, catalog, scratch } = parts;
-            let parser = crate::outbound::syntax::adapters::willow::factory::new(kit.clone(), writer);
-            let language = crate::domain::language::factory::new(kit.clone());
-            let syntax = crate::domain::syntax::factory::new(kit.clone(), cells);
-            let fills = crate::inbound::use_cases::walk::readers::fills::factory::new(
-                kit.clone(), catalog, syntax,
-            );
-            crate::inbound::use_cases::walk::factory::new(parser, kit, language, visit, fills, scratch)
-        },
-    }
+        (
+            crate::outbound::syntax::adapters::willow::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+        ),
+    ));
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
 fn build_project<I: Instruments>(instruments: I) -> impl ProjectUseCase {
@@ -174,7 +195,7 @@ The local constructor receives the writer and instruments directly. Only Willow�
 
 ```rust
 // src/outbound/syntax/adapters/willow/factory.rs
-use crate::outbound::syntax::interface::SyntaxOutboundPort;
+use ryo_language::walk::interface::SyntaxOutboundPort;
 
 pub(crate) fn new<I, W>(instruments: I, writer: W) -> impl SyntaxOutboundPort<I>
 where
@@ -201,7 +222,7 @@ Each domain service and use case also has one local constructor. The parent modu
 
 ```rust
 // src/domain/language/factory.rs
-pub(crate) fn new<I: Instruments>(instruments: I) -> impl LanguageServicePort {
+pub(crate) fn new<I: Instruments>(instruments: I) -> impl LanguageServicePort + Send + Sync + 'static {
     super::service::LanguageService::new(instruments)
 }
 
@@ -216,44 +237,94 @@ pub(crate) fn new<I: Instruments>(instruments: I) -> impl ProjectUseCase {
 }
 
 // src/inbound/use_cases/walk/factory.rs
-pub(crate) fn new<S, I, L, V, F>(
-    syntax: S, instruments: I, language: L, visit: V, fills: F, scratch: WalkScratch,
-) -> impl WalkUseCase<Instruments = I>
+pub(crate) fn new<I, S, L, V, F>(
+    instruments: I,
+    parts: ryo_language::WalkWorkerParts<S, L, V, F>,
+) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
 where
-    S: SyntaxOutboundPort<I>,
-    I: Instruments,
-    L: LanguageServicePort + Send + Sync + 'static,
-    V: ParsedVisitServicePort,
-    F: FillDispatch<Recorder = I>,
+    I: ryo_language::Instruments,
+    S: ryo_language::walk::interface::SyntaxOutboundPort<I>,
+    L: ryo_language::walk::interface::LanguageServicePort + Send + Sync + 'static,
+    V: ryo_language::ParsedVisitServicePort,
+    F: ryo_language::FillDispatch<Recorder = I>,
 {
-    let ports = super::use_case::WalkPorts { syntax, instruments, language, visit, fills };
+    let ryo_language::WalkWorkerParts { parser, language, visit, fills, scratch } = parts;
+    let ports = super::use_case::WalkPorts { syntax: parser, instruments, language, visit, fills };
     super::use_case::WalkUseCaseImpl::new(ports, scratch)
 }
 ```
 
-The provider keeps the worker type generic. One call to `parts()` pairs the writer and visitor for each worker. The builder transfers the caller’s scratch to that worker once. This proposal puts the visitor's generic parameter on its operation so its contract can accept parsed files without naming the private worker type.
+The consumer owns these contracts. `WalkDependenciesServicePort` describes the caller’s choices. Its associated `Bound` type uses Rust’s `From` constructor to bind those choices and a tuple of private factory functions once. No operation accepts another service. The provider passes function items under static dispatch. The concrete types never appear in the caller’s API.
 
 ```rust
-// src/factory.rs
-struct WalkFactory<I: Instruments, D: WalkDependenciesServicePort<I>, T> {
-    instruments: I,
-    dependencies: D,
-    build: fn(I, WalkWorkerParts<D::Writer, D::Visit, D::Cells, D::Catalog>) -> T,
+pub struct WalkWorkerParts<P, L, V, F> {
+    pub parser: P,
+    pub language: L,
+    pub visit: V,
+    pub fills: F,
+    pub scratch: WalkScratch,
+}
+pub trait WalkDependenciesServicePort<I: Instruments>: Sized {
+    type Writer: TreeWriteServicePort<I>;
+    type Cells: Cells;
+    type Catalog: Catalog;
+    type Syntax<S: SyntaxServicePort>: SyntaxServicePort;
+    type Bound<B: WalkBuildersServicePort<I, Self>>: From<(Self, B)> + BoundWalkServicePort<I>;
 }
 
-impl<I, D, T> WalkFactoryServicePort for WalkFactory<I, D, T>
+pub trait WalkBuildersServicePort<I: Instruments, D: WalkDependenciesServicePort<I>> {
+    type Parser: walk::interface::SyntaxOutboundPort<I>;
+    type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
+    type Syntax: SyntaxServicePort;
+    type Fills: FillDispatch<Recorder = I>;
+    fn parser(&self) -> &impl Fn(I, D::Writer) -> Self::Parser;
+    fn language(&self) -> &impl Fn(I) -> Self::Language;
+    fn syntax(&self) -> &impl Fn(I, D::Cells) -> Self::Syntax;
+    fn fills(&self) -> &impl Fn(I, D::Catalog, D::Syntax<Self::Syntax>) -> Self::Fills;
+}
+
+pub trait BoundWalkServicePort<I: Instruments> {
+    type Parser: walk::interface::SyntaxOutboundPort<I>;
+    type Language: walk::interface::LanguageServicePort + Send + Sync + 'static;
+    type Visit: ParsedVisitServicePort;
+    type Fills: FillDispatch<Recorder = I>;
+    fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit, Self::Fills>;
+}
+pub trait WalkFactoryServicePort {
+    type Worker;
+    fn worker(&self) -> Self::Worker;
+}
+impl<F, T> WalkFactoryServicePort for F
 where
-    I: Instruments,
-    D: WalkDependenciesServicePort<I>,
-    T: WalkUseCase<Instruments = I>,
+    F: Fn() -> T,
 {
     type Worker = T;
-
-    fn worker(&self) -> Self::Worker {
-        (self.build)(self.instruments.clone(), self.dependencies.parts())
+    fn worker(&self) -> T {
+        self()
     }
 }
 ```
+
+The shared crate implements the builders trait on the tuple in the order shown in `build_walk`. The edge can use all four factories or supply its own components. For example, the following excerpt shows how to replace the parser without changing the other bindings. The caller’s associated parser type implements the shared parser contract. The caller owns the writer, cells, catalog, visit and scratch factories.
+
+```rust
+fn parts(&self) -> WalkWorkerParts<Self::Parser, Self::Language, Self::Visit, Self::Fills> {
+    let kit = self.kit.clone();
+    let parser = test_parser::factory::new(kit.clone(), self.writer.create());
+    let language = (self.builders.language())(kit.clone());
+    let syntax = (self.builders.syntax())(kit.clone(), self.cells.create());
+    let fills = (self.builders.fills())(kit, self.catalog.create(), syntax);
+    WalkWorkerParts {
+        parser,
+        language,
+        visit: self.visitors.create(),
+        fills,
+        scratch: self.scratch.create(),
+    }
+}
+```
+
+**Migration gap.** These are proposed public contracts. The proof used a simplified catalog and operation bodies. The shared crate must own the production contracts and every provider must use those exact traits. The constructor passes private factories to the caller’s selection type. The provider still exports only `factory::new`.
 
 ## Fill dispatch
 
@@ -306,13 +377,7 @@ pub(crate) fn new<N: NodesServicePort>(nodes: N) -> impl super::interface::Forma
 }
 ```
 
-The crate factory supplies the reader to the worker's fill dispatch when the provider selects this reader. Neither constructor needs the worker's other ports.
-
-```rust
-// src/factory.rs, inside the selected worker builder
-let nodes = crate::domain::nodes::factory::new(kit.clone());
-let reader = crate::inbound::use_cases::walk::readers::format::factory::new(nodes);
-```
+The caller selects the reader when constructing the fill dispatcher. A component constructor receives only the collaborators it uses. Keep the reader implementation private.
 
 ## Runtime requests and failures
 
@@ -348,8 +413,6 @@ fn run(worker: &mut impl WalkUseCase, request: WalkRequest<'_>) -> Result<(), Ru
 
 ## Constructor checks
 
-The native Tastemaker scenarios passed for the provider, its factory wiring and the benchmark. They check that `factory::new` calls each builder once, passes the selected values to one qualified `ryo_language::link!` invocation and forwards the worker dependencies unchanged. Substituting dictionaries, a registrar, the dependency factory or walk settings produced findings. These checks inspect Rust syntax. The production `NumberedWalk::from_walk` still needs a compatible walk implementation for the proposed worker factory.
+The TM scenarios reject a missing or bypassed worker builder, substituted dependencies, and a replaced dictionary or registrar. The shared constructor check recognizes direct named arguments to a qualified macro returned from a factory. The provider check verifies the particular registration macro. Neither check proves what expanded code does.
 
-A fresh Grove scaffold generated the crate factory and five local factories. An isolated Rust 2024 executable compiled the generated builder with warnings denied. The imports, registration callback, interfaces and local implementations were stand-ins, including the proposed fill reader. One registrar returned a tuple and the other returned a string. Each exercised two workers. Assertions checked the caller’s instruments and each worker’s writer, visitor, cells, catalog and scratch. Four separate mutations took the visitor, cells, catalog or scratch from a second `parts()` call. Each failed an identity assertion.
-
-The trial covered construction only. It did not measure allocations or run the borrowed event example, production link macro, parser or complete provider.
+The isolated Rust 2024 proof compiled a shared contract, a provider and an external caller. It used generated parser, language, syntax, walk and project constructors. The baseline invoked all four provider factories and each replacement skipped the corresponding factory. The caller registered a baseline and swapped the parser, recognition service, syntax reader and fill dispatcher one at a time. Each binding ran three visits across two workers with exact trace assertions. A direct import of the private inbound factory failed with E0603. The walk constructor eliminated the four dependency-parameter findings on the earlier selector method. The original registration method had three more dependency findings. Moving those inputs to the shared constructor reduced the isolated interface check to zero and reproduced all five traces byte for byte. The experiment used stand-in contracts and simplified operations. It did not run the production registration macro, real parsers or allocation checks.

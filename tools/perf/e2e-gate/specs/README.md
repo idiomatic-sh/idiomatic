@@ -78,7 +78,7 @@ fn doubles_the_first_byte() {
 
 ## Evidence
 
-The [versioned rules and scaffolds](https://github.com/idiomatic-sh/idiomatic/commit/6caf05c6c328a920d3b9c092d9c85778c3f060b0) now accompany these proposals. See the [inventory](inventory.md) for the change from 9,947 to 10,377 findings on unchanged production code. The [work queue](../PLAN.md#spec-work-queue) separates local verification, remote checks and migration.
+The [versioned rules and scaffolds](https://github.com/idiomatic-sh/idiomatic/commit/ce8bc2a8f5f149b0689ab6f587195ef73cb6565b) now accompany these proposals. See the [inventory](inventory.md) for the change from 10,377 to 10,400 findings on unchanged production code. The [work queue](../PLAN.md#spec-work-queue) separates local verification, remote checks and migration.
 
 The workflow, domain and domain adapter guides include isolated Rust checks. The language smoke test substitutes a parser and registration code. The CLI and SDK examples compile as single files. These checks do not establish a passing Ryo build.
 
