@@ -324,6 +324,7 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
     type Catalog = CatalogService;
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<I>;
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
@@ -354,6 +355,7 @@ impl<I: Instruments> ReplayCrossFile<I> {
             catalog: CatalogService,
             description: DescriptionService,
             operators: OperatorCatalogService::new(self.0.clone()),
+            populations: ryo_engine::ProjectPopulationFactory,
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(CompareService::new(self.0.clone()), self.0.clone()),

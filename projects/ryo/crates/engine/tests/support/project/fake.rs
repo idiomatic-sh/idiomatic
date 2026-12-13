@@ -200,6 +200,7 @@ where
     B: RuleBudget,
     I: Instruments + Clone,
 {
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Language = DemoWorkerLanguage<I>;
     type Stores = ProjectStores;
     type Host = DemoHost;
@@ -235,6 +236,7 @@ where
     I: Instruments + Clone,
 {
     CrossFileService::new(CrossFileParts {
+        populations: ryo_engine::ProjectPopulationFactory,
         dictionaries: ryo_symbols::DictionaryFactory::new(instruments.clone()),
         trees: ryo_tree::FileTreeFactory::new(instruments.clone()),
         language: DemoWorkerLanguage(port, PhantomData),

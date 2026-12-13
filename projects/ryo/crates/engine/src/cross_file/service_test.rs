@@ -153,12 +153,66 @@ impl RuleBudget for RefusingBudget {
     }
 }
 
+#[derive(Default, Clone)]
+struct RecordingFactory(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+struct RecordingBuilder<T> {
+    inner: T,
+    builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl<Inputs> crate::PopulationFactory<Inputs> for RecordingFactory
+where
+    crate::ProjectPopulationFactory: crate::PopulationFactory<Inputs>,
+{
+    type Builder = RecordingBuilder<
+        <crate::ProjectPopulationFactory as crate::PopulationFactory<Inputs>>::Builder,
+    >;
+
+    fn create(self, inputs: Inputs) -> Self::Builder {
+        RecordingBuilder {
+            inner: crate::ProjectPopulationFactory.create(inputs),
+            builds: self.0,
+        }
+    }
+}
+
+impl<T: crate::BuildPopulation> crate::BuildPopulation for RecordingBuilder<T> {
+    type Population = T::Population;
+    type Instruments = T::Instruments;
+
+    fn build_project_population<O>(
+        &self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: &ProjectInputs<'_, O>,
+    ) -> Self::Population
+    where
+        O: FileProject,
+    {
+        let _previous = self
+            .builds
+            .fetch_add(1_usize, std::sync::atomic::Ordering::Relaxed);
+        self.inner
+            .build_project_population(programs, selected, inputs)
+    }
+
+    fn supports_in_visit(
+        &self,
+        inventory: &[FilePath],
+        in_visit: &[ryo_relations::Relation],
+    ) -> ryo_tree::Presence {
+        self.inner.supports_in_visit(inventory, in_visit)
+    }
+}
+
 struct TestEnv<Sp, B>(PhantomData<(Sp, B)>);
 impl<Sp, B> CrossFileEnv for TestEnv<Sp, B>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
+    type Populations = RecordingFactory;
     type Language = TestLang;
     type Stores = TestStores;
     type Host = TestHost;
@@ -230,12 +284,17 @@ fn make_binding(rule: u32) -> ScanBinding {
     }
 }
 
-fn make_service<Sp, B>(spread: Sp, budget: B) -> CrossFileService<TestEnv<Sp, B>>
+fn make_service<Sp, B>(
+    spread: Sp,
+    budget: B,
+    populations: RecordingFactory,
+) -> CrossFileService<TestEnv<Sp, B>>
 where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
     CrossFileService::new(CrossFileParts {
+        populations,
         dictionaries: DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: TestLang,
@@ -329,9 +388,36 @@ fn make_programs(rule_count: u32) -> Programs {
     )
 }
 
+fn handover_with_empty_frontier() -> Handover<TestStore, Off> {
+    let mut handover = Handover::<TestStore, Off>::new(
+        &FrozenDictionary::default(),
+        AbsentWord::Missing,
+        &[],
+        &DictionaryFactory::new(Off),
+    );
+    {
+        let mut sink = handover.file();
+        sink.frontier(
+            FileId::from(0_u32),
+            BindingPlace(Count::from(0_usize)),
+            RequestPlace::from(5_u32),
+            CutFrontier::Rows {
+                inputs: &[CarriedInput::Empty],
+                partial: &[],
+            },
+        );
+    }
+    handover
+}
+
 #[test]
 fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budget() {
-    let svc = make_service(SerialSpread::new(Off), UnboundedBudget::new(Off));
+    let populations = RecordingFactory::default();
+    let svc = make_service(
+        SerialSpread::new(Off),
+        UnboundedBudget::new(Off),
+        populations.clone(),
+    );
     let progs = make_programs(2_u32);
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
@@ -356,28 +442,15 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         ))),
     );
     assert_eq!(
+        populations.0.load(std::sync::atomic::Ordering::Relaxed),
+        1_usize
+    );
+    assert_eq!(
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
     );
 
-    let mut handover = Handover::<TestStore, Off>::new(
-        &FrozenDictionary::default(),
-        AbsentWord::Missing,
-        &[],
-        &DictionaryFactory::new(Off),
-    );
-    {
-        let mut sink = handover.file();
-        sink.frontier(
-            FileId::from(0_u32),
-            BindingPlace(Count::from(0_usize)),
-            RequestPlace::from(5_u32),
-            CutFrontier::Rows {
-                inputs: &[CarriedInput::Empty],
-                partial: &[],
-            },
-        );
-    }
+    let mut handover = handover_with_empty_frontier();
     svc.receive(&mut handover);
 
     let bindings = [make_binding(0_u32), make_binding(1_u32)];
@@ -416,7 +489,7 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     assert_eq!(answers.unread.len(), 1_usize);
 
     // Multi-shard spread restores original rule order; budget refuses only rule 0.
-    let sharded = make_service(TwoShardSpread, RefusingBudget);
+    let sharded = make_service(TwoShardSpread, RefusingBudget, RecordingFactory::default());
     let b_ans = sharded
         .cross_file(
             CrossFileRun {
@@ -494,6 +567,7 @@ impl LanguagePort for CountingLang {
 
 struct CountingEnv;
 impl CrossFileEnv for CountingEnv {
+    type Populations = crate::ProjectPopulationFactory;
     type Language = CountingLang;
     type Stores = TestStores;
     type Host = TestHost;
@@ -591,6 +665,7 @@ fn make_counting_service(
 ) {
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0_usize));
     let svc = CrossFileService::<CountingEnv>::new(CrossFileParts {
+        populations: crate::ProjectPopulationFactory,
         dictionaries: DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: CountingLang {

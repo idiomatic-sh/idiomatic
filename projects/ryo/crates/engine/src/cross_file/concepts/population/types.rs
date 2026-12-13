@@ -346,12 +346,23 @@ where
     pub unread: Vec<RequestUnread>,
 }
 
-/// Shared inputs for constructing a [`ProjectPopulationService`](super::service::ProjectPopulationService).
-pub(crate) struct PopulationSources<L, F, Cat> {
+/// Collaborators shared between project population and cross-file collection.
+#[derive(Debug)]
+pub struct PopulationInputs<L, F, Cat, Desc, Sym, I, P, D> {
     /// Language provider for project facts.
-    pub(crate) language: Arc<L>,
+    pub language: Arc<L>,
     /// Worker table factory.
-    pub(crate) stores: Arc<F>,
+    pub stores: Arc<F>,
     /// Relation catalog for this request.
-    pub(crate) catalog: Arc<Cat>,
+    pub catalog: Arc<Cat>,
+    /// Relation metadata for project notes.
+    pub description: Desc,
+    /// Language symbol decoder.
+    pub symbols: Arc<Sym>,
+    /// Typed row projector.
+    pub projector: P,
+    /// Measurement adapter for the run.
+    pub instruments: I,
+    /// Factory for worker dictionaries.
+    pub dictionaries: D,
 }

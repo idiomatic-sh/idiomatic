@@ -225,6 +225,7 @@ where
     type Catalog = CatalogService;
     type Description = DescriptionService;
     type Operators = OperatorCatalogService<InnerOff>;
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
@@ -371,6 +372,7 @@ where
             catalog: CatalogService,
             description: DescriptionService,
             operators: OperatorCatalogService::new(InnerOff),
+            populations: ryo_engine::ProjectPopulationFactory,
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(CompareService::new(InnerOff), InnerOff),

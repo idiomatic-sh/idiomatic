@@ -809,6 +809,7 @@ impl ScanEnv for FullScanEnv {
 pub(crate) struct FullCfEnv;
 
 impl CrossFileEnv for FullCfEnv {
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Language = ExtLanguagePort;
     type Stores = FakeStore;
     type Host = RequestHosts;
@@ -887,6 +888,7 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
 
 pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
     CrossFileService::new(CrossFileParts {
+        populations: ryo_engine::ProjectPopulationFactory,
         dictionaries: ryo_symbols::DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
         language: ExtLanguagePort::new(),

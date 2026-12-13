@@ -9,11 +9,10 @@ use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::last_reader::service::LastReaderService;
 use super::concepts::missing::interface::MissingContribution;
-use super::concepts::population::interface::BuildPopulation as _;
-use super::concepts::population::service::ProjectPopulationService;
+use super::concepts::population::interface::{BuildPopulation, PopulationFactory};
 use super::concepts::population::types::{
     ClosedPopulations, CollectedPopulation, CollectedRequests, InventoryInputsDigest,
-    ProjectPopulation, ProjectPopulationSlot,
+    PopulationInputs, ProjectPopulation, ProjectPopulationSlot,
 };
 use super::concepts::project_collect::service::{
     ProjectCollectService, check_observation_freshness,
@@ -45,6 +44,15 @@ use std::sync::Arc;
 
 /// Collaborator environment injected into [`CrossFileService`].
 pub trait CrossFileEnv: Send + Sync {
+    /// Creates the per-file project population builder from shared collaborators.
+    type Populations: PopulationFactory<
+            PopulationInputsFor<Self>,
+            Builder: BuildPopulation<
+                Instruments = Self::Instruments,
+                Population = PopulationFor<Self>,
+            > + Send
+                         + Sync,
+        >;
     /// Static linked-language port used for pre-file and closed project reads.
     type Language: LanguagePort<Instruments = Self::Instruments>;
     /// Creates the dictionaries used by workers and the coordinator.
@@ -86,6 +94,8 @@ where
 {
     /// Static linked-language port used for pre-file and closed project reads.
     pub language: E::Language,
+    /// Factory selected by the edge for per-file project population.
+    pub populations: E::Populations,
     /// Worker dictionary factory.
     pub dictionaries: E::Dictionaries,
     /// Worker file tree factory.
@@ -126,8 +136,16 @@ where
     }
 }
 
-/// Environment-specialized per-file project population sub-service.
-type EnvPopulationService<E> = ProjectPopulationService<
+/// Per-file tables returned by this environment's builder.
+type PopulationFor<E> = ProjectPopulation<
+    <<<E as CrossFileEnv>::Stores as StoreFactory>::Store as PackTables>::Packed,
+    <E as CrossFileEnv>::Instruments,
+    <E as CrossFileEnv>::Symbols,
+    <E as CrossFileEnv>::Projector,
+>;
+
+/// Shared project population inputs for this environment.
+type PopulationInputsFor<E> = PopulationInputs<
     <E as CrossFileEnv>::Language,
     <E as CrossFileEnv>::Stores,
     <E as CrossFileEnv>::Catalog,
@@ -173,7 +191,7 @@ where
     /// Opens worker handovers and replaces the shared coordinator dictionary.
     dictionaries: E::Dictionaries,
     /// Pre-scan per-file project population sub-service.
-    population: EnvPopulationService<E>,
+    population: <E::Populations as PopulationFactory<PopulationInputsFor<E>>>::Builder,
     /// Closed project population collection and caching sub-service.
     project_collect: EnvProjectCollectService<E>,
     /// Work-group planning and framing sub-service.
@@ -360,18 +378,16 @@ where
         let operators = Arc::new(parts.operators);
         let symbols = Arc::new(parts.symbols);
         let carry = CarryService::new(parts.instruments.clone(), parts.dictionaries.clone());
-        let population = ProjectPopulationService::new(
-            crate::cross_file::concepts::population::types::PopulationSources {
-                language: Arc::clone(&language),
-                stores: Arc::clone(&stores),
-                catalog: Arc::clone(&catalog),
-            },
-            parts.description,
-            Arc::clone(&symbols),
-            parts.projector,
-            parts.instruments.clone(),
-            parts.dictionaries.clone(),
-        );
+        let population = parts.populations.create(PopulationInputs {
+            language: Arc::clone(&language),
+            stores: Arc::clone(&stores),
+            catalog: Arc::clone(&catalog),
+            description: parts.description,
+            symbols: Arc::clone(&symbols),
+            projector: parts.projector,
+            instruments: parts.instruments.clone(),
+            dictionaries: parts.dictionaries.clone(),
+        });
         let project_collect = ProjectCollectService::new(
             language,
             Arc::clone(&catalog),
@@ -658,12 +674,7 @@ where
         programs: &Programs,
         selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<
-        <Self::Store as PackTables>::Packed,
-        Self::Instruments,
-        Self::Symbols,
-        Self::Projector,
-    >
+    ) -> PopulationFor<E>
     where
         O: FileProject,
     {

@@ -134,6 +134,7 @@ impl<I> CrossFileEnv for BenchCrossFileEnv<I>
 where
     I: Instruments + Clone,
 {
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Language = BenchLanguagePort<I>;
     type Stores = BenchStores;
     type Host = EmptyHost;
@@ -272,6 +273,7 @@ where
         .map(|file| FilePath::from(file.path.clone()))
         .collect();
     let svc = CrossFileService::new(CrossFileParts {
+        populations: ryo_engine::ProjectPopulationFactory,
         dictionaries: ryo_symbols::DictionaryFactory::new(kit.clone()),
         trees: ryo_tree::FileTreeFactory::new(kit.clone()),
         language: BenchLanguagePort(memberships, PhantomData),

@@ -429,6 +429,7 @@ struct MatrixCrossFile(Recorder);
 
 struct CfEnv;
 impl CrossFileEnv for CfEnv {
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Trees = ryo_tree::FileTreeFactory<Recorder>;
     type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
     type Language = MatrixLanguage;
@@ -455,6 +456,7 @@ impl MatrixCrossFile {
     fn backend(&self) -> CrossFileService<CfEnv> {
         let rec = self.0.clone();
         CrossFileService::new(CrossFileParts::<CfEnv> {
+            populations: ryo_engine::ProjectPopulationFactory,
             language: MatrixLanguage,
             stores: FakeStore,
             catalog: CatalogService,

@@ -304,6 +304,7 @@ struct BddCrossFile(Recorder);
 /// Worker types for the real population and handover services.
 struct BddCrossFileEnv;
 impl CrossFileEnv for BddCrossFileEnv {
+    type Populations = ryo_engine::ProjectPopulationFactory;
     type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
     type Trees = ryo_tree::FileTreeFactory<Recorder>;
     type Language = BddLanguage;
@@ -335,6 +336,7 @@ impl BddCrossFile {
             rec.clone(),
         );
         CrossFileService::new(CrossFileParts::<BddCrossFileEnv> {
+            populations: ryo_engine::ProjectPopulationFactory,
             language: BddLanguage,
             stores: BddStore,
             catalog: CatalogService,

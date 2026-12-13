@@ -3,12 +3,12 @@
 //! Per-file `ProjectPopulation` construction, `ClosedPopulations` retention, layout probing,
 //! precollected file slicing, live in-visit `file_rows` reading, and `ProjectTables`.
 
-use super::interface::BuildPopulation;
+use super::interface::{BuildPopulation, PopulationFactory};
 use super::types::{
     CachedPopulation, ClosedPopulationKey, ClosedPopulations, CollectedPopulation, PartSource,
-    PopulationBuild, PopulationCatalog, PopulationPart, PrecollectedProviderOutput,
-    ProjectPopulation, RelationFileSlice, RuleProjectRelations, VisitContext, VisitDrainTarget,
-    VisitReadRequest,
+    PopulationBuild, PopulationCatalog, PopulationInputs, PopulationPart,
+    PrecollectedProviderOutput, ProjectPopulation, RelationFileSlice, RuleProjectRelations,
+    VisitContext, VisitDrainTarget, VisitReadRequest,
 };
 use crate::cross_file::concepts::joined::service::checked_file_id;
 use crate::cross_file::concepts::project_collect::service::{
@@ -298,7 +298,7 @@ fn fill_empty_visits<W>(
 
 /// Sub-service owning language, stores, catalog, description, symbol table, and instrumentation
 /// for building per-file [`ProjectPopulation`] layouts.
-pub(crate) struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
+pub struct ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D> {
     /// Shared linked-language port.
     language: Arc<L>,
     /// Shared table store factory.
@@ -328,7 +328,12 @@ impl<L, F, Cat, Desc, Sym, I, P, D> fmt::Debug
     }
 }
 
-impl<L, F, Cat, Desc, Sym, I, P, D> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+/// Creates the standard project population builder for the selected environment.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectPopulationFactory;
+
+impl<L, F, Cat, Desc, Sym, I, P, D>
+    PopulationFactory<PopulationInputs<L, F, Cat, Desc, Sym, I, P, D>> for ProjectPopulationFactory
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory,
@@ -339,21 +344,21 @@ where
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments + Clone,
 {
-    /// Constructs a per-file project population service owning its collaborators.
-    pub(crate) fn new(
-        super::types::PopulationSources {
+    type Builder = ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>;
+
+    fn create(self, inputs: PopulationInputs<L, F, Cat, Desc, Sym, I, P, D>) -> Self::Builder {
+        let PopulationInputs {
             language,
             stores,
             catalog,
-        }: super::types::PopulationSources<L, F, Cat>,
-        description: Desc,
-        symbols: Arc<Sym>,
-        projector: P,
-        instruments: I,
-        dictionaries: D,
-    ) -> Self {
+            description,
+            symbols,
+            projector,
+            instruments,
+            dictionaries,
+        } = inputs;
         let writers = ProjectWriterService::new(Arc::clone(&catalog), Arc::clone(&symbols));
-        Self {
+        Self::Builder {
             language,
             stores,
             catalog,
@@ -365,7 +370,19 @@ where
             dictionaries,
         }
     }
+}
 
+impl<L, F, Cat, Desc, Sym, I, P, D> ProjectPopulationService<L, F, Cat, Desc, Sym, I, P, D>
+where
+    L: LanguagePort<Instruments = I>,
+    F: StoreFactory,
+    Cat: Catalog,
+    Desc: Description,
+    Sym: SymbolTable + Send + Sync,
+    P: ryo_relations::form::interface::ProjectRows + Send + Sync + Clone,
+    D: ryo_symbols::Dictionaries<Instruments = I>,
+    I: Instruments + Clone,
+{
     /// Captures relation names and column kinds from this service's injected catalog.
     fn snapshot_catalog(&self) -> PopulationCatalog {
         let mut kinds = FxHashMap::default();
