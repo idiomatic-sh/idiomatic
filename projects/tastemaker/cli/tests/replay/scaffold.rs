@@ -125,11 +125,7 @@ specs = [{ alias = "subject", spec = "idiomatic.arch/collection", include = ["co
     ] {
         assert!(directory.join(path).is_file(), "missing {path}");
     }
-    std::fs::write(
-        directory.join("tastemaker.lock"),
-        "version = 1\ndependencies = [\"idiomatic.arch\"]\n\n[packages.\"idiomatic.arch\"]\npath = \"../tastemaker\"\n\n[packages.\"idiomatic.arch\".rules]\ninterface-shape = \"0.1.0\"\nkind-suffix = \"0.1.0\"\n\n[packages.\"idiomatic.arch\".specs]\ncollection = \"0.1.3\"\n",
-    )
-    .expect("seed tastemaker.lock");
+    run(Command::new(tastemaker).arg("update"), &directory);
     run(Command::new(tastemaker).arg("validate"), &directory);
     let printed = checked(tastemaker, &["--json", "check", "--fix"], &directory);
     let report: crate::fixes::Report =
