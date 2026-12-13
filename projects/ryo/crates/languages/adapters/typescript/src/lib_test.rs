@@ -602,11 +602,12 @@ fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
     use ryo_language::{LinkedProject, ProjectFileRows, Relation, Symbols};
     let names = RecordedNames::default();
     let kit = RootQuietInstruments;
-    let (project, readers) = crate::build_project(
+    let project = crate::build_project(
         kit,
         crate::PackagesService::new(kit, names.clone(), crate::MergeDeclarations),
         core::convert::identity,
     );
+    let readers = project.row_readers().clone();
     let project = LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, kit, readers);
     let files = &[
         ("package.json", r#"{"dependencies":{"alias":"npm:core@1"}}"#),
@@ -744,7 +745,7 @@ fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
         ReportText, Rows, SymbolTableService,
     };
     let trace = WorkerTrace::default();
-    let (project, readers) = crate::build_project(
+    let project = crate::build_project(
         trace.clone(),
         crate::PackagesService::new(trace.clone(), SymbolTableService, crate::MergeDeclarations),
         |parts| crate::RowParts {
@@ -753,6 +754,7 @@ fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
             links: Selected(trace.clone()),
         },
     );
+    let readers = project.row_readers().clone();
     let project =
         LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, trace.clone(), readers);
     let files = &[

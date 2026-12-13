@@ -28,13 +28,12 @@ use crate::domain::file_view::interface::{FileView, WriteDiagnostics as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
-use crate::domain::manifests::interface::{Manifests as _, RowParts, RowReaders};
+use crate::domain::manifests::interface::{RowParts, RowReaders};
 use crate::domain::model::{interface::Model, service::ModelService};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath};
 use crate::domain::packages::{
-    interface::Packages,
-    service::{MergeDeclarations, PackagesService},
+    interface::Packages, service::PackagesService, types::MergeDeclarations,
 };
 use crate::domain::patterns::interface::{DetectCarriers as _, Patterns};
 use crate::domain::patterns::service::PatternsService;
@@ -433,27 +432,24 @@ fn build_project<I, P, R>(
     instruments: I,
     packages: P,
     select: impl FnOnce(ProjectReaders<I, P>) -> R,
-) -> (
-    ProjectContract<
-        I,
-        ProjectPorts<
-            impl ManifestReaders,
-            impl outbound::notes::interface::NotesPort,
-            impl domain::manifests::interface::Manifests<Readers = R>,
-            impl domain::packages::interface::AssemblePackages,
-            impl domain::catalogs::interface::ResolveCatalogs,
-            impl domain::links::interface::ResolveLinks,
-            impl ryo_language::ProjectContext,
-            impl ryo_language::Files,
-        >,
+) -> ProjectContract<
+    I,
+    ProjectPorts<
+        impl ManifestReaders,
+        impl outbound::notes::interface::NotesPort,
+        impl domain::manifests::interface::Manifests<Readers = R>,
+        impl domain::packages::interface::AssemblePackages,
+        impl domain::catalogs::interface::ResolveCatalogs,
+        impl domain::links::interface::ResolveLinks,
+        impl ryo_language::ProjectContext,
+        impl ryo_language::Files,
     >,
-    R,
-)
+>
 where
     I: Instruments,
     P: Packages + Clone + Send + Sync + 'static,
     P::Assembler: Send + Sync,
-    R: RowReaders + Clone,
+    R: RowReaders,
 {
     let requirements = RequirementReader {
         packages: packages.clone(),
@@ -468,8 +464,7 @@ where
             links: links.clone(),
         }),
     );
-    let readers = manifests.readers().clone();
-    let project = ProjectContract::new(
+    ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
             files: ryo_language::FilesService::new(instruments.clone()),
@@ -491,8 +486,7 @@ where
             },
             notes: postcard(instruments),
         },
-    );
-    (project, readers)
+    )
 }
 
 /// The TypeScript language, composed over its ports: what an edge links to read TypeScript and JavaScript.
@@ -505,7 +499,7 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone(), ryo_language::KeysService);
-    let (project, readers) = build_project(
+    let project = build_project(
         instruments.clone(),
         PackagesService::new(
             instruments.clone(),
@@ -514,6 +508,7 @@ where
         ),
         core::convert::identity,
     );
+    let readers = project.row_readers().clone();
     ryo_language::link!(
         NAME,
         walk: walk,
@@ -540,7 +535,7 @@ where
     R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone(), ryo_language::KeysService);
-    let (project, readers) = build_project(
+    let project = build_project(
         instruments.clone(),
         PackagesService::new(
             instruments.clone(),
@@ -549,6 +544,7 @@ where
         ),
         core::convert::identity,
     );
+    let readers = project.row_readers().clone();
     ryo_language::link!(
         NAME,
         walk: walk,

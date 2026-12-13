@@ -74,6 +74,16 @@ impl<I, Ports> ProjectContract<I, Ports> {
     }
 }
 
+impl<I, R, N, M, P, C, L, X, F> ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
+where
+    M: Manifests,
+{
+    /// Borrow the row policies this project binds to its manifest dispatcher.
+    pub(crate) fn row_readers(&self) -> &M::Readers {
+        self.ports.manifests.readers()
+    }
+}
+
 impl<I, R, N, M, P, C, L, X, F> ProjectUseCase
     for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>
 where

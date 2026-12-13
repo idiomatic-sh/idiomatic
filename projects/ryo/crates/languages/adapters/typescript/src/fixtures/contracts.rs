@@ -19,5 +19,4 @@ pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
         crate::fixtures::packages(),
         core::convert::identity,
     )
-    .0
 }

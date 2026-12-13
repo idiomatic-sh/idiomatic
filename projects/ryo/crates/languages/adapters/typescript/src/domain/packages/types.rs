@@ -209,3 +209,7 @@ pub(crate) struct PackageAssembler<I, P> {
     /// Measuring kit supplied at provider construction.
     pub instruments: I,
 }
+
+/// Combine entries from a primary manifest and its supplemental configuration.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MergeDeclarations;

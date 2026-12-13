@@ -62,7 +62,7 @@ fn succeeds() {
     // Secondary configuration can precede its package. A configuration alone
     // must never create a package for a missing manifest.
     let assembler = super::types::PackageAssembler {
-        declarations: super::service::MergeDeclarations,
+        declarations: super::types::MergeDeclarations,
         instruments: crate::fixtures::contract::QuietKit,
     };
     let manifest = ManifestPath("app/package.json".into());
@@ -117,7 +117,7 @@ fn selected_combiner_controls_workspace_members_from_secondary_manifests() {
     use crate::fixtures::projects::{project, request};
     use crate::fixtures::workspaces::PNPM_MEMBERS;
     use ryo_language::project::interface::ProjectUseCase as _;
-    let (primary, _) = crate::build_project(
+    let primary = crate::build_project(
         QuietKit,
         crate::PackagesService::new(QuietKit, ryo_language::SymbolTableService, KeepPrimary),
         core::convert::identity,

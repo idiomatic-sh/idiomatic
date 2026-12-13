@@ -227,7 +227,7 @@ where
 {
     let owned = request(files, wanted);
     owned.with_request(|request| {
-        let (project, readers) = crate::build_project(
+        let project = crate::build_project(
             QuietKit,
             crate::fixtures::packages(),
             core::convert::identity,
@@ -243,7 +243,7 @@ where
         };
         let mut symbols = Symbols::default();
         (Item::READER.read)(
-            &readers,
+            project.row_readers(),
             &ManifestInput {
                 request,
                 derived: &resolved.derived,

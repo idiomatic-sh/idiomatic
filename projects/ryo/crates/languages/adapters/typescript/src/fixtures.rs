@@ -109,12 +109,12 @@ where
 pub(crate) fn packages() -> crate::domain::packages::service::PackagesService<
     contract::QuietKit,
     ryo_language::SymbolTableService,
-    crate::domain::packages::service::MergeDeclarations,
+    crate::domain::packages::types::MergeDeclarations,
 > {
     crate::domain::packages::service::PackagesService::new(
         contract::QuietKit,
         ryo_language::SymbolTableService,
-        crate::domain::packages::service::MergeDeclarations,
+        crate::domain::packages::types::MergeDeclarations,
     )
 }
 

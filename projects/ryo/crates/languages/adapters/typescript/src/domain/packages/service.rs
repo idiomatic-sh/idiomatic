@@ -4,12 +4,12 @@ use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CA
 use super::interface::{
     AssemblePackages, CombineDeclarations, ManifestSymbols, PackageLocations, Packages,
 };
-use super::types::PackageAssembler;
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
     Package, PackageName, PackageProjection, PackageSet, ReadAs, RepositoryPath, Requirement,
     Stage, Version,
 };
+use super::types::{MergeDeclarations, PackageAssembler};
 use ryo_language::{
     ByteSlice, DependencyKind, DependencyOrigin, FileId, FilePackageRow, FilePath, NO_FILE,
     NameText, Optionality, Refused, Symbol, SymbolTable, Symbols, ToolMessage, WorkspaceMemberRow,
@@ -319,10 +319,6 @@ impl<I: ryo_language::Instruments, T: ManifestSymbols, D: CombineDeclarations + 
         }
     }
 }
-
-/// Combine entries from a primary manifest and its supplemental configuration.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct MergeDeclarations;
 
 impl CombineDeclarations for MergeDeclarations {
     fn combined(&self, mut left: Declared, right: Declared) -> Declared {

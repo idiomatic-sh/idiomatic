@@ -75,7 +75,7 @@ pub(crate) fn fake_project(
             files,
             manifests: crate::fixtures::manifests(),
             packages: PackageAssembler {
-                declarations: crate::domain::packages::service::MergeDeclarations,
+                declarations: crate::domain::packages::types::MergeDeclarations,
                 instruments: crate::fixtures::contract::QuietKit,
             },
             catalogs: CatalogResolver {
