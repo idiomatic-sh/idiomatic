@@ -2,6 +2,7 @@ description = "A benchmark worker reads generated inputs and a pinned corpus thr
 why = "Linking and opening a reader inside read would measure setup on every iteration. Select the kit at the benchmark edge and bind the reader, demands, tree and sink once per workload."
 content = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
+use core::time::Duration;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Connected,
     Coverage, Demand, FactAnswer, FieldRequest, FileId, FileTree, FileTreeFactory, FileTrees,
@@ -9,7 +10,6 @@ use ryo_language::{
     PointName, Relation, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
 const SIZE: usize = 2_500;
 const GROWTH_LIMIT: u32 = 5;
@@ -35,7 +35,7 @@ impl TableFill for BenchSink {
     }
 
     fn column(&mut self, mut cells: Vec<CellWord>) {
-        std::hint::black_box(&cells);
+        core::hint::black_box(&cells);
         cells.clear();
         self.0 = cells;
     }
@@ -46,32 +46,17 @@ trait BenchmarkServicePort {
     fn timed(&mut self, text: &str) -> Duration;
 }
 
-struct BenchmarkService<'a, I: Instruments, S> {
-    reader: Box<dyn NumberedReader<Instruments = I> + 'a>,
-    demands: Vec<(Relation, Demand)>,
-    tree: FileTree<I>,
-    symbols: Symbols,
-    sink: S,
+struct BenchmarkService<R> {
+    reader: R,
 }
 
-impl<'a, I: Instruments, S: TableFill> BenchmarkService<'a, I, S> {
-    fn new(
-        reader: Box<dyn NumberedReader<Instruments = I> + 'a>,
-        demands: Vec<(Relation, Demand)>,
-        tree: FileTree<I>,
-        sink: S,
-    ) -> Self {
-        Self {
-            reader,
-            demands,
-            tree,
-            symbols: Symbols::default(),
-            sink,
-        }
+impl<R: NumberedReader> BenchmarkService<R> {
+    fn new(reader: R) -> Self {
+        Self { reader }
     }
 }
 
-impl<I: Instruments, S: TableFill> BenchmarkServicePort for BenchmarkService<'_, I, S> {
+impl<R: NumberedReader> BenchmarkServicePort for BenchmarkService<R> {
     fn read(&mut self, path: &str, text: &str) -> Result<(), ryo_language::WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -84,40 +69,29 @@ impl<I: Instruments, S: TableFill> BenchmarkServicePort for BenchmarkService<'_,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        self.reader
-            .visit(visit, &mut self.tree, &mut self.symbols, &mut |file, _| {
-                for (relation, demand) in &self.demands {
-                    let answer =
-                        file.facts
-                            .fill(*relation, demand, file.fact_words, &mut self.sink);
-                    assert!(
-                        !matches!(answer, FactAnswer::Refused(_)),
-                        "refused {relation:?}: {answer:?}"
-                    );
-                }
-            })
+        self.reader.visit(visit)
     }
 
     fn timed(&mut self, text: &str) -> Duration {
         (0..ROUNDS)
             .map(|_| {
-                let started = Instant::now();
-                self.read("generated.{{ lang }}", text)
-                    .expect("generated input must be readable");
-                started.elapsed()
+                let sample = ryo_replay::sample(|| self.read("generated.{{ lang }}", text));
+                sample.output.expect("generated input must be readable");
+                sample.elapsed.wall
             })
             .min()
             .expect("at least one timing round")
     }
 }
 
-/// Select the workload and allocate its scratch before the timer starts.
-fn compose<I: Instruments>(
-    linked: &impl Connected<Instruments = I>,
-    kit: I,
-) -> impl BenchmarkServicePort + '_ {
+/// Bind the reader, visitor and reusable output before starting the timer.
+fn compose<'a, I: Instruments>(
+    linked: &'a impl Connected<Instruments = I>,
+    tree: &'a mut FileTree<I>,
+    symbols: &'a mut Symbols,
+) -> impl BenchmarkServicePort + 'a {
     let walk = linked.walk();
-    let demands = CatalogService
+    let demands: Vec<_> = CatalogService
         .all()
         .iter()
         .copied()
@@ -140,12 +114,18 @@ fn compose<I: Instruments>(
             (relation, Demand::Columns(ColumnSet(columns)))
         })
         .collect();
-    BenchmarkService::new(
-        walk.open(),
-        demands,
-        FileTreeFactory::new(kit).empty(),
-        BenchSink(Vec::new()),
-    )
+    let mut sink = BenchSink(Vec::new());
+    let session = ryo_language::VisitSession::new(walk, tree, symbols, move |file, _| {
+        let mut fills = ryo_language::FillSession::new(file.facts, file.fact_words, &mut sink);
+        for (relation, demand) in &demands {
+            let answer = fills.fill(*relation, demand);
+            assert!(
+                !matches!(answer, FactAnswer::Refused(_)),
+                "refused {relation:?}: {answer:?}"
+            );
+        }
+    });
+    BenchmarkService::new(session)
 }
 
 fn generated(count: usize) -> String {
@@ -169,7 +149,9 @@ fn main() {
 fn complexity() {
     let kit = QuietKit;
     let linked = ryo_{{ lang }}::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     let small = worker.timed(&generated(SIZE));
     let large = worker.timed(&generated(4 * SIZE));
     assert!(
@@ -183,7 +165,9 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
     let linked = ryo_{{ lang }}::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     bencher.bench_local(|| {
         worker
             .read("generated.{{ lang }}", &text)
@@ -198,7 +182,9 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
     let linked = ryo_{{ lang }}::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     bencher.bench_local(|| worker.read("real.{{ lang }}", &text).expect("replay corpus"));
 }
 '''
@@ -215,6 +201,7 @@ id = 'extra-content'
 scenario = 'A worker with a bound reader can also carry language-specific workloads.'
 given.files.'provider/bench.rs' = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
+use core::time::Duration;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Connected,
     Coverage, Demand, FactAnswer, FieldRequest, FileId, FileTree, FileTreeFactory, FileTrees,
@@ -222,7 +209,6 @@ use ryo_language::{
     PointName, Relation, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
 const SIZE: usize = 2_500;
 const GROWTH_LIMIT: u32 = 5;
@@ -248,7 +234,7 @@ impl TableFill for BenchSink {
     }
 
     fn column(&mut self, mut cells: Vec<CellWord>) {
-        std::hint::black_box(&cells);
+        core::hint::black_box(&cells);
         cells.clear();
         self.0 = cells;
     }
@@ -259,32 +245,17 @@ trait BenchmarkServicePort {
     fn timed(&mut self, text: &str) -> Duration;
 }
 
-struct BenchmarkService<'a, I: Instruments, S> {
-    reader: Box<dyn NumberedReader<Instruments = I> + 'a>,
-    demands: Vec<(Relation, Demand)>,
-    tree: FileTree<I>,
-    symbols: Symbols,
-    sink: S,
+struct BenchmarkService<R> {
+    reader: R,
 }
 
-impl<'a, I: Instruments, S: TableFill> BenchmarkService<'a, I, S> {
-    fn new(
-        reader: Box<dyn NumberedReader<Instruments = I> + 'a>,
-        demands: Vec<(Relation, Demand)>,
-        tree: FileTree<I>,
-        sink: S,
-    ) -> Self {
-        Self {
-            reader,
-            demands,
-            tree,
-            symbols: Symbols::default(),
-            sink,
-        }
+impl<R: NumberedReader> BenchmarkService<R> {
+    fn new(reader: R) -> Self {
+        Self { reader }
     }
 }
 
-impl<I: Instruments, S: TableFill> BenchmarkServicePort for BenchmarkService<'_, I, S> {
+impl<R: NumberedReader> BenchmarkServicePort for BenchmarkService<R> {
     fn read(&mut self, path: &str, text: &str) -> Result<(), ryo_language::WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -297,40 +268,29 @@ impl<I: Instruments, S: TableFill> BenchmarkServicePort for BenchmarkService<'_,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        self.reader
-            .visit(visit, &mut self.tree, &mut self.symbols, &mut |file, _| {
-                for (relation, demand) in &self.demands {
-                    let answer =
-                        file.facts
-                            .fill(*relation, demand, file.fact_words, &mut self.sink);
-                    assert!(
-                        !matches!(answer, FactAnswer::Refused(_)),
-                        "refused {relation:?}: {answer:?}"
-                    );
-                }
-            })
+        self.reader.visit(visit)
     }
 
     fn timed(&mut self, text: &str) -> Duration {
         (0..ROUNDS)
             .map(|_| {
-                let started = Instant::now();
-                self.read("generated.demo", text)
-                    .expect("generated input must be readable");
-                started.elapsed()
+                let sample = ryo_replay::sample(|| self.read("generated.demo", text));
+                sample.output.expect("generated input must be readable");
+                sample.elapsed.wall
             })
             .min()
             .expect("at least one timing round")
     }
 }
 
-/// Select the workload and allocate its scratch before the timer starts.
-fn compose<I: Instruments>(
-    linked: &impl Connected<Instruments = I>,
-    kit: I,
-) -> impl BenchmarkServicePort + '_ {
+/// Bind the reader, visitor and reusable output before starting the timer.
+fn compose<'a, I: Instruments>(
+    linked: &'a impl Connected<Instruments = I>,
+    tree: &'a mut FileTree<I>,
+    symbols: &'a mut Symbols,
+) -> impl BenchmarkServicePort + 'a {
     let walk = linked.walk();
-    let demands = CatalogService
+    let demands: Vec<_> = CatalogService
         .all()
         .iter()
         .copied()
@@ -353,12 +313,18 @@ fn compose<I: Instruments>(
             (relation, Demand::Columns(ColumnSet(columns)))
         })
         .collect();
-    BenchmarkService::new(
-        walk.open(),
-        demands,
-        FileTreeFactory::new(kit).empty(),
-        BenchSink(Vec::new()),
-    )
+    let mut sink = BenchSink(Vec::new());
+    let session = ryo_language::VisitSession::new(walk, tree, symbols, move |file, _| {
+        let mut fills = ryo_language::FillSession::new(file.facts, file.fact_words, &mut sink);
+        for (relation, demand) in &demands {
+            let answer = fills.fill(*relation, demand);
+            assert!(
+                !matches!(answer, FactAnswer::Refused(_)),
+                "refused {relation:?}: {answer:?}"
+            );
+        }
+    });
+    BenchmarkService::new(session)
 }
 
 fn generated(count: usize) -> String {
@@ -382,7 +348,9 @@ fn main() {
 fn complexity() {
     let kit = QuietKit;
     let linked = ryo_demo::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     let small = worker.timed(&generated(SIZE));
     let large = worker.timed(&generated(4 * SIZE));
     assert!(
@@ -396,7 +364,9 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
     let linked = ryo_demo::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     bencher.bench_local(|| {
         worker
             .read("generated.demo", &text)
@@ -411,7 +381,9 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
     let linked = ryo_demo::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     bencher.bench_local(|| worker.read("real.demo", &text).expect("replay corpus"));
 }
 
@@ -423,6 +395,7 @@ id = 'unbound-reader'
 scenario = 'A free read function cannot replace the injected benchmark worker.'
 given.files.'provider/bench.rs' = '''
 //! Read generated inputs and a pinned corpus with one worker per workload.
+use core::time::Duration;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, ColumnNumber, ColumnSet, Connected,
     Coverage, Demand, FactAnswer, FieldRequest, FileId, FileTree, FileTreeFactory, FileTrees,
@@ -430,7 +403,6 @@ use ryo_language::{
     PointName, Relation, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
 
 const SIZE: usize = 2_500;
 const GROWTH_LIMIT: u32 = 5;
@@ -456,7 +428,7 @@ impl TableFill for BenchSink {
     }
 
     fn column(&mut self, mut cells: Vec<CellWord>) {
-        std::hint::black_box(&cells);
+        core::hint::black_box(&cells);
         cells.clear();
         self.0 = cells;
     }
@@ -469,24 +441,13 @@ trait BenchmarkServicePort {
 
 fn read(text: &str) { let linked = ryo_demo::linked(QuietKit); }
 
-impl<'a, I: Instruments, S: TableFill> BenchmarkService<'a, I, S> {
-    fn new(
-        reader: Box<dyn NumberedReader<Instruments = I> + 'a>,
-        demands: Vec<(Relation, Demand)>,
-        tree: FileTree<I>,
-        sink: S,
-    ) -> Self {
-        Self {
-            reader,
-            demands,
-            tree,
-            symbols: Symbols::default(),
-            sink,
-        }
+impl<R: NumberedReader> BenchmarkService<R> {
+    fn new(reader: R) -> Self {
+        Self { reader }
     }
 }
 
-impl<I: Instruments, S: TableFill> BenchmarkServicePort for BenchmarkService<'_, I, S> {
+impl<R: NumberedReader> BenchmarkServicePort for BenchmarkService<R> {
     fn read(&mut self, path: &str, text: &str) -> Result<(), ryo_language::WalkError> {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -499,40 +460,29 @@ impl<I: Instruments, S: TableFill> BenchmarkServicePort for BenchmarkService<'_,
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        self.reader
-            .visit(visit, &mut self.tree, &mut self.symbols, &mut |file, _| {
-                for (relation, demand) in &self.demands {
-                    let answer =
-                        file.facts
-                            .fill(*relation, demand, file.fact_words, &mut self.sink);
-                    assert!(
-                        !matches!(answer, FactAnswer::Refused(_)),
-                        "refused {relation:?}: {answer:?}"
-                    );
-                }
-            })
+        self.reader.visit(visit)
     }
 
     fn timed(&mut self, text: &str) -> Duration {
         (0..ROUNDS)
             .map(|_| {
-                let started = Instant::now();
-                self.read("generated.demo", text)
-                    .expect("generated input must be readable");
-                started.elapsed()
+                let sample = ryo_replay::sample(|| self.read("generated.demo", text));
+                sample.output.expect("generated input must be readable");
+                sample.elapsed.wall
             })
             .min()
             .expect("at least one timing round")
     }
 }
 
-/// Select the workload and allocate its scratch before the timer starts.
-fn compose<I: Instruments>(
-    linked: &impl Connected<Instruments = I>,
-    kit: I,
-) -> impl BenchmarkServicePort + '_ {
+/// Bind the reader, visitor and reusable output before starting the timer.
+fn compose<'a, I: Instruments>(
+    linked: &'a impl Connected<Instruments = I>,
+    tree: &'a mut FileTree<I>,
+    symbols: &'a mut Symbols,
+) -> impl BenchmarkServicePort + 'a {
     let walk = linked.walk();
-    let demands = CatalogService
+    let demands: Vec<_> = CatalogService
         .all()
         .iter()
         .copied()
@@ -555,12 +505,18 @@ fn compose<I: Instruments>(
             (relation, Demand::Columns(ColumnSet(columns)))
         })
         .collect();
-    BenchmarkService::new(
-        walk.open(),
-        demands,
-        FileTreeFactory::new(kit).empty(),
-        BenchSink(Vec::new()),
-    )
+    let mut sink = BenchSink(Vec::new());
+    let session = ryo_language::VisitSession::new(walk, tree, symbols, move |file, _| {
+        let mut fills = ryo_language::FillSession::new(file.facts, file.fact_words, &mut sink);
+        for (relation, demand) in &demands {
+            let answer = fills.fill(*relation, demand);
+            assert!(
+                !matches!(answer, FactAnswer::Refused(_)),
+                "refused {relation:?}: {answer:?}"
+            );
+        }
+    });
+    BenchmarkService::new(session)
 }
 
 fn generated(count: usize) -> String {
@@ -584,7 +540,9 @@ fn main() {
 fn complexity() {
     let kit = QuietKit;
     let linked = ryo_demo::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     let small = worker.timed(&generated(SIZE));
     let large = worker.timed(&generated(4 * SIZE));
     assert!(
@@ -598,7 +556,9 @@ fn generated_every_relation(bencher: divan::Bencher<'_, '_>, packages: usize) {
     let text = generated(packages);
     let kit = QuietKit;
     let linked = ryo_demo::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     bencher.bench_local(|| {
         worker
             .read("generated.demo", &text)
@@ -613,7 +573,9 @@ fn corpus_replay(bencher: divan::Bencher<'_, '_>) {
     let text = std::fs::read_to_string(path).expect("read pinned corpus");
     let kit = QuietKit;
     let linked = ryo_demo::linked(kit).expect("link provider");
-    let mut worker = compose(&linked, kit);
+    let mut tree = FileTreeFactory::new(kit).empty();
+    let mut symbols = Symbols::default();
+    let mut worker = compose(&linked, &mut tree, &mut symbols);
     bencher.bench_local(|| worker.read("real.demo", &text).expect("replay corpus"));
 }
 '''

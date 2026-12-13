@@ -7,7 +7,7 @@ rules = [
   { rule = "comparative-shared-inputs", include = ["benchmark.toml", "patches/**", "linters/*/bench.rs"], description = "A comparative linter runner requires the shared project profile and at least two pinned edit patches; a provider-only workload does not invent them." },
 ]
 templates = [
-  { template = "language-bench-provider", file = "provider/bench.rs", params = { lang = { param = "lang" } }, description = "Every language provider has one generated all-relations workload and growth check." },
+  { template = "language-bench-provider", file = "provider/bench.rs", params = { lang = { param = "lang" } }, description = "Each provider binds a visit session before timing the generated all-relations workload, growth check and corpus replay." },
   { template = "provider-support", file = "provider/performance/{*support}", count = { min = 0 }, description = "Optional provider workload modules remain below the provider runner." },
   { template = "manifest", file = "benchmark.toml", count = { min = 0 }, description = "The language's shared pinned workloads." },
   { template = "manifest", file = "growth.toml", count = { min = 0 }, description = "The language's growth table: the rules, sizes, frames and operations its bench grows, read by the shared harness." },
