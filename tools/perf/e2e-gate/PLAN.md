@@ -4,6 +4,12 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Scaffold verification on [#815](https://github.com/idiomatic-sh/idiomatic/pull/815)
+
+The [first remote run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49176395918) failed two Tastemaker scaffold tests. One used a deleted collection version. One confused constructor visibility with a local contract. The collection replay now resolves the current graph. Both placement rules recognize explicit direct and grouped imports of the sibling interface. An external contract owns its own request, report and error even when an implementation has a private constructor.
+
+The original two failures and three other scaffold tests passed locally after the fixes. Opus identified the grouped import case. The new native scenarios and the workflow example cover it. All four workspaces validated locally. Remote verification remains separate.
+
 ### Ownership of tests and profiling
 
 | Area | Evidence | Remaining work |
