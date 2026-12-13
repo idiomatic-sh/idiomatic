@@ -1,5 +1,21 @@
 # Ryo service migration findings
 
+## Updated checks for dependency inversion
+
+Applying the #778 TM assets at `c8c8cd55b` to the unchanged #761 crates retained every original fingerprint. The new scan found **5,620 findings across 680 files**. Multiple rules can report the same operation.
+
+| Check | Additional findings | What changed |
+|---|---:|---|
+| `no-collaborator-params` | 255 | Check stored collaborators passed to trait methods and their implementations. Exclude bounds used only inside ordinary data. |
+| `role-construction-at-root` | 207 | Match concrete implementations in consumer fields, parameter types, aliases, defaults, results and construction sites. |
+| `constructor-uses-inputs` | 0 | Check for discarded inputs regardless of name. A read alone cannot prove the correct child receives the value. |
+
+The new cases use unrelated names for contracts and implementations. The rules work from written Rust syntax, role placements and trait bounds. Names shared by unrelated types can collide. Macro expansion, substitution and the identity of the selected implementation still require compiled and runtime checks.
+
+To repeat the comparison, use a disposable checkout of `d97f3ed5d`. Restore only `tastemaker/`, `projects/ryo/tastemaker/` and `projects/ryo/tastemaker.lock` from `c8c8cd55b`. Verify `git diff --exit-code 95f05bd6a -- projects/ryo/crates`, then run `tm --root projects/ryo validate` and `tm --root projects/ryo --json check`. Compare the multiset of rule, path and fingerprint with the original scan.
+
+## Original scan before migration
+
 Ryo source frozen at [#761](https://github.com/idiomatic-sh/idiomatic/pull/761), commit `95f05bd6a`. The same 24 crates were checked with the #761 rules and with the new specs at [#773](https://github.com/idiomatic-sh/idiomatic/pull/773), commit `1800c2e89`. The repository-only replay runner change at `e08097a9f` left the Ryo configuration and source unchanged. The counts are individual findings. Multiple checks can flag the same source file.
 
 | Rule | Column | Obligation | Existing | Additional | Total | Files |
