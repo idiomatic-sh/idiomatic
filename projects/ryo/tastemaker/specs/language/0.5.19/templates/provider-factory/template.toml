@@ -1,0 +1,58 @@
+description = "Build each provider adapter from the inputs chosen at the edge."
+why = "Derive adapter names from the instances discovered in the same port. Each binding constructs its own implementation with the caller’s instruments."
+content = '''
+//! The consumer depends on the {{ port }} port (DIP). The composition root selects
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
+{% set adapters = instances["provider-adapter"] | default([]) | selectattr("port", "equalto", port) | map(attribute="name") | list -%}
+{% for implementation in adapters | unique %}
+/// The {{ implementation }} {{ port }} adapter, built from the clients the edge passes.
+{% if scaffold | default(false) %}#[must_use]
+{% endif %}pub(crate) fn {{ implementation }}{% if scaffold | default(false) %}<I: ryo_language::Instruments>(kit: I){% else %}(){% endif %} -> impl crate::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort {
+    super::adapters::{{ implementation }}::adapter::{{ port | pascal }}{{ implementation | pascal }}Adapter{% if scaffold | default(false) %}::new(kit){% endif %}
+}
+{%- endfor %}
+'''
+
+[params]
+port = { type = "identifier", from = "directory-name", description = "The outbound port, the directory the file sits in." }
+
+[given]
+file = 'factory.rs'
+params = { port = 'names' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'factory.rs' = '''
+//! The consumer depends on the names port (DIP). The composition root selects
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template.'
+given.files.'factory.rs' = '''
+//! The consumer depends on the names port (DIP). The composition root selects
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
+
+use super::adapters::memory::adapter::NamesMemoryAdapter;
+
+/// The memory names adapter, built from the clients the edge passes.
+#[must_use]
+pub(crate) fn memory() -> impl crate::outbound::names::interface::NamesOutboundPort {
+    NamesMemoryAdapter
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'provider-factory#count', path = '.' },
+]

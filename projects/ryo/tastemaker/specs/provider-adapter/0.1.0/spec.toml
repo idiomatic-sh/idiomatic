@@ -1,0 +1,21 @@
+description = "One provider adapter instance, discovered by its directory."
+why = "The directory identifies the binding the port must expose. Each implementation must exercise that port's shared contract independently."
+closed = false
+rules = [
+  { rule = "idiomatic.arch/port-contract-test@0.1.0", include = ["adapter.rs", "adapter_test.rs"], description = "An active test on this adapter calls its own port's shared checker." },
+]
+
+[given]
+at = "demo/src/outbound/{port}/adapters/{implementation}"
+files.'demo/src/outbound/cache/adapters/memory/adapter.rs' = 'pub struct Memory;'
+
+[[scenarios]]
+id = "active-contract"
+scenario = "The adapter calls the checker of its port."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = '#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }'
+then.findings = []
+
+[[scenarios]]
+id = "missing-contract"
+scenario = "The obligation remains when the test file is deleted."
+then.findings = [{ rule = "idiomatic.arch/port-contract-test", path = "demo/src/outbound/cache/adapters/memory/adapter.rs" }]
