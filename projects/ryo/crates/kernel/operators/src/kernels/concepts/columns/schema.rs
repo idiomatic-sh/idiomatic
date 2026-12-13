@@ -1,5 +1,5 @@
 //! Data contracts for opened physical input columns and single-row output views.
-use ryo_table::{ColumnNumber, Count};
+use ryo_table::{ColumnNumber, Count, TableColumns};
 
 /// Four physical cursor slots cover common scalar and composite partition keys on the stack.
 pub(crate) const INLINE_COLUMNS: usize = 4;
@@ -79,4 +79,16 @@ pub(crate) struct ProjectedColumn<Cursor> {
     pub kind: ryo_table::CellKind,
     /// Reader for the paired row on the selected input side.
     pub source: Pick<Cursor>,
+}
+
+/// Cache each physical cursor against the reader that supplied it.
+pub(crate) struct OpenedColumns<'a, T: TableColumns> {
+    /// The sole source of cursors for this binding.
+    pub(super) reader: &'a T,
+    /// Stack-resident entries.
+    pub(super) inline: [Option<OpenedColumn<T::Cursor<'a>>>; INLINE_OPEN],
+    /// Populated inline slots.
+    pub(super) len: Count,
+    /// Entries beyond the inline prefix.
+    pub(super) overflow: Vec<OpenedColumn<T::Cursor<'a>>>,
 }

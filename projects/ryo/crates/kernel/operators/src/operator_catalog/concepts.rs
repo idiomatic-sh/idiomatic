@@ -15,6 +15,7 @@ pub(crate) mod read_columns;
 pub(crate) mod row_numbers;
 pub(crate) mod select_execution;
 pub(crate) mod semantic_ordering;
+pub(crate) mod set_membership;
 pub(crate) mod shape_columns;
 pub(crate) mod span_operands;
 pub(crate) mod step_lookup;

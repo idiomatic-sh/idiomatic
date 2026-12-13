@@ -16,7 +16,7 @@ roles = ["expected"]
 sha256 = "a107107aa6b7d24b5ead441d473308a676212640b7636d0b51d7c6c59a336202"
 
 [components]
-"kernel.copy-matching" = "src/operator_catalog/collections/operators/difference/item.rs"
+"kernel.copy-matching" = "src/kernels/service.rs"
 "item.difference" = "src/operator_catalog/collections/operators/difference/item.rs"
 
 [operations]

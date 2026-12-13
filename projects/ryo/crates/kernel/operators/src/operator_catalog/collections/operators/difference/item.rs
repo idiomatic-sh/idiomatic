@@ -34,35 +34,36 @@ fn shape(arguments: &SetArguments, shapes: &[&Shape]) -> Result<Shape, OperatorF
         .clone())
 }
 
-/// Keep complete rows belonging to the indicated set, once each in left-input order.
-pub(in crate::operator_catalog::collections::operators) fn members(
-    owner: &impl FilteredRows,
-    left: &impl ryo_table::TableColumns,
-    right: &impl ryo_table::TableColumns,
-    order: &[ryo_table::ColumnNumber],
-    expected: ryo_table::RowHit,
-    writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-) -> Result<(), OperatorFault> {
-    use crate::run::concepts::resources::service::{first, membership};
-    use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
-    let right_columns = right.cursors(order);
-    let left_columns = left.all_columns()?;
-    let mut members = DistinctRows::default();
-    for row in right.rows().row_numbers()? {
-        let _new_member = first(&mut members, &right_columns, row);
-    }
-    let mut emitted = DistinctRows::default();
-    owner.copy_matching(left, &left_columns, writer, |row| {
-        if membership(&members, &right_columns, &left_columns, row) == expected
-            && first(&mut emitted, &left_columns, row) == Occurrence::First
-        {
-            ryo_table::RowHit::Hit
-        } else {
-            ryo_table::RowHit::Miss
+use crate::operator_catalog::concepts::set_membership::interface::SetMembership;
+impl<Owner: FilteredRows> SetMembership for Owner {
+    fn members(
+        &self,
+        left: &impl ryo_table::TableColumns,
+        right: &impl ryo_table::TableColumns,
+        order: &[ryo_table::ColumnNumber],
+        expected: ryo_table::RowHit,
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+    ) -> Result<(), OperatorFault> {
+        use crate::run::concepts::resources::service::{first, membership};
+        use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
+        let right_columns = right.cursors(order);
+        let left_columns = left.all_columns()?;
+        let mut members = DistinctRows::default();
+        for row in right.rows().row_numbers()? {
+            let _new_member = first(&mut members, &right_columns, row);
         }
-    })
+        let mut emitted = DistinctRows::default();
+        self.copy_matching(left, &left_columns, writer, |row| {
+            if membership(&members, &right_columns, &left_columns, row) == expected
+                && first(&mut emitted, &left_columns, row) == Occurrence::First
+            {
+                ryo_table::RowHit::Hit
+            } else {
+                ryo_table::RowHit::Miss
+            }
+        })
+    }
 }
-
 item!(Difference, SetArguments, bind_recipe);
 /// Bind the name and kind mapping before the worker reads either population.
 pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
@@ -94,7 +95,7 @@ pub(in crate::operator_catalog::collections::operators) fn bind_recipe(
     Ok(crate::kernels::concepts::recipe::types::BoundOperation::Columns(order.into()))
 }
 
-impl<Owner: OperationInstruments + FilteredRows> super::super::interface::DifferenceKernel
+impl<Owner: OperationInstruments + SetMembership> super::super::interface::DifferenceKernel
     for Owner
 {
     /// Keep distinct left rows missing from the right input.
@@ -108,34 +109,7 @@ impl<Owner: OperationInstruments + FilteredRows> super::super::interface::Differ
         use instrumentation::Instruments as _;
         self.operation_observer()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                members(self, left, right, order, ryo_table::RowHit::Miss, writer)
+                self.members(left, right, order, ryo_table::RowHit::Miss, writer)
             })
-    }
-}
-
-use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
-impl<C, I, Ops, Fns> FilteredRows for crate::kernels::service::KernelsService<C, I, Ops, Fns>
-where
-    Self: OperationInstruments,
-{
-    fn copy_matching(
-        &self,
-        source: &impl ryo_table::StoredRead,
-        columns: &[impl ryo_table::ColumnRead],
-        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
-        mut keep: impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit,
-    ) -> Result<(), OperatorFault> {
-        use instrumentation::Instruments as _;
-        self.operation_observer().measure_result(
-            "ryo_operators::operator_catalog::concepts::columns::service::copy_matching".into(),
-            || {
-                for row in source.rows().row_numbers()? {
-                    if keep(row) == ryo_table::RowHit::Hit {
-                        writer.selected(source, columns, row);
-                    }
-                }
-                Ok(())
-            },
-        )
     }
 }

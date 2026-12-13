@@ -539,7 +539,7 @@ fn index_edges<'a, E, C>(
     arguments: &WorklistArguments,
     edge_shape: &Shape,
     edge_keys: &[impl ryo_table::ColumnRead],
-    opened: &mut crate::operator_catalog::concepts::columns::schema::OpenedColumns<'a, E>,
+    opened: &mut crate::kernels::concepts::columns::schema::OpenedColumns<'a, E>,
     lattice: &Order<'_, C>,
     ordered: &mut Vec<RowNumber>,
 ) -> Result<EdgeColumns<E::Cursor<'a>>, OperatorFault>

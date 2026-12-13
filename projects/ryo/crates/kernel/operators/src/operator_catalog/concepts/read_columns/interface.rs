@@ -1,5 +1,5 @@
 //! Open a set of cursors for one physical input.
-use crate::operator_catalog::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{ColumnNumber, TableColumns};
 

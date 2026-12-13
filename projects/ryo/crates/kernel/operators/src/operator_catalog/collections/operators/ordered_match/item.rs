@@ -308,7 +308,7 @@ fn single_key<'d, Rows>(
     input: &mut BoundInput<'_, Rows>,
     column: ColumnNumber,
     kind: CellKind,
-    dictionary: &'d impl Lookup,
+    dictionary: &'d impl SemanticOrdering,
 ) -> Result<Vec<OrderedKey<Part<'d>>>, OperatorFault>
 where
     Rows: TableColumns,
@@ -327,7 +327,7 @@ where
 fn composite_keys<'a, 'b, Rows>(
     input: &mut BoundInput<'a, Rows>,
     bound: &'b [Rows::Cursor<'a>],
-    dictionary: &'b impl Lookup,
+    dictionary: &'b impl SemanticOrdering,
     kinds: &'b [CellKind],
 ) -> Result<Vec<OrderedKey<impl Ord>>, OperatorFault>
 where
@@ -386,7 +386,7 @@ impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPair
         &self,
         left: &mut BoundInput<'a, Rows>,
         right: &mut BoundInput<'a, Rows>,
-        dictionary: &impl Lookup,
+        dictionary: &impl SemanticOrdering,
         mut emit: impl FnMut(RowNumber, RowNumber),
     ) -> Result<(), OperatorFault>
     where
@@ -394,7 +394,7 @@ impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPair
     {
         use instrumentation::Instruments as _;
         self.operation_observer().measure_result(
-            "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs".into(),
+            crate::operator_catalog::constants::CONSUME_INPUTS_POINT.into(),
             || {
                 let kinds = key_kinds(left.shape, left.keys)?;
                 if kinds != key_kinds(right.shape, right.keys)? {
@@ -404,13 +404,7 @@ impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPair
                 let right_ids = right.shape.ordinals(right.keys)?;
                 match (left_ids.as_slice(), right_ids.as_slice(), kinds.as_slice()) {
                     ([left_key], [right_key], [CellKind::Symbol]) => {
-                        symbol_groups(
-                            left,
-                            right,
-                            [*left_key, *right_key],
-                            dictionary,
-                            emit,
-                        )?;
+                        symbol_groups(left, right, [*left_key, *right_key], dictionary, emit)?;
                     }
                     ([left_key], [right_key], [kind]) => {
                         let left = single_key(left, *left_key, *kind, dictionary)?;
@@ -422,27 +416,15 @@ impl<Owner: OperationInstruments + OrderedProjection + OrderedMerge> OrderedPair
                         [right_a, right_b],
                         [CellKind::Number, CellKind::Number],
                     ) => {
-                        let left = left
-                            .numeric_pair([*left_a, *left_b])?;
-                        let right = right
-                            .numeric_pair([*right_a, *right_b])?;
+                        let left = left.numeric_pair([*left_a, *left_b])?;
+                        let right = right.numeric_pair([*right_a, *right_b])?;
                         self.merge_keys(&left, &right, &mut emit)?;
                     }
                     _ => {
                         let left_keys = left.columns.bind_columns(&left_ids);
                         let right_keys = right.columns.bind_columns(&right_ids);
-                        let left = composite_keys(
-                            left,
-                            left_keys.as_ref(),
-                            dictionary,
-                            &kinds,
-                        )?;
-                        let right = composite_keys(
-                            right,
-                            right_keys.as_ref(),
-                            dictionary,
-                            &kinds,
-                        )?;
+                        let left = composite_keys(left, left_keys.as_ref(), dictionary, &kinds)?;
+                        let right = composite_keys(right, right_keys.as_ref(), dictionary, &kinds)?;
                         self.merge_keys(&left, &right, &mut emit)?;
                     }
                 }
@@ -519,7 +501,7 @@ struct SemanticKey<'a, Cursor, Symbols> {
     /// Physical column kinds in projection order.
     kinds: &'a [CellKind],
 }
-impl<Symbols: Lookup> SemanticOrdering for Symbols {
+impl<I: instrumentation::Instruments> SemanticOrdering for Dictionary<I> {
     fn part(&self, kind: CellKind, word: CellWord) -> Part<'_> {
         match kind {
             CellKind::Symbol => Part::Text(Spelling(self.text(word.low_ordinal()).into())),
@@ -553,23 +535,23 @@ impl<Symbols: Lookup> SemanticOrdering for Symbols {
     }
 }
 
-/// Compare a validated key one cell at a time without materializing its spellings.
-trait KeyParts {
-    /// Read semantic components in projection order.
-    fn parts(&self) -> impl Iterator<Item = Part<'_>>;
-}
-impl<Cursor: ColumnRead, Symbols: SemanticOrdering> KeyParts for SemanticKey<'_, Cursor, Symbols> {
-    fn parts(&self) -> impl Iterator<Item = Part<'_>> {
-        self.key
-            .columns
-            .iter()
-            .zip(self.kinds)
-            .map(|(&column, &kind)| self.symbols.part(kind, column.at(self.key.row)))
-    }
+/// Read semantic components lazily in projection order.
+fn parts<'a, Cursor, Symbols>(
+    key: &'a SemanticKey<'_, Cursor, Symbols>,
+) -> impl Iterator<Item = Part<'a>>
+where
+    Cursor: ColumnRead,
+    Symbols: SemanticOrdering,
+{
+    key.key
+        .columns
+        .iter()
+        .zip(key.kinds)
+        .map(move |(&column, &kind)| key.symbols.part(kind, column.at(key.key.row)))
 }
 impl<Cursor: ColumnRead, Symbols: SemanticOrdering> Ord for SemanticKey<'_, Cursor, Symbols> {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.parts().cmp(other.parts())
+        parts(self).cmp(parts(other))
     }
 }
 impl<Cursor: ColumnRead, Symbols: SemanticOrdering> PartialOrd
@@ -587,45 +569,3 @@ impl<Cursor: ColumnRead, Symbols: SemanticOrdering> PartialEq for SemanticKey<'_
 }
 
 impl<Cursor: ColumnRead, Symbols: SemanticOrdering> Eq for SemanticKey<'_, Cursor, Symbols> {}
-
-impl<C, I, Ops, Fns> OrderedMerge for crate::kernels::service::KernelsService<C, I, Ops, Fns>
-where
-    Self: OperationInstruments,
-{
-    fn merge_keys<K>(
-        &self,
-        left: &[OrderedKey<K>],
-        right: &[OrderedKey<K>],
-        mut emit: impl FnMut(RowNumber, RowNumber),
-    ) -> Result<(), OperatorFault>
-    where
-        K: Ord,
-    {
-        use instrumentation::Instruments as _;
-        let point =
-            "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys";
-        self.operation_observer().measure_result(point.into(), || {
-            for side in [right, left] {
-                if side.array_windows::<2>().any(|[first, second]| {
-                    first.key == second.key && first.point.0 == second.point.0
-                }) {
-                    return Err(OperatorFault::DuplicateOrder);
-                }
-            }
-            let mut remaining = right.iter().peekable();
-            for entry in left {
-                while remaining
-                    .next_if(|candidate| {
-                        candidate.key < entry.key
-                            || (candidate.key == entry.key && candidate.point.0 <= entry.point.0)
-                    })
-                    .is_some()
-                {}
-                if let Some(matched) = remaining.next_if(|candidate| candidate.key == entry.key) {
-                    emit(entry.point.1, matched.point.1);
-                }
-            }
-            Ok(())
-        })
-    }
-}

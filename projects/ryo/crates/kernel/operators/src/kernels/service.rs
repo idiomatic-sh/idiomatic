@@ -44,7 +44,7 @@ use crate::operator_catalog::collections::operators::select::types::{SelectArgum
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
 use crate::operator_catalog::concepts::name::types::OperatorName;
-use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::read_columns::interface::ReadColumns;
 use crate::operator_catalog::concepts::select_execution::service::{
     next_candidate, open_candidates_with_reach,
@@ -117,8 +117,7 @@ impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall
         self.operators.bind_item(call, inputs, symbols)
     }
 }
-impl<C, I: Instruments, Ops, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
-    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+impl<C, I: Instruments, Ops, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> OperationInstruments
     for KernelsService<C, I, Ops, Fns>
 {
     type Kit = I;
@@ -2837,4 +2836,74 @@ where
         name,
         replacement,
     })
+}
+
+use crate::operator_catalog::collections::operators::ordered_match::types::OrderedKey;
+use crate::operator_catalog::concepts::columns::interface::FilteredRows;
+use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
+impl<C, I, Ops, Fns> FilteredRows for KernelsService<C, I, Ops, Fns>
+where
+    Self: OperationInstruments,
+{
+    fn copy_matching(
+        &self,
+        source: &impl ryo_table::StoredRead,
+        columns: &[impl ColumnRead],
+        writer: &mut impl crate::operator_catalog::concepts::columns::interface::RowWrite,
+        mut keep: impl FnMut(RowNumber) -> RowHit,
+    ) -> Result<(), OperatorFault> {
+        self.operation_observer().measure_result(
+            crate::operator_catalog::constants::COPY_MATCHING_POINT.into(),
+            || {
+                for row in source.rows().row_numbers()? {
+                    if keep(row) == RowHit::Hit {
+                        writer.selected(source, columns, row);
+                    }
+                }
+                Ok(())
+            },
+        )
+    }
+}
+
+impl<C, I, Ops, Fns> OrderedMerge for KernelsService<C, I, Ops, Fns>
+where
+    Self: OperationInstruments,
+{
+    fn merge_keys<K>(
+        &self,
+        left: &[OrderedKey<K>],
+        right: &[OrderedKey<K>],
+        mut emit: impl FnMut(RowNumber, RowNumber),
+    ) -> Result<(), OperatorFault>
+    where
+        K: Ord,
+    {
+        let point = crate::operator_catalog::constants::MERGE_KEYS_POINT;
+        self.operation_observer().measure_result(point.into(), || {
+            for side in [right, left] {
+                if side.array_windows::<2>().any(|[first, second]| {
+                    first.key == second.key && first.point.0 == second.point.0
+                }) {
+                    return Err(OperatorFault::DuplicateOrder);
+                }
+            }
+            let mut remaining = right.iter().peekable();
+            for entry in left {
+                while remaining
+                    .next_if(|candidate| {
+                        candidate.key < entry.key
+                            || (candidate.key == entry.key && candidate.point.0 <= entry.point.0)
+                    })
+                    .is_some()
+                {}
+                if let Some(matched) = remaining.next_if(|candidate| candidate.key == entry.key) {
+                    emit(entry.point.1, matched.point.1);
+                }
+            }
+            Ok(())
+        })
+    }
 }

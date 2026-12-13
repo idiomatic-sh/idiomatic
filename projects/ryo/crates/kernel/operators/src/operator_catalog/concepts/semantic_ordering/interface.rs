@@ -5,7 +5,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, CellWord, ColumnRead};
 
 /// Decode individual cells and validate whole keys against the same spelling source.
-pub(crate) trait SemanticOrdering {
+pub(crate) trait SemanticOrdering: ryo_symbols::Lookup {
     /// Borrow the semantic value of an already validated cell.
     fn part(&self, kind: CellKind, word: CellWord) -> Part<'_>;
     /// Validate every symbol even when no other key requires comparison.

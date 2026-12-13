@@ -15,3 +15,13 @@ pub(crate) const AXIS_CHILD: ryo_table::NameText<'static> =
 /// Name of the node appended to an axis result.
 pub(super) const AXIS_RELATED: ryo_table::NameText<'static> =
     ryo_table::table::service::name_literal(b"related");
+
+/// Stable replay keys preserve capture attribution when kernel implementations move.
+pub(crate) const COPY_MATCHING_POINT: &str =
+    "ryo_operators::operator_catalog::concepts::columns::service::copy_matching";
+/// Stable replay key for ordered input consumption, independent of source location.
+pub(crate) const CONSUME_INPUTS_POINT: &str =
+    "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs";
+/// Stable replay key for the ordered merge shared by both input sides.
+pub(crate) const MERGE_KEYS_POINT: &str =
+    "ryo_operators::operator_catalog::concepts::ordered_match_keys::service::merge_keys";

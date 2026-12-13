@@ -1,5 +1,7 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
-use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::partitions::schema::{
+    GraphColumns, PartitionGroup, PartitionHash, Partitions,
+};
 use crate::kernels::concepts::storage::schema::{
     Components, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit, VisitMark,
 };
@@ -14,15 +16,16 @@ use crate::operator_catalog::concepts::partition_index::interface::PartitionInde
 use crate::operator_catalog::concepts::partition_output::interface::PartitionOutput as _;
 use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
+use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service::writer;
 use crate::run::interface::Publication;
-
 use ryo_table::{
     CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowNumber, Shape, StoredRead as _,
     TableColumns, TableWrite as _, Tables, table::service::column_number,
 };
+use std::hash::Hasher as _;
 
 use super::interface::TraversalKernels;
 use crate::operator_catalog::collections::operators::interface::{
@@ -621,4 +624,104 @@ impl<Owner: OperationInstruments> operators::interface::GraphTraversal for Owner
     ) -> Result<(), OperatorFault> {
         cycles(scratch, endpoints, input.rows, input.shape, out).map_err(graph_fault)
     }
+}
+
+impl crate::operator_catalog::concepts::partition_index::interface::PartitionIndex for Partitions {
+    fn clear_partitions(&mut self) {
+        self.groups.clear();
+    }
+    fn enter_partition(
+        &mut self,
+        columns: &[impl ryo_table::ColumnRead],
+        row: RowNumber,
+    ) -> RowNumber {
+        if columns.is_empty() {
+            return 0.into();
+        }
+        let hash = partition_hash(columns.iter().map(|column| column.at(row)));
+        self.groups
+            .entry(
+                hash.0,
+                |entry| {
+                    entry.hash == hash
+                        && columns
+                            .iter()
+                            .all(|column| column.at(row) == column.at(entry.first))
+                },
+                |entry| entry.hash.0,
+            )
+            .or_insert_with(|| PartitionGroup { hash, first: row })
+            .get()
+            .first
+    }
+    fn lookup_partition(
+        &self,
+        columns: &[impl ryo_table::ColumnRead],
+        values: &[CellWord],
+    ) -> Option<RowNumber> {
+        if columns.is_empty() {
+            return Some(0.into());
+        }
+        let hash = partition_hash(values.iter().copied());
+        self.groups
+            .find(hash.0, |entry| {
+                entry.hash == hash
+                    && columns
+                        .iter()
+                        .zip(values)
+                        .all(|(column, value)| column.at(entry.first) == *value)
+            })
+            .map(|entry| entry.first)
+    }
+}
+
+impl<C: ryo_table::ColumnRead>
+    crate::operator_catalog::concepts::partition_output::interface::PartitionOutput
+    for GraphColumns<C>
+{
+    fn emit_partitioned(
+        &self,
+        writer: &mut impl RowWrite,
+        kinds: &[ryo_table::CellKind],
+        first: RowNumber,
+        origin: CellWord,
+        destination: CellWord,
+    ) {
+        let keys = self.keys.as_ref();
+        if keys.is_empty() {
+            writer.row(&[origin, destination]);
+            return;
+        }
+        let width = keys.len();
+        writer.append_row(
+            (width + self.endpoints.len()).into(),
+            |column| {
+                let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+                kinds.get(index).copied().unwrap_or(if index == width {
+                    self.endpoints[0]
+                } else {
+                    self.endpoints[1]
+                })
+            },
+            |column| {
+                let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
+                if let Some(cursor) = keys.get(index) {
+                    cursor.at(first)
+                } else if index == width {
+                    origin
+                } else {
+                    destination
+                }
+            },
+        );
+    }
+}
+
+/// Hashing a supplied key follows the same sequence as hashing its table row.
+fn partition_hash(words: impl Iterator<Item = CellWord>) -> PartitionHash {
+    let mut hash = rustc_hash::FxHasher::default();
+    for word in words {
+        hash.write_u64(u64::from(word));
+    }
+    PartitionHash(hash.finish())
 }

@@ -74,7 +74,7 @@ pub(crate) enum Pairing<'a, I> {
 /// A join input whose cached cursors and physical reader cannot be supplied separately.
 pub(crate) struct BoundInput<'a, Rows: ryo_table::TableColumns> {
     /// Reader and cursors retained from projection through matching.
-    pub columns: crate::operator_catalog::concepts::columns::schema::OpenedColumns<'a, Rows>,
+    pub columns: crate::kernels::concepts::columns::schema::OpenedColumns<'a, Rows>,
     /// Names of the physical columns.
     pub shape: &'a Shape,
     /// Written equality key.
