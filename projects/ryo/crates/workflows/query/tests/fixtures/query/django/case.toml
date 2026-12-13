@@ -357,6 +357,12 @@ outcomes = { ok = 1 }
 
 [[points]]
 operation = "query.pipeline"
+point = "cross_file.project_population"
+calls = 1
+counts = { rows_out = 0 }
+
+[[points]]
+operation = "query.pipeline"
 point = "cache.keep"
 calls = 1
 counts = { scopes = 1 }
@@ -518,6 +524,12 @@ point = "session_report.round"
 calls = 1
 counts = {}
 outcomes = { dropped = 1 }
+
+[[points]]
+operation = "query.query"
+point = "cross_file.project_population"
+calls = 2
+counts = { rows_out = 0 }
 
 [[points]]
 operation = "query.query"
@@ -727,6 +739,12 @@ point = "refusal.explain"
 calls = 1
 counts = {}
 outcomes = { unspanned = 1 }
+
+[[points]]
+operation = "query.rows"
+point = "cross_file.project_population"
+calls = 1
+counts = { rows_out = 0 }
 
 [[points]]
 operation = "query.rows"

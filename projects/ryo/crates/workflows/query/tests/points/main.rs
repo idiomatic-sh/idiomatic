@@ -1050,7 +1050,19 @@ fn discover_declared_point_literals() -> BTreeSet<String> {
 
 /// Verifies every declared measuring point was entered and strictly balanced (LIFO per thread).
 fn assert_all_points_entered_and_balanced(kit: &TestInstruments) {
-    let expected_points = discover_declared_point_literals();
+    let mut expected_points = discover_declared_point_literals();
+    // The query fixtures run the engine's real population and spread services.
+    // These nested phases must reach the query recorder and balance on the same thread.
+    expected_points.extend(
+        [
+            "cross_file.carry.join",
+            "cross_file.cross_file",
+            "cross_file.last_reader.count",
+            "cross_file.project_population",
+            "cross_file.share",
+        ]
+        .map(String::from),
+    );
     let events = kit.snapshot();
     let mut enters: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut leaves: BTreeMap<&'static str, usize> = BTreeMap::new();

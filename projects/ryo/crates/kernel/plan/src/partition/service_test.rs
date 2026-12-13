@@ -188,7 +188,7 @@ emit joined subject \"file\" key(\"span\");";
         assert!(!crossing.columns.0.is_empty());
         for key in &crossing.keys {
             let raw: &[u8] = bytes(&key.text).into();
-            assert!(!raw.is_empty());
+            assert_ne!(raw, b"");
         }
         assert_ne!(ryo_table::table::service::columns(&crossing.shape), []);
     }
