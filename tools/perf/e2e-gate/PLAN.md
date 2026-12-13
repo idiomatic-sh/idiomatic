@@ -10,6 +10,15 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
+### Check standalone and CLI provider metadata
+
+The test at `a83f95f07` builds on #805. The CLI generator uses the discovered adapters for both paths. With recording disabled the test compares provider order, names, builds, parser configuration identities, grammar kind counts, projections, project use and manifest names. The registry supplies the recorder. The shared list cannot detect a provider missed during discovery. Matching metadata cannot establish identical behavior.
+
+- Tastemaker's `idiomatic.ryo/provider-composition` checks that each entry path binds the shared walk and project builders and forwards both to `link!`. The integration experiment that bypassed those checks by forwarding directly to registration was discarded. The rule and the production entry points are unchanged here.
+- On this branch, formatting and strict CLI Clippy passed, as did all six CLI language tests. In a disposable checkout, swapping the first two standalone results made the new test fail on the provider order assertion. Opus passed the final code review.
+- A direct `Off` choice in generated code triggered ten new Tastemaker findings on the first attempt. The final scan found 4,530 workspace findings, the same as #805, with no additions.
+- The December 13 check at 11:54 UTC showed 33 passing, 37 failing and one pending across 71 linked heads. The [#804 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49102428990) reported timing failures for operator graph preparation and scalar comparisons. The [#805 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49105492154) was pending. CI for this change starts on publication.
+
 ### Exact analysis and screening at the composition roots
 
 The screening change at `b737f89ef` builds on #804. CLI and SDK roots select the exact analyzer. Recorded and disabled executions share the same contents and witness passes. Callers that used the direct methods on `Screens` now invoke the selected services. A test withholds a valid certificate and checks that the same binding and file change from `ExactCandidate` to `Run`. The fixture check runs with its own analyzer and cache before measurement.
