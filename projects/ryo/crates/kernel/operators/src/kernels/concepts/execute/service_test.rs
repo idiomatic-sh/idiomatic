@@ -14,8 +14,7 @@ use instrumentation::Off;
 fn check_step_ready_rejects_unprepared_worker_shape() {
     let mut work = workload(OperatorName::Rows, 1, Off).expect("rows workload");
     let kernels = KernelsService::new(
-        crate::OperatorItems::all(),
-        crate::FunctionItems::all(),
+        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
         Off,
     );

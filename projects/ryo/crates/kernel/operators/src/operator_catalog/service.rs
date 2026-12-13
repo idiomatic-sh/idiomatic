@@ -36,6 +36,12 @@ pub struct OperatorCatalogService<I, Ops = OperatorItems> {
     /// Operations for this catalog.
     operators: Ops,
 }
+impl<I, Ops> operators::interface::OperatorSelection for OperatorCatalogService<I, Ops> {
+    type Items = Ops;
+    fn selected_operators(&self) -> &Self::Items {
+        &self.operators
+    }
+}
 impl<I: Instruments, Ops: OperatorBindings<OperatorCall>> OperatorCatalogService<I, Ops> {
     /// Install the operator collection and observer for schema calculations.
     pub fn new(operators: Ops, instruments: I) -> Self {

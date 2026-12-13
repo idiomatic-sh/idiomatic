@@ -19,7 +19,9 @@ pub use compare::types::{
     RowComparison, SharedExpression, SourceAlias, WholeNumber,
 };
 pub use compare::types::{BoundComparison, PredicateOutcome};
-pub use operator_catalog::collections::operators::interface::{OperatorBindings, OperatorShape};
+pub use operator_catalog::collections::operators::interface::{
+    OperatorBindings, OperatorSelection, OperatorShape,
+};
 pub use operator_catalog::errors::{
     FillMessage, InvalidPatternFault, NoColumnNamedFault, RenderContext, RenderReason,
     UnsupportedRenderFault, WithheldInput,
@@ -61,7 +63,7 @@ pub use stops::types::StopAnswer;
 /// Bind and execute operator kernels.
 pub mod kernels;
 pub use compare::collections::functions::interface::{
-    ScalarFamily, ScalarFunction, ScalarSelection,
+    ScalarBindings, ScalarFamily, ScalarFunction, ScalarSelection,
 };
 pub use compare::service::{CompareService, FunctionItems};
 pub use kernels::interface::{KernelPrepare, Kernels};

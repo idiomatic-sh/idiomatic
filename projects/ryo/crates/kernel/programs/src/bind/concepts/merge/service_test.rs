@@ -46,8 +46,7 @@ fn single_crossing_cut(column: u32, keys: Vec<CrossingKey>) -> RuleCut {
 fn prepared_with_partial_fault_on_second() -> PreparedProgram {
     let real = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),

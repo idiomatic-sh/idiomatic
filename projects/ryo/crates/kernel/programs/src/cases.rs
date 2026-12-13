@@ -356,8 +356,7 @@ impl Prepare for MockPrepare {
         lock(&self.answers).pop_front().unwrap_or_else(|| {
             PrepareService::new(
                 KernelsService::new(
-                    ryo_operators::OperatorItems::all(),
-                    ryo_operators::FunctionItems::all(),
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     CompareService::new(ryo_operators::FunctionItems::all(), Off),
                     Off,
                 ),
@@ -385,8 +384,7 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
     }
     let Ok(prepared) = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),

@@ -239,8 +239,7 @@ impl RowsFakeCrossFile {
             symbols: SymbolTableService,
             run: RunService::new(
                 KernelsService::new(
-                    ryo_operators::OperatorItems::all(),
-                    ryo_operators::FunctionItems::all(),
+                    &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                     CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                     rec.clone(),
                 ),
@@ -385,10 +384,14 @@ impl LowerEnv for RowsLoadEnv {
     type Instruments = Recorder;
 }
 
-fn build_rows_lower(rec: &Recorder) -> LowerService<RowsLoadEnv> {
+fn build_rows_lower(
+    rec: &Recorder,
+    operators: &OperatorCatalogService<Recorder>,
+    compare: &CompareService<Recorder>,
+) -> LowerService<RowsLoadEnv> {
     LowerService::<RowsLoadEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+        operators: operators.clone(),
         expand: {
             let arguments = ArgumentsService::new(rec.clone());
             let parsers = ParsersService::new(arguments.clone(), rec.clone());
@@ -396,17 +399,13 @@ fn build_rows_lower(rec: &Recorder) -> LowerService<RowsLoadEnv> {
             let calls = OperatorsService::new(arguments.clone(), parsers, text, rec.clone());
             ryo_plan::ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
+                operators.clone(),
                 arguments,
                 calls,
                 rec.clone(),
             )
         },
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
-            rec.clone(),
-        ),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), rec.clone()),
         typing: ryo_plan::TypingService::new(
             CatalogService,
             DescriptionService,
@@ -426,16 +425,12 @@ struct RowsKernelLoad;
 impl LoadPort for RowsKernelLoad {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         let rec = Recorder::default();
-        let lower = build_rows_lower(&rec);
-        let prepare = PrepareService::new(
-            KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
-                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
-                rec.clone(),
-            ),
-            rec,
-        );
+        let operators =
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone());
+        let compare = CompareService::new(ryo_operators::FunctionItems::all(), rec.clone());
+        let lower = build_rows_lower(&rec, &operators, &compare);
+        let prepare =
+            PrepareService::new(KernelsService::new(&operators, compare, rec.clone()), rec);
 
         let mut results = Vec::with_capacity(groups.groups.len());
         for group in groups.groups {

@@ -275,8 +275,10 @@ impl Prepare for CountingPrepare {
         *lock(&self.0) += 1_usize;
         ryo_operators::PrepareService::new(
             ryo_operators::KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &ryo_operators::OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    Off,
+                ),
                 ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
@@ -353,8 +355,10 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
         real_lower_for_test(),
         ryo_operators::PrepareService::new(
             ryo_operators::KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &ryo_operators::OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    Off,
+                ),
                 ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),

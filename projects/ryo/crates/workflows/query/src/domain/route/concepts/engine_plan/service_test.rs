@@ -689,8 +689,7 @@ impl Bind for FullBind {
         }
         let prepare = PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
@@ -883,8 +882,7 @@ fn build_lower_service() -> LowerService<FullLowerEnv> {
 pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
     let run = RunService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
@@ -922,8 +920,7 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
         symbols: SymbolTableService,
         run: RunService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
@@ -947,8 +944,7 @@ fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary<Off>) -> Vec<Load
     let lower = build_lower_service();
     let prepare = PrepareService::new(
         KernelsService::new(
-            ryo_operators::OperatorItems::all(),
-            ryo_operators::FunctionItems::all(),
+            &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),

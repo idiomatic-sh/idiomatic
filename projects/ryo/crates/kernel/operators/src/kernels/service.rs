@@ -1,7 +1,7 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
 use crate::compare::collections::functions::interface::{
-    FunctionOperation, KernelBinding, ScalarFamily, ScalarSelection,
+    FunctionOperation, KernelBinding, PredicateMode, ScalarBindings, ScalarFamily, ScalarSelection,
 };
 use crate::compare::concepts::binding::interface::ScalarWords;
 use crate::compare::interface::Compare;
@@ -430,15 +430,19 @@ impl<
     Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
 > KernelsService<C, I, Ops, Fns>
 {
-    /// Install the operator and function collections, comparison binder and observer.
-    /// Supply a clone of the same selection that configured the comparison binder.
-    pub const fn new(operators: Ops, items: Fns, compare: C, instruments: I) -> Self
+    /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
+    pub fn new(
+        catalog: &impl operators::interface::OperatorSelection<Items = Ops>,
+        compare: C,
+        instruments: I,
+    ) -> Self
     where
-        C: ScalarFamily<Selection = Fns>,
+        C: ScalarBindings<Selection = Fns>,
     {
+        let items = compare.selected_functions().clone();
         Self {
             compare,
-            operators,
+            operators: catalog.selected_operators().clone(),
             functions: ScalarFunctions::new(items, instruments),
         }
     }
@@ -650,14 +654,13 @@ impl<
                         };
                         let left = self.evaluate_row(left_arg, columns, rows, answers, res)?;
                         let right = self.evaluate_row(right_arg, columns, rows, answers, res)?;
-                        if item.name == Function::FloatTextGreaterOrEqual
-                            && spelling_id(right).is_none()
-                        {
+                        let mode = PredicateMode::from(item.name);
+                        if mode == PredicateMode::TextOnly && spelling_id(right).is_none() {
                             return Ok(ScalarCell::from(false));
                         }
                         // The selected capability determines cache eligibility. Key and bind
                         // by the requested name so the binder applies the mapping only once.
-                        if matches!(item.name, Function::GlobAny | Function::Matches) {
+                        if matches!(mode, PredicateMode::Pattern | PredicateMode::Patterns) {
                             return self
                                 .evaluate_dynamic_pattern(*function, left, right, answers, res);
                         }

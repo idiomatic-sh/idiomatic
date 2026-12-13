@@ -6,6 +6,8 @@ use crate::compare::types::{BoundComparison, BoundPredicate};
 #[derive(Clone, Debug)]
 pub(crate) struct GlobAnyItem;
 impl FunctionsItem for GlobAnyItem {
+    const MODE: super::super::interface::PredicateMode =
+        super::super::interface::PredicateMode::Patterns;
     const NAME: crate::compare::types::Function = crate::compare::types::Function::GlobAny;
     scalar_operation!(Predicate(|functions, right| {
         use crate::compare::concepts::glob_matching::interface::GlobBinding as _;

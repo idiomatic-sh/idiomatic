@@ -1,5 +1,6 @@
 //! Replay the `validate` inbound use case across all four corpora and measure paired N/4N growth.
 
+use crate::{BenchLowerEnv, lower_service};
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
@@ -11,15 +12,11 @@ use ryo_language::{
     SourceWords, Symbols, TextCarriage, UnknownName, UnknownReasons, VisitRequest, WalkEngine,
     WalkError, WalkVocabulary,
 };
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
-use ryo_plan::{LowerParts, LowerService};
+use ryo_operators::OperatorCatalogService;
+use ryo_plan::LowerService;
 use ryo_relations::{
-    CatalogService, DescriptionService, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-    RelationName, RowWriter, TermsService,
+    CatalogService, KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
+    RowWriter,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -118,31 +115,6 @@ impl CheckEnv for BenchCheckEnv {
     type Validation = ValidationService<Self::Catalog, Self::Operators, Off>;
 }
 
-/// Zero-cost lowering environment for inner `LowerService`.
-pub(crate) struct BenchLowerEnv;
-
-impl LowerEnv for BenchLowerEnv {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Expand = ryo_plan::ExpansionService<
-        Self::Catalog,
-        Self::Operators,
-        ArgumentsService<Off>,
-        OperatorsService<
-            ArgumentsService<Off>,
-            ParsersService<ArgumentsService<Off>, Off>,
-            TextOpsService<ArgumentsService<Off>, ParsersService<ArgumentsService<Off>, Off>, Off>,
-            Off,
-        >,
-        Off,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<Off>, Off>;
-    type Typing = ryo_plan::TypingService<CatalogService, DescriptionService, TermsService, Off>;
-    type Passes = PassesService<Off>;
-    type Partition = PartitionService<Off>;
-    type Instruments = Off;
-}
-
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
@@ -158,31 +130,6 @@ pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
         ValidationService::new(CatalogService, operators, Off),
         Off,
     )
-}
-
-/// Build an uninstrumented production [`LowerService`].
-pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
-    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
-    LowerService::new(LowerParts {
-        catalog: CatalogService,
-        operators: operators.clone(),
-        expand: {
-            let arguments = ArgumentsService::new(Off);
-            let parsers = ParsersService::new(arguments.clone(), Off);
-            let text = TextOpsService::new(arguments.clone(), parsers.clone(), Off);
-            let calls = OperatorsService::new(arguments.clone(), parsers, text, Off);
-            ryo_plan::ExpansionService::new(CatalogService, operators, arguments, calls, Off)
-        },
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(ryo_operators::FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
-        passes: PassesService::new(Off),
-        partition: PartitionService::new(Off),
-        instruments: Off,
-    })
 }
 
 /// Minimal `NumberedReader` stub for corpus language connections.

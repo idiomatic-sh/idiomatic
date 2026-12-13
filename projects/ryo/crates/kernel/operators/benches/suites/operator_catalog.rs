@@ -1,7 +1,9 @@
 //! Catalog construction, name lookup and admitted output shapes.
 use crate::test_operations::{calls, schema};
 use instrumentation::Off;
-use ryo_operators::{self as ops, OperatorCatalog as _};
+use ryo_operators::{
+    self as ops, OperatorBindings as _, OperatorCatalog as _, OperatorSelection as _,
+};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Construct the operation catalog.
@@ -77,7 +79,13 @@ pub(crate) fn catalog_shape(bencher: divan::Bencher<'_, '_>, size: u32) {
             let count = if matches!(call, ops::OperatorCall::Base(_)) {
                 1
             } else {
-                catalog.inputs(call).0.len()
+                let sources = catalog.selected_operators().sources(call);
+                assert_eq!(
+                    sources.0,
+                    catalog.inputs(call).0,
+                    "selected operator and catalog must agree on input order"
+                );
+                sources.0.len()
             };
             (call, vec![&schema; count])
         })

@@ -12,7 +12,7 @@
 /// }
 /// ```
 ///
-/// A graph cannot pair a foreign schema collection with its kernel binder.
+/// Preparation takes its shape resolver from the kernel. There is no separate catalog argument.
 ///
 /// ```compile_fail,E0061
 /// use instrumentation::Off;

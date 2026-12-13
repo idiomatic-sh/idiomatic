@@ -185,8 +185,7 @@ impl CountingRealLoad {
         });
         let prepare = PrepareService::new(
             KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 compare,
                 Off,
             ),

@@ -20,8 +20,10 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
             ops::KernelsService::new(
-                ryo_operators::OperatorItems::all(),
-                ryo_operators::FunctionItems::all(),
+                &ryo_operators::OperatorCatalogService::new(
+                    ryo_operators::OperatorItems::all(),
+                    Off,
+                ),
                 black_box(compare.clone()),
                 Off,
             )

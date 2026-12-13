@@ -69,8 +69,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
     let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kernels = KernelsService::new(
-        crate::OperatorItems::all(),
-        crate::FunctionItems::all(),
+        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
         Off,
     );

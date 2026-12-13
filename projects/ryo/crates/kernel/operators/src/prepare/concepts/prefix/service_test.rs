@@ -19,8 +19,7 @@ fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
     let kit = instrumentation::Off;
     let owner = crate::PrepareService::new(
         crate::KernelsService::new(
-            crate::OperatorItems::all(),
-            crate::FunctionItems::all(),
+            &crate::OperatorCatalogService::new(crate::OperatorItems::all(), kit),
             crate::CompareService::new(crate::FunctionItems::all(), kit),
             kit,
         ),
