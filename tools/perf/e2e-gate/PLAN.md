@@ -18,13 +18,11 @@ At [f946cd766](https://github.com/idiomatic-sh/idiomatic/commit/f946cd766), `AGE
 
 #### How many templates does Ryo use?
 
-The Ryo manifest selects 15 distinct top-level specs. Nested composition resolves 44 spec names and 45 versions because two versions of `concept` are in use. Of the 45, 32 place files directly and 13 compose specs or enforce checks without a direct template placement.
+At [26476a716](https://github.com/idiomatic-sh/idiomatic/commit/26476a716), the 15 top-level specs resolve to 44 names and 46 versions. Both `concept` and `rust-crate` have two versions in use. Of these 46 versions, 33 place files directly and 13 compose specs or enforce rules.
 
-- The 702 file placement declarations refer to **265 template definitions**. The earlier count of 271 bundled files preceded consolidation of three shared assets and included three unreferenced files. A template can appear at many paths. For instance, the benchmark linter places one evidence template 238 times.
-- There are 268 template files in the resolved set. Three bundled local definitions have no direct spec reference in this scan. They are `document-module` in adapter and `bdd-feature` and `bdd-steps` in rust-crate. Check other consumers and version pins before retiring anything.
-- A temporary spec rendered each nonempty definition with one sample through `tm scaffold`. Of the 265 referenced definitions, 151 emitted Rust with code that rustfmt could parse, 63 emitted Rust containing only comments, 34 wrote other files, 14 had empty content and three wrote no file for the sample. Sample rendering omits alternative parameter branches and cannot establish compilation.
-- The language spec owns 85 referenced local templates, including 72 Rust code samples. The CLI spec owns another 31 local templates. Group shared services, ports, factories, item contracts and test runners by behavior. Keep the placements that enforce where those roles belong.
-- Five groups have identical nonempty bodies after trimming and the same parameter signatures. Four role headers, three public API test headers, two bench workloads, two crate bench entries and two fixture trees could share five definitions. That would eliminate eight copies if names, scenarios and selection behavior stay equivalent. A textual match alone does not justify sharing. Keep independently owned templates separate. Review comment-only roles for missing structure before reducing file count.
+- The 730 file placements reference **274 distinct template definitions**. The original 271 counted bundled files at an earlier revision. One evidence template accounts for 238 placements.
+- The resolved set contains 279 template files. Five have no direct spec reference in Ryo, including both versions of the two Rust BDD templates and the adapter document module.
+- An isolated `tm scaffold` sample of each referenced definition yielded 155 parseable Rust code samples, 67 comment-only files and 34 other files. Fourteen definitions have empty content and four emitted no sample file. Parsing one example leaves other branches, compilation and behavior unverified.
 
 #### Ownership and composition
 
@@ -34,23 +32,96 @@ The original Ryo scaffold had two owners for three recognition files. Reordering
 
 The [standalone TM guard](https://github.com/idiomatic-sh/idiomatic/pull/809) refused the original layout and named both templates before creating a destination. The same check caught `concept=lib` colliding with the crate root and `item=interface` colliding with the collection contract. It leaves authored files intact. The [reviewed revision](https://github.com/idiomatic-sh/idiomatic/commit/a5d9cfc56) passed local Asymptote format, Clippy, TM and three test selections. Claude Opus passed the guard on valid compositions. All five GitHub checks passed and the patch merged to main at `7cc29963a`.
 
-At [46e563b6d](https://github.com/idiomatic-sh/idiomatic/commit/46e563b6d), the guidance covers optional child generation and constructor-bound capabilities. All three skill validations passed. Across 76 ordinary scaffold samples, 51 wrote files with stable reruns and 25 wrote none. Some nested scopes needed a seed file. The separate SDK entry and workflow use case commands produced five and seven additional files. Module declarations, compilation and product checks remain open.
+At [46e563b6d](https://github.com/idiomatic-sh/idiomatic/commit/46e563b6d), the guidance covers optional child generation and constructor-bound capabilities. All three skill validations passed. Across 76 ordinary scaffold samples, 51 wrote files with stable reruns and 25 wrote none. Some nested scopes needed a seed file. The separate SDK entry and workflow use case commands produced five and seven additional files. The new domain replay covers module declarations. Compilation and product checks remain open.
 
 #### Verification and open work
 
 - All 354 Ryo and 296 repository definition versions validated without cached proofs at `2d4384427` with the 0.1.5 candidate in a scratch workspace. Root `tm check` and the three edited skill validators passed. The code migration has not started in this batch.
 - Isolated provider scaffolding produced 79 files. Its product check still reported 81 findings, including 68 module reachability findings, five missing replays and eight other findings. The check covered an incomplete scratch workspace. It did not establish that these files compile. The previous five direct dependency and role failures in the walk scaffold cleared.
 - The provider templates target the next worker, visit and fill session interfaces. Production still needs to implement them. The syntax service, test runners, recognition policy and benchmark must be compiled together after the interface migration.
-- Opus requested revisions on the scaffold review at `84e608fba`. Follow-ups changed the shared command and entry examples, application ports, workflow coordination, factory selection, foreign test imports and contract reuse. The public factory already existed. The next review confirmed the thin edge and flagged ambiguities in optional injection and older pins. The guidance addresses both. Generating complete modules and compiling the resulting crates remain open.
+- Opus requested revisions on the scaffold review at `84e608fba`. Follow-ups changed the shared command and entry examples, application ports, workflow coordination, factory selection, foreign test imports and contract reuse. The public factory already existed. The next review confirmed the thin edge and flagged ambiguities in optional injection and older pins. The guidance addresses both. Opus passed the versioned domain changes after reviewing the missing-sibling and name collision controls. The release wheel includes no spec packages. Older pinned shared templates keep their original contents.
 - The asset commits are checkpoints on `checkpoint/ryo-workers`. They have not been published as a ready PR. Complete generated-code verification and the rule audit before refactoring. Do not update the baseline to hide failures.
 
 #### TM 0.1.5 rollout and Ryo rule review
 
-- **Published source.** The standalone [release PR](https://github.com/idiomatic-sh/idiomatic/pull/810) passed Opus, the [dispatched check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49121950946) and the [PR check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49121957301). It merged at `6d4d4d5b2`. The [push gate](https://github.com/idiomatic-sh/idiomatic/actions/runs/49122812971) precedes registry publication.
-- **Local verification.** The 0.1.5 build and nine updated tool pins passed repository TM and the six selected Tastemaker Asymptote checks in an isolated checkout. The version on the release PR describes the product. The tool pins are a separate update.
+| Stage | Evidence |
+|---|---|
+| Tagged | [#809](https://github.com/idiomatic-sh/idiomatic/pull/809) fixed the CLI. [#810](https://github.com/idiomatic-sh/idiomatic/pull/810) passed Opus, [dispatch](https://github.com/idiomatic-sh/idiomatic/actions/runs/49121950946), [PR](https://github.com/idiomatic-sh/idiomatic/actions/runs/49121957301) and [push](https://github.com/idiomatic-sh/idiomatic/actions/runs/49122812971). Tag `idiomatic-sh-tastemaker-v0.1.5` points to `6d4d4d5b2`. |
+| Registry publication blocked | [Fresh resolution](https://github.com/idiomatic-sh/idiomatic/actions/runs/49123757094/job/151110816445) rejected the yanked `serde = "=1.0.229"`. A clean Cargo project depending only on `idiomatic-sh-ryo-go = "=0.2.0"` reproduced it. Both TM and the old Ryo SDK pin that version. The existing tag stays unchanged. |
+| Local installation | Built the tagged source with `maturin build --locked --profile dist` and installed the wheel with uv in an isolated environment. The nine updated pins are local to the verification checkout until a public install works. The existing checkout keeps its usable 0.1.4 pins. |
+| Verified locally | Installed TM 0.1.5 passed 355 Ryo and 296 repository definitions without cached proofs. Root check had zero errors and suppressions. Asymptote 0.2.4 passed format, Clippy, TM, core, CLI and main tests. Dry-run and write both refused the original collision. Reversing the fixed entries produced 79 byte-identical files. All 79 were preserved on rerun. |
+| Versioned assets | [26476a716](https://github.com/idiomatic-sh/idiomatic/commit/26476a716) links flat domain modules when the sibling and directory both exist. Builder captures stay separate. The CLI replay covers both domain specs, absent siblings, partial roles and reserved names. The full authored Ryo report stayed byte-identical. |
+| Compatibility trial | In a disposable checkout of Ryo 0.2.0, moving its legacy crates and TM to Serde 1.0.230 resolved both dependency graphs without lockfiles. TM passed `cargo check --all-features` against the compatibility crates. Publishing the compatibility crates requires separate approval. |
+
 - **Ryo checkpoint.** [2d4384427](https://github.com/idiomatic-sh/idiomatic/commit/2d4384427) had 5,697 findings. The operation check dropped by 47 while the data and construction checks rose by 15 and four. At [f09e9e97b](https://github.com/idiomatic-sh/idiomatic/commit/f09e9e97b) the scan reported **5,699 findings in 1,223 files across 24 crates**. The two additional findings were consuming methods accepting collaborators in SDK session binding and operator replacement. No Ryo Rust sources changed.
 - **Review.** Opus passed the five fixes covering macro arm order, custom factories, test-only proofs, service reader and writer ownership, and consuming builders. [67e23c55a](https://github.com/idiomatic-sh/idiomatic/commit/67e23c55a) extended the nested test predicate to both dependency checks. A syntax check cannot prove arbitrary macro expansion, inferred types, every feature combination or runtime delivery of dependencies.
-- **Next.** Verify installed binaries and regenerate the pre-refactor counts. Close outstanding scaffold issues and print the inventory before migrating production crates. Keep the Ryo stack unmerged.
+- **Next.** Resolve the registry dependency before changing shared tool pins. Keep the local and published evidence separate. The inventory below was printed before any production refactor. Clear every product finding before profiling. Keep the Ryo stack unmerged.
+
+#### Integrated pre-refactor inventory
+
+The installed 0.1.5 wheel against the [versioned assets](https://github.com/idiomatic-sh/idiomatic/commit/26476a716) with local tool pins gave **5,699 findings in 1,223 files across 24 crates**, plus 97 existing suppressions. The complete JSON report matched the previous authored scan byte for byte. The 54 rule IDs below overlap. Ryo Rust sources are identical to `ff7a71069`.
+
+<details>
+<summary>All current rule counts</summary>
+
+| Rule | Findings |
+|---|---:|
+| `idiomatic.arch/no-operation-dependency-params` | 1,457 |
+| `idiomatic.arch/service-operations-on-traits` | 1,184 |
+| `idiomatic.arch/behavior-role-name` | 780 |
+| `idiomatic.arch/concrete-service-implementation` | 476 |
+| `idiomatic.arch/no-dependencies-in-data` | 399 |
+| `idiomatic.ryo/contract/contract#template` | 315 |
+| `idiomatic.arch/kind-suffix` | 198 |
+| `idiomatic.arch/executable-implements-role` | 113 |
+| `idiomatic.ryo/benchmark/language-bench-provider#template` | 99 |
+| `idiomatic.arch/component-construction-at-root` | 89 |
+| `idiomatic.arch/role-construction-at-root` | 63 |
+| `idiomatic.ryo/language/language-lib#template` | 45 |
+| `idiomatic.arch/no-ignored-port-params` | 42 |
+| `idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template` | 36 |
+| `idiomatic.ryo/language/adapter-name` | 34 |
+| `idiomatic.ryo/language/factory-name` | 34 |
+| `idiomatic.ryo/language/schemas-members` | 25 |
+| `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template` | 24 |
+| `idiomatic.arch/behavior-implementation-name` | 23 |
+| `idiomatic.ryo/service-constructor-kit` | 23 |
+| `idiomatic.ryo/language/language-project-adapter#template` | 19 |
+| `idiomatic.arch/port/factory-name` | 19 |
+| `idiomatic.ryo/contract/contract-implements` | 18 |
+| `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter-test#template` | 18 |
+| `idiomatic.ryo/language/language-outbound-syntax-interface#template` | 18 |
+| `idiomatic.arch/adapter/adapter#template` | 17 |
+| `idiomatic.arch/adapter/adapter-binding` | 17 |
+| `idiomatic.arch/adapter/adapter-name` | 17 |
+| `idiomatic.arch/port/fake#template` | 11 |
+| `idiomatic.arch/interface#template` | 11 |
+| `idiomatic.ryo/language/recognition-owner` | 9 |
+| `idiomatic.ryo/language/language-fixtures-contracts#template` | 9 |
+| `idiomatic.ryo/contract(walk-contract)#closed` | 9 |
+| `idiomatic.arch/no-unwrap-or-default` | 8 |
+| `idiomatic.ryo/language/language-embedded-adapter#template` | 6 |
+| `idiomatic.arch/sdk/entry-module#template` | 4 |
+| `idiomatic.arch/idiomatic-rust/module-cycles` | 4 |
+| `idiomatic.arch/no-reexports` | 4 |
+| `idiomatic.ryo/file-recognition/language-recognition-constants#template` | 3 |
+| `idiomatic.arch/cli/outcome-remedy#template` | 2 |
+| `idiomatic.arch/no-collaborator-params` | 2 |
+| `idiomatic.arch/component-replay` | 2 |
+| `idiomatic.arch/adapter/schemas-members` | 2 |
+| `idiomatic.arch/sdk/resource#template` | 1 |
+| `idiomatic.arch/sdk/reexport-boundary` | 1 |
+| `idiomatic.ryo/contract(project-contract)#closed` | 1 |
+| `idiomatic.ryo/domain-benchmarks#closed` | 1 |
+| `idiomatic.arch/idiomatic-rust/no-string-literals` | 1 |
+| `idiomatic.arch/domain-adapter#closed` | 1 |
+| `idiomatic.arch/domain-adapter/role-filenames` | 1 |
+| `idiomatic.arch/import-directions` | 1 |
+| `idiomatic.arch/validation-at-edges` | 1 |
+| `idiomatic.arch/nu-hex/use-case-module#template` | 1 |
+| `idiomatic.arch/test-imports` | 1 |
+
+</details>
 
 #### Prior Ryo code checks
 
