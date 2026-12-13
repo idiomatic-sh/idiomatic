@@ -1343,7 +1343,7 @@ struct UncutRootOutcome {
 
 /// Recursively evaluate live roots using the column matcher bound at construction.
 #[derive(Clone, Debug)]
-pub(crate) struct WitnessEvaluator<M> {
+pub struct WitnessEvaluator<M> {
     /// Evaluates word predicates on demand after checking the need cache.
     words: M,
 }
@@ -1462,12 +1462,10 @@ impl<M: MatchFactWords> EvaluateNeed for WitnessEvaluator<M> {
     }
 }
 
-impl<M> WitnessEvaluator<M>
-where
-    M: MatchFactWords,
-{
+impl<M> WitnessEvaluator<M> {
     /// Bind a direct or recorded column matcher for the entire checks pass.
-    pub(crate) const fn new(words: M) -> Self {
+    #[must_use = "Bind this evaluator to an unmeasured witness pass."]
+    pub const fn new(words: M) -> Self {
         Self { words }
     }
 
@@ -1482,6 +1480,7 @@ where
     ) -> CutBindingOutcome
     where
         F: ScreenFile,
+        M: MatchFactWords,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1544,6 +1543,7 @@ where
     ) -> Presence
     where
         F: ScreenFile,
+        M: MatchFactWords,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1606,6 +1606,7 @@ where
     ) -> UncutRootOutcome
     where
         F: ScreenFile,
+        M: MatchFactWords,
     {
         let program = &screens.program;
         let prog_state = program;

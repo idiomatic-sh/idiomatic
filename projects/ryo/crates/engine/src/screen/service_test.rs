@@ -69,6 +69,8 @@ use std::sync::{Arc, Mutex};
 /// Recording `Instruments` double checking balanced enter/leave pairs and outcomes.
 #[derive(Clone, Debug, Default)]
 struct RecordingKit {
+    /// Tag the exact analyzer's events in the shared recorder to prove its injection.
+    source: &'static str,
     events: Arc<Mutex<Vec<String>>>,
     outcomes: Arc<Mutex<Vec<String>>>,
 }
@@ -79,7 +81,7 @@ impl Instruments for RecordingKit {
     fn enter(&self, point: PointName) -> Self::Start {
         let name: &'static str = point.into();
         if let Ok(mut log) = self.events.lock() {
-            log.push(format!("enter:{name}"));
+            log.push(format!("{}enter:{name}", self.source));
         }
         point
     }
@@ -87,7 +89,7 @@ impl Instruments for RecordingKit {
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         let name: &'static str = start.into();
         if let Ok(mut log) = self.events.lock() {
-            log.push(format!("leave:{name}"));
+            log.push(format!("{}leave:{name}", self.source));
         }
     }
 
@@ -218,7 +220,10 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
         exact: ExactService::new(
             CatalogService,
             crate::scan::service_test::test_catalog(),
-            kit.clone(),
+            RecordingKit {
+                source: "exact:",
+                ..kit.clone()
+            },
         ),
         description: DescriptionService,
         instruments: kit.clone(),
@@ -398,7 +403,9 @@ fn assert_compilation_phases(kit: &RecordingKit) {
         .iter()
         .map(String::as_str)
         .filter(|event| {
-            event.ends_with("screen.prepare.roots") || event.ends_with("screen.prepare.proof")
+            event.ends_with("screen.prepare.roots")
+                || event.ends_with("screen.prepare.proof")
+                || event.ends_with("screen.prepare.bind_clauses")
         })
         .collect();
     assert_eq!(
@@ -407,7 +414,9 @@ fn assert_compilation_phases(kit: &RecordingKit) {
             "enter:screen.prepare.roots",
             "leave:screen.prepare.roots",
             "enter:screen.prepare.proof",
-            "leave:screen.prepare.proof"
+            "leave:screen.prepare.proof",
+            "exact:enter:screen.prepare.bind_clauses",
+            "exact:leave:screen.prepare.bind_clauses"
         ]
         .repeat(2)
     );

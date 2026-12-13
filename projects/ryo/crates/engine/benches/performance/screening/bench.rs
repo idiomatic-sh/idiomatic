@@ -207,8 +207,25 @@ where
     type Instruments = I;
 }
 
+/// Select the catalog-backed policy for every screening workload.
+pub(crate) fn build_exact_service<I>(
+    kit: I,
+) -> ExactService<CatalogService, OperatorCatalogService<Off>, I>
+where
+    I: Instruments,
+{
+    ExactService::new(
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        kit,
+    )
+}
+
 /// Builds the production [`ScreenService`] over measuring adapter `kit`.
-pub(crate) fn build_screen_service<I>(kit: I) -> ScreenService<BenchScreenEnv<I>>
+pub(crate) fn build_screen_service<I>(
+    kit: I,
+    exact: <BenchScreenEnv<I> as ScreenEnv>::Exact,
+) -> ScreenService<BenchScreenEnv<I>>
 where
     I: Instruments,
 {
@@ -222,11 +239,7 @@ where
         clauses,
         witness_run: witness,
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: ExactService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            kit.clone(),
-        ),
+        exact,
         description: DescriptionService,
         instruments: kit,
     })

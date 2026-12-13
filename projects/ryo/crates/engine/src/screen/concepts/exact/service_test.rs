@@ -1,13 +1,13 @@
 //! Tests for exact-certificate derivation.
 
-use super::interface::{
-    ClassifyField as _, ExactAnalysis as _, ExactRows as _, RuleClauses as _, WordClauses as _,
-};
+use super::interface::{ExactAnalysis as _, ExactRows as _};
 use super::service::ExactService;
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::types::{ExactColumn, ExactField, LocationColumn, Proof, RowDerivation, TreeDepth};
+use crate::screen::concepts::column_mapping::interface::ClassifyField as _;
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
+use crate::screen::concepts::rule_clauses::interface::{RuleClauses as _, WordClauses as _};
 use instrumentation::Off;
 use ryo_operators::{
     AntijoinArguments, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText,
@@ -83,9 +83,10 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         derivation: RowDerivation::Pure,
     };
     assert!(
-        analyzer
-            .build_certificate(&program, RootIndex(0_usize), &uncertified_any)
-            .is_none(),
+        matches!(
+            analyzer.build_certificate(&program, RootIndex(0_usize), &uncertified_any),
+            Proof::Unproven
+        ),
         "DOMAIN_ANY must not certify an exact output"
     );
 
@@ -112,10 +113,10 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
     };
     let cert = analyzer.build_certificate(&program, RootIndex(0_usize), &certified);
     assert!(
-        cert.is_some(),
+        matches!(cert, Proof::Proven(_)),
         "pure depth-zero File/Node/Span row over a constrained domain must certify"
     );
-    if let Some(proof) = cert {
+    if let Proof::Proven(proof) = cert {
         assert_eq!(
             proof.columns.as_ref(),
             &[
@@ -297,43 +298,45 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
     };
 
     let analyzer = exact_service();
-    let propagated =
-        analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
+    let propagated = analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[&parent_row]);
     assert!(
-        propagated.is_some(),
+        matches!(propagated, Proof::Proven(_)),
         "B4: Project must propagate exact row provenance"
     );
     assert_eq!(
-        propagated.map(|row| row.derivation),
+        Option::<ExactRowState>::from(propagated).map(|row| row.derivation),
         Some(RowDerivation::Pure)
     );
 
     assert!(
-        analyzer
-            .propagate_exact_row(
+        matches!(
+            analyzer.propagate_exact_row(
                 &plan,
                 n_anti,
                 DomainId(2_usize),
-                &[Some(&parent_row), Some(&parent_row)]
-            )
-            .is_none(),
+                &[&parent_row, &parent_row]
+            ),
+            Proof::Unproven
+        ),
         "B4: Antijoin must NEVER propagate exact certificates"
     );
     assert!(
-        analyzer
-            .propagate_exact_row(
+        matches!(
+            analyzer.propagate_exact_row(
                 &plan,
                 n_diff,
                 DomainId(2_usize),
-                &[Some(&parent_row), Some(&parent_row)]
-            )
-            .is_none(),
+                &[&parent_row, &parent_row]
+            ),
+            Proof::Unproven
+        ),
         "B4: Difference must NEVER propagate exact certificates"
     );
     assert!(
-        analyzer
-            .propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(&parent_row)])
-            .is_none(),
+        matches!(
+            analyzer.propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[&parent_row]),
+            Proof::Unproven
+        ),
         "B4: filtering Select must NEVER propagate exact certificates"
     );
 }

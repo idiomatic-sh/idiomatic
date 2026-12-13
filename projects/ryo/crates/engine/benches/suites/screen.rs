@@ -8,26 +8,38 @@ use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
 use crate::programs::build_engine_programs;
 use crate::screening::{
     BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
-    build_screen_service, screen_vocab,
+    build_exact_service, build_screen_service, screen_vocab,
 };
 use crate::walk::{ScanWalk, fill_functions, fill_token_links};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
+use ryo_engine::screen::concepts::compile::types::{
+    DOMAIN_EMPTY, ExactProjectionSpec, NEED_EMPTY, RootIndex,
+};
+use ryo_engine::screen::concepts::exact::types::{
+    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof,
+};
 use ryo_engine::{
-    Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
-    Screen as _, ScreenFile, ScreenRequirements, ScreenScratch, ScreenService, ScreenTarget,
-    ScreenWord, Verdict, WordMatch, WordScan,
+    Completeness, DomainDemand, ExactAnalysis, Facts, LocationColumn, ParseRecovery, PositionWords,
+    ProjectionCoverage, RowsKnown, Screen as _, ScreenFile, ScreenRequirements, ScreenScratch,
+    ScreenService, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
 };
 use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{FrontierPlace, RuleOrdinal};
+use ryo_operators::{
+    BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
+    RuleOrdinal, TreeForm,
+};
 use ryo_plan::{BindingNumber, BindingSlice, WorkerRule};
 use ryo_programs::{Bind as _, BindLanguage, BindRequest, BoundPrograms, Programs};
-use ryo_relations::{FileId, Relation};
+use ryo_relations::{
+    Expansions, FactForm, FileId, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
+};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextBytes, TextId, TextLookup};
 use ryo_table::{
-    CellWord, ColumnNumber, ColumnRead as _, Count, Position, RowNumber, Shape, StoreFactory as _,
-    StoredRead as _, TableColumns as _, Tables as _, WorkerShare,
+    CellKind, CellWord, ColumnName, ColumnNumber, ColumnRead as _, Count, Position, RowNumber,
+    Shape, StoreFactory as _, StoredRead as _, TableColumns as _, Tables as _, WorkerShare,
 };
 use ryo_tree::{ElementForm, FileTree, TreeRead as _, tree_write};
 use std::hint::black_box;
@@ -251,6 +263,146 @@ pub(crate) struct ScreenPrepared<I>(
 where
     I: Instruments;
 
+/// Check the injected provider against the first fixture rule before timing the screen.
+fn verify_exact_analysis(
+    exact: &impl ExactAnalysis,
+    programs: &Programs,
+    bound: &BoundPrograms,
+) -> Result<(), ReplayError> {
+    let binding = BindingNumber(Count::from(0_usize));
+    let plan = ryo_programs::bound_plan(bound);
+    let node = ryo_programs::bound_emit(bound, binding).node;
+    let function = Relation::Function;
+    let form = exact.fact_form(function);
+    if exact.scope_of(function) != RowScope::File
+        || !matches!(
+            form,
+            FactForm::Filled {
+                key: FilledKey::Unique(_),
+                ..
+            }
+        )
+        || exact.key_column_for(function, form) != FactKeyColumn::Indexed(ColumnNumber::from(0_u32))
+        || exact.covers_own_tree(Relation::SyntaxTree, Expansions::Excluded)
+            != TreeCoverage::OwnTree
+        || exact.tree_reading(Relation::SyntaxTree) != TreeReading::Nodes
+        || exact.operator_name(ryo_operators::prepare::service::call(plan, node))
+            != OperatorName::Project
+    {
+        return Err(ReplayError::new(
+            "screen fixture relation metadata mismatch",
+        ));
+    }
+    let admitted = [ClauseBinding {
+        rule: RuleOrdinal::from(0_u32),
+        binding,
+    }];
+    let requirements = ScreenRequirements::for_programs(programs);
+    let derived = exact.derive_binding_requirements(
+        programs,
+        &requirements,
+        bound,
+        &admitted,
+        ScreenTarget::Unclaimed,
+    );
+    if derived.entries.len() != 1
+        || derived.entries.first().map(|entry| entry.binding) != Some(binding)
+        || usize::from(derived.insertions) != 1
+    {
+        return Err(ReplayError::new(
+            "screen fixture must derive one fresh binding",
+        ));
+    }
+    let source = BoundSource::Catalog {
+        relation: function,
+        slot: Count::from(0_usize),
+    };
+    let name = ColumnNumber::from(1_u32);
+    let input = InputNumber::from(0_usize);
+    let offers = rustc_hash::FxHashMap::default();
+    if !matches!(exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned())), Proof::Proven(info) if info.column == name && info.kind == CellKind::Symbol)
+        || exact.input_column_kind(plan, &source, name) != Proof::Proven(CellKind::Symbol)
+        || exact.trace_column_provenance(plan, node, input, name, &offers)
+            != (ColumnProvenance::FactColumn {
+                relation: function,
+                column: name,
+            })
+        || exact.domain_column_alignment(
+            plan,
+            node,
+            input,
+            name,
+            ColumnNumber::from(0_u32),
+            &offers,
+        ) != DomainColumnAlignment::Different
+    {
+        return Err(ReplayError::new("function.name must trace to the catalog"));
+    }
+    verify_projections(exact, plan, node)
+}
+
+/// Apply the fixture projection to a tree row with the same location ordinals as a function.
+fn verify_projections(
+    exact: &impl ExactAnalysis,
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+) -> Result<(), ReplayError> {
+    let program = WitnessProgram::empty();
+    let tree = BoundSource::Tree {
+        relation: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+        form: TreeForm::Elements,
+        columns: [0_u32, 1, 3, 4].map(ColumnNumber::from).into(),
+    };
+    let Proof::Proven(row) = exact.source_exact_row(&tree, DOMAIN_EMPTY, &program) else {
+        return Err(ReplayError::new("tree input must have exact provenance"));
+    };
+    let projection = ExactProjectionSpec {
+        node,
+        kept_input: InputNumber::from(0_usize),
+        parent_row: &row,
+        out_domain: DOMAIN_EMPTY,
+        guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
+        require_node_id: ryo_tree::Presence::Present,
+    };
+    let expected = [
+        LocationColumn::Node,
+        LocationColumn::File,
+        LocationColumn::Span,
+    ];
+    for result in [
+        exact.propagate_exact_row(plan, node, DOMAIN_EMPTY, &[&row]),
+        exact.project_exact_from_input(plan, projection),
+        exact.project_exact_same_node(
+            plan,
+            node,
+            [&row, &row],
+            DOMAIN_EMPTY,
+            NEED_EMPTY,
+            Box::new([]),
+        ),
+    ] {
+        let Proof::Proven(projected) = result else {
+            return Err(ReplayError::new("function projection lost node identity"));
+        };
+        let Proof::Proven(certificate) =
+            exact.build_certificate(&program, RootIndex(0_usize), &projected)
+        else {
+            return Err(ReplayError::new(
+                "location projection must produce a certificate",
+            ));
+        };
+        if certificate.columns.as_ref() != expected
+            || certificate.nodes != DOMAIN_EMPTY
+            || !certificate.facts.is_empty()
+        {
+            return Err(ReplayError::new("screen fixture certificate mismatch"));
+        }
+    }
+    Ok(())
+}
+
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
 fn build_screen_state<I>(
     present: &str,
@@ -317,8 +469,10 @@ where
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let exact = build_exact_service(kit.clone());
+    verify_exact_analysis(&exact, &programs, &bound)?;
     Ok(ScreenPrepared(
-        build_screen_service(kit),
+        build_screen_service(kit, exact),
         programs,
         bound,
         store,

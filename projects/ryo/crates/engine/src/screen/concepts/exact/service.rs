@@ -2,12 +2,12 @@
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::interface::{
-    BindingRequirements, ClassifyField, ColumnAnalysis, ExactAnalysis, ExactRows, PhysicalColumn,
-    ProjectExact, RelationFacts, RuleClauses, SourceMetadata, WordClauses,
+    BindingRequirements, ColumnAnalysis, ExactAnalysis, ExactRows, ProjectExact, RelationFacts,
+    SourceMetadata,
 };
 use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
-    FactKeyColumn, LocationColumn, RowDerivation, SourceColumnInfo, TreeDepth,
+    FactKeyColumn, LocationColumn, Proof, RowDerivation, SourceColumnInfo, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
@@ -16,11 +16,13 @@ use crate::screen::concepts::clauses::types::{
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
     WordClauseOrigin,
 };
+use crate::screen::concepts::column_mapping::interface::{ClassifyField, PhysicalColumn};
 use crate::screen::concepts::compile::types::{
     ClauseCollectionInput, DOMAIN_ANY, DomainId, ExactEligibility, ExactProjectionSpec,
     ExactRowState, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, TargetOffer,
     WitnessProgram,
 };
+use crate::screen::concepts::rule_clauses::interface::{RuleClauses, WordClauses};
 use crate::screen::types::{
     ProgramRequirementSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
     TargetCacheKey,
@@ -172,7 +174,7 @@ impl ExactColumnsBuf {
     }
 }
 
-/// Sub-service owning the injected `Catalog` and `OperatorCatalog` collaborators for provenance and relation queries.
+/// Catalog-backed exact analysis for witness preparation and root certification.
 #[derive(Debug)]
 pub struct ExactService<Cat, Op, I> {
     /// Recorder for clause binding.
@@ -189,6 +191,31 @@ where
     Cat: Catalog,
     Op: OperatorCatalog,
 {
+    /// Map a tree relation's physical column to its depth and output field.
+    fn tree_column(
+        &self,
+        form: TreeForm,
+        phys: ColumnNumber,
+        kind: CellKind,
+    ) -> Option<ExactColumn> {
+        let (depth, field) = match form {
+            TreeForm::Elements if u32::from(phys) == TREE_ID_COLUMN => {
+                (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
+            }
+            TreeForm::Edges if u32::from(phys) == EDGE_PARENT_COLUMN => {
+                (TreeDepth(1_u8), ExactField::Location(LocationColumn::Node))
+            }
+            TreeForm::Edges if u32::from(phys) == EDGE_CHILD_COLUMN => {
+                (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
+            }
+            TreeForm::Elements | TreeForm::Places | TreeForm::Edges => {
+                (TreeDepth(0_u8), self.field_from_kind(kind))
+            }
+            TreeForm::TokenLinks => return None,
+        };
+        Some(ExactColumn { depth, field })
+    }
+
     /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
     #[must_use = "Store ExactService inside WitnessCompiler to query catalog provenance."]
     pub const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
@@ -603,9 +630,9 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
         plan: &PreparedProgram,
         source: &BoundSource,
         name: &ColumnName,
-    ) -> Option<SourceColumnInfo> {
+    ) -> Proof<SourceColumnInfo> {
         let expected = name.as_ref();
-        match source {
+        let resolved = match source {
             BoundSource::Node(upstream) => {
                 let cols = ryo_table::table::service::columns(
                     ryo_operators::prepare::service::shape(plan, *upstream),
@@ -666,6 +693,10 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                 }
             }
             BoundSource::Other => None,
+        };
+        match resolved {
+            Some(value) => Proof::Proven(value),
+            None => Proof::Unproven,
         }
     }
 
@@ -675,11 +706,11 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
         plan: &PreparedProgram,
         source: &BoundSource,
         column: ColumnNumber,
-    ) -> Option<CellKind> {
+    ) -> Proof<CellKind> {
         let Ok(idx) = usize::try_from(u32::from(column)) else {
-            return None;
+            return Proof::Unproven;
         };
-        match source {
+        let resolved = match source {
             BoundSource::Node(upstream) => {
                 let cols = ryo_table::table::service::columns(
                     ryo_operators::prepare::service::shape(plan, *upstream),
@@ -692,13 +723,19 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
             BoundSource::Tree {
                 relation, columns, ..
             } => {
-                let phys = self.physical_column(columns, column)?;
+                let Some(phys) = self.physical_column(columns, column) else {
+                    return Proof::Unproven;
+                };
                 let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
-                    return None;
+                    return Proof::Unproven;
                 };
                 self.catalog.kinds(*relation).get(phys_idx).copied()
             }
             BoundSource::Other => None,
+        };
+        match resolved {
+            Some(value) => Proof::Proven(value),
+            None => Proof::Unproven,
         }
     }
 
@@ -802,18 +839,16 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
         node: PlanNodeId,
         input: InputNumber,
         test_column: ColumnNumber,
-        domain_column: Option<ColumnNumber>,
+        domain_column: ColumnNumber,
         offers: &FxHashMap<Relation, TargetOffer>,
     ) -> DomainColumnAlignment {
-        let Some(dom_col) = domain_column else {
-            return DomainColumnAlignment::Different;
-        };
         let Some(test_origin) =
             self.trace_tree_column_origin(plan, node, input, test_column, offers)
         else {
             return DomainColumnAlignment::Different;
         };
-        let Some(dom_origin) = self.trace_tree_column_origin(plan, node, input, dom_col, offers)
+        let Some(dom_origin) =
+            self.trace_tree_column_origin(plan, node, input, domain_column, offers)
         else {
             return DomainColumnAlignment::Different;
         };
@@ -1009,7 +1044,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
         source: &BoundSource,
         node_domain: DomainId,
         program: &WitnessProgram,
-    ) -> Option<ExactRowState> {
+    ) -> Proof<ExactRowState> {
         match source {
             BoundSource::Tree {
                 relation,
@@ -1026,34 +1061,26 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                 let mut cols = ExactColumnsBuf::new();
                 let mut derivation = RowDerivation::Pure;
                 for logical_idx in 0_usize..col_count {
-                    let phys = self
-                        .physical_column(columns, col_num_from_index(Count::from(logical_idx))?)?;
+                    let Some(phys) = col_num_from_index(Count::from(logical_idx))
+                        .and_then(|logical| self.physical_column(columns, logical))
+                    else {
+                        return Proof::Unproven;
+                    };
                     let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
-                        return None;
+                        return Proof::Unproven;
                     };
-                    let kind = *kinds.get(phys_idx)?;
-                    let (depth, field) = match form {
-                        TreeForm::Elements if u32::from(phys) == TREE_ID_COLUMN => {
-                            (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
-                        }
-                        TreeForm::Elements | TreeForm::Places => {
-                            (TreeDepth(0_u8), self.field_from_kind(kind))
-                        }
-                        TreeForm::Edges if u32::from(phys) == EDGE_PARENT_COLUMN => {
-                            (TreeDepth(1_u8), ExactField::Location(LocationColumn::Node))
-                        }
-                        TreeForm::Edges if u32::from(phys) == EDGE_CHILD_COLUMN => {
-                            (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
-                        }
-                        TreeForm::Edges => (TreeDepth(0_u8), self.field_from_kind(kind)),
-                        TreeForm::TokenLinks => return None,
+                    let Some(&kind) = kinds.get(phys_idx) else {
+                        return Proof::Unproven;
                     };
-                    if field == ExactField::Other {
+                    let Some(column) = self.tree_column(*form, phys, kind) else {
+                        return Proof::Unproven;
+                    };
+                    if column.field == ExactField::Other {
                         derivation = RowDerivation::HasDerived;
                     }
-                    cols.push(ExactColumn { depth, field });
+                    cols.push(column);
                 }
-                Some(ExactRowState {
+                Proof::Proven(ExactRowState {
                     nodes: node_domain,
                     guard: NEED_EMPTY,
                     extra_facts: Box::new([]),
@@ -1062,19 +1089,26 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                 })
             }
             BoundSource::Catalog { relation, .. } => {
-                let fact = program
+                let Some(fact) = program
                     .facts
                     .iter()
-                    .find(|entry| entry.relation == *relation)?;
+                    .find(|entry| entry.relation == *relation)
+                else {
+                    return Proof::Unproven;
+                };
                 if fact.exact != ExactEligibility::Eligible {
-                    return None;
+                    return Proof::Unproven;
                 }
-                let key_col = fact.key_column?;
+                let Some(key_col) = fact.key_column else {
+                    return Proof::Unproven;
+                };
                 let kinds = self.catalog.kinds(*relation);
                 let mut cols = ExactColumnsBuf::new();
                 let mut derivation = RowDerivation::Pure;
                 for (idx, &kind) in kinds.iter().enumerate() {
-                    let col_num = col_num_from_index(Count::from(idx))?;
+                    let Some(col_num) = col_num_from_index(Count::from(idx)) else {
+                        return Proof::Unproven;
+                    };
                     let field = match kind {
                         CellKind::Node if col_num == key_col => {
                             ExactField::Location(LocationColumn::Node)
@@ -1094,7 +1128,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                         field,
                     });
                 }
-                Some(ExactRowState {
+                Proof::Proven(ExactRowState {
                     nodes: node_domain,
                     guard: NEED_EMPTY,
                     extra_facts: Box::new([]),
@@ -1107,7 +1141,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                 ..
             }
             | BoundSource::Node(_)
-            | BoundSource::Other => None,
+            | BoundSource::Other => Proof::Unproven,
         }
     }
 
@@ -1117,35 +1151,44 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
         plan: &PreparedProgram,
         node: PlanNodeId,
         node_domain: DomainId,
-        input_rows: &[Option<&ExactRowState>],
-    ) -> Option<ExactRowState> {
+        input_rows: &[&ExactRowState],
+    ) -> Proof<ExactRowState> {
         if self.identity_preservation(plan, node) != IdentityPreservation::Preserving
             || input_rows.len() != 1_usize
             || ryo_operators::prepare::service::sources(plan, node).len() != 1_usize
         {
-            return None;
+            return Proof::Unproven;
         }
         let summary = ryo_operators::prepare::service::summary(plan, node);
         if !matches!(summary.fails, RowFailure::Never) || !summary.tests.is_empty() {
-            return None;
+            return Proof::Unproven;
         }
-        let single_input = match &summary.gate {
+        let Some(single_input) = (match &summary.gate {
             Gate::AllOf(inputs) if inputs.0.len() == 1_usize => inputs.0.first().copied(),
             Gate::AllOf(_) | Gate::AnyOf(_) | Gate::Always => None,
-        }?;
-        let parent_row = (*input_rows.get(usize::from(single_input))?)?;
+        }) else {
+            return Proof::Unproven;
+        };
+        let Some(&parent_row) = input_rows.get(usize::from(single_input)) else {
+            return Proof::Unproven;
+        };
         let shape_cols =
             ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         for col_idx in 0_usize..shape_cols.len() {
-            let origin = summary.columns.get(col_idx)?;
+            let Some(origin) = summary.columns.get(col_idx) else {
+                return Proof::Unproven;
+            };
             let exact_col = match *origin {
                 ColumnOrigin::Input { input, column } if input == single_input => {
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
-                        return None;
+                        return Proof::Unproven;
                     };
-                    *parent_row.columns.get(idx)?
+                    let Some(&projected) = parent_row.columns.get(idx) else {
+                        return Proof::Unproven;
+                    };
+                    projected
                 }
                 ColumnOrigin::Input { .. } | ColumnOrigin::Made => ExactColumn {
                     depth: TreeDepth(0_u8),
@@ -1157,7 +1200,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
             }
             cols.push(exact_col);
         }
-        Some(ExactRowState {
+        Proof::Proven(ExactRowState {
             nodes: node_domain,
             guard: parent_row.guard,
             extra_facts: parent_row.extra_facts.clone(),
@@ -1175,7 +1218,7 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         &self,
         plan: &PreparedProgram,
         spec: ExactProjectionSpec<'_>,
-    ) -> Option<ExactRowState> {
+    ) -> Proof<ExactRowState> {
         let ExactProjectionSpec {
             node,
             kept_input,
@@ -1192,18 +1235,23 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
         for (col_idx, shape_col) in shape_cols.iter().enumerate() {
-            let origin = summary.columns.get(col_idx)?;
+            let Some(origin) = summary.columns.get(col_idx) else {
+                return Proof::Unproven;
+            };
             let exact_col = match *origin {
                 ColumnOrigin::Input { input, column } if input == kept_input => {
                     let Ok(idx) = usize::try_from(u32::from(column)) else {
-                        return None;
+                        return Proof::Unproven;
                     };
-                    *parent_row.columns.get(idx)?
+                    let Some(&projected) = parent_row.columns.get(idx) else {
+                        return Proof::Unproven;
+                    };
+                    projected
                 }
                 ColumnOrigin::Input { .. } => {
                     // Reject if a Location column (File/Node/Span) is taken from a non-kept side.
                     if self.field_from_kind(shape_col.kind) != ExactField::Other {
-                        return None;
+                        return Proof::Unproven;
                     }
                     ExactColumn {
                         depth: TreeDepth(0_u8),
@@ -1226,9 +1274,9 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
             cols.push(exact_col);
         }
         if require_node_id == ryo_tree::Presence::Present && !has_depth0_node {
-            return None;
+            return Proof::Unproven;
         }
-        Some(ExactRowState {
+        Proof::Proven(ExactRowState {
             nodes: out_domain,
             guard,
             extra_facts,
@@ -1248,7 +1296,7 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         out_domain: DomainId,
         guard: NeedId,
         extra_facts: Box<[FactSlot]>,
-    ) -> Option<ExactRowState> {
+    ) -> Proof<ExactRowState> {
         let summary = ryo_operators::prepare::service::summary(plan, node);
         let shape_cols =
             ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
@@ -1256,14 +1304,21 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
         for col_idx in 0_usize..shape_cols.len() {
-            let origin = summary.columns.get(col_idx)?;
+            let Some(origin) = summary.columns.get(col_idx) else {
+                return Proof::Unproven;
+            };
             let exact_col = match *origin {
                 ColumnOrigin::Input { input, column } => {
-                    let parent = *inputs.get(usize::from(input))?;
-                    let Ok(idx) = usize::try_from(u32::from(column)) else {
-                        return None;
+                    let Some(&parent) = inputs.get(usize::from(input)) else {
+                        return Proof::Unproven;
                     };
-                    *parent.columns.get(idx)?
+                    let Ok(idx) = usize::try_from(u32::from(column)) else {
+                        return Proof::Unproven;
+                    };
+                    let Some(&projected) = parent.columns.get(idx) else {
+                        return Proof::Unproven;
+                    };
+                    projected
                 }
                 ColumnOrigin::Made => ExactColumn {
                     depth: TreeDepth(0_u8),
@@ -1281,9 +1336,9 @@ impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
             cols.push(exact_col);
         }
         if !has_depth0_node {
-            return None;
+            return Proof::Unproven;
         }
-        Some(ExactRowState {
+        Proof::Proven(ExactRowState {
             nodes: out_domain,
             guard,
             extra_facts,
@@ -1414,16 +1469,16 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactAnalysis for ExactS
         program: &WitnessProgram,
         root: RootIndex,
         row: &ExactRowState,
-    ) -> Option<RootCertificate> {
+    ) -> Proof<RootCertificate> {
         if row.nodes == DOMAIN_ANY || row.derivation != RowDerivation::Pure {
-            return None;
+            return Proof::Unproven;
         }
         let mut columns = Vec::with_capacity(row.columns.len());
         let mut has_file = false;
         let mut has_span = false;
         for col in row.columns.iter() {
             if col.depth != TreeDepth(0_u8) {
-                return None;
+                return Proof::Unproven;
             }
             match col.field {
                 ExactField::Location(loc) => {
@@ -1436,11 +1491,11 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactAnalysis for ExactS
                     }
                     columns.push(loc);
                 }
-                ExactField::Other => return None,
+                ExactField::Other => return Proof::Unproven,
             }
         }
         if !has_file || !has_span {
-            return None;
+            return Proof::Unproven;
         }
         let mut facts: Vec<FactSlot> = Vec::new();
         program.collect_fact_slots(row.nodes, &mut facts);
@@ -1448,7 +1503,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactAnalysis for ExactS
         facts.extend_from_slice(&row.extra_facts);
         facts.sort_unstable();
         facts.dedup();
-        Some(RootCertificate {
+        Proof::Proven(RootCertificate {
             root,
             nodes: row.nodes,
             guard: row.guard,

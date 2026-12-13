@@ -11,7 +11,7 @@ use super::concepts::cost::interface::Price;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
 use super::concepts::evaluate::types::BitWord;
-use super::concepts::exact::interface::{ExactAnalysis, SourceMetadata};
+use super::concepts::exact::interface::ExactAnalysis;
 use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
     AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
@@ -48,7 +48,7 @@ pub trait ScreenEnv: Send + Sync {
     /// Binds regex and grouped glob comparisons for shared screens.
     type Compare: Compare + Send + Sync + 'static;
     /// Supplies relation metadata and exact row analysis for the witness compiler.
-    type Exact: SourceMetadata + Send + Sync;
+    type Exact: ExactAnalysis + Send + Sync;
     /// Classifies relation classes (such as engine vs provider relations).
     type Description: Description + Send + Sync;
     /// Measuring adapter for screen points and outcomes.
@@ -237,10 +237,7 @@ fn collect_binding_tree_needs(
     tree_needs
 }
 
-impl<E: ScreenEnv> Screen for ScreenService<E>
-where
-    E::Exact: ExactAnalysis,
-{
+impl<E: ScreenEnv> Screen for ScreenService<E> {
     fn prepare_screens(
         &self,
         programs: &Programs,

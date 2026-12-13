@@ -17,11 +17,11 @@ pub enum LocationColumn {
 
 /// Ancestor depth of an exact column relative to the certified row's anchor node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct TreeDepth(pub u8);
+pub struct TreeDepth(pub u8);
 
 /// Whether a certified row contains derived columns that must be projected away before emitting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RowDerivation {
+pub enum RowDerivation {
     /// Every projected column maps directly to a node location column.
     Pure,
     /// At least one non-location column is present and must be discarded before emit.
@@ -30,7 +30,7 @@ pub(crate) enum RowDerivation {
 
 /// Location field tracked for an exact row column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExactField {
+pub enum ExactField {
     /// Node location column (`File`, `Node`, or `Span`).
     Location(LocationColumn),
     /// Non-location column.
@@ -39,7 +39,7 @@ pub(crate) enum ExactField {
 
 /// Provenance of one column in an exact row candidate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExactColumn {
+pub struct ExactColumn {
     /// Depth above the anchor node (`0` for the node itself, `1` for parent).
     pub depth: TreeDepth,
     /// Which location field this column carries.
@@ -48,7 +48,7 @@ pub(crate) struct ExactColumn {
 
 /// Provenance of a tested input column traced backwards through `ColumnOrigin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ColumnProvenance {
+pub enum ColumnProvenance {
     /// Unmodified own-tree syntax kind (`TreeForm::Elements`, physical column 1).
     SyntaxKind,
     /// Unmodified own-tree source text (`TreeForm::Elements`, physical column 2).
@@ -68,7 +68,7 @@ pub(crate) enum ColumnProvenance {
 
 /// Relationship between a tested tree column and the input's tracked node-domain column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DomainColumnAlignment {
+pub enum DomainColumnAlignment {
     /// Tested column and tracked `domain_column` originate from the exact same node position.
     SameNode,
     /// Tested column is an own-tree `syntax-child` field, and `domain_column` tracks that same
@@ -91,7 +91,7 @@ pub(crate) struct CollectedClauses {
 
 /// Resolved logical column ordinal and cell kind for one input source column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SourceColumnInfo {
+pub struct SourceColumnInfo {
     /// Logical column ordinal in the input source.
     pub column: ColumnNumber,
     /// Declared cell kind of that column.
@@ -105,4 +105,22 @@ pub enum FactKeyColumn {
     Indexed(ColumnNumber),
     /// No physical key is available for indexing this relation.
     Unindexed,
+}
+
+/// Evidence established by exact analysis. An unproved property cannot justify skipping work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof<T> {
+    /// The input establishes this property.
+    Proven(T),
+    /// Keep the conservative evaluation path.
+    Unproven,
+}
+
+impl<T> From<Proof<T>> for Option<T> {
+    fn from(proof: Proof<T>) -> Self {
+        match proof {
+            Proof::Proven(value) => Some(value),
+            Proof::Unproven => None,
+        }
+    }
 }

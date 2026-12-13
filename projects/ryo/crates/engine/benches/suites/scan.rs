@@ -8,7 +8,7 @@ use crate::fake_store::Store;
 use crate::programs::build_engine_programs;
 use crate::screening::{
     BenchBindEnv, BenchScreenEnv, bench_linked_language, bench_screen_language, build_binder,
-    build_run_service, build_screen_service, screen_vocab,
+    build_exact_service, build_run_service, build_screen_service, screen_vocab,
 };
 use crate::walk::{CountingSink, EmptyHost, ScanWalk, mk_scan_file};
 use divan::Bencher;
@@ -220,11 +220,15 @@ where
         EmptyHost,
     );
     let svc = ScanService::new(ScanParts {
-        pass: ScreeningPassService::new(build_screen_service(Off), SymbolTableService, kit.clone()),
+        pass: ScreeningPassService::new(
+            build_screen_service(Off, build_exact_service(Off)),
+            SymbolTableService,
+            kit.clone(),
+        ),
         run: build_run_service(),
         stores: Store::default(),
         bind: build_binder(Off),
-        prepare_screens: build_screen_service(Off),
+        prepare_screens: build_screen_service(Off, build_exact_service(Off)),
         locate: LocateService::new(Off),
         catalog: CatalogService,
         terms: TermsService,

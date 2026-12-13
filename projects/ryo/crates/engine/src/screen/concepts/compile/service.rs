@@ -15,7 +15,7 @@ use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactAnalysis, RelationFacts};
 use crate::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn,
+    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn, Proof,
     RowDerivation, TreeDepth,
 };
 use crate::screen::concepts::patterns::service::{PatternCompiler, pattern_validity};
@@ -53,7 +53,7 @@ const INLINE_ASKED_RELATIONS: usize = 8_usize;
 impl WitnessProgram {
     /// Constructs an empty witness program containing only canonical `Any` and `Empty` slots.
     #[must_use = "Use the empty WitnessProgram when no rules are admitted."]
-    pub(crate) fn empty() -> Self {
+    pub fn empty() -> Self {
         Self {
             domains: vec![ScreenDomain::Any, ScreenDomain::Empty],
             needs: vec![ScreenNeed::Any, ScreenNeed::Empty],
@@ -866,6 +866,7 @@ where
         let exact = if own_tree {
             self.exact
                 .source_exact_row(tree.source, domain, &state.program)
+                .into()
         } else {
             None
         };
@@ -931,7 +932,10 @@ where
                     DOMAIN_ANY
                 };
                 let need = add_need_inst(&mut state.program, ScreenNeed::RowExists(slot));
-                let exact = self.exact.source_exact_row(source, domain, &state.program);
+                let exact = self
+                    .exact
+                    .source_exact_row(source, domain, &state.program)
+                    .into();
                 NodeWitness {
                     domain,
                     domain_column: key_column,
@@ -968,7 +972,8 @@ where
         } = step_test;
         let col_kind = self
             .exact
-            .input_column_kind(input.plan, source, test.column);
+            .input_column_kind(input.plan, source, test.column)
+            .into();
         let provenance = self.exact.trace_column_provenance(
             input.plan,
             node,
@@ -976,14 +981,19 @@ where
             test.column,
             &input.target.offers,
         );
-        let alignment = self.exact.domain_column_alignment(
-            input.plan,
-            node,
-            test.input,
-            test.column,
-            input_witness.domain_column,
-            &input.target.offers,
-        );
+        let alignment =
+            input_witness
+                .domain_column
+                .map_or(DomainColumnAlignment::Different, |domain_column| {
+                    self.exact.domain_column_alignment(
+                        input.plan,
+                        node,
+                        test.input,
+                        test.column,
+                        domain_column,
+                        &input.target.offers,
+                    )
+                });
         let meta = StepColumnMeta {
             col_kind,
             provenance,
@@ -1070,9 +1080,9 @@ where
             if !alias_matches {
                 continue;
             }
-            if let Some(col_info) = self
-                .exact
-                .find_source_column(plan, bound_src, &col_ref.column)
+            if let Proof::Proven(col_info) =
+                self.exact
+                    .find_source_column(plan, bound_src, &col_ref.column)
             {
                 let candidate = ResolvedSelectCol {
                     input: InputNumber::from(idx),
@@ -1644,18 +1654,20 @@ where
             let out_domain = *input_domains.get(idx)?;
             (out_domain != DOMAIN_ANY)
                 .then(|| {
-                    self.exact.project_exact_from_input(
-                        input.plan,
-                        ExactProjectionSpec {
-                            node: cx.node,
-                            kept_input,
-                            parent_row,
-                            out_domain,
-                            guard: combined_guard,
-                            extra_facts: facts,
-                            require_node_id: Presence::Present,
-                        },
-                    )
+                    self.exact
+                        .project_exact_from_input(
+                            input.plan,
+                            ExactProjectionSpec {
+                                node: cx.node,
+                                kept_input,
+                                parent_row,
+                                out_domain,
+                                guard: combined_guard,
+                                extra_facts: facts,
+                                require_node_id: Presence::Present,
+                            },
+                        )
+                        .into()
                 })
                 .flatten()
         };
@@ -1677,14 +1689,16 @@ where
                 {
                     return None;
                 }
-                self.exact.project_exact_same_node(
-                    input.plan,
-                    cx.node,
-                    [e0, e1],
-                    out_domain,
-                    combined_guard,
-                    extra_facts,
-                )
+                self.exact
+                    .project_exact_same_node(
+                        input.plan,
+                        cx.node,
+                        [e0, e1],
+                        out_domain,
+                        combined_guard,
+                        extra_facts,
+                    )
+                    .into()
             }
             ExactJoinKind::ParentEdge { edge_in, node_in } => {
                 // Parent side survives uniquely only when semijoin-probed (`ProbeMark::Probed(edge_in)`).
@@ -1726,18 +1740,21 @@ where
             if dom_state.domain == DOMAIN_ANY {
                 return None;
             }
-            return self.exact.project_exact_from_input(
-                input.plan,
-                ExactProjectionSpec {
-                    node: cx.node,
-                    kept_input: InputNumber::from(0_usize),
-                    parent_row: parent_exact,
-                    out_domain: dom_state.domain,
-                    guard: parent_exact.guard,
-                    extra_facts: parent_exact.extra_facts.clone(),
-                    require_node_id,
-                },
-            );
+            return self
+                .exact
+                .project_exact_from_input(
+                    input.plan,
+                    ExactProjectionSpec {
+                        node: cx.node,
+                        kept_input: InputNumber::from(0_usize),
+                        parent_row: parent_exact,
+                        out_domain: dom_state.domain,
+                        guard: parent_exact.guard,
+                        extra_facts: parent_exact.extra_facts.clone(),
+                        require_node_id,
+                    },
+                )
+                .into();
         }
         if cx.sources.len() != 2_usize || usize::from(capture.join_count) != 1_usize {
             return None;
@@ -2278,18 +2295,20 @@ where
                 },
             );
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
-            self.exact.project_exact_from_input(
-                input.plan,
-                ExactProjectionSpec {
-                    node,
-                    kept_input: InputNumber::from(0_usize),
-                    parent_row: left_exact,
-                    out_domain: dom_state.domain,
-                    guard: combined_guard,
-                    extra_facts,
-                    require_node_id: Presence::Present,
-                },
-            )
+            self.exact
+                .project_exact_from_input(
+                    input.plan,
+                    ExactProjectionSpec {
+                        node,
+                        kept_input: InputNumber::from(0_usize),
+                        parent_row: left_exact,
+                        out_domain: dom_state.domain,
+                        guard: combined_guard,
+                        extra_facts,
+                        require_node_id: Presence::Present,
+                    },
+                )
+                .into()
         } else {
             None
         };
@@ -2330,9 +2349,10 @@ where
         if compiled_inputs.len() != 1_usize {
             return None;
         }
-        let single_exact = [compiled_inputs.first().and_then(|item| item.exact.as_ref())];
+        let single_exact = [compiled_inputs.first()?.exact.as_ref()?];
         self.exact
             .propagate_exact_row(input.plan, node, domain, &single_exact)
+            .into()
     }
 
     /// Applies `Select` condition predicates and updates `dom_state` and `need` when `call` is `Select`.
@@ -2638,7 +2658,7 @@ where
                 state.program.roots.push(witness.need);
                 if let Some(exact_row) = &witness.exact
                     && exact_emit_key_valid(exact_row, &emit.key) == Presence::Present
-                    && let Some(cert) =
+                    && let Proof::Proven(cert) =
                         self.exact
                             .build_certificate(&state.program, root_idx, exact_row)
                 {

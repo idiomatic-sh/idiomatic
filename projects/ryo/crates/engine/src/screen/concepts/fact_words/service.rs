@@ -437,7 +437,8 @@ impl<I: instrumentation::Instruments> FactWordProbe<I> {
 }
 
 /// Direct matching for the unmeasured witness pass.
-pub(crate) struct DirectFactWords;
+#[derive(Clone, Copy, Debug)]
+pub struct DirectFactWords;
 
 impl MatchFactWords for DirectFactWords {
     /// Search one column, using distinct words cached from prior predicates when available.

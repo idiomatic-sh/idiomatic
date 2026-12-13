@@ -17,22 +17,22 @@ pub(crate) struct ClauseId(pub usize);
 
 /// Owned textual term inside an unbound prerequisite clause.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct ClauseSpelling(pub Box<str>);
+pub struct ClauseSpelling(pub Box<str>);
 
 /// One disjunctive clause of unbound terms, at least one of which must occur in the file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct RawClause(pub Arc<BTreeSet<ClauseSpelling>>);
+pub struct RawClause(pub Arc<BTreeSet<ClauseSpelling>>);
 
 /// Ordered, capped list of prerequisite clauses (build 139's `pair_skip::Clauses`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ClauseList {
+pub struct ClauseList {
     /// Conjunctive list of disjunctive clauses, sorted by length then lexicographically.
     pub items: Vec<RawClause>,
 }
 
 /// Whether a bound word clause came directly from own-tree source text or a declared fact column.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum WordClauseOrigin {
+pub enum WordClauseOrigin {
     /// Derived strictly from own-tree `SourceText` tokens (never affected by identifier normalization).
     #[default]
     SourceText,
@@ -52,7 +52,7 @@ pub(crate) struct WordClauseKey {
 
 /// Unbound file prerequisites derived once per `(rule, target)` and cached in `ScreenRequirements`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RuleRequirements {
+pub struct RuleRequirements {
     /// Whether the rule is unconditionally unsatisfiable in this target language.
     pub unsatisfiable: UnsatisfiableFlag,
     /// Shape clauses (kind and field alternatives).
@@ -65,7 +65,7 @@ pub(crate) struct RuleRequirements {
 
 /// Whether a rule's static prerequisites are already unsatisfiable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum UnsatisfiableFlag {
+pub enum UnsatisfiableFlag {
     /// Prerequisites may still be satisfied by some file.
     #[default]
     Satisfiable,
@@ -93,7 +93,7 @@ pub(crate) enum InsertionState {
 
 /// Pairing of an admitted binding with its cached unbound prerequisites.
 #[derive(Clone, Debug)]
-pub(crate) struct DerivedBindingRequirements {
+pub struct DerivedBindingRequirements {
     /// Admitted binding number.
     pub binding: BindingNumber,
     /// Cached unbound prerequisites for the binding's owning rule.
@@ -102,7 +102,7 @@ pub(crate) struct DerivedBindingRequirements {
 
 /// Output of deriving and caching unbound prerequisite clauses before atom interning.
 #[derive(Clone, Debug)]
-pub(crate) struct DerivedRequirements {
+pub struct DerivedRequirements {
     /// Per-binding cached requirements ready for shape/word atom interning.
     pub entries: Vec<DerivedBindingRequirements>,
     /// Count of fresh rule-requirement cache insertions performed.
@@ -168,7 +168,7 @@ pub(crate) struct BoundWordClause {
 
 /// Pairing of a rule ordinal and its admitted binding number for clause preparation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ClauseBinding {
+pub struct ClauseBinding {
     /// Owning rule ordinal.
     pub rule: RuleOrdinal,
     /// Actual binding number.

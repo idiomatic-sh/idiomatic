@@ -1,6 +1,7 @@
 //! Internal sub-concepts of file screening.
 
 pub mod clauses;
+pub(crate) mod column_mapping;
 pub(crate) mod combine_precision;
 pub(crate) mod compact;
 pub mod compile;
@@ -16,5 +17,6 @@ pub(crate) mod patterns;
 pub(crate) mod position_set;
 pub(crate) mod probe;
 pub(crate) mod roots;
+pub(crate) mod rule_clauses;
 pub(crate) mod tag_probe;
 pub(crate) mod witness_scratch;
