@@ -245,6 +245,28 @@ pub(crate) fn using_dictionary<'plan, I>(
 where
     I: Instruments,
 {
+    with_selection(
+        steps,
+        shapes,
+        tables,
+        kit,
+        dictionary,
+        ops::FunctionItems::all(),
+    )
+}
+/// Prepare and execute with the same configured scalar selection.
+pub(crate) fn with_selection<'plan, I, Fns>(
+    steps: &[(&'plan ops::OperatorCall, &'plan [ops::PlanInput<'plan>])],
+    shapes: &[Shape],
+    tables: Vec<TestTable>,
+    kit: I,
+    dictionary: ryo_symbols::Dictionary<instrumentation::Off>,
+    items: Fns,
+) -> Result<Work<I, Fns>, ops::OperatorFault>
+where
+    I: Instruments,
+    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+{
     use ops::{prepare::service as preparing, run::service as running};
     let mut logical = preparing::logical_program();
     for (index, shape) in shapes.iter().enumerate() {
@@ -301,7 +323,13 @@ where
         dictionary,
         bytes: b"fixture text".to_vec(),
     };
-    let kernels = kernels(kit.clone());
+    let compare = ops::CompareService::new(items.clone(), kit.clone());
+    let kernels = ops::KernelsService::new(
+        ops::OperatorItems::all(),
+        items.clone(),
+        compare,
+        kit.clone(),
+    );
     let plan = preparing::PrepareService::new(kernels.clone(), kit.clone()).prepare(
         &logical,
         &[],
@@ -310,10 +338,7 @@ where
     Ok(Work {
         driver: running::RunService::new(
             kernels,
-            ops::stops::service::StopsService::new(
-                ryo_operators::FunctionItems::all(),
-                kit.clone(),
-            ),
+            ops::stops::service::StopsService::new(items, kit.clone()),
             kit,
         ),
         plan,
@@ -334,14 +359,17 @@ where
         node,
     })
 }
+/// A test worker with the same scalar selection type at each boundary.
+type Driver<I, Fns> = ops::RunService<
+    ops::KernelsService<ops::CompareService<I, Fns>, I, ops::OperatorItems, Fns>,
+    ops::StopsService<I, Fns>,
+    I,
+>;
+
 /// Prepared graph, physical worker and file inputs for a single invocation.
-pub(crate) struct Work<I: Instruments> {
+pub(crate) struct Work<I: Instruments, Fns = ops::FunctionItems> {
     /// Execution services built with the caller’s observer.
-    pub driver: ops::run::service::RunService<
-        ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I>,
-        ops::stops::service::StopsService<I>,
-        I,
-    >,
+    pub driver: Driver<I, Fns>,
     /// Retained file-local tables and intermediate results.
     pub worker: ops::FileBuffers<Store>,
     /// Compiled logical program.
@@ -354,21 +382,23 @@ pub(crate) struct Work<I: Instruments> {
     pub node: ops::PlanNodeId,
 }
 /// Evaluate the last node and read its recorded table.
-pub(crate) fn execute<I>(
-    work: &mut Work<I>,
+pub(crate) fn execute<I, Fns>(
+    work: &mut Work<I, Fns>,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     I: Instruments,
+    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<I, Fns>> + Clone + Send + Sync,
 {
     at(work, work.node)
 }
 /// Evaluate the requested node in the existing worker.
-pub(crate) fn at<I>(
-    work: &mut Work<I>,
+pub(crate) fn at<I, Fns>(
+    work: &mut Work<I, Fns>,
     node: ops::PlanNodeId,
 ) -> Result<ops::NodeTable<TestTable>, ops::OperatorFault>
 where
     I: Instruments,
+    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<I, Fns>> + Clone + Send + Sync,
 {
     work.driver.run(
         &work.plan,

@@ -391,7 +391,8 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let functions = ops::FunctionItems::all();
     let compare = ops::CompareService::new(functions.clone(), Off);
     let kernels = ops::KernelsService::new(ReplacementOperators, functions, compare, Off);
-    let prepare = ops::PrepareService::new(kernels.clone(), Off);
+    let swapped = builder::kernels(Off).with(ops::OperatorName::Rows, kernels.clone());
+    let prepare = ops::PrepareService::new(swapped, Off);
     let mut logical = ops::logical_program();
     let node = ops::node(
         &mut logical,
@@ -465,13 +466,18 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
     assert_eq!(evaluate(b"za"), ops::PredicateOutcome::Fails);
 }
 
+#[derive(Clone)]
 struct WrongKind(ops::FunctionItems);
 impl<Owner> ops::ScalarSelection<Owner> for WrongKind
 where
     ops::FunctionItems: ops::ScalarSelection<Owner>,
 {
-    fn select(&self, _: ops::Function) -> ops::ScalarFunction<Owner> {
-        self.0.select(ops::Function::StartsWith)
+    fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
+        self.0.select(if function == ops::Function::StartsWith {
+            ops::Function::Lower
+        } else {
+            ops::Function::StartsWith
+        })
     }
 }
 
@@ -488,20 +494,39 @@ fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
     ));
 }
 
-fn scalar_work(subject: ops::PlanExpression) -> builder::Work<Off> {
-    use ops::{Function, FunctionCall, PlanExpression as Expr};
+fn column() -> ops::PlanExpression {
+    ops::PlanExpression::Column(ops::ExpressionColumn {
+        alias: ops::SourceAlias::Unwritten,
+        column: "name".to_owned().into(),
+    })
+}
+
+fn literal(text: &str) -> ops::PlanExpression {
+    ops::PlanExpression::Literal(ops::PlanConstant::Text(text.to_owned().into()))
+}
+
+fn lower(text: &str) -> ops::PlanExpression {
+    ops::PlanExpression::Call(ops::FunctionCall {
+        function: ops::Function::Lower,
+        arguments: vec![literal(text)],
+    })
+}
+
+fn scalar_work<Fns>(
+    subject: ops::PlanExpression,
+    right: ops::PlanExpression,
+    items: Fns,
+) -> builder::Work<Off, Fns>
+where
+    Fns: ops::ScalarSelection<ops::compare::service::ScalarFunctions<Off, Fns>>
+        + Clone
+        + Send
+        + Sync,
+{
     use ryo_symbols::{Dictionaries as _, DictionaryFactory, FrozenDictionary, Intern as _};
-    let condition = Expr::Call(FunctionCall {
-        function: Function::StartsWith,
-        arguments: vec![
-            subject,
-            Expr::Call(FunctionCall {
-                function: Function::Lower,
-                arguments: vec![Expr::Literal(ops::PlanConstant::Text(
-                    "z".to_owned().into(),
-                ))],
-            }),
-        ],
+    let condition = ops::PlanExpression::Call(ops::FunctionCall {
+        function: ops::Function::StartsWith,
+        arguments: vec![subject, right],
     });
     let call = ops::OperatorCall::Select(ops::SelectArguments {
         sources: vec![ops::SelectSource {
@@ -520,57 +545,38 @@ fn scalar_work(subject: ops::PlanExpression) -> builder::Work<Off> {
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let word = u64::from(u32::from(dict.intern(b"aZ".as_slice().into())));
     let table = TestTable::from_rows(&shape, &[&[word]]);
-    builder::using_dictionary(
+    builder::with_selection(
         &[(&call, &[ops::PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
         Off,
         dict,
+        items,
     )
     .unwrap()
 }
 
 #[test]
 fn selected_writer_and_predicate_drive_row_execution() {
-    use ops::Run as _;
-    let column = ops::PlanExpression::Column(ops::ExpressionColumn {
-        alias: ops::SourceAlias::Unwritten,
-        column: "name".to_owned().into(),
-    });
-    let mut control = scalar_work(column.clone());
+    let mut control = scalar_work(column(), lower("z"), ops::FunctionItems::all());
     assert!(matches!(
         builder::execute(&mut control).unwrap(),
         ops::NodeTable::Empty
     ));
-    let mut work = scalar_work(column);
     let items = replacement();
-    let compare = ops::CompareService::new(items.clone(), Off);
-    let kernels = ops::KernelsService::new(ops::OperatorItems::all(), items.clone(), compare, Off);
-    let stops = ops::StopsService::new(items.clone(), Off);
-    let driver = ops::RunService::new(kernels, stops, Off);
-    driver
-        .run(
-            &work.plan,
-            work.node,
-            &mut work.worker,
-            &mut work.input,
-            &mut work.context,
-        )
-        .unwrap();
-    let ops::NodeTable::Materialized(table) = ops::run::service::table(&work.worker, work.node)
-    else {
+    let mut work = scalar_work(column(), lower("z"), items.clone());
+    let before = items.selections.load(Ordering::Relaxed);
+    let ops::NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
         panic!("the selected predicate must retain the source row");
     };
     assert_eq!(table.rows_as_words().len(), 1);
-    assert!(items.selections.load(Ordering::Relaxed) > 0);
+    assert!(items.selections.load(Ordering::Relaxed) > before);
 }
 
 #[test]
 fn selected_writer_and_predicate_drive_stop_evaluation() {
     use ops::Stops as _;
-    let subject = ops::PlanExpression::Literal(ops::PlanConstant::Text("aZ".to_owned().into()));
-    let mut control = scalar_work(subject.clone());
-    let mut work = scalar_work(subject);
+    let mut control = scalar_work(literal("aZ"), lower("z"), ops::FunctionItems::all());
     assert_eq!(
         ops::StopsService::new(ops::FunctionItems::all(), Off).stopped(
             &control.plan,
@@ -582,6 +588,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
         ops::StopAnswer::Empty
     );
     let items = replacement();
+    let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
     let stops = ops::StopsService::new(items.clone(), Off);
     assert_eq!(
         stops.stopped(
@@ -594,4 +601,74 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
         ops::StopAnswer::Proceed
     );
     assert!(items.selections.load(Ordering::Relaxed) > 0);
+}
+
+#[test]
+fn selected_predicate_is_bound_during_preparation() {
+    let items = replacement();
+    let mut work = scalar_work(column(), literal("Z"), items.clone());
+    assert!(items.selections.load(Ordering::Relaxed) > 0);
+    assert!(matches!(
+        builder::execute(&mut work).unwrap(),
+        ops::NodeTable::Materialized(_)
+    ));
+}
+
+#[derive(Clone)]
+struct PatternChain(ops::FunctionItems);
+impl<Owner> ops::ScalarSelection<Owner> for PatternChain
+where
+    ops::FunctionItems: ops::ScalarSelection<Owner>,
+{
+    fn select(&self, function: ops::Function) -> ops::ScalarFunction<Owner> {
+        use ops::Function;
+        self.0.select(if function == Function::StartsWith {
+            Function::Matches
+        } else if function == Function::Matches {
+            Function::EndsWith
+        } else {
+            function
+        })
+    }
+}
+
+#[test]
+fn dynamic_pattern_binds_the_requested_name_once() {
+    let mut work = scalar_work(
+        column(),
+        lower("^a."),
+        PatternChain(ops::FunctionItems::all()),
+    );
+    assert!(matches!(
+        builder::execute(&mut work).unwrap(),
+        ops::NodeTable::Materialized(_)
+    ));
+}
+
+#[test]
+fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
+    use ops::KernelPrepare as _;
+    let items = WrongKind(ops::FunctionItems::all());
+    let mut work = scalar_work(column(), literal("Z"), items.clone());
+    let compare = ops::CompareService::new(items.clone(), Off);
+    let kernels = ops::KernelsService::new(ops::OperatorItems::all(), items.clone(), compare, Off);
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "name".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    assert!(matches!(
+        kernels.prepare(
+            &work.plan,
+            work.node,
+            &[&shape],
+            &[],
+            &mut work.context.dictionary
+        ),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+    let mut dynamic = scalar_work(column(), lower("z"), items);
+    assert!(matches!(
+        builder::execute(&mut dynamic),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
 }
