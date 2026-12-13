@@ -114,6 +114,7 @@ impl RichScan {
 }
 
 impl ScanWorkers for RichScan {
+    type Instruments = Recorder;
     type Locate = LocateService<Recorder>;
     type Store = FakeStore;
     type Host = RequestHosts;
@@ -132,7 +133,7 @@ impl ScanWorkers for RichScan {
     where
         Self: 's;
 
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -211,12 +212,13 @@ impl Scan for RichScan {
             Self::Host,
             Self::Project,
             O,
+            Self::Instruments,
         >,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -521,7 +523,10 @@ fn run_rayon_determinism_scenario() -> Result<OutcomeSummary, QueryError> {
         let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, _, _>>::new(
             QueryPorts {
                 scan,
-                cross_file: FakeCrossFile::default(),
+                cross_file: FakeCrossFile {
+                    recorder: rec.clone(),
+                    ..FakeCrossFile::default()
+                },
                 language: FakeLanguage,
                 load: CountingKernelLoad::new(),
                 corpus: CorpusFake::from_files(Vec::new()),
@@ -645,10 +650,14 @@ fn run_cache_lookup_degraded_scenario() -> Result<OutcomeSummary, QueryError> {
 
 /// Unavailable scheduler fails runnable requests with `QueryError::Execution`.
 fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
+    let rec = Recorder::default();
     let uc = QueryUseCaseImpl::<RealEnv<CorpusFake, PathGlobsFake, FailingSchedulerFake>>::new(
         QueryPorts {
             scan: RichScan::new(),
-            cross_file: FakeCrossFile::default(),
+            cross_file: FakeCrossFile {
+                recorder: rec.clone(),
+                ..FakeCrossFile::default()
+            },
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: CorpusFake::from_files(Vec::new()),
@@ -658,7 +667,7 @@ fn run_scheduler_failure_scenario() -> Result<OutcomeSummary, QueryError> {
             refusal: RefusalFake::unspanned(),
             scheduler: FailingSchedulerFake::unavailable(),
         },
-        Recorder::default(),
+        rec,
     );
     let report = uc
         .query(vec![single_rule_request(vec![("a.txt", "hi")])])
@@ -1031,7 +1040,10 @@ fn run_refused_disk_requests_scenario() -> Result<OutcomeSummary, QueryError> {
     let uc = QueryUseCaseImpl::<RealEnv<_, _, _>>::new(
         QueryPorts {
             scan,
-            cross_file: FakeCrossFile::default(),
+            cross_file: FakeCrossFile {
+                recorder: kit.clone(),
+                ..FakeCrossFile::default()
+            },
             language: FakeLanguage,
             load: CountingKernelLoad::new(),
             corpus: ignore_corpus(

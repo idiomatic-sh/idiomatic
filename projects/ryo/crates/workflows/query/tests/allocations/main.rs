@@ -98,6 +98,7 @@ impl WorkerState for AllocScratch {
 struct AllocScan;
 
 impl ScanWorkers for AllocScan {
+    type Instruments = AllocOff;
     type Locate = LocateService<AllocOff>;
     type Store = AllocStore;
     type Host = RequestHosts;
@@ -115,7 +116,7 @@ impl ScanWorkers for AllocScan {
         = AllocScratch
     where
         Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -174,12 +175,21 @@ impl Scan for AllocScan {
 
     fn visit_file<O, R>(
         &self,
-        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            Self::Instruments,
+        >,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -203,7 +213,8 @@ impl MissingContribution for AllocMissing {
 struct AllocLanguage;
 
 impl LanguagePort for AllocLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = AllocOff;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -235,48 +246,34 @@ impl LanguagePort for AllocLanguage {
 #[derive(Clone, Copy, Default)]
 struct AllocCrossFile;
 
-impl CrossFile for AllocCrossFile {
-    type Store = AllocStore;
+/// Worker types for the real population and handover services.
+struct CfEnv;
+impl CrossFileEnv for CfEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<AllocOff>;
+    type Trees = ryo_tree::FileTreeFactory<AllocOff>;
+    type Language = AllocLanguage;
+    type Stores = AllocStore;
     type Host = RequestHosts;
-    type Instruments = AllocOff;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<AllocOff>;
     type Symbols = SymbolTableService;
-    type Projector = ryo_relations::FormService<
-        ryo_relations::RowEncoder<Self::Instruments>,
-        ryo_relations::RowWriterService<Self::Instruments>,
-        Self::Instruments,
+    type Projector = <AllocCrossFile as CrossFile>::Projector;
+    type Run = RunService<
+        KernelsService<CompareService<AllocOff>, AllocOff>,
+        StopsService<AllocOff>,
+        AllocOff,
     >;
-
-    fn project_population<O>(
-        &self,
-        _programs: &ryo_programs::Programs,
-        _selected: &[RuleOrdinal],
-        inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService, Self::Projector>
-    where
-        O: FileProject,
-    {
-        struct CfEnv;
-        impl CrossFileEnv for CfEnv {
-            type Language = AllocLanguage;
-            type Stores = AllocStore;
-            type Host = RequestHosts;
-            type Catalog = CatalogService;
-            type Description = DescriptionService;
-            type Operators = OperatorCatalogService<AllocOff>;
-            type Symbols = SymbolTableService;
-            type Projector = <AllocCrossFile as CrossFile>::Projector;
-            type Run = RunService<
-                KernelsService<CompareService<AllocOff>, AllocOff>,
-                StopsService<AllocOff>,
-                AllocOff,
-            >;
-            type Locate = LocateService<AllocOff>;
-            type Spread = SerialSpread<AllocOff>;
-            type Budget = UnboundedBudget<AllocOff>;
-            type Missing = AllocMissing;
-            type Instruments = AllocOff;
-        }
-        let service = CrossFileService::new(CrossFileParts::<CfEnv> {
+    type Locate = LocateService<AllocOff>;
+    type Spread = SerialSpread<AllocOff>;
+    type Budget = UnboundedBudget<AllocOff>;
+    type Missing = AllocMissing;
+    type Instruments = AllocOff;
+}
+impl AllocCrossFile {
+    /// Uses the same worker factories for population and handover.
+    fn backend() -> CrossFileService<CfEnv> {
+        CrossFileService::new(CrossFileParts::<CfEnv> {
             language: AllocLanguage,
             stores: AllocStore,
             catalog: CatalogService,
@@ -297,8 +294,34 @@ impl CrossFile for AllocCrossFile {
                 ryo_relations::RowWriterService::new(AllocOff),
                 AllocOff,
             ),
+            dictionaries: ryo_symbols::DictionaryFactory::new(AllocOff),
+            trees: ryo_tree::FileTreeFactory::new(AllocOff),
             instruments: AllocOff,
-        });
+        })
+    }
+}
+
+impl CrossFile for AllocCrossFile {
+    type Store = AllocStore;
+    type Host = RequestHosts;
+    type Instruments = AllocOff;
+    type Symbols = SymbolTableService;
+    type Projector = ryo_relations::FormService<
+        ryo_relations::RowEncoder<Self::Instruments>,
+        ryo_relations::RowWriterService<Self::Instruments>,
+        Self::Instruments,
+    >;
+
+    fn project_population<O>(
+        &self,
+        _programs: &ryo_programs::Programs,
+        _selected: &[RuleOrdinal],
+        inputs: ProjectInputs<'_, O>,
+    ) -> ProjectPopulation<AllocAnswers, AllocOff, SymbolTableService, Self::Projector>
+    where
+        O: FileProject,
+    {
+        let service = Self::backend();
         let empty = programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
@@ -308,12 +331,21 @@ impl CrossFile for AllocCrossFile {
         service.project_population(&empty, &[], inputs)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments> {
+        Self::backend().handover(prefix, absent, vocabularies)
+    }
+
+    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
 
     fn cross_file<O>(
         &self,
         _run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store>,
+        _handed: Handovers<Self::Store, Self::Instruments>,
         _retained: &mut ClosedPopulations<AllocAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -380,7 +412,10 @@ impl Load for AllocProgramsLoad {
             KernelsService::new(CompareService::new(AllocOff), AllocOff),
             AllocOff,
         );
-        let mut dictionary = ryo_symbols::layer(&FrozenDictionary::default());
+        let mut dictionary = ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(AllocOff),
+            &FrozenDictionary::default(),
+        );
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
         let absent = dictionary.reserve(TextBytes::from(&[][..]));
         let mut planned_rules = Vec::new();

@@ -50,6 +50,7 @@ impl LowerEnv for ReplayLoadLowerEnv {
 /// Real `ryo_programs::LoadEnv` for `LoadReplay`.
 struct ReplayLoadEnv;
 impl LoadEnv for ReplayLoadEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
     type Parse = ParseService<SyntaxService<ReplaySyntaxEnv>, InnerOff>;
     type Lower = LowerService<ReplayLoadLowerEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<InnerOff>, InnerOff>, InnerOff>;
@@ -277,6 +278,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             InnerOff,
         ),
         TermsService,
+        ryo_symbols::DictionaryFactory::new(InnerOff),
         InnerOff,
     )
 }

@@ -49,6 +49,7 @@ impl LowerEnv for SchemaTestEnv {
 struct SchemaLoadEnv;
 
 impl LoadEnv for SchemaLoadEnv {
+    type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
     type Parse = ParseService<SyntaxService<SchemaTestEnv>, Off>;
     type Lower = LowerService<SchemaTestEnv>;
     type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
@@ -101,7 +102,14 @@ fn sample_programs() -> Programs {
         instruments: Off,
     });
     let prepare = PrepareService::new(KernelsService::new(compare, Off), Off);
-    let loader = LoadService::<SchemaLoadEnv>::new(parse, lower, prepare, TermsService, Off);
+    let loader = LoadService::<SchemaLoadEnv>::new(
+        parse,
+        lower,
+        prepare,
+        TermsService,
+        ryo_symbols::DictionaryFactory::new(Off),
+        Off,
+    );
 
     let catalog = query_module_catalog_try_new(Vec::new()).expect("empty catalog");
     let rule_id = RuleId::try_from(WrittenText::from(String::from("r0"))).expect("rule id");

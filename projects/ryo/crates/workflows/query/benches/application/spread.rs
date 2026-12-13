@@ -7,8 +7,8 @@ use instrumentation::Instruments;
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handover, Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace,
-    RowKeeping, ScanBinding, UnboundedBudget,
+    Handovers, ProjectAuthority, ProjectInputs, ProjectRoot, RequestFile, RequestPlace, RowKeeping,
+    ScanBinding, UnboundedBudget,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
@@ -98,7 +98,10 @@ fn build_replay_spread_programs() -> Programs {
         KernelsService::new(CompareService::new(InnerOff), InnerOff),
         InnerOff,
     );
-    let mut dict = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+    let mut dict = ryo_symbols::Dictionaries::layer(
+        &ryo_symbols::DictionaryFactory::new(InnerOff),
+        &FrozenDictionary::default(),
+    );
     let _empty = dict.intern(TextBytes::from(&[][..]));
     let absent = dict.reserve(TextBytes::from(&[][..]));
     let cols: Vec<ShapeColumn> = CatalogService
@@ -214,7 +217,9 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Language = ReplayLanguage;
+    type Trees = ryo_tree::FileTreeFactory<InnerOff>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
+    type Language = ReplayLanguage<InnerOff>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
@@ -353,7 +358,9 @@ where
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let sched = rayon_scheduler(WorkersAsked::from(2_u32), state.kit.clone());
         let service = CrossFileService::new(CrossFileParts::<ReplaySpreadEnv<_, I>> {
-            language: ReplayLanguage,
+            language: ReplayLanguage(PhantomData),
+            dictionaries: ryo_symbols::DictionaryFactory::new(InnerOff),
+            trees: ryo_tree::FileTreeFactory::new(InnerOff),
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
@@ -412,7 +419,7 @@ where
                 hosted: &[],
             })
             .collect();
-        let mut handover = Handover::<ReplayStore>::new(
+        let mut handover = service.handover(
             ryo_programs::symbols(&state.programs),
             AbsentWord::Known(ryo_programs::absent_word(&state.programs)),
             &[],

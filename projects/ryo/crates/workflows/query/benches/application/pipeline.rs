@@ -93,9 +93,9 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan;
-    type CrossFile = ReplayCrossFile;
-    type Language = ReplayLanguage;
+    type Scan = ReplayScan<I>;
+    type CrossFile = ReplayCrossFile<I>;
+    type Language = ReplayLanguage<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -153,8 +153,8 @@ where
         let service =
             PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
                 scan: ReplayScan::default(),
-                cross_file: ReplayCrossFile,
-                language: ReplayLanguage,
+                cross_file: ReplayCrossFile(state.kit.clone()),
+                language: ReplayLanguage(PhantomData),
                 load: programs_load(ReplayProgramsLoad, state.kit.clone()),
                 corpus: ignore_corpus(
                     RootPath::from(root_str),
@@ -194,21 +194,33 @@ impl WorkerState for ReplayScratch {
 }
 
 /// Fake `Scan` counting newlines per file and recording scan invocations for cache-hit verification.
-#[derive(Clone, Default)]
-pub(crate) struct ReplayScan {
+#[derive(Clone)]
+pub(crate) struct ReplayScan<I> {
+    /// Selects the worker type without owning a recorder.
+    pub(crate) kit: PhantomData<I>,
     /// Total number of per-file `scan` calls performed.
-    pub calls: Arc<AtomicUsize>,
+    pub(crate) calls: Arc<AtomicUsize>,
 }
 
-impl ScanWorkers for ReplayScan {
-    type Locate = LocateService<InnerOff>;
+impl<I> Default for ReplayScan<I> {
+    fn default() -> Self {
+        Self {
+            kit: PhantomData,
+            calls: Arc::default(),
+        }
+    }
+}
+
+impl<I: Instruments> ScanWorkers for ReplayScan<I> {
+    type Instruments = I;
+    type Locate = LocateService<I>;
     type Store = ReplayStore;
     type Host = RequestHosts;
     type Project = ProjectPopulation<
         ReplayAnswers,
-        InnerOff,
+        I,
         SymbolTableService,
-        <ReplayCrossFile as CrossFile>::Projector,
+        <ReplayCrossFile<I> as CrossFile>::Projector,
     >;
     type Shared<'p>
         = ()
@@ -218,7 +230,7 @@ impl ScanWorkers for ReplayScan {
         = ReplayScratch
     where
         Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, I>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -236,7 +248,7 @@ impl ScanWorkers for ReplayScan {
     }
 }
 
-impl Scan for ReplayScan {
+impl<I: Instruments> Scan for ReplayScan<I> {
     fn scan<'s, X, O>(
         &'s self,
         file: ScanFile<'_, Self::Project, O>,
@@ -280,12 +292,12 @@ impl Scan for ReplayScan {
 
     fn visit_file<O, R>(
         &self,
-        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O, I>,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: TypedReader,
+        R: TypedReader<Instruments = I>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -306,10 +318,11 @@ impl MissingContribution for ReplayMissing {
 
 /// Empty `LanguagePort` double.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ReplayLanguage;
+pub(crate) struct ReplayLanguage<I>(pub(crate) PhantomData<I>);
 
-impl LanguagePort for ReplayLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
+impl<I: Instruments> LanguagePort for ReplayLanguage<I> {
+    type Instruments = I;
+    fn connections(&self) -> &[LanguageConnection<I>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -338,41 +351,70 @@ impl LanguagePort for ReplayLanguage {
 }
 
 /// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
-struct CfEnv;
+struct CfEnv<I>(PhantomData<I>);
 
-impl CrossFileEnv for CfEnv {
-    type Language = ReplayLanguage;
+impl<I: Instruments> CrossFileEnv for CfEnv<I> {
+    type Trees = ryo_tree::FileTreeFactory<I>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<I>;
+    type Language = ReplayLanguage<I>;
     type Stores = ReplayStore;
     type Host = RequestHosts;
     type Catalog = CatalogService;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<InnerOff>;
+    type Operators = OperatorCatalogService<I>;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<
-        KernelsService<CompareService<InnerOff>, InnerOff>,
-        StopsService<InnerOff>,
-        InnerOff,
-    >;
-    type Locate = LocateService<InnerOff>;
-    type Spread = SerialSpread<InnerOff>;
-    type Budget = UnboundedBudget<InnerOff>;
+    type Run = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
+    type Locate = LocateService<I>;
+    type Spread = SerialSpread<I>;
+    type Budget = UnboundedBudget<I>;
     type Missing = ReplayMissing;
-    type Instruments = InnerOff;
+    type Instruments = I;
 }
 
 /// Fake `CrossFile` returning one cross-file answer per closed rule.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ReplayCrossFile;
+pub(crate) struct ReplayCrossFile<I>(pub(crate) I);
 
-impl CrossFile for ReplayCrossFile {
+impl<I: Instruments> ReplayCrossFile<I> {
+    /// Uses the same worker factories for population and handover.
+    fn backend(&self) -> CrossFileService<CfEnv<I>> {
+        CrossFileService::new(CrossFileParts::<CfEnv<I>> {
+            language: ReplayLanguage(PhantomData),
+            stores: ReplayStore,
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(self.0.clone()),
+            symbols: SymbolTableService,
+            run: RunService::new(
+                KernelsService::new(CompareService::new(self.0.clone()), self.0.clone()),
+                StopsService::new(self.0.clone()),
+                self.0.clone(),
+            ),
+            locate: LocateService::new(self.0.clone()),
+            spread: SerialSpread::new(self.0.clone()),
+            budget: UnboundedBudget::new(self.0.clone()),
+            missing: ReplayMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(self.0.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(self.0.clone()),
+                self.0.clone(),
+            ),
+            trees: ryo_tree::FileTreeFactory::new(self.0.clone()),
+            dictionaries: ryo_symbols::DictionaryFactory::new(self.0.clone()),
+            instruments: self.0.clone(),
+        })
+    }
+}
+
+impl<I: Instruments> CrossFile for ReplayCrossFile<I> {
     type Store = ReplayStore;
     type Host = RequestHosts;
-    type Instruments = InnerOff;
+    type Instruments = I;
     type Symbols = SymbolTableService;
     type Projector = ryo_relations::form::service::FormService<
         ryo_relations::cells::service::RowEncoder<Self::Instruments>,
@@ -385,33 +427,11 @@ impl CrossFile for ReplayCrossFile {
         _programs: &Programs,
         _selected: &[RuleOrdinal],
         inputs: ProjectInputs<'_, O>,
-    ) -> ProjectPopulation<ReplayAnswers, InnerOff, SymbolTableService, Self::Projector>
+    ) -> ProjectPopulation<ReplayAnswers, I, SymbolTableService, Self::Projector>
     where
         O: FileProject,
     {
-        let service = CrossFileService::new(CrossFileParts::<CfEnv> {
-            language: ReplayLanguage,
-            stores: ReplayStore,
-            catalog: CatalogService,
-            description: DescriptionService,
-            operators: OperatorCatalogService::new(InnerOff),
-            symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(CompareService::new(InnerOff), InnerOff),
-                StopsService::new(InnerOff),
-                InnerOff,
-            ),
-            locate: LocateService::new(InnerOff),
-            spread: SerialSpread::new(InnerOff),
-            budget: UnboundedBudget::new(InnerOff),
-            missing: ReplayMissing,
-            projector: ryo_relations::form::service::FormService::new(
-                ryo_relations::cells::service::RowEncoder::new(InnerOff),
-                ryo_relations::row_writer::service::RowWriterService::new(InnerOff),
-                InnerOff,
-            ),
-            instruments: InnerOff,
-        });
+        let service = self.backend();
         let empty = programs(
             FrozenDictionary::default(),
             TextId::from(0_u32),
@@ -421,12 +441,21 @@ impl CrossFile for ReplayCrossFile {
         service.project_population(&empty, &[], inputs)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, I> {
+        self.backend().handover(prefix, absent, vocabularies)
+    }
+
+    fn receive(&self, _handover: &mut Handover<Self::Store, I>) {}
 
     fn cross_file<O>(
         &self,
         run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store>,
+        _handed: Handovers<Self::Store, I>,
         _retained: &mut ClosedPopulations<ReplayAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -505,7 +534,7 @@ fn build_replay_plan(planned_rules: Vec<PlannedRule>) -> Plan {
 fn admit_replay_rules(
     plan: &Plan,
     is_cross_file_by_ord: &BTreeMap<RuleOrdinal, bool>,
-    dictionary: &mut ryo_symbols::Dictionary,
+    dictionary: &mut ryo_symbols::Dictionary<InnerOff>,
     entries: &mut Vec<LoadEntry>,
 ) {
     let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
@@ -585,7 +614,10 @@ fn admit_replay_rules(
 
 impl Load for ReplayProgramsLoad {
     fn load(&self, request: LoadRequest<'_>) -> LoadedRules {
-        let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+        let mut dictionary = ryo_symbols::Dictionaries::layer(
+            &ryo_symbols::DictionaryFactory::new(InnerOff),
+            &FrozenDictionary::default(),
+        );
         let _empty = dictionary.intern(TextBytes::from(&[][..]));
         let absent = dictionary.reserve(TextBytes::from(&[][..]));
         let mut planned_rules = Vec::new();
@@ -694,8 +726,8 @@ where
     let service =
         PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(kit.clone()),
+            language: ReplayLanguage(PhantomData),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: memory_corpus(
                 memory_corpus_files(fixture),

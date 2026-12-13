@@ -97,6 +97,7 @@ struct RowsFakeScan {
 }
 
 impl ScanWorkers for RowsFakeScan {
+    type Instruments = Recorder;
     type Locate = LocateService<Recorder>;
     type Store = RowsFakeStore;
     type Host = RequestHosts;
@@ -114,7 +115,7 @@ impl ScanWorkers for RowsFakeScan {
         = RowsScratch
     where
         Self: 's;
-    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, _inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -176,12 +177,13 @@ impl Scan for RowsFakeScan {
             Self::Host,
             Self::Project,
             O,
+            Self::Instruments,
         >,
         _reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: ryo_language::TypedReader,
+        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
     {
         ScanResult {
             counters: ScanCounters::default(),
@@ -192,7 +194,7 @@ impl Scan for RowsFakeScan {
 
 /// Minimal fake `CrossFile` for `rows` tests.
 #[derive(Clone, Debug, Default)]
-struct RowsFakeCrossFile;
+struct RowsFakeCrossFile(Recorder);
 
 /// Minimal missing-contribution adapter.
 #[derive(Clone, Debug, Default)]
@@ -205,6 +207,61 @@ impl ryo_engine::MissingContribution for RowsDummyMissing {
         _path: &FilePath,
     ) -> ryo_language::ToolMessage {
         ryo_language::ToolMessage::from("missing".to_owned())
+    }
+}
+
+struct RowsFakeCrossFileEnv;
+impl ryo_engine::CrossFileEnv for RowsFakeCrossFileEnv {
+    type Trees = ryo_tree::FileTreeFactory<Recorder>;
+    type Dictionaries = ryo_symbols::DictionaryFactory<Recorder>;
+    type Language = RowsFakeLanguage;
+    type Stores = RowsFakeStore;
+    type Host = RequestHosts;
+    type Catalog = CatalogService;
+    type Description = DescriptionService;
+    type Operators = OperatorCatalogService<Recorder>;
+    type Symbols = SymbolTableService;
+    type Projector = <RowsFakeCrossFile as CrossFile>::Projector;
+    type Run = RunService<
+        KernelsService<CompareService<Recorder>, Recorder>,
+        StopsService<Recorder>,
+        Recorder,
+    >;
+    type Locate = LocateService<Recorder>;
+    type Spread = ryo_engine::SerialSpread<Recorder>;
+    type Budget = ryo_engine::UnboundedBudget<Recorder>;
+    type Missing = RowsDummyMissing;
+    type Instruments = Recorder;
+}
+
+impl RowsFakeCrossFile {
+    fn backend(&self) -> ryo_engine::CrossFileService<RowsFakeCrossFileEnv> {
+        let rec = self.0.clone();
+        ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<RowsFakeCrossFileEnv> {
+            language: RowsFakeLanguage,
+            stores: RowsFakeStore,
+            catalog: CatalogService,
+            description: DescriptionService,
+            operators: OperatorCatalogService::new(rec.clone()),
+            symbols: SymbolTableService,
+            run: RunService::new(
+                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+                StopsService::new(rec.clone()),
+                rec.clone(),
+            ),
+            locate: LocateService::new(rec.clone()),
+            spread: ryo_engine::SerialSpread::new(rec.clone()),
+            budget: ryo_engine::UnboundedBudget::new(rec.clone()),
+            missing: RowsDummyMissing,
+            projector: ryo_relations::form::service::FormService::new(
+                ryo_relations::cells::service::RowEncoder::new(rec.clone()),
+                ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
+                rec.clone(),
+            ),
+            dictionaries: ryo_symbols::DictionaryFactory::new(rec.clone()),
+            trees: ryo_tree::FileTreeFactory::new(rec.clone()),
+            instruments: rec,
+        })
     }
 }
 
@@ -228,52 +285,7 @@ impl CrossFile for RowsFakeCrossFile {
     where
         O: FileProject,
     {
-        struct RowsFakeCrossFileEnv;
-        impl ryo_engine::CrossFileEnv for RowsFakeCrossFileEnv {
-            type Language = RowsFakeLanguage;
-            type Stores = RowsFakeStore;
-            type Host = RequestHosts;
-            type Catalog = CatalogService;
-            type Description = DescriptionService;
-            type Operators = OperatorCatalogService<Recorder>;
-            type Symbols = SymbolTableService;
-            type Projector = <RowsFakeCrossFile as CrossFile>::Projector;
-            type Run = RunService<
-                KernelsService<CompareService<Recorder>, Recorder>,
-                StopsService<Recorder>,
-                Recorder,
-            >;
-            type Locate = LocateService<Recorder>;
-            type Spread = ryo_engine::SerialSpread<Recorder>;
-            type Budget = ryo_engine::UnboundedBudget<Recorder>;
-            type Missing = RowsDummyMissing;
-            type Instruments = Recorder;
-        }
-        let rec = Recorder::default();
-        let service =
-            ryo_engine::CrossFileService::new(ryo_engine::CrossFileParts::<RowsFakeCrossFileEnv> {
-                language: RowsFakeLanguage,
-                stores: RowsFakeStore,
-                catalog: CatalogService,
-                description: DescriptionService,
-                operators: OperatorCatalogService::new(rec.clone()),
-                symbols: SymbolTableService,
-                run: RunService::new(
-                    KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                    StopsService::new(rec.clone()),
-                    rec.clone(),
-                ),
-                locate: LocateService::new(rec.clone()),
-                spread: ryo_engine::SerialSpread::new(rec.clone()),
-                budget: ryo_engine::UnboundedBudget::new(rec.clone()),
-                missing: RowsDummyMissing,
-                projector: ryo_relations::form::service::FormService::new(
-                    ryo_relations::cells::service::RowEncoder::new(rec.clone()),
-                    ryo_relations::row_writer::service::RowWriterService::new(rec.clone()),
-                    rec.clone(),
-                ),
-                instruments: rec,
-            });
+        let service = self.backend();
         let empty = programs(
             FrozenDictionary::default(),
             ryo_symbols::TextId::from(0_u32),
@@ -283,12 +295,21 @@ impl CrossFile for RowsFakeCrossFile {
         service.project_population(&empty, &[], inputs)
     }
 
-    fn receive(&self, _handover: &mut Handover<Self::Store>) {}
+    fn handover(
+        &self,
+        prefix: &FrozenDictionary,
+        absent: ryo_engine::AbsentWord,
+        vocabularies: &[ryo_engine::TransferVocabulary<'_>],
+    ) -> Handover<Self::Store, Self::Instruments> {
+        self.backend().handover(prefix, absent, vocabularies)
+    }
+
+    fn receive(&self, _handover: &mut Handover<Self::Store, Self::Instruments>) {}
 
     fn cross_file<O>(
         &self,
         _run: CrossFileRun<'_, Self::Host, O>,
-        _handed: Handovers<Self::Store>,
+        _handed: Handovers<Self::Store, Self::Instruments>,
         _retained: &mut ClosedPopulations<RowsFakeAnswers>,
     ) -> Result<CrossFileAnswers<Self::Store>, CrossFileError>
     where
@@ -307,7 +328,8 @@ impl CrossFile for RowsFakeCrossFile {
 struct RowsFakeLanguage;
 
 impl LanguagePort for RowsFakeLanguage {
-    fn connections(&self) -> &[LanguageConnection] {
+    type Instruments = Recorder;
+    fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -392,7 +414,10 @@ impl LoadPort for RowsKernelLoad {
 
         let mut results = Vec::with_capacity(groups.groups.len());
         for group in groups.groups {
-            let mut dictionary = ryo_symbols::intern::service::layer(&FrozenDictionary::default());
+            let mut dictionary = ryo_symbols::Dictionaries::layer(
+                &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
+                &FrozenDictionary::default(),
+            );
             let _empty = dictionary.intern(TextBytes::from(&b""[..]));
             let absent = dictionary.reserve(TextBytes::from(&b""[..]));
             let mut planned_rules = Vec::new();
@@ -600,7 +625,7 @@ fn build_rows_with_cache(
     RowsUseCaseImpl::<TestRowsEnv>::new(
         RowsPorts {
             scan: RowsFakeScan { rows_per_file },
-            cross_file: RowsFakeCrossFile,
+            cross_file: RowsFakeCrossFile(recorder.clone()),
             language: RowsFakeLanguage,
             load: RowsKernelLoad,
             corpus: CorpusFake::from_files(corpus_files),

@@ -64,9 +64,9 @@ where
     H: QueryHeadingsPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan;
-    type CrossFile = ReplayCrossFile;
-    type Language = ReplayLanguage;
+    type Scan = ReplayScan<I>;
+    type CrossFile = ReplayCrossFile<I>;
+    type Language = ReplayLanguage<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -93,8 +93,8 @@ where
     RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
         RowsPorts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(kit.clone()),
+            language: ReplayLanguage(PhantomData),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -265,8 +265,8 @@ pub(crate) fn rows_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result<
     let uc = RowsUseCaseImpl::<ReplayRowsEnv<_, _, _, _, _, _, _, _, _, _>>::new(
         RowsPorts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(InnerOff),
+            language: ReplayLanguage(PhantomData),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: ignore_corpus(
                 RootPath::from(root_str),

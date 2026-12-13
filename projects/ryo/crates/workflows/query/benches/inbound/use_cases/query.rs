@@ -68,9 +68,9 @@ where
     S: SchedulerPort + 'static,
     I: Instruments,
 {
-    type Scan = ReplayScan;
-    type CrossFile = ReplayCrossFile;
-    type Language = ReplayLanguage;
+    type Scan = ReplayScan<I>;
+    type CrossFile = ReplayCrossFile<I>;
+    type Language = ReplayLanguage<I>;
     type Load = L;
     type Corpus = C;
     type PathGlobs = G;
@@ -101,7 +101,7 @@ fn build_replay_query_uc<I>(
     repo_dir: &TempDir,
     cache_dir: &TempDir,
     kit: &I,
-    scan: ReplayScan,
+    scan: ReplayScan<I>,
     build_id: &'static str,
 ) -> impl ryo_query::inbound::use_cases::query::interface::QueryUseCase
 where
@@ -112,8 +112,8 @@ where
     QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
         QueryPorts {
             scan,
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(kit.clone()),
+            language: ReplayLanguage(PhantomData),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -392,8 +392,8 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
     let uc = QueryUseCaseImpl::<ReplayQueryEnv<_, _, _, _, _, _, _, _>>::new(
         QueryPorts {
             scan: ReplayScan::default(),
-            cross_file: ReplayCrossFile,
-            language: ReplayLanguage,
+            cross_file: ReplayCrossFile(InnerOff),
+            language: ReplayLanguage(PhantomData),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
             path_globs: globset_globs(InnerOff),
