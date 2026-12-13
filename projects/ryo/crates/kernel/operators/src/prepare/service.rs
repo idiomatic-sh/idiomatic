@@ -353,18 +353,6 @@ pub fn subject_scope(program: &PreparedProgram, node: PlanNodeId) -> SubjectScop
     bound_node(program, node).scope
 }
 
-/// Restore a validated [`PreparedProgram`] from a [`crate::PreparedSnapshot`].
-///
-/// # Errors
-///
-/// Returns [`crate::PreparedRestoreFault`] if any pool index, node ordinal,
-/// compiled pattern, numeric value, or prefix binding is invalid.
-pub fn restore_prepared(
-    snapshot: crate::prepare::concepts::snapshot::types::PreparedSnapshot,
-) -> Result<PreparedProgram, crate::prepare::concepts::snapshot::types::PreparedRestoreFault> {
-    crate::prepare::concepts::snapshot::service::restore_prepared(snapshot)
-}
-
 use instrumentation::Instruments;
 use ryo_symbols::Intern;
 use ryo_table::CellWord;

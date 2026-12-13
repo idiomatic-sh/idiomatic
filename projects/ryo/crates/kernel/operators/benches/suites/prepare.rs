@@ -2,7 +2,7 @@
 use divan::Bencher;
 use instrumentation::Off;
 use ryo_operators::run::interface::WorkerFactory;
-use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
+use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _, PreparedSnapshots as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::hint::black_box;
 
@@ -463,7 +463,7 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
     }
     fn run((graph, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let mut work = graph.bind(kit.clone(), T::nodes())?;
-        let snapshot = ops::PreparedSnapshots::new(kit.clone()).snapshot_prepared(&work.plan);
+        let snapshot = prepared_snapshots(kit.clone()).snapshot_prepared(&work.plan);
         crate::builder::execute(&mut work).map(|table| (snapshot, table))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -714,7 +714,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
         crate::builder::Work<ryo_replay::ComponentKit>,
-        ops::PreparedSnapshots<ryo_replay::ComponentKit>,
+        ops::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
         ops::prefix::PrefixService<ryo_replay::ComponentKit>,
     );
     type Expected = crate::suites::Oracle;
@@ -732,7 +732,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
         Ok(Preparation {
             prepared: (
                 work,
-                ops::PreparedSnapshots::new(observer.clone()),
+                prepared_snapshots(observer.clone()),
                 ops::prefix::PrefixService::new(observer),
             ),
             expected,
@@ -740,7 +740,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
     }
     fn run((work, snapshots, scan): &mut Self::Prepared) -> Self::Output<'_> {
         let snapshot = snapshots.snapshot_prepared(&work.plan);
-        work.plan = ops::restore_prepared(snapshot)?;
+        work.plan = snapshots.restore_prepared(snapshot)?;
         activate_prefix(work, scan);
         Ok(crate::builder::execute(work))
     }
@@ -753,4 +753,16 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
             Err(fault) => checks.check("restore", Err(crate::suites::err(format!("{fault:?}")))),
         }
     }
+}
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+fn prepared_snapshots<I>(kit: I) -> ryo_operators::PreparedSnapshotGraph<I>
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

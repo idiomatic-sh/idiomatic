@@ -11,9 +11,7 @@ use crate::load::types::{
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
 };
 use ryo_operators::prepare::service::node_count;
-use ryo_operators::{
-    PlanNodeId, PreparedProgram, PreparedSnapshots, RuleOrdinal, restore_prepared,
-};
+use ryo_operators::{PlanNodeId, PreparedProgram, PreparedSnapshots, RuleOrdinal};
 use ryo_plan::{RuleCut, RuleEmit, RuleSlice};
 use ryo_symbols::Lookup as _;
 use ryo_symbols::intern::service::{restore_frozen, snapshot_frozen};
@@ -49,24 +47,19 @@ fn snap_catalogs(catalogs: &[CompactCatalog]) -> Vec<CompactCatalogSnapshot> {
 }
 
 /// Extracts program catalogs and their shared prepared plans for persistence.
-#[derive(Debug)]
-pub struct ProgramSnapshots<I> {
-    /// Extracts plans using the load owner's recorder.
-    plans: PreparedSnapshots<I>,
-    /// Recorder shared with the plan encoder.
+#[derive(Debug, Clone)]
+pub struct ProgramSnapshotService<P, I> {
+    /// Conversion for shared plans.
+    plans: P,
+    /// Recorder selected by the root.
     instruments: I,
 }
-
-impl<I: instrumentation::Instruments> ProgramSnapshots<I> {
-    /// Construct the plan snapshot service once per encoder.
-    #[must_use = "Keep the service for program snapshots."]
-    pub fn new(instruments: I) -> Self {
-        Self {
-            plans: PreparedSnapshots::new(instruments.clone()),
-            instruments,
-        }
+impl<P: PreparedSnapshots, I: instrumentation::Instruments> ProgramSnapshotService<P, I> {
+    /// Install the plan format shared by both cache directions.
+    #[must_use = "keep this service to transform program snapshots"]
+    pub const fn new(plans: P, instruments: I) -> Self {
+        Self { plans, instruments }
     }
-
     /// Snapshot an optional [`SharedLoadedPlan`], registering its shared plan as pool entry 0.
     fn snap_shared_build(
         &self,
@@ -101,14 +94,18 @@ impl<I: instrumentation::Instruments> ProgramSnapshots<I> {
             loaded_bindings,
         })
     }
-
+}
+impl<P: PreparedSnapshots, I: instrumentation::Instruments> super::interface::ProgramSnapshots
+    for ProgramSnapshotService<P, I>
+{
+    type Instruments = I;
     /// Extract a plain-data [`ProgramsSnapshot`] from a refusal-free [`Programs`].
     ///
     /// # Errors
     ///
     /// Returns [`ProgramsSnapshotFault::HasRefusals`] when `programs` retains load refusals or
     /// unplanned catalog rules.
-    pub fn snapshot_programs(
+    fn snapshot_programs(
         &self,
         programs: &Programs,
     ) -> Result<ProgramsSnapshot, ProgramsSnapshotFault> {
@@ -196,6 +193,109 @@ impl<I: instrumentation::Instruments> ProgramSnapshots<I> {
                     plan_index,
                     shared_build,
                 })
+            },
+        )
+    }
+    /// Restore a validated [`Programs`] from a [`ProgramsSnapshot`], re-sharing each deduplicated
+    /// `Arc<PreparedProgram>` across `shared_build` and every admitted rule.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProgramsRestoreFault`] if dictionary restoration, prepared-program restoration, or
+    /// any index table fails bounds or uniqueness validation.
+    fn restore_programs(
+        &self,
+        snapshot: ProgramsSnapshot,
+    ) -> Result<Programs, ProgramsRestoreFault> {
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::restore_programs)).into(),
+            || {
+                let symbols = restore_frozen(snapshot.symbols)
+                    .map_err(ProgramsRestoreFault::InvalidSymbols)?;
+                let sym_count = u64::from(symbols.count());
+                let absent_raw = u64::from(u32::from(snapshot.absent));
+                if (sym_count == 0_u64 && absent_raw != 0_u64)
+                    || (sym_count > 0_u64 && absent_raw >= sym_count)
+                {
+                    return Err(ProgramsRestoreFault::InvalidAbsentWord);
+                }
+
+                let plans: Vec<Arc<PreparedProgram>> = snapshot
+                    .plans
+                    .into_iter()
+                    .map(|plan_snap| {
+                        self.plans
+                            .restore_prepared(plan_snap)
+                            .map(Arc::new)
+                            .map_err(ProgramsRestoreFault::InvalidPrepared)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+
+                let catalogs: Vec<CompactCatalog> = snapshot
+                    .catalogs
+                    .into_iter()
+                    .map(restore_catalog)
+                    .collect::<Result<Vec<_>, _>>()?;
+
+                let admitted = restore_admitted_records(snapshot.admitted, &plans)?;
+
+                let admitted_index =
+                    restore_index_map(snapshot.admitted_index, Count::from(admitted.len()))?;
+                let emit_index =
+                    restore_index_map(snapshot.emit_index, Count::from(snapshot.emits.len()))?;
+                for (rule, &emit_pos) in &emit_index {
+                    if let Some(&adm_pos) = admitted_index.get(rule)
+                        && let Some(record) = admitted.get(usize::from(adm_pos))
+                        && let Some(emit) = snapshot.emits.get(usize::from(emit_pos))
+                        && usize::from(emit.step) >= usize::from(node_count(&record.plan))
+                    {
+                        return Err(ProgramsRestoreFault::InvalidNodeIndex);
+                    }
+                }
+                let coverage_len = Count::from(snapshot.coverages.len());
+                let ordinary_coverage =
+                    restore_index_map(snapshot.ordinary_coverage, coverage_len)?;
+                let slice_coverage = restore_index_map(snapshot.slice_coverage, coverage_len)?;
+
+                let mut plan_index = BTreeMap::new();
+                for loc in snapshot.plan_index {
+                    let catalog = catalogs
+                        .get(usize::from(loc.catalog_index))
+                        .ok_or(ProgramsRestoreFault::InvalidIndexTable)?;
+                    if usize::from(loc.planned_index) >= catalog.rules.len() {
+                        return Err(ProgramsRestoreFault::InvalidIndexTable);
+                    }
+                    if plan_index
+                        .insert(
+                            loc.rule_ordinal,
+                            PlanLocation {
+                                catalog: loc.catalog_index,
+                                planned: loc.planned_index,
+                            },
+                        )
+                        .is_some()
+                    {
+                        return Err(ProgramsRestoreFault::InvalidIndexTable);
+                    }
+                }
+
+                let shared_build = restore_shared_build(snapshot.shared_build, &plans)?;
+
+                Ok(Programs::from(SharedPrograms(Arc::new(ProgramsState {
+                    symbols,
+                    absent: snapshot.absent,
+                    catalogs,
+                    refusals: BTreeMap::new(),
+                    admitted_index,
+                    admitted,
+                    emit_index,
+                    emits: snapshot.emits,
+                    ordinary_coverage,
+                    slice_coverage,
+                    coverages: snapshot.coverages,
+                    plan_index,
+                    shared_build,
+                }))))
             },
         )
     }
@@ -379,96 +479,4 @@ fn restore_admitted_records(
         });
     }
     Ok(admitted)
-}
-
-/// Restore a validated [`Programs`] from a [`ProgramsSnapshot`], re-sharing each deduplicated
-/// `Arc<PreparedProgram>` across `shared_build` and every admitted rule.
-///
-/// # Errors
-///
-/// Returns [`ProgramsRestoreFault`] if dictionary restoration, prepared-program restoration, or
-/// any index table fails bounds or uniqueness validation.
-pub(crate) fn restore_programs(
-    snapshot: ProgramsSnapshot,
-) -> Result<Programs, ProgramsRestoreFault> {
-    let symbols = restore_frozen(snapshot.symbols).map_err(ProgramsRestoreFault::InvalidSymbols)?;
-    let sym_count = u64::from(symbols.count());
-    let absent_raw = u64::from(u32::from(snapshot.absent));
-    if (sym_count == 0_u64 && absent_raw != 0_u64) || (sym_count > 0_u64 && absent_raw >= sym_count)
-    {
-        return Err(ProgramsRestoreFault::InvalidAbsentWord);
-    }
-
-    let plans: Vec<Arc<PreparedProgram>> = snapshot
-        .plans
-        .into_iter()
-        .map(|plan_snap| {
-            restore_prepared(plan_snap)
-                .map(Arc::new)
-                .map_err(ProgramsRestoreFault::InvalidPrepared)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let catalogs: Vec<CompactCatalog> = snapshot
-        .catalogs
-        .into_iter()
-        .map(restore_catalog)
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let admitted = restore_admitted_records(snapshot.admitted, &plans)?;
-
-    let admitted_index = restore_index_map(snapshot.admitted_index, Count::from(admitted.len()))?;
-    let emit_index = restore_index_map(snapshot.emit_index, Count::from(snapshot.emits.len()))?;
-    for (rule, &emit_pos) in &emit_index {
-        if let Some(&adm_pos) = admitted_index.get(rule)
-            && let Some(record) = admitted.get(usize::from(adm_pos))
-            && let Some(emit) = snapshot.emits.get(usize::from(emit_pos))
-            && usize::from(emit.step) >= usize::from(node_count(&record.plan))
-        {
-            return Err(ProgramsRestoreFault::InvalidNodeIndex);
-        }
-    }
-    let coverage_len = Count::from(snapshot.coverages.len());
-    let ordinary_coverage = restore_index_map(snapshot.ordinary_coverage, coverage_len)?;
-    let slice_coverage = restore_index_map(snapshot.slice_coverage, coverage_len)?;
-
-    let mut plan_index = BTreeMap::new();
-    for loc in snapshot.plan_index {
-        let catalog = catalogs
-            .get(usize::from(loc.catalog_index))
-            .ok_or(ProgramsRestoreFault::InvalidIndexTable)?;
-        if usize::from(loc.planned_index) >= catalog.rules.len() {
-            return Err(ProgramsRestoreFault::InvalidIndexTable);
-        }
-        if plan_index
-            .insert(
-                loc.rule_ordinal,
-                PlanLocation {
-                    catalog: loc.catalog_index,
-                    planned: loc.planned_index,
-                },
-            )
-            .is_some()
-        {
-            return Err(ProgramsRestoreFault::InvalidIndexTable);
-        }
-    }
-
-    let shared_build = restore_shared_build(snapshot.shared_build, &plans)?;
-
-    Ok(Programs::from(SharedPrograms(Arc::new(ProgramsState {
-        symbols,
-        absent: snapshot.absent,
-        catalogs,
-        refusals: BTreeMap::new(),
-        admitted_index,
-        admitted,
-        emit_index,
-        emits: snapshot.emits,
-        ordinary_coverage,
-        slice_coverage,
-        coverages: snapshot.coverages,
-        plan_index,
-        shared_build,
-    }))))
 }

@@ -369,15 +369,3 @@ pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut {
     let planned = std::ops::Index::index(&catalog.rules, usize::from(location.planned));
     &planned.cut
 }
-
-/// Restore a validated [`Programs`] from a [`crate::ProgramsSnapshot`].
-///
-/// # Errors
-///
-/// Returns [`crate::ProgramsRestoreFault`] if the dictionary, prepared program,
-/// catalog steps, or index tables fail validation.
-pub fn restore_programs(
-    snapshot: crate::load::concepts::snapshot::types::ProgramsSnapshot,
-) -> Result<Programs, crate::load::concepts::snapshot::types::ProgramsRestoreFault> {
-    crate::load::concepts::snapshot::service::restore_programs(snapshot)
-}

@@ -1,6 +1,6 @@
 //! Deduplicating pool encoder/decoder and [`PreparedStep`] snapshot helpers.
 
-use super::types::{PoolEncoder, SnapshotShapeKey};
+use super::types::{PoolEncoder, RestoredPools, SnapshotShapeKey};
 use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, OwnedGlobText, TextGlobProgram,
 };
@@ -15,50 +15,146 @@ use crate::operator_catalog::collections::operators::rank::types::{RankLayers, R
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
-use crate::operator_catalog::concepts::arguments::types::FileDomain;
+
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix_snapshot::types::{
     GlobPoolId, RegexPoolId, SnapshotBytes, SnapshotWord,
 };
 use crate::prepare::concepts::snapshot::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
-    CandidatesSnapshot, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot, FloatBitPattern,
-    GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MembershipSnapshot,
-    MultiplicityBlindnessSnapshot, MultiplicitySnapshot, NodeProfileSnapshot, OptionalAdmission,
-    OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep, OptionalSuccessor, PatternString,
-    PreparedRestoreFault, PreparedStepSnapshot, ProbeReachabilitySnapshot, ProducerSnapshot,
-    RankMappingSnapshot, RecipeScopeSnapshot, RelationDepsMask, RelationOverflowSnapshot,
-    ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot, ShapePoolId, StopDepsSnapshot,
-    StopFlagsBits, SubgraphWeightValue, SuccessorValue, SymbolSetPoolId, TraversalCostSnapshot,
-    WordList,
+    CandidatesSnapshot, ConsumersSnapshot, FloatBitPattern, GlobByteOffset, GlobPoolEntry,
+    InterpretedGlobSnapshot, MembershipSnapshot, MultiplicitySnapshot, NodeProfileSnapshot,
+    OptionalAdmission, OptionalFloatBits, OptionalNodeFault, OptionalPreparedStep,
+    OptionalSuccessor, PatternString, PreparedRestoreFault, PreparedStepSnapshot, ProducerSnapshot,
+    RankMappingSnapshot, RecipeScopeSnapshot, ScalarSnapshot, SelectionSnapshot, ShapePoolId,
+    StopDepsSnapshot, StopFlagsBits, SuccessorValue, SymbolSetPoolId, WordList,
 };
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{
-    BoundNode, Consumers, FaultRisk, MultiplicityBlindness, NodeProfile, ProbeReachability,
-    Producer, RelationOverflow, ScanSelectivity, StopDeps, TraversalCost,
+    BoundNode, BoundSource, Consumers, NodeProfile, Producer, StopDeps, StopFlags,
 };
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use ryo_table::{Count, Shape};
+use ryo_table::Shape;
 use std::sync::Arc;
 
-/// Restored shared pools indexed during prepared-program restoration.
-pub(crate) struct RestoredPools {
-    /// Restored `Shape` handles.
-    pub(crate) shapes: Vec<Shape>,
-    /// Compiled `regex::bytes::Regex` handles compiled once per unique pattern.
-    pub(crate) regexes: Vec<regex::bytes::Regex>,
-    /// Compiled `TextGlobProgram` handles compiled once per unique entry.
-    pub(crate) globs: Vec<TextGlobProgram>,
-    /// Restored `OperatorCall` pool.
-    pub(crate) calls: Vec<OperatorCall>,
-    /// Rebuilt `SymbolSet` bitmask handles.
-    pub(crate) symbol_sets: Vec<SymbolSet>,
-    /// Total node count for validating `PlanNodeId` references.
-    pub(crate) node_count: Count,
+/// Validate and restore [`StopDeps`] ensuring every dependency strictly precedes `own`.
+fn restore_stop_deps(
+    own: PlanNodeId,
+    deps: StopDepsSnapshot,
+    pools: &RestoredPools,
+) -> Result<StopDeps, PreparedRestoreFault> {
+    match deps {
+        StopDepsSnapshot::None => Ok(StopDeps::None),
+        StopDepsSnapshot::One(id) => Ok(StopDeps::One(check_prior_node(pools, own, id)?)),
+        StopDepsSnapshot::AnyTwo(left, right) => Ok(StopDeps::AnyTwo(
+            check_prior_node(pools, own, left)?,
+            check_prior_node(pools, own, right)?,
+        )),
+        StopDepsSnapshot::AnyMany(ids) => {
+            let checked = ids
+                .into_iter()
+                .map(|id| check_prior_node(pools, own, id))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(StopDeps::AnyMany(checked.into_boxed_slice()))
+        }
+        StopDepsSnapshot::AllOf(ids) => {
+            let checked = ids
+                .into_iter()
+                .map(|id| check_prior_node(pools, own, id))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(StopDeps::AllOf(checked.into_boxed_slice()))
+        }
+    }
+}
+
+/// Restore and validate a [`BoundNodeSnapshot`] at topological index `own` using `pools`.
+fn restore_node(
+    own: PlanNodeId,
+    node: BoundNodeSnapshot,
+    pools: &RestoredPools,
+) -> Result<BoundNode, PreparedRestoreFault> {
+    let call = lookup_call(pools, node.call_id)?;
+    let shape = lookup_shape(pools, node.shape_id)?;
+    if node.node_sources.len() != node.node_producers.len() {
+        return Err(PreparedRestoreFault::InvalidNodeIndex);
+    }
+    if matches!(node.node_fault, OptionalNodeFault::Absent)
+        && node.input_shapes.len() != node.node_sources.len()
+    {
+        return Err(PreparedRestoreFault::InvalidNodeIndex);
+    }
+    let inputs = node
+        .node_inputs
+        .into_iter()
+        .map(|id| check_prior_node(pools, own, id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut source_nodes = Vec::with_capacity(inputs.len());
+    for source in &node.node_sources {
+        if let BoundSource::Node(id) = source {
+            source_nodes.push(check_prior_node(pools, own, *id)?);
+        }
+    }
+    if source_nodes != inputs {
+        return Err(PreparedRestoreFault::InvalidNodeIndex);
+    }
+    let producers = node
+        .node_producers
+        .into_iter()
+        .zip(node.node_sources.iter())
+        .map(|(prod, src)| match (prod, src) {
+            (ProducerSnapshot::Node(id), BoundSource::Node(src_id)) if id == *src_id => {
+                Ok(Producer::Node(check_prior_node(pools, own, id)?))
+            }
+            (ProducerSnapshot::Node(_), _) | (_, BoundSource::Node(_)) => {
+                Err(PreparedRestoreFault::InvalidNodeIndex)
+            }
+            (ProducerSnapshot::Relation(rel), _) => Ok(Producer::Relation(rel)),
+            (ProducerSnapshot::Frontier(place), _) => Ok(Producer::Frontier(place)),
+            (ProducerSnapshot::Hosted(host), _) => Ok(Producer::Hosted(host)),
+            (ProducerSnapshot::Supplied(idx), _) => Ok(Producer::Supplied(idx)),
+            (ProducerSnapshot::Observation(obs), _) => Ok(Producer::Observation(obs)),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let source_shapes = node
+        .input_shapes
+        .into_iter()
+        .map(|id| lookup_shape(pools, id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let binding = match node.step_binding {
+        OptionalPreparedStep::Absent => None,
+        OptionalPreparedStep::Step(step) => Some(restore_step(step, pools)?),
+    };
+    let fault = match node.node_fault {
+        OptionalNodeFault::Absent => None,
+        OptionalNodeFault::Fault(err) => Some(err),
+    };
+    let stop_deps = restore_stop_deps(own, node.node_stop_deps, pools)?;
+    Ok(BoundNode {
+        call,
+        shape,
+        inputs,
+        sources: node.node_sources,
+        scope: node.subject_scope,
+        summary: node.step_summary,
+        consumers: match node.consumer_class {
+            ConsumersSnapshot::Unused => Consumers::Unused,
+            ConsumersSnapshot::Single => Consumers::Single,
+            ConsumersSnapshot::Shared => Consumers::Shared,
+        },
+        consumer_count: node.consumers_total,
+        producers,
+        source_shapes,
+        binding,
+        fault,
+        lifetime: node.step_lifetime,
+        profile: NodeProfile::from(node.node_profile),
+        stop_flags: StopFlags(node.node_stop_flags.0),
+        stop_deps,
+    })
 }
 
 /// Intern `shape` in `pools` and return its dense [`ShapePoolId`].
-pub(crate) fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
+pub(super) fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolId {
     let key = SnapshotShapeKey(ryo_table::table::service::columns(shape).to_vec());
     if let Some(&existing) = pools.shape_index.get(&key) {
         return existing;
@@ -70,7 +166,7 @@ pub(crate) fn intern_shape(pools: &mut PoolEncoder, shape: &Shape) -> ShapePoolI
 }
 
 /// Intern a compiled regex pattern string in `pools` and return its dense [`RegexPoolId`].
-pub(crate) fn intern_regex(pools: &mut PoolEncoder, pattern: PatternString) -> RegexPoolId {
+fn intern_regex(pools: &mut PoolEncoder, pattern: PatternString) -> RegexPoolId {
     if let Some(&existing) = pools.regex_index.get(&pattern) {
         return existing;
     }
@@ -81,7 +177,7 @@ pub(crate) fn intern_regex(pools: &mut PoolEncoder, pattern: PatternString) -> R
 }
 
 /// Intern a [`TextGlobProgram`] in `pools` and return its dense [`GlobPoolId`].
-pub(crate) fn intern_glob(pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId {
+fn intern_glob(pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId {
     let entry = GlobPoolEntry {
         compiled_patterns: program
             .compiled
@@ -114,7 +210,7 @@ pub(crate) fn intern_glob(pools: &mut PoolEncoder, program: &TextGlobProgram) ->
 }
 
 /// Intern an [`OperatorCall`] in `pools` and return its dense [`CallPoolId`].
-pub(crate) fn intern_call(pools: &mut PoolEncoder, call: &OperatorCall) -> CallPoolId {
+fn intern_call(pools: &mut PoolEncoder, call: &OperatorCall) -> CallPoolId {
     if let Some(&existing) = pools.call_index.get(call) {
         return existing;
     }
@@ -125,7 +221,7 @@ pub(crate) fn intern_call(pools: &mut PoolEncoder, call: &OperatorCall) -> CallP
 }
 
 /// Intern a [`SymbolSet`]'s distinct word slice in `pools` and return its dense [`SymbolSetPoolId`].
-pub(crate) fn intern_symbol_set(pools: &mut PoolEncoder, set: &SymbolSet) -> SymbolSetPoolId {
+fn intern_symbol_set(pools: &mut PoolEncoder, set: &SymbolSet) -> SymbolSetPoolId {
     let words = WordList(set.words.iter().map(|word| SnapshotWord(word.0)).collect());
     if let Some(&existing) = pools.symbol_set_index.get(&words) {
         return existing;
@@ -137,10 +233,7 @@ pub(crate) fn intern_symbol_set(pools: &mut PoolEncoder, set: &SymbolSet) -> Sym
 }
 
 /// Look up a [`Shape`] in `pools` by pool index.
-pub(crate) fn lookup_shape(
-    pools: &RestoredPools,
-    id: ShapePoolId,
-) -> Result<Shape, PreparedRestoreFault> {
+fn lookup_shape(pools: &RestoredPools, id: ShapePoolId) -> Result<Shape, PreparedRestoreFault> {
     let idx = usize::try_from(id.0).map_err(|_err| PreparedRestoreFault::InvalidPoolIndex)?;
     pools
         .shapes
@@ -150,7 +243,7 @@ pub(crate) fn lookup_shape(
 }
 
 /// Look up a compiled [`regex::bytes::Regex`] in `pools` by pool index.
-pub(crate) fn lookup_regex(
+fn lookup_regex(
     pools: &RestoredPools,
     id: RegexPoolId,
 ) -> Result<regex::bytes::Regex, PreparedRestoreFault> {
@@ -163,7 +256,7 @@ pub(crate) fn lookup_regex(
 }
 
 /// Look up a compiled [`TextGlobProgram`] in `pools` by pool index.
-pub(crate) fn lookup_glob(
+fn lookup_glob(
     pools: &RestoredPools,
     id: GlobPoolId,
 ) -> Result<TextGlobProgram, PreparedRestoreFault> {
@@ -176,7 +269,7 @@ pub(crate) fn lookup_glob(
 }
 
 /// Look up an [`OperatorCall`] in `pools` by pool index.
-pub(crate) fn lookup_call(
+fn lookup_call(
     pools: &RestoredPools,
     id: CallPoolId,
 ) -> Result<OperatorCall, PreparedRestoreFault> {
@@ -189,7 +282,7 @@ pub(crate) fn lookup_call(
 }
 
 /// Look up a [`SymbolSet`] in `pools` by pool index.
-pub(crate) fn lookup_symbol_set(
+fn lookup_symbol_set(
     pools: &RestoredPools,
     id: SymbolSetPoolId,
 ) -> Result<SymbolSet, PreparedRestoreFault> {
@@ -202,7 +295,7 @@ pub(crate) fn lookup_symbol_set(
 }
 
 /// Validate that `id` addresses a node within `0..pools.node_count`.
-pub(crate) fn check_pool_node(
+fn check_pool_node(
     pools: &RestoredPools,
     id: PlanNodeId,
 ) -> Result<PlanNodeId, PreparedRestoreFault> {
@@ -215,7 +308,7 @@ pub(crate) fn check_pool_node(
 }
 
 /// Validate that `id` strictly precedes `own` in topological order (`id < own < node_count`).
-pub(crate) fn check_prior_node(
+fn check_prior_node(
     pools: &RestoredPools,
     own: PlanNodeId,
     id: PlanNodeId,
@@ -228,9 +321,7 @@ pub(crate) fn check_prior_node(
 }
 
 /// Compile one [`GlobPoolEntry`] into a shared [`TextGlobProgram`], validating interpreted ranges.
-pub(crate) fn compile_glob_entry(
-    entry: GlobPoolEntry,
-) -> Result<TextGlobProgram, PreparedRestoreFault> {
+fn compile_glob_entry(entry: GlobPoolEntry) -> Result<TextGlobProgram, PreparedRestoreFault> {
     let compiled = if entry.compiled_patterns.is_empty() {
         regex::bytes::RegexSet::empty()
     } else {
@@ -259,24 +350,6 @@ pub(crate) fn compile_glob_entry(
         compiled,
         interpreted: interpreted.into(),
     })
-}
-
-/// Convert [`Membership`] into [`MembershipSnapshot`].
-const fn snap_membership(mode: Membership) -> MembershipSnapshot {
-    match mode {
-        Membership::Inside => MembershipSnapshot::Inside,
-        Membership::Outside => MembershipSnapshot::Outside,
-        Membership::OutsidePresent => MembershipSnapshot::OutsidePresent,
-    }
-}
-
-/// Convert [`MembershipSnapshot`] back to [`Membership`].
-const fn restore_membership(mode: MembershipSnapshot) -> Membership {
-    match mode {
-        MembershipSnapshot::Inside => Membership::Inside,
-        MembershipSnapshot::Outside => Membership::Outside,
-        MembershipSnapshot::OutsidePresent => Membership::OutsidePresent,
-    }
 }
 
 /// Convert a [`BoundPredicate`] into [`BoundPredicateSnapshot`].
@@ -371,13 +444,13 @@ fn snap_scalar(scalar: &Scalar, pools: &mut PoolEncoder) -> ScalarSnapshot {
         Scalar::Member(subject, items, mode) => ScalarSnapshot::Member(
             Box::new(snap_scalar(subject, pools)),
             items.iter().map(|item| snap_scalar(item, pools)).collect(),
-            snap_membership(*mode),
+            MembershipSnapshot::from(*mode),
         ),
         Scalar::MemberSet(subject, kind, set, mode) => ScalarSnapshot::MemberSet(
             Box::new(snap_scalar(subject, pools)),
             *kind,
             intern_symbol_set(pools, set),
-            snap_membership(*mode),
+            MembershipSnapshot::from(*mode),
         ),
         Scalar::Test(comp, subject, _scope) => ScalarSnapshot::Test(
             snap_predicate(comp.as_ref(), pools),
@@ -425,14 +498,14 @@ fn restore_scalar(
             Ok(Scalar::Member(
                 Box::new(restore_scalar(*subject, pools)?),
                 restored_items,
-                restore_membership(mode),
+                Membership::from(mode),
             ))
         }
         ScalarSnapshot::MemberSet(subject, kind, set_id, mode) => Ok(Scalar::MemberSet(
             Box::new(restore_scalar(*subject, pools)?),
             kind,
             lookup_symbol_set(pools, set_id)?,
-            restore_membership(mode),
+            Membership::from(mode),
         )),
         ScalarSnapshot::Test(pred, subject) => Ok(Scalar::Test(
             restore_predicate(pred, pools)?,
@@ -461,7 +534,7 @@ fn restore_scalar(
 }
 
 /// Snapshot a [`PreparedStep`] using `pools`.
-pub(crate) fn snap_step(step: &PreparedStep, pools: &mut PoolEncoder) -> PreparedStepSnapshot {
+fn snap_step(step: &PreparedStep, pools: &mut PoolEncoder) -> PreparedStepSnapshot {
     let recipe = step.as_ref();
     let payload = match &recipe.data {
         BoundOperation::Read => BoundOperationSnapshot::Read,
@@ -535,7 +608,7 @@ pub(crate) fn snap_step(step: &PreparedStep, pools: &mut PoolEncoder) -> Prepare
 }
 
 /// Restore a [`PreparedStepSnapshot`] using `pools`.
-pub(crate) fn restore_step(
+fn restore_step(
     snap: PreparedStepSnapshot,
     pools: &RestoredPools,
 ) -> Result<Arc<PreparedStep>, PreparedRestoreFault> {
@@ -606,45 +679,6 @@ pub(crate) fn restore_step(
     })))
 }
 
-/// Snapshot a [`NodeProfile`] into [`NodeProfileSnapshot`].
-const fn snap_profile(profile: NodeProfile) -> NodeProfileSnapshot {
-    NodeProfileSnapshot {
-        heavy_traversal: match profile.heavy_traversal {
-            TraversalCost::Light => TraversalCostSnapshot::Light,
-            TraversalCost::Heavy => TraversalCostSnapshot::Heavy,
-        },
-        subgraph_weight: SubgraphWeightValue(profile.subgraph_weight.0),
-        unfiltered_scan: match profile.unfiltered_scan {
-            ScanSelectivity::Selective => ScanSelectivitySnapshot::Selective,
-            ScanSelectivity::Unfiltered => ScanSelectivitySnapshot::Unfiltered,
-        },
-        subgraph_may_fault: match profile.subgraph_may_fault {
-            FaultRisk::Clean => FaultRiskSnapshot::Clean,
-            FaultRisk::MayFault => FaultRiskSnapshot::MayFault,
-        },
-        file_domain: match profile.file_domain {
-            FileDomain::General => FileDomainSnapshot::General,
-            FileDomain::SingleFileClean => FileDomainSnapshot::SingleFileClean,
-        },
-        multiplicity_blind: match profile.multiplicity_blind {
-            MultiplicityBlindness::Observing => MultiplicityBlindnessSnapshot::Observing,
-            MultiplicityBlindness::BlindDirectDedup => {
-                MultiplicityBlindnessSnapshot::BlindDirectDedup
-            }
-            MultiplicityBlindness::Blind => MultiplicityBlindnessSnapshot::Blind,
-        },
-        relation_deps_mask: RelationDepsMask(profile.relation_deps.mask.0),
-        relation_deps_overflow: match profile.relation_deps.overflow {
-            RelationOverflow::Bounded => RelationOverflowSnapshot::Bounded,
-            RelationOverflow::Overflow => RelationOverflowSnapshot::Overflow,
-        },
-        probe_reachable: match profile.probe_reachable {
-            ProbeReachability::None => ProbeReachabilitySnapshot::None,
-            ProbeReachability::HeavyPartition => ProbeReachabilitySnapshot::HeavyPartition,
-        },
-    }
-}
-
 /// Snapshot a [`BoundNode`] using `pools`.
 fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
     BoundNodeSnapshot {
@@ -686,7 +720,7 @@ fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
             Some(fault) => OptionalNodeFault::Fault(fault.clone()),
         },
         step_lifetime: node.lifetime,
-        node_profile: snap_profile(node.profile),
+        node_profile: NodeProfileSnapshot::from(node.profile),
         node_stop_flags: StopFlagsBits(node.stop_flags.0),
         node_stop_deps: match &node.stop_deps {
             StopDeps::None => StopDepsSnapshot::None,
@@ -698,18 +732,63 @@ fn snap_node(node: &BoundNode, pools: &mut PoolEncoder) -> BoundNodeSnapshot {
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::StepSnapshots for Owner
-{
+/// Convert compiled data and validate it on restore.
+#[derive(Clone, Debug)]
+pub struct StepSnapshotService<I> {
+    /// Recorder chosen by the owner.
+    instruments: I,
+}
+impl<I: instrumentation::Instruments> StepSnapshotService<I> {
+    /// Bind dependencies once for encoding and restoration.
+    #[must_use = "use the configured service"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: instrumentation::Instruments> super::interface::StepSnapshots for StepSnapshotService<I> {
     fn snapshot_nodes(
         &self,
         nodes: &[BoundNode],
         pools: &mut PoolEncoder,
     ) -> Vec<BoundNodeSnapshot> {
-        use instrumentation::Instruments as _;
-        self.operation_observer().measure(
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::snapshot_nodes)).into(),
             || nodes.iter().map(|node| snap_node(node, pools)).collect(),
+        )
+    }
+
+    fn compile_glob_entry(
+        &self,
+        entry: GlobPoolEntry,
+    ) -> Result<TextGlobProgram, PreparedRestoreFault> {
+        compile_glob_entry(entry)
+    }
+    fn intern_regex(&self, pools: &mut PoolEncoder, pattern: PatternString) -> RegexPoolId {
+        intern_regex(pools, pattern)
+    }
+    fn intern_glob(&self, pools: &mut PoolEncoder, program: &TextGlobProgram) -> GlobPoolId {
+        intern_glob(pools, program)
+    }
+    fn restore_nodes(
+        &self,
+        nodes: Vec<BoundNodeSnapshot>,
+        pools: &RestoredPools,
+    ) -> Result<Vec<BoundNode>, PreparedRestoreFault> {
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::restore_nodes)).into(),
+            || {
+                nodes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, node)| {
+                        let own = PlanNodeId::from(
+                            u32::try_from(idx)
+                                .map_err(|_err| PreparedRestoreFault::InvalidNodeIndex)?,
+                        );
+                        restore_node(own, node, pools)
+                    })
+                    .collect()
+            },
         )
     }
 }

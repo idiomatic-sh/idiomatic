@@ -10,7 +10,6 @@
 use super::adapters::programs::adapter::LoadProgramsAdapter;
 use super::adapters::programs::concepts::operator_codec::service::PackRelations;
 use super::adapters::programs::concepts::pack_key::service::PackKeyService;
-use super::adapters::programs::concepts::program_codec::service::SnapshotPrograms;
 use super::adapters::programs::concepts::{
     call_args_codec::service::CallArgsCodecService,
     call_codec::service::CallCodecService,
@@ -28,6 +27,7 @@ use super::interface::LoadPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
 use ryo_programs::Load;
+use ryo_programs::ProgramSnapshots as _;
 use ryo_relations::Catalog;
 
 /// Wraps a `ryo_programs::Load` service as the `load` port without on-disk pack caching.
@@ -80,22 +80,36 @@ where
         L: Load,
     {
         let kit = self.kit.clone();
+        let snapshots =
+            ryo_programs::ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit.clone());
         LoadProgramsAdapter::with_cache(
             loader,
             cache,
             PackKeyService::new(self.catalog.clone(), kit.clone()),
             FrameCodecService::new(
                 super::adapters::programs::schemas::FrameSchema,
-                self.program_codec(),
-                ryo_programs::restore_programs,
+                self.codec_with(snapshots.clone()),
+                move |snapshot| snapshots.restore_programs(snapshot),
                 kit.clone(),
             ),
             kit,
         )
     }
 
+    #[cfg(test)]
     /// Build the graph for the selected binary payload format.
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
+        let kit = self.kit.clone();
+        self.codec_with(ryo_programs::ProgramSnapshotService::new(
+            prepared_snapshots(kit.clone()),
+            kit,
+        ))
+    }
+    /// Use the same plan format as the frame restorer.
+    fn codec_with<X>(self, snapshots: X) -> impl ProgramCodec<Instruments = I>
+    where
+        X: ryo_programs::ProgramSnapshots<Instruments = I> + Send + Sync,
+    {
         let Self { catalog, kit } = self;
         let wire = PackWireService::new(kit.clone());
         let operators = OperatorCodecService::new(wire.clone(), catalog, kit.clone());
@@ -117,23 +131,18 @@ where
             prefixes,
             kit.clone(),
         );
-        ProgramCodecService::new(
-            wire,
-            operators,
-            calls,
-            plans,
-            ryo_programs::ProgramSnapshots::new(kit.clone()),
-            kit,
-        )
+        ProgramCodecService::new(wire, operators, calls, plans, snapshots, kit)
     }
 }
 
-impl<I: Instruments> SnapshotPrograms for ryo_programs::ProgramSnapshots<I> {
-    type Instruments = I;
-    fn snapshot_programs(
-        &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
-        ryo_programs::ProgramSnapshots::snapshot_programs(self, programs)
-    }
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+pub fn prepared_snapshots<I>(kit: I) -> ryo_operators::PreparedSnapshotGraph<I>
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

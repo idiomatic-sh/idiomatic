@@ -1,5 +1,6 @@
 //! Plain-data snapshot and validated restore for [`crate::Programs`].
 
+pub(crate) mod interface;
 pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

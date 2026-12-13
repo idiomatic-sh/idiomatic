@@ -1,6 +1,7 @@
 //! Unit proofs for [`super::service`] pool deduplication and glob boundary validation.
 
-use super::service::{compile_glob_entry, intern_regex, intern_shape};
+use super::interface::StepSnapshots as _;
+use super::service::StepSnapshotService;
 use super::types::PoolEncoder;
 use crate::prepare::concepts::snapshot::types::{
     GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, PatternString, PreparedRestoreFault,
@@ -10,21 +11,22 @@ use ryo_table::{CellKind, ColumnName, Shape, ShapeColumn};
 #[test]
 fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
     let mut pools = PoolEncoder::default();
+    let service = StepSnapshotService::new(instrumentation::Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Node,
     }]);
-    let s0 = intern_shape(&mut pools, &shape);
-    let s1 = intern_shape(&mut pools, &shape);
+    let s0 = super::service::intern_shape(&mut pools, &shape);
+    let s1 = super::service::intern_shape(&mut pools, &shape);
     assert_eq!(s0, s1);
     assert_eq!(pools.shapes.len(), 1_usize);
 
-    let r0 = intern_regex(&mut pools, PatternString("^abc$".to_owned()));
-    let r1 = intern_regex(&mut pools, PatternString("^abc$".to_owned()));
+    let r0 = service.intern_regex(&mut pools, PatternString("^abc$".to_owned()));
+    let r1 = service.intern_regex(&mut pools, PatternString("^abc$".to_owned()));
     assert_eq!(r0, r1);
     assert_eq!(pools.regexes.len(), 1_usize);
 
-    let valid = compile_glob_entry(GlobPoolEntry {
+    let valid = service.compile_glob_entry(GlobPoolEntry {
         compiled_patterns: vec![PatternString("^.*\\.rs$".to_owned())],
         interpreted: vec![InterpretedGlobSnapshot {
             glob_pattern: PatternString("src/a*.rs".to_owned()),
@@ -35,7 +37,7 @@ fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
     let compiled = valid.expect("valid glob compiles");
     assert_eq!(compiled.interpreted.len(), 1_usize);
 
-    let bad = compile_glob_entry(GlobPoolEntry {
+    let bad = service.compile_glob_entry(GlobPoolEntry {
         compiled_patterns: Vec::new(),
         interpreted: vec![InterpretedGlobSnapshot {
             glob_pattern: PatternString("αβ".to_owned()),
@@ -48,9 +50,8 @@ fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
 
 #[test]
 fn snapshot_nodes_keeps_an_empty_program_free_of_pool_entries() {
-    use super::interface::StepSnapshots as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PreparedSnapshots::new(kit.clone());
+    let owner = StepSnapshotService::new(kit.clone());
     let mut pools = PoolEncoder::default();
     assert_eq!(owner.snapshot_nodes(&[], &mut pools).len(), 0);
     assert_eq!(pools.calls.len(), 0);

@@ -36,10 +36,12 @@ use ryo_plan::{
     ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
     TypingService, WrittenText,
 };
+use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::{
     LinkedLanguage, Load, LoadEnv, LoadRequest, LoadService, LoadedRules, RelationSupply, Supply,
     admission, bases, program_emit,
 };
+
 use ryo_relations::{
     CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
     HostedRelation, KindVocabulary, KindWord, LanguageName, Relation, TermsService,
@@ -574,7 +576,11 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
             |snapshot| {
                 let _previous = restores.fetch_add(1, Ordering::SeqCst);
-                ryo_programs::restore_programs(snapshot)
+                ryo_programs::ProgramSnapshotService::new(
+                    crate::outbound::load::factory::prepared_snapshots(recorder.clone()),
+                    recorder.clone(),
+                )
+                .restore_programs(snapshot)
             },
             recorder.clone(),
         )),
@@ -753,7 +759,13 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let ordinary = FrameCodecService::new(
         crate::outbound::load::adapters::programs::schemas::FrameSchema,
         PackFormat::new(CatalogService, Off).program_codec(),
-        ryo_programs::restore_programs,
+        |snapshot| {
+            ryo_programs::ProgramSnapshotService::new(
+                crate::outbound::load::factory::prepared_snapshots(Off),
+                Off,
+            )
+            .restore_programs(snapshot)
+        },
         Off,
     );
     assert!(matches!(

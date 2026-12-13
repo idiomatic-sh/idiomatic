@@ -1,6 +1,5 @@
 //! Round-trip parity and fail-closed validation tests for [`PreparedSnapshot`].
 
-use super::service::PreparedSnapshots;
 use super::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
     CandidatesSnapshot, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot, FloatBitPattern,
@@ -11,6 +10,7 @@ use super::types::{
     RelationOverflowSnapshot, ScalarSnapshot, ScanSelectivitySnapshot, SelectionSnapshot,
     ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, TraversalCostSnapshot,
 };
+use crate::PreparedSnapshots as _;
 use crate::compare::service::CompareService;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, LiteralText,
@@ -18,7 +18,7 @@ use crate::compare::types::{
 };
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::concepts::arguments::types::{
-    CountMark, ExistsMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
+    CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
 };
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
@@ -34,9 +34,7 @@ use crate::prepare::concepts::prefix_snapshot::types::{
     SnapshotWord, SyntaxPrefixSnapshot, TreePatternSnapshot, UnionBranchSnapshot,
 };
 use crate::prepare::interface::Prepare as _;
-use crate::prepare::service::{
-    PrepareService, emit, input, logical_program, node, restore_prepared,
-};
+use crate::prepare::service::{PrepareService, emit, input, logical_program, node};
 use crate::prepare::types::{
     Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram, RelationInput, RowFailure,
     RuleOrdinal, StepNumber, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
@@ -193,10 +191,13 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         .prepare(&logical, &kind_words, &mut dict)
         .expect("prepare succeeds");
     let kit = instrumentation::recording::Recorder::default();
-    let snapshots = PreparedSnapshots::new(kit.clone());
+    let initial_words = dict.count();
+    let snapshots = prepared_snapshots(kit.clone());
     let snap = snapshots.snapshot_prepared(&prepared);
     assert_eq!(snap.regexes.len(), 1_usize, "regex deduplicated in pool");
-    let restored = restore_prepared(snap.clone()).expect("restore succeeds");
+    let restored = snapshots
+        .restore_prepared(snap.clone())
+        .expect("restore succeeds");
     let resnap = snapshots.snapshot_prepared(&restored);
     let recorded = kit.snapshot().unwrap();
     let points = &recorded.threads[&std::thread::current().id()].points;
@@ -219,7 +220,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         restored.as_ref().prefix.kind_entries.as_ref(),
         prepared.as_ref().prefix.kind_entries.as_ref()
     );
-    assert_eq!(dict.count(), dict.count());
+    assert_eq!(dict.count(), initial_words);
 }
 
 /// Builds a 6-register Wave D3 `TreePattern` matcher with `ChildCountSpec`, `ChildCountLit`, and `seed`.
@@ -290,9 +291,9 @@ fn sample_six_reg_tree_pattern() -> PrefixMatcherSnapshot {
     }
 }
 
-#[test]
-fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
-    let base_snap = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+/// Stored plan using a multi-register tree and a union.
+fn prefix_with_union() -> PreparedSnapshot {
+    let base_snap = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     let mut snap = PreparedSnapshot {
         regexes: vec![PatternString("^test_.*$".to_owned())],
         globs: vec![GlobPoolEntry {
@@ -368,7 +369,24 @@ fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
         node_matchers: Vec::new(),
     };
 
-    let restored = restore_prepared(snap.clone()).expect("wave d3 prefix restores cleanly");
+    snap
+}
+#[test]
+fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
+    use crate::{
+        PatternSnapshotService, PrefixSnapshotService, PreparedSnapshotService, StepSnapshotService,
+    };
+    let mut snap = prefix_with_union();
+    let step_kit = instrumentation::recording::Recorder::default();
+    let pattern_kit = instrumentation::recording::Recorder::default();
+    let prefix_kit = instrumentation::recording::Recorder::default();
+    let steps = StepSnapshotService::new(step_kit.clone());
+    let patterns = PatternSnapshotService::new(pattern_kit.clone());
+    let prefixes = PrefixSnapshotService::new(steps.clone(), patterns, prefix_kit.clone());
+    let selected = PreparedSnapshotService::new(steps, prefixes, Off);
+    let restored = selected
+        .restore_prepared(snap.clone())
+        .expect("wave d3 prefix restores cleanly");
     assert!(
         !restored.as_ref().prefix.kind_offsets.is_empty(),
         "CSR kind_offsets rebuilt from kind_words_snapshot"
@@ -387,10 +405,31 @@ fn wave_d3_prefix_with_six_regs_child_count_const_text_and_union_round_trips() {
         0xDEAD_BEEF_CAFE_BABE_u64,
         "restore_prefix recomputes fingerprint rather than trusting persisted value"
     );
-    let round_tripped = PreparedSnapshots::new(Off).snapshot_prepared(&restored);
+    let round_tripped = selected.snapshot_prepared(&restored);
     snap.prefix.prefix_fingerprint = PrefixFingerprintValue(restored.as_ref().prefix.fingerprint.0);
     assert_eq!(round_tripped.prefix, snap.prefix);
-    assert_eq!(ExistsMark::Unmarked, ExistsMark::Unmarked);
+    for (kit, encode, decode) in [
+        (
+            step_kit,
+            "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes",
+            "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
+        ),
+        (
+            prefix_kit,
+            "ryo_operators::prepare::concepts::prefix_snapshot::service::snapshot_prefix",
+            "ryo_operators::prepare::concepts::prefix_snapshot::service::restore_prefix",
+        ),
+        (
+            pattern_kit,
+            "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::snap_tree_pattern",
+            "ryo_operators::prepare::concepts::prefix_pattern_snapshot::service::restore_tree_pattern",
+        ),
+    ] {
+        let recording = kit.snapshot().unwrap();
+        let points = &recording.threads[&std::thread::current().id()].points;
+        assert_eq!(points[encode].calls, 1);
+        assert_eq!(points[decode].outcomes["Succeeded"], 1);
+    }
 }
 
 /// Builds a single minimal bound node containing a `NaN` finite-number predicate.
@@ -450,22 +489,25 @@ fn nan_finite_bound_node() -> BoundNodeSnapshot {
 
 #[test]
 fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
-    let mut bad_regex_pool =
-        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut bad_regex_pool = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_regex_pool.prefix.byte_predicates = vec![BytePredicateSnapshot::Regex(RegexPoolId(9_u32))];
     assert_eq!(
-        restore_prepared(bad_regex_pool).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(bad_regex_pool)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidPoolIndex
     );
 
-    let mut bad_regex = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut bad_regex = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_regex.regexes = vec![PatternString("[unclosed".to_owned())];
     assert_eq!(
-        restore_prepared(bad_regex).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(bad_regex)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidPatternCompilation
     );
 
-    let mut bad_glob = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut bad_glob = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_glob.globs = vec![GlobPoolEntry {
         compiled_patterns: Vec::new(),
         interpreted: vec![InterpretedGlobSnapshot {
@@ -475,21 +517,24 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
         }],
     }];
     assert_eq!(
-        restore_prepared(bad_glob).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(bad_glob)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidGlobBounds
     );
 
-    let mut bad_finite = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut bad_finite = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_finite.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     bad_finite.shapes = vec![Shape::from(Vec::new())];
     bad_finite.nodes = vec![nan_finite_bound_node()];
     assert_eq!(
-        restore_prepared(bad_finite).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(bad_finite)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidFiniteNumber
     );
 
-    let mut cyclic_union =
-        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut cyclic_union = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     cyclic_union.prefix.matchers = vec![PrefixMatcherSnapshot {
         tree_relation: RelationInput::from(0_u32),
         edges_input: OptionalEdges::Absent,
@@ -500,12 +545,13 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
         }]),
     }];
     assert_eq!(
-        restore_prepared(cyclic_union).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(cyclic_union)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidPrefixIndex
     );
 
-    let mut bad_const_text =
-        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut bad_const_text = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_const_text.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     bad_const_text.shapes = vec![Shape::from(Vec::new())];
     bad_const_text.prefix.matchers = vec![PrefixMatcherSnapshot {
@@ -527,7 +573,9 @@ fn restore_prepared_rejects_corrupted_indices_patterns_and_cycles() {
             bound_mode: PrefixMaterializeModeSnapshot::Direct,
         })];
     assert_eq!(
-        restore_prepared(bad_const_text).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(bad_const_text)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidNodeCount
     );
 }
@@ -537,7 +585,7 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     use super::types::{ProducerSnapshot, RuleDemandSnapshot};
     use crate::prepare::types::{BoundSource, PlanNodeId};
 
-    let mut self_cycle = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut self_cycle = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     self_cycle.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     self_cycle.shapes = vec![Shape::from(Vec::new())];
     let mut node = nan_finite_bound_node();
@@ -548,11 +596,13 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     node.input_shapes = vec![ShapePoolId(0_u32)];
     self_cycle.nodes = vec![node];
     assert_eq!(
-        restore_prepared(self_cycle).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(self_cycle)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidNodeIndex
     );
 
-    let mut bad_arity = PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut bad_arity = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     bad_arity.calls = vec![OperatorCall::Base(RelationInput::from(0_u32))];
     bad_arity.shapes = vec![Shape::from(Vec::new())];
     let mut arity_node = nan_finite_bound_node();
@@ -564,12 +614,13 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
     arity_node.node_producers = Vec::new();
     bad_arity.nodes = vec![arity_node];
     assert_eq!(
-        restore_prepared(bad_arity).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(bad_arity)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidNodeIndex
     );
 
-    let mut dup_demands =
-        PreparedSnapshots::new(Off).snapshot_prepared(&PreparedProgram::default());
+    let mut dup_demands = prepared_snapshots(Off).snapshot_prepared(&PreparedProgram::default());
     dup_demands.rule_demands = vec![
         RuleDemandSnapshot {
             rule: RuleOrdinal::from(1_u32),
@@ -581,7 +632,21 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
         },
     ];
     assert_eq!(
-        restore_prepared(dup_demands).unwrap_err(),
+        prepared_snapshots(Off)
+            .restore_prepared(dup_demands)
+            .unwrap_err(),
         PreparedRestoreFault::InvalidNodeIndex
     );
+}
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+fn prepared_snapshots<I>(kit: I) -> crate::PreparedSnapshotGraph<I>
+where
+    I: instrumentation::Instruments,
+{
+    let steps = crate::StepSnapshotService::new(kit.clone());
+    let patterns = crate::PatternSnapshotService::new(kit.clone());
+    let prefixes = crate::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    crate::PreparedSnapshotService::new(steps, prefixes, kit)
 }
