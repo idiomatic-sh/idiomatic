@@ -3,6 +3,8 @@
 use super::interface::GoNames as _;
 use super::types::Unresolved;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
+use crate::domain::manifests::types::ManifestSymbols as _;
 use ryo_language::{NameText, SymbolTable as _, Symbols};
 
 type Input = Unresolved;
@@ -26,12 +28,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(reason: Input) -> Value {
     let mut symbols = Symbols::default();
-    let first = ryo_language::SymbolTableService.intern_derived(
+    let first = PackageDependencyItem::TABLE.intern_derived(
         &mut symbols,
         ryo_language::ByteSlice::from(&[][..]),
         NameText::from("example.com/app"),
     );
-    let second = ryo_language::SymbolTableService.intern_derived(
+    let second = PackageDependencyItem::TABLE.intern_derived(
         &mut symbols,
         ryo_language::ByteSlice::from(&[][..]),
         NameText::from("example.com/app"),

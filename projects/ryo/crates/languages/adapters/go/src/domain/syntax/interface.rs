@@ -1,25 +1,15 @@
-//! The `syntax` concept's output trait: where a file's syntax is written as its elements come.
+//! The Go grammar vocabulary and the views over a completed file.
 use crate::domain::tokens::types::Token;
 
 use super::types::{Kind, Leaf, Rootness, SiblingOrder, Spelled, Text};
-use crate::domain::file_view::types::WalkWords;
+
 use ryo_language::{ByteSpan, Position, Symbol};
 use ryo_language::{NameText, Offset};
 
-/// Where a file's syntax is written as its elements come. What writes a tree writes it once, through this.
-pub(crate) trait Output {
-    /// Opens a node of `kind` at `start`.
-    fn enter(&mut self, kind: Kind, start: Offset);
-    /// Writes a token of `kind` from `start` to `end`, with the text its library decoded from it when it has one.
-    fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>);
-    /// Closes the innermost node at `end`.
-    fn leave(&mut self, end: Offset);
-    /// Records what is said of the file at a place.
-    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset);
-}
-
 /// Read the elements of a finished tree using the lifetime of its backing file.
 pub(crate) trait ReadSyntax<'f> {
+    /// Number of parser diagnostics retained on the completed tree.
+    fn errors(self) -> ryo_language::Count;
     /// The kind of the element at `at`.
     #[must_use = "returns the Go syntax kind of the tree element"]
     fn kind(self, at: Position) -> Kind;
@@ -56,14 +46,9 @@ pub(crate) trait ReadSyntax<'f> {
     #[must_use = "returns the ending byte offset of the tree element"]
     fn end_at(self, at: Position) -> Offset;
     /// The text the element at `at` spans, as a name.
-    fn spanned(self, words: &WalkWords<'_, impl ryo_language::Instruments>, at: Position)
-    -> Symbol;
+    fn spanned(self, words: &impl ReadWords, at: Position) -> Symbol;
     /// The text of the first token among the children of the element at `of`: the name a node that holds one holds.
-    fn first_token_text(
-        self,
-        words: &WalkWords<'_, impl ryo_language::Instruments>,
-        of: Position,
-    ) -> Option<Symbol>;
+    fn first_token_text(self, words: &impl ReadWords, of: Position) -> Option<Symbol>;
     /// Where an element is, as a row's span.
     #[must_use = "returns the byte span of the tree element"]
     fn span_of(self, at: Position) -> ByteSpan;
@@ -81,6 +66,8 @@ pub(crate) trait ReadWords {
 
 /// The provider's grammar vocabulary.
 pub(crate) trait Syntax {
+    /// Classify syntax and lexical coverage from a completed tree.
+    fn completeness<'f>(&self, tree: impl ReadSyntax<'f>) -> ryo_language::FileCompleteness;
     /// Static names in grammar order.
     fn names(&self) -> ryo_language::WalkKinds;
     /// Whether a grammar kind carries its own text.

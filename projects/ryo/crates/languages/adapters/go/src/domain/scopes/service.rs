@@ -6,7 +6,6 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Rootness};
 use ryo_language::TreeRead as _;
@@ -23,7 +22,7 @@ pub(crate) struct ScopesService<I, C> {
 
 impl<C: ryo_language::Cells, I: ryo_language::Instruments> ScopesService<I, C> {
     /// Bind the worker instruments and readers at provider construction.
-    pub(crate) const fn new(cells: C, instruments: I) -> Self {
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
         Self { cells, instruments }
     }
 }

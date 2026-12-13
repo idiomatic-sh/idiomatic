@@ -1,14 +1,14 @@
 //! Contract for the `links` domain concept.
 
-use super::types::{GoFileIndex, ImportOutcome, Layout, Owner, PackageImportLink, UnlinkedFile};
+use super::types::{
+    GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, UnlinkedFile,
+};
 use crate::domain::fact_notes::types::{ImportPath, Note};
 use crate::domain::modules::types::{Cause, Directory, GoModules, Manifest};
 use ryo_language::{ByteSpan, FileId, FilePath};
 
 /// Operations for resolving cross-file Go package import links.
 pub(crate) trait Links {
-    /// Linked imports available to manifest routes.
-    type Model: LinkProjection;
     /// Converts a `GoFileIndex` to a `FileId`.
     fn file_id(&self, place: GoFileIndex) -> FileId;
     /// Builds the package/module directory layout for a repository.
@@ -23,8 +23,7 @@ pub(crate) trait Links {
         path: &ImportPath,
     ) -> ImportOutcome<'a>;
     /// Computes all cross-file source dependencies and unlinked files for the run.
-    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules)
-    -> Self::Model;
+    fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked;
 }
 
 /// Relate unresolved imports and their spellings back to the file.

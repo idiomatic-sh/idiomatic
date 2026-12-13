@@ -89,7 +89,6 @@ fn words<'a>(
 }
 
 impl<I: ryo_language::Instruments, L: Literals> Modules for ModulesService<I, L> {
-    type Workspace = GoModules;
     fn manifestness_of(&self, path: &FilePath) -> Manifestness {
         manifestness_of(path)
     }
@@ -217,7 +216,11 @@ fn module_in<'a>(modules: &'a GoModules, directory: Directory<'_>) -> Option<&'a
         .find(|each| each.declared.module.is_some() && directory_of(&each.manifest) == directory)
 }
 
-impl ModuleProjection for GoModules {
+/// Project module rows on demand from the assembled workspace.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GoModuleProjection;
+
+impl ModuleProjection for GoModuleProjection {
     fn resolve(&self, from: Directory<'_>, relative: Relative<'_>) -> Option<Located> {
         let mut parts: Vec<Part<'_>> = from
             .0
@@ -250,8 +253,9 @@ impl ModuleProjection for GoModules {
             .map(|place| FileId::from(u32::try_from(place).unwrap_or(u32::MAX)))
     }
 
-    fn diagnoses_in(&self, files: &[FilePath]) -> Vec<Diagnosed> {
-        self.refused
+    fn diagnoses_in(&self, modules: &GoModules, files: &[FilePath]) -> Vec<Diagnosed> {
+        modules
+            .refused
             .iter()
             .filter_map(|refusal| {
                 self.file_of(files, &refusal.manifest)
@@ -266,9 +270,9 @@ impl ModuleProjection for GoModules {
             .collect()
     }
 
-    fn wirings_in(&self, files: &[FilePath]) -> Wired<Wiring> {
+    fn wirings_in(&self, modules: &GoModules, files: &[FilePath]) -> Wired<Wiring> {
         let mut rows = Vec::new();
-        for manifest in self
+        for manifest in modules
             .manifests
             .iter()
             .filter(|each| each.declared.module.is_some())
@@ -297,8 +301,8 @@ impl ModuleProjection for GoModules {
                     .and_then(|each| {
                         self.resolve(directory_of(&manifest.manifest), Relative(&each.to.0))
                     })
-                    .and_then(|directory| module_in(self, Directory(&directory.0)));
-                let named = self.manifests.iter().find(|each| {
+                    .and_then(|directory| module_in(modules, Directory(&directory.0)));
+                let named = modules.manifests.iter().find(|each| {
                     each.declared.module.as_ref() == Some(&requirement.path)
                         && each.manifest != manifest.manifest
                 });
@@ -326,7 +330,7 @@ impl ModuleProjection for GoModules {
         }
         Wired {
             rows,
-            refused: causes_of(self),
+            refused: causes_of(modules),
         }
     }
 
@@ -340,9 +344,9 @@ impl ModuleProjection for GoModules {
         }))
     }
 
-    fn holdings_in(&self, files: &[FilePath]) -> Wired<WorkspaceMembership> {
+    fn holdings_in(&self, modules: &GoModules, files: &[FilePath]) -> Wired<WorkspaceMembership> {
         let mut rows = Vec::new();
-        for workspace in self
+        for workspace in modules
             .manifests
             .iter()
             .filter(|each| each.declared.module.is_none())
@@ -350,7 +354,7 @@ impl ModuleProjection for GoModules {
             for used in &workspace.declared.uses {
                 if let Some(member) = self
                     .resolve(directory_of(&workspace.manifest), Relative(&used.0))
-                    .and_then(|directory| module_in(self, Directory(&directory.0)))
+                    .and_then(|directory| module_in(modules, Directory(&directory.0)))
                     && let (Some(workspace), Some(module)) = (
                         self.file_of(files, &workspace.manifest),
                         self.file_of(files, &member.manifest),
@@ -362,17 +366,17 @@ impl ModuleProjection for GoModules {
         }
         Wired {
             rows,
-            refused: causes_of(self),
+            refused: causes_of(modules),
         }
     }
 
-    fn placed_in(&self, files: &[FilePath]) -> Wired<FilePlacement> {
+    fn placed_in(&self, modules: &GoModules, files: &[FilePath]) -> Wired<FilePlacement> {
         let mut rows = Vec::new();
         for (place, file) in files.iter().enumerate() {
             let path = ManifestPath(file.as_ref().into());
             let mut directory = directory_of(&path);
             let owner = loop {
-                if let Some(module) = module_in(self, directory) {
+                if let Some(module) = module_in(modules, directory) {
                     break Some(module);
                 }
                 if directory.0.is_empty() {
@@ -391,7 +395,7 @@ impl ModuleProjection for GoModules {
         }
         Wired {
             rows,
-            refused: causes_of(self),
+            refused: causes_of(modules),
         }
     }
 }

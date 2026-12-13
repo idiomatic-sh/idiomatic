@@ -1,16 +1,25 @@
-//! Resolved project facts lent to manifest readers.
+//! Type-level bindings for the static manifest routes.
 
-use crate::domain::links::types::Linked;
-use ryo_language::{NameText, Symbol, Symbols};
+/// Project module rows using the provider's selected policy.
+pub(crate) trait ManifestModules {
+    /// The provider's projection of an assembled workspace.
+    type Projection: crate::domain::modules::interface::ModuleProjection;
+    /// Shared projection for this item.
+    const MODULES: Self::Projection;
+}
 
-/// Project symbol interning selected by the provider for source-free names.
-pub(crate) type ProjectName = fn(&mut Symbols, NameText<'_>) -> Symbol;
+/// Project links using the provider's selected policy.
+pub(crate) trait ManifestLinks {
+    /// The provider's projection of import metadata.
+    type Projection: crate::domain::links::interface::LinkProjection;
+    /// Shared projection for this item.
+    const LINKS: Self::Projection;
+}
 
-/// The result of resolving a single project.
-#[derive(Debug)]
-pub(crate) struct ProjectData {
-    /// Resolved imports and their workspace.
-    pub(crate) linked: Linked,
-    /// Project dictionary writer for manifest spellings.
-    pub(crate) named: ProjectName,
+/// Symbol table selected once per manifest item by the provider.
+pub(crate) trait ManifestSymbols {
+    /// The provider's project symbol operations.
+    type Table: ryo_language::SymbolTable;
+    /// The source-independent symbol table used when the item emits a row.
+    const TABLE: Self::Table;
 }

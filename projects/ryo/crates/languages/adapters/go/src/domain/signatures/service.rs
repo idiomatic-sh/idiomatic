@@ -9,7 +9,6 @@ use crate::domain::go_names::types::Unresolved;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::ReadSyntax as _;
 use crate::domain::syntax::interface::ReadWords as _;
-
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -24,17 +23,17 @@ pub(crate) struct SignaturesService<I, N, C> {
     cells: C,
     /// Selected instruments for this provider.
     instruments: I,
-    /// Selected names for this provider.
-    names: N,
+    /// Resolve function names and unnamed parameters.
+    parameter_names: N,
 }
 
 impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> SignaturesService<I, N, C> {
     /// Bind the worker instruments and readers at provider construction.
-    pub(crate) const fn new(cells: C, instruments: I, names: N) -> Self {
+    pub(crate) const fn new(instruments: I, parameter_names: N, cells: C) -> Self {
         Self {
             cells,
             instruments,
-            names,
+            parameter_names,
         }
     }
 }
@@ -208,7 +207,7 @@ impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> Signature
             let (element, name) = if declared_len == 0 {
                 (
                     tree.nodes(field).next()?,
-                    self.names.unknown(Unresolved::Unnamed),
+                    self.parameter_names.unknown(Unresolved::Unnamed),
                 )
             } else {
                 let element = tree.nodes(field).nth(offset)?;
@@ -245,7 +244,7 @@ impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> Signature
             let Some(identifier) = self.signature(tree, at).name else {
                 continue;
             };
-            let Some(name) = self.names.name_of(tree, words, identifier) else {
+            let Some(name) = self.parameter_names.name_of(tree, words, identifier) else {
                 continue;
             };
             rows.write(ryo_language::FunctionRow {

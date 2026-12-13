@@ -12,7 +12,6 @@ use crate::domain::manifests::collections::manifests::package_dependency::item::
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
 use crate::domain::manifests::interface::{LinksDemand, Manifests};
-use crate::domain::manifests::types::{ProjectData, ProjectName};
 use crate::domain::modules::interface::Modules;
 use crate::domain::modules::types::{
     GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,
@@ -46,13 +45,12 @@ pub(crate) trait ProjectPorts: Send + Sync {
 }
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
+#[derive(Debug)]
 pub(crate) struct ProjectContract<P, I, D, L, M, C> {
     /// Source link demand and declared project basenames.
     manifests: D,
     /// Project link resolution over decoded notes.
     links: L,
-    /// Project dictionary writer.
-    named: ProjectName,
     /// Identify module and workspace paths.
     modules: M,
     /// Preserve the ordered receipt for observed entries.
@@ -68,8 +66,8 @@ where
     P: ProjectPorts,
     I: ryo_language::Instruments,
     D: Manifests + Send + Sync,
-    L: Links<Model = Linked> + Send + Sync,
-    M: Modules<Workspace = GoModules> + Send + Sync,
+    L: Links + Send + Sync,
+    M: Modules + Send + Sync,
     C: ProjectContext + Send + Sync,
 {
     /// Builds `ProjectContract` over the injected `ports`.
@@ -79,14 +77,12 @@ where
         manifests: D,
         links: L,
         modules: M,
-        named: ProjectName,
         context: C,
         ports: P,
     ) -> Self {
         Self {
             manifests,
             links,
-            named,
             modules,
             context,
             instruments,
@@ -142,11 +138,11 @@ where
     P: ProjectPorts,
     I: ryo_language::Instruments,
     D: Manifests + Send + Sync,
-    L: Links<Model = Linked> + Send + Sync,
-    M: Modules<Workspace = GoModules> + Send + Sync,
+    L: Links + Send + Sync,
+    M: Modules + Send + Sync,
     C: ProjectContext + Send + Sync,
 {
-    type Derived = ProjectData;
+    type Derived = Linked;
     type PerFile = NoPerFileProject;
 
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
@@ -176,7 +172,7 @@ where
         ryo_language::ProjectEntrySource::Absent
     }
 
-    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<ProjectData>, ProjectError> {
+    fn resolve(&self, request: &ProjectRequest<'_>) -> Result<Resolved<Linked>, ProjectError> {
         let modules = self.modules(request);
         let refused = modules
             .refused
@@ -200,34 +196,27 @@ where
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            derived: ProjectData {
-                linked: derived,
-                named: self.named,
-            },
+            derived,
         })
     }
 
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<PackageDependency, ProjectData, Worker>>
+    ) -> Support<ManifestReader<PackageDependency, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
         reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency, _>()
     }
 
-    fn workspace_member<Worker>(
-        &self,
-    ) -> Support<ManifestReader<WorkspaceMember, ProjectData, Worker>>
+    fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
         reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
     }
 
-    fn source_dependency<Worker>(
-        &self,
-    ) -> Support<ManifestReader<SourceDependency, ProjectData, Worker>>
+    fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -236,7 +225,7 @@ where
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ManifestDiagnostic, ProjectData, Worker>>
+    ) -> Support<ManifestReader<ManifestDiagnostic, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -244,9 +233,7 @@ where
         )
     }
 
-    fn module_identity<Worker>(
-        &self,
-    ) -> Support<ManifestReader<ModuleIdentity, ProjectData, Worker>>
+    fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -255,23 +242,21 @@ where
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ProjectNamespaceMembership, ProjectData, Worker>>
+    ) -> Support<ManifestReader<ProjectNamespaceMembership, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
         absent(AbsenceCause::NotYetRead)
     }
 
-    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, ProjectData, Worker>>
+    fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
         reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
     }
 
-    fn analyzed_source<Worker>(
-        &self,
-    ) -> Support<ManifestReader<AnalyzedSource, ProjectData, Worker>>
+    fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -287,8 +272,8 @@ where
     P: ProjectPorts,
     I: ryo_language::Instruments,
     D: Manifests + Send + Sync,
-    L: Links<Model = Linked> + Send + Sync,
-    M: Modules<Workspace = GoModules> + Send + Sync,
+    L: Links + Send + Sync,
+    M: Modules + Send + Sync,
     C: ProjectContext + Send + Sync,
 {
     type AnalyzedSource = AnalyzedSourceItem;

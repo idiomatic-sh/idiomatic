@@ -5,14 +5,23 @@ use super::types::AstField;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::types::Kind;
 use ryo_language::{FieldCode, NameText, Position, field_code_from_le_bytes};
 use strum::IntoEnumIterator as _;
 
 /// Go's field vocabulary.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RolesService;
+#[derive(Clone, Debug)]
+pub(crate) struct RolesService<I> {
+    /// Kit shared with the field classifier.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> RolesService<I> {
+    /// Bind field projection to the provider.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 
 impl From<AstField> for FieldCode {
     fn from(field: AstField) -> Self {
@@ -96,8 +105,7 @@ impl From<AstField> for FieldCode {
         field_code_from_le_bytes(ordinal.to_le_bytes())
     }
 }
-impl Roles for RolesService {
-    type Writer<I: ryo_language::Instruments> = super::types::RoleClassifier<I>;
+impl<I: ryo_language::Instruments> Roles for RolesService<I> {
     fn field_name(&self, field: AstField) -> NameText<'static> {
         NameText::from(<&'static str>::from(field))
     }
@@ -132,12 +140,6 @@ impl Roles for RolesService {
             .take_while(move |each| Some(*each) != declared)
             .filter(|each| tree.kind(*each) == Kind::Node(Node::Ident))
     }
-}
-
-impl<I> super::interface::WriteFields for super::types::RoleClassifier<I>
-where
-    I: ryo_language::Instruments,
-{
     fn write_fields<K>(
         &self,
         tree: &mut ryo_language::FileTreeWriter<'_, K>,

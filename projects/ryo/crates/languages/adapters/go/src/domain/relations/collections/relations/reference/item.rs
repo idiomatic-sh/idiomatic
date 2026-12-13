@@ -5,7 +5,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
-use crate::domain::relations::interface::ReadViewsSlots;
+use crate::domain::relations::interface::ReferenceReaders;
 use crate::domain::slots::interface::Slots as _;
 use ryo_language::Reference;
 
@@ -13,7 +13,7 @@ use ryo_language::Reference;
 pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ReferenceItem<I> => Reference, file('f, GoFile<'f, I>) readers(readers: ReadViewsSlots) |file, words, rows| {
+    ReferenceItem<I> => Reference, file('f, GoFile<'f, I>) readers(readers: ReferenceReaders) |file, words, rows| {
         let words = readers.views().words(words, file.scratch);
         readers.slots().reference_rows(&file.tree, &words, rows);
     }

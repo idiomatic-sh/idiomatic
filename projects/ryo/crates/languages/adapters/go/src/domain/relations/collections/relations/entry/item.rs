@@ -8,7 +8,7 @@ use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames as _;
 use crate::domain::modules::interface::Modules as _;
-use crate::domain::relations::interface::ReadViewsNamesModules;
+use crate::domain::relations::interface::EntryReaders;
 use crate::domain::syntax::interface::ReadSyntax as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -20,7 +20,7 @@ use ryo_language::{
 pub(crate) struct EntryItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem<I> => Entry, file('f, GoFile<'f, I>) readers(readers: ReadViewsNamesModules) |file, words, rows| {
+    EntryItem<I> => Entry, file('f, GoFile<'f, I>) readers(readers: EntryReaders) |file, words, rows| {
         /// One row of the relation.
         type Row = <Entry as RelationsItem>::Row;
         let tree = file.tree;

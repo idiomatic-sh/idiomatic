@@ -17,25 +17,34 @@ use crate::domain::field_classification::{
     interface::FieldClassification, service::FieldClassificationService,
 };
 use crate::domain::relations::interface::FileReaders;
-use crate::domain::roles::interface::Roles;
+
 use domain::assignments::service::AssignmentsService;
 use domain::constraints::service::ConstraintsService;
 use domain::definitions::service::DefinitionsService;
 use domain::go_names::service::GoNamesService;
+use domain::links::service::GoLinkProjection;
 use domain::literals::service::LiteralsService;
+use domain::manifests::collections::manifests::{
+    file_package::item::FilePackageItem, workspace_member::item::WorkspaceMemberItem,
+};
+use domain::manifests::collections::manifests::{
+    manifest_diagnostic::item::ManifestDiagnosticItem,
+    package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
+};
+use domain::manifests::types::{ManifestLinks, ManifestModules, ManifestSymbols};
+use domain::modules::service::GoModuleProjection;
 use domain::scopes::service::ScopesService;
 use domain::signatures::service::SignaturesService;
 use domain::slots::service::SlotsService;
 use domain::specs::service::SpecsService;
-use ryo_language::SymbolTable as _;
 
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::roles::service::RolesService;
 use crate::domain::siblings::service::SiblingsService;
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
-use crate::inbound::use_cases::walk::service::WalkService;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::inbound::use_cases::walk::{service::GoVocabularyService, use_case::GoWalk};
 use crate::outbound::manifest_reading::factory::gomod;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
@@ -44,6 +53,42 @@ use crate::outbound::syntax::factory::tree_sitter_go;
 use domain::links::service::LinksService;
 use domain::modules::service::ModulesService;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
+
+/// Bind each static route to the same project dictionary implementation.
+macro_rules! project_symbols {
+    ($($item:ident),+ $(,)?) => {
+        $(impl ManifestSymbols for $item {
+            type Table = ryo_language::SymbolTableService;
+            const TABLE: Self::Table = ryo_language::SymbolTableService;
+        })+
+    };
+}
+project_symbols!(
+    ManifestDiagnosticItem,
+    PackageDependencyItem,
+    SourceDependencyItem
+);
+
+/// Bind static module readers independently of the workspace data.
+macro_rules! project_modules {
+    ($($item:ident),+ $(,)?) => {
+        $(impl ManifestModules for $item {
+            type Projection = GoModuleProjection;
+            const MODULES: Self::Projection = GoModuleProjection;
+        })+
+    };
+}
+project_modules!(
+    ManifestDiagnosticItem,
+    PackageDependencyItem,
+    FilePackageItem,
+    WorkspaceMemberItem
+);
+
+impl ManifestLinks for SourceDependencyItem {
+    type Projection = GoLinkProjection;
+    const LINKS: Self::Projection = GoLinkProjection;
+}
 
 /// Production project environment wiring Go's manifest reader and notes codec.
 #[derive(Debug)]
@@ -117,14 +162,39 @@ where
     I: Instruments,
 {
     let siblings = SiblingsService::new(instruments.clone());
-    let writer: <RolesService as Roles>::Writer<I> = domain::roles::types::RoleClassifier {
-        instruments: instruments.clone(),
-    };
-    FieldClassificationService::new(instruments, siblings, writer)
+    FieldClassificationService::new(
+        instruments.clone(),
+        siblings,
+        RolesService::new(instruments),
+    )
 }
 
+/// Typed walk selected by both registration and linking.
+type ProviderWalk<I, L, S, N, F> = GoWalk<
+    I,
+    WalkPorts<
+        S,
+        N,
+        F,
+        domain::language::service::LanguageService<I>,
+        domain::modfile::service::ModfileService<I>,
+        FileViewService<I, ryo_language::CellsService>,
+        FactNotesService<I, Names<I, L>>,
+        ryo_language::FillService<I, ryo_language::CatalogService, BoundReaders<I, L>>,
+        GoVocabularyService<I>,
+    >,
+>;
+
 /// Build all walk readers over the same literal decoder.
-fn build_walk<I>(instruments: I) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+fn build_walk<I>(
+    instruments: I,
+) -> ProviderWalk<
+    I,
+    LiteralsService<I>,
+    impl outbound::syntax::interface::SyntaxPort,
+    impl NotesPort,
+    impl FieldClassification + Send + Sync,
+>
 where
     I: Instruments,
 {
@@ -135,19 +205,23 @@ where
 fn walk_over<I, L>(
     instruments: I,
     literals: L,
-) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+) -> ProviderWalk<
+    I,
+    L,
+    impl outbound::syntax::interface::SyntaxPort,
+    impl NotesPort,
+    impl FieldClassification + Send + Sync,
+>
 where
     I: Instruments,
     L: domain::literals::interface::Literals + Clone + Send + Sync + 'static,
 {
     let readers = build_readers(instruments.clone(), literals);
     let views = readers.views.clone();
-    let roles = readers.roles;
     let names = readers.names.clone();
-    WalkService::new(
-        instruments.clone(),
-        WalkPorts {
-            roles,
+    GoWalk {
+        instruments: instruments.clone(),
+        ports: WalkPorts {
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
@@ -168,9 +242,9 @@ where
                 facts: FactNotesService::new(instruments.clone(), names),
                 codec: postcard(instruments.clone()),
             },
-            vocabulary: domain::syntax::service::SyntaxService::new(instruments),
+            vocabulary: GoVocabularyService::new(instruments),
         },
-    )
+    }
 }
 
 /// Linked name policy.
@@ -181,7 +255,7 @@ type BoundDefinitions<I, L> = DefinitionsService<
     I,
     AssignmentsService<I, Names<I, L>, ScopesService<I, ryo_language::CellsService>>,
     Names<I, L>,
-    RolesService,
+    RolesService<I>,
     ScopesService<I, ryo_language::CellsService>,
     SignaturesService<I, Names<I, L>, ryo_language::CellsService>,
     SpecsService<I, Names<I, L>, ryo_language::CellsService>,
@@ -200,7 +274,7 @@ type BoundReaders<I, L> = FileReaders<
     Names<I, L>,
     BoundSlots<I, L>,
     SpecsService<I, Names<I, L>, ryo_language::CellsService>,
-    RolesService,
+    RolesService<I>,
     SignaturesService<I, Names<I, L>, ryo_language::CellsService>,
     ScopesService<I, ryo_language::CellsService>,
     ConstraintsService<I>,
@@ -213,8 +287,9 @@ where
     I: Instruments,
     L: domain::literals::interface::Literals + Clone + Send + Sync + 'static,
 {
-    let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
-    let scopes = ScopesService::new(ryo_language::CellsService, instruments.clone());
+    let cells = ryo_language::CellsService;
+    let views = FileViewService::new(instruments.clone(), cells);
+    let scopes = ScopesService::new(instruments.clone(), cells);
     let names = GoNamesService::new(
         instruments.clone(),
         scopes.clone(),
@@ -222,22 +297,14 @@ where
         ryo_language::TermsService,
     );
     let assignments = AssignmentsService::new(instruments.clone(), names.clone(), scopes.clone());
-    let signatures = SignaturesService::new(
-        ryo_language::CellsService,
-        instruments.clone(),
-        names.clone(),
-    );
-    let specs = SpecsService::new(
-        ryo_language::CellsService,
-        instruments.clone(),
-        names.clone(),
-    );
-    let roles = RolesService;
+    let signatures = SignaturesService::new(instruments.clone(), names.clone(), cells);
+    let specs = SpecsService::new(instruments.clone(), names.clone(), cells);
+    let roles = RolesService::new(instruments.clone());
     let definitions = DefinitionsService::new(
         instruments.clone(),
         assignments,
         names.clone(),
-        roles,
+        roles.clone(),
         scopes.clone(),
         signatures.clone(),
         specs.clone(),
@@ -258,10 +325,7 @@ where
         roles,
         constraints: ConstraintsService::new(instruments.clone()),
         modules: ModulesService::new(instruments.clone(), literals),
-        diagnostics: ryo_language::DiagnosticRowsService::new(
-            ryo_language::CellsService,
-            instruments,
-        ),
+        diagnostics: ryo_language::DiagnosticRowsService::new(cells, instruments),
     }
 }
 
@@ -291,13 +355,6 @@ where
         domain::manifests::service::ManifestsService::new(instruments),
         links,
         modules,
-        |symbols, text| {
-            ryo_language::SymbolTableService.intern_derived(
-                symbols,
-                ryo_language::ByteSlice::from(&[][..]),
-                text,
-            )
-        },
         ryo_language::ProjectContextService,
         ports,
     )

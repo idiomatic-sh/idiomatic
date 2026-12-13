@@ -6,14 +6,14 @@
 use crate::domain::definitions::interface::Definitions as _;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
-use crate::domain::relations::interface::ReadViewsDefinitions;
+use crate::domain::relations::interface::DefinitionReaders;
 use ryo_language::Defines;
 
 /// The reader the `parse` contract hands the `defines` relation to, which reads its rows from a file's tree.
 pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    DefinesItem<I> => Defines, file('f, GoFile<'f, I>) readers(readers: ReadViewsDefinitions) |file, words, rows| {
+    DefinesItem<I> => Defines, file('f, GoFile<'f, I>) readers(readers: DefinitionReaders) |file, words, rows| {
         let words = readers.views().words(words, file.scratch);
         readers.definitions().defines_rows(&file.tree, &words, rows);
     }

@@ -4,7 +4,7 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
 use crate::domain::go_names::interface::GoNames as _;
-use crate::domain::relations::interface::ReadViewsNames;
+use crate::domain::relations::interface::NameReaders;
 use crate::domain::syntax::interface::ReadSyntax as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -15,7 +15,7 @@ use ryo_language::{Comment, RelationsItem, TreeRead as _};
 pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    CommentItem<I> => Comment, file('f, GoFile<'f, I>) readers(readers: ReadViewsNames) |file, words, rows| {
+    CommentItem<I> => Comment, file('f, GoFile<'f, I>) readers(readers: NameReaders) |file, words, rows| {
         /// One row of the relation.
         type Row = <Comment as RelationsItem>::Row;
         let tree = file.tree;

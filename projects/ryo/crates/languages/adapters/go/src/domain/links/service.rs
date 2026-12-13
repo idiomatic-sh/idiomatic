@@ -63,7 +63,6 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
 }
 
 impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
-    type Model = Linked;
     fn file_id(&self, place: GoFileIndex) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
@@ -212,7 +211,11 @@ impl<I: ryo_language::Instruments, M: Modules> Links for LinksService<I, M> {
     }
 }
 
-impl LinkProjection for Linked {
+/// Project import spans and unresolved-file diagnostics.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GoLinkProjection;
+
+impl LinkProjection for GoLinkProjection {
     fn link_span(&self, link: &PackageImportLink) -> ByteSpan {
         ByteSpan {
             start: link.start,

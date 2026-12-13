@@ -9,7 +9,6 @@ use crate::domain::go_names::types::{Dottedness, Unresolved};
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes;
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::Position;

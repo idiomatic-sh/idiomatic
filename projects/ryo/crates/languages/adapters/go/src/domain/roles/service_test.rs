@@ -1,7 +1,7 @@
 //! Tests for `RolesService`.
 
 use super::interface::Roles as _;
-use super::service::RolesService;
+
 use super::types::AstField;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -32,7 +32,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(field: Input) -> Value {
     let code = u16::from(ryo_language::FieldCode::from(field));
-    let name = <&'static str>::from(RolesService.field_name(field));
+    let name = <&'static str>::from(
+        crate::fixtures::contracts::readers()
+            .roles
+            .field_name(field),
+    );
     (code, name)
 }
 

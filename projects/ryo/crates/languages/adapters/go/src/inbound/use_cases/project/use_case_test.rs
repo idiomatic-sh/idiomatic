@@ -177,9 +177,9 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
     })?;
     Ok((
         contract.manifests().len(),
-        resolved.derived.linked.modules.manifests.len(),
+        resolved.derived.modules.manifests.len(),
         resolved.refused.len(),
-        resolved.derived.linked.analyzed.len(),
+        resolved.derived.analyzed.len(),
     ))
 }
 

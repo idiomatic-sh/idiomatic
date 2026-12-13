@@ -2,7 +2,6 @@
 //! are Go, has the syntax port walk a file into the file tree writer (a module's `go.mod` is read by
 //! the language itself), classifies written field roles, and lends the file to `ParsedVisit`.
 
-use super::service::WalkService;
 use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::field_classification::interface::FieldClassification;
@@ -29,6 +28,15 @@ use ryo_language::{
 };
 use strum::EnumCount as _;
 
+/// Go walk over its linked provider's reader graph.
+#[derive(Debug)]
+pub(crate) struct GoWalk<I, P> {
+    /// Instruments shared with the relation dispatcher.
+    pub(crate) instruments: I,
+    /// Linked walk dependencies.
+    pub(crate) ports: P,
+}
+
 /// Collaborators lent together when a walk is asked for project notes.
 #[derive(Debug)]
 pub(crate) struct WalkNotes<N, A> {
@@ -40,9 +48,7 @@ pub(crate) struct WalkNotes<N, A> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, F, L, M, V, A, D, R, K> {
-    /// Field vocabulary for the linked provider.
-    pub(crate) roles: R,
+pub(crate) struct WalkPorts<S, N, F, L, M, V, A, D, K> {
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
     /// Assigns grammar roles once the complete tree is available.
@@ -97,8 +103,7 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D, R, K> WalkUseCase
-    for WalkService<I, WalkPorts<S, N, F, L, M, V, A, D, R, K>>
+impl<S, N, I, F, L, M, V, A, D, K> WalkUseCase for GoWalk<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

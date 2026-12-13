@@ -4,7 +4,7 @@
 
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
-use crate::domain::relations::interface::ReadViewsSignatures;
+use crate::domain::relations::interface::SignatureReaders;
 use crate::domain::signatures::interface::Signatures as _;
 use ryo_language::Parameter;
 
@@ -12,7 +12,7 @@ use ryo_language::Parameter;
 pub(crate) struct ParameterItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ParameterItem<I> => Parameter, file('f, GoFile<'f, I>) readers(readers: ReadViewsSignatures) |file, words, rows| {
+    ParameterItem<I> => Parameter, file('f, GoFile<'f, I>) readers(readers: SignatureReaders) |file, words, rows| {
         let words = readers.views().words(words, file.scratch);
         readers.signatures().parameter_rows(&file.tree, &words, rows);
     }

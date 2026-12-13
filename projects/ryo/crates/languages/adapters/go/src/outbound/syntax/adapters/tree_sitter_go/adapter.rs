@@ -15,11 +15,11 @@ use crate::domain::grammar::interface::Grammar;
 use crate::domain::grammar::types::{
     ByteIndex, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
+use crate::domain::modfile::interface::Output;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::Pieces;
 use crate::domain::pieces::types::AstPieces;
-use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapes;
@@ -162,7 +162,11 @@ fn records<'a>(
 /// The library's tree of a file as plain data in the words of Go, and what the library says of it, in the order it meets the nodes.
 #[cfg(test)]
 pub(super) fn concrete(text: GoText<'_>) -> Option<crate::domain::grammar::types::Concrete<'_>> {
-    let tree = parser().ok()?.parse(text.0, None)?;
+    let mut parser = match parser() {
+        Ok(parser) => parser,
+        Err(error) => panic!("Go test grammar setup failed: {error}"),
+    };
+    let tree = parser.parse(text.0, None)?;
     let mut nodes = Vec::new();
     let mut open = Vec::new();
     Some(

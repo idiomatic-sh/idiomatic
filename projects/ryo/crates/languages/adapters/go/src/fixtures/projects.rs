@@ -2,7 +2,7 @@
 //! items of a manifest relation: every row the item writes, each with every column shown, and the causes for which the item says the
 //! relation is read only in part.
 
-use crate::domain::manifests::types::ProjectData;
+use crate::domain::links::types::Linked;
 use crate::fixtures::contracts::{project, walk};
 use ryo_language::FileSources as _;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -255,7 +255,7 @@ pub(crate) fn notes_from(
 pub(crate) fn reading<Item>(files: &'static [(&'static str, &'static str)]) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = ProjectData>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let wanted = [Relation::SourceDependency, Relation::AnalyzedSource];
@@ -269,7 +269,7 @@ pub(crate) fn read_requested<Item>(
 ) -> Reading
 where
     <Item::Relation as ryo_language::RelationsItem>::Row: Show,
-    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = ProjectData>,
+    Item: ManifestItem<crate::fixtures::contract::QuietKit, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let mut sorted: Vec<(&str, &str)> = files.to_vec();

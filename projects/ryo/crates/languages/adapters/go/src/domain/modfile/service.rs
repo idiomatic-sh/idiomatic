@@ -5,7 +5,7 @@ use super::interface::Modfile;
 use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
-use crate::domain::syntax::interface::Output;
+use crate::domain::modfile::interface::Output;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{ByteSlice, Count, FieldCode, NameText, Offset, TreeWrite as _};
@@ -42,7 +42,7 @@ pub(crate) struct ModfileService<I> {
     instruments: I,
 }
 
-impl<I> ModfileService<I> {
+impl<I: ryo_language::Instruments> ModfileService<I> {
     /// Binds the provider's measuring kit.
     #[must_use = "returns a module reader"]
     pub(crate) const fn new(instruments: I) -> Self {

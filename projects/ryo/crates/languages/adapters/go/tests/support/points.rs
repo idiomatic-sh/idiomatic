@@ -282,6 +282,7 @@ fn check_batches<const N: usize>(
         Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer, FillExtent,
     };
 
+    let tree_log = PointLog::default();
     let log = PointLog::default();
     let linked = ryo_go::linked(log.clone()).map_err(|err| err.to_string())?;
     let request = VisitRequest {
@@ -300,7 +301,9 @@ fn check_batches<const N: usize>(
         .open()
         .visit(
             request,
-            &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone())),
+            &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+                tree_log.clone(),
+            )),
             &mut Symbols::default(),
             &mut |file, _| {
                 for ((relation, ..), count) in batches.into_iter().zip(counts) {
@@ -340,7 +343,15 @@ fn check_batches<const N: usize>(
         )
         .map_err(|err| format!("file batch walk failed: {err:?}"))?;
     let events = log.snapshot()?;
+    let tree_events = tree_log.snapshot()?;
     for (_, point, item) in batches {
+        assert!(
+            tree_events.iter().all(|event| {
+                let (Event::Enter(name) | Event::Leave(name, _)) = event;
+                *name != point && *name != item
+            }),
+            "reader {point} used file tree instrumentation"
+        );
         assert_batch_boundaries(&events, point, item);
     }
     Ok(())

@@ -11,7 +11,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes;
 use crate::domain::syntax::interface::ReadSyntax as _;
 use crate::domain::syntax::interface::ReadWords as _;
-
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, LINE_COMMENT};

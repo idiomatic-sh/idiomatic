@@ -1,6 +1,11 @@
 //! The `modules` service's cases: which manifest a path is, how a relative directory is resolved, which module a file is in, which
 //! modules require which, and which a workspace holds.
 
+use crate::domain::manifests::collections::manifests::{
+    file_package::item::FilePackageItem, package_dependency::item::PackageDependencyItem,
+    workspace_member::item::WorkspaceMemberItem,
+};
+use crate::domain::manifests::types::ManifestModules as _;
 use ryo_language::FilePath;
 
 use super::interface::{ModuleProjection as _, Modules as _};
@@ -161,7 +166,7 @@ fn manifest_kind(path: &str) -> String {
 fn answer(question: Input) -> String {
     match question {
         Question::Manifest(path) => manifest_kind(path),
-        Question::Resolve(from, relative) => GoModules::default()
+        Question::Resolve(from, relative) => PackageDependencyItem::MODULES
             .resolve(Directory(from), Relative(relative))
             .map_or_else(|| "none".to_owned(), |located| located.0),
         Question::Assembly => assembly(),
@@ -180,8 +185,8 @@ fn answer(question: Input) -> String {
                 "tools/gen/gen.go",
                 "docs/readme.md",
             ]);
-            modules
-                .placed_in(&listed)
+            FilePackageItem::MODULES
+                .placed_in(&modules, &listed)
                 .rows
                 .iter()
                 .map(|each| format!("{}:{}", u32::from(each.path), u32::from(each.module)))
@@ -210,8 +215,8 @@ fn answer(question: Input) -> String {
                 refused: Vec::new(),
             };
             let listed = files(&["app/go.mod", "core/go.mod", "tools/go.mod"]);
-            modules
-                .wirings_in(&listed)
+            PackageDependencyItem::MODULES
+                .wirings_in(&modules, &listed)
                 .rows
                 .iter()
                 .map(|each| {
@@ -225,7 +230,9 @@ fn answer(question: Input) -> String {
                         u32::from(each.source),
                         each.path.0,
                         each.origin,
-                        modules.replacement_text(each.replacement.as_ref()).0
+                        PackageDependencyItem::MODULES
+                            .replacement_text(each.replacement.as_ref())
+                            .0
                     )
                 })
                 .collect::<Vec<_>>()
@@ -239,8 +246,8 @@ fn answer(question: Input) -> String {
                 refused: Vec::new(),
             };
             let listed = files(&["go.work", "app/go.mod"]);
-            modules
-                .holdings_in(&listed)
+            WorkspaceMemberItem::MODULES
+                .holdings_in(&modules, &listed)
                 .rows
                 .iter()
                 .map(|each| {

@@ -42,45 +42,76 @@ macro_rules! readers {
 }
 
 readers! {
-ReadViews => views: FileView,
-ReadDefinitions => definitions: Definitions,
-ReadNames => names: GoNames,
-ReadSlots => slots: Slots,
-ReadSpecs => specs: Specs,
-ReadRoles => roles: Roles,
-ReadSignatures => signatures: Signatures,
-ReadScopes => scopes: Scopes,
-ReadConstraints => constraints: Constraints,
-ReadModules => modules: Modules,
-ReadDiagnostics => diagnostics: DiagnosticRows,
+    ReadViews => views: FileView,
+    ReadDefinitions => definitions: Definitions,
+    ReadNames => names: GoNames,
+    ReadSlots => slots: Slots,
+    ReadSpecs => specs: Specs,
+    ReadRoles => roles: Roles,
+    ReadSignatures => signatures: Signatures,
+    ReadScopes => scopes: Scopes,
+    ReadConstraints => constraints: Constraints,
+    ReadModules => modules: Modules,
+    ReadDiagnostics => diagnostics: DiagnosticRows,
 }
 /// Module mapping rows and node identifiers.
-pub(crate) trait ReadViewsModules: ReadViews + ReadModules {}
-impl<T: ReadViews + ReadModules> ReadViewsModules for T {}
+pub(crate) trait MappingReaders: ReadViews + ReadModules {}
+impl<T: ReadViews + ReadModules> MappingReaders for T {}
 /// Combined projections for views, definitions.
-pub(crate) trait ReadViewsDefinitions: ReadViews + ReadDefinitions {}
-impl<T: ReadViews + ReadDefinitions> ReadViewsDefinitions for T {}
+pub(crate) trait DefinitionReaders: ReadViews + ReadDefinitions {}
+impl<T: ReadViews + ReadDefinitions> DefinitionReaders for T {}
 /// Combined projections for views, names.
-pub(crate) trait ReadViewsNames: ReadViews + ReadNames {}
-impl<T: ReadViews + ReadNames> ReadViewsNames for T {}
+pub(crate) trait NameReaders: ReadViews + ReadNames {}
+impl<T: ReadViews + ReadNames> NameReaders for T {}
 /// Combined projections for views, constraints.
-pub(crate) trait ReadViewsConstraints: ReadViews + ReadConstraints {}
-impl<T: ReadViews + ReadConstraints> ReadViewsConstraints for T {}
+pub(crate) trait DirectiveReaders: ReadViews + ReadConstraints {}
+impl<T: ReadViews + ReadConstraints> DirectiveReaders for T {}
 /// Combined projections for views, names, modules.
-pub(crate) trait ReadViewsNamesModules: ReadViews + ReadNames + ReadModules {}
-impl<T: ReadViews + ReadNames + ReadModules> ReadViewsNamesModules for T {}
+pub(crate) trait EntryReaders: ReadViews + ReadNames + ReadModules {}
+impl<T: ReadViews + ReadNames + ReadModules> EntryReaders for T {}
 /// Combined projections for views, signatures.
-pub(crate) trait ReadViewsSignatures: ReadViews + ReadSignatures {}
-impl<T: ReadViews + ReadSignatures> ReadViewsSignatures for T {}
+pub(crate) trait SignatureReaders: ReadViews + ReadSignatures {}
+impl<T: ReadViews + ReadSignatures> SignatureReaders for T {}
 /// Combined projections for views, names, roles, signatures.
-pub(crate) trait ReadViewsNamesRolesSignatures:
+pub(crate) trait InheritanceReaders:
     ReadViews + ReadNames + ReadRoles + ReadSignatures
 {
 }
-impl<T: ReadViews + ReadNames + ReadRoles + ReadSignatures> ReadViewsNamesRolesSignatures for T {}
+impl<T: ReadViews + ReadNames + ReadRoles + ReadSignatures> InheritanceReaders for T {}
 /// Combined projections for views, slots.
-pub(crate) trait ReadViewsSlots: ReadViews + ReadSlots {}
-impl<T: ReadViews + ReadSlots> ReadViewsSlots for T {}
+pub(crate) trait ReferenceReaders: ReadViews + ReadSlots {}
+impl<T: ReadViews + ReadSlots> ReferenceReaders for T {}
 /// Combined projections for views, specs.
-pub(crate) trait ReadViewsSpecs: ReadViews + ReadSpecs {}
-impl<T: ReadViews + ReadSpecs> ReadViewsSpecs for T {}
+pub(crate) trait ResolutionReaders: ReadViews + ReadSpecs {}
+impl<T: ReadViews + ReadSpecs> ResolutionReaders for T {}
+
+/// All readers available to the dispatcher and vocabulary of the linked walk.
+pub(crate) trait Relations:
+    MappingReaders
+    + DefinitionReaders
+    + NameReaders
+    + DirectiveReaders
+    + EntryReaders
+    + SignatureReaders
+    + InheritanceReaders
+    + ReferenceReaders
+    + ResolutionReaders
+    + ReadScopes
+    + ReadDiagnostics
+{
+}
+impl<
+    T: MappingReaders
+        + DefinitionReaders
+        + NameReaders
+        + DirectiveReaders
+        + EntryReaders
+        + SignatureReaders
+        + InheritanceReaders
+        + ReferenceReaders
+        + ResolutionReaders
+        + ReadScopes
+        + ReadDiagnostics,
+> Relations for T
+{
+}

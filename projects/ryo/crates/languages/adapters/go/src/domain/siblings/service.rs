@@ -4,7 +4,6 @@ use super::interface::Siblings;
 use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{Count, Position};

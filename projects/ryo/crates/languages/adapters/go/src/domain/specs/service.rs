@@ -6,7 +6,6 @@ use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNames;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
@@ -26,7 +25,7 @@ pub(crate) struct SpecsService<I, N, C> {
 
 impl<C: ryo_language::Cells, I: ryo_language::Instruments, N: GoNames> SpecsService<I, N, C> {
     /// Bind the worker instruments and readers at provider construction.
-    pub(crate) const fn new(cells: C, instruments: I, names: N) -> Self {
+    pub(crate) const fn new(instruments: I, names: N, cells: C) -> Self {
         Self {
             cells,
             instruments,

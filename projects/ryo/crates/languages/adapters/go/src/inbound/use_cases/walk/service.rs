@@ -2,7 +2,8 @@
 //! fills it from a walked file (its `fills!` item), or why it is absent; and the names Go states for
 //! the whole run: its kinds and its fields. Go's fillers write no fixed name.
 
-use super::use_case::{WalkNotes, WalkPorts};
+use super::use_case::{GoWalk, WalkNotes, WalkPorts};
+use crate::domain::extras::types::Extra;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::file_view::types::{GoFile, GoWalkFile};
 use crate::domain::language::types::GoFileKind;
@@ -16,29 +17,69 @@ use crate::domain::relations::collections::relations::{
     static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem,
 };
-use crate::domain::roles::interface::Roles;
+use crate::domain::relations::interface::{ReadRoles as _, Relations};
+use crate::domain::roles::interface::Roles as _;
 use crate::domain::syntax::interface::Syntax;
+use crate::domain::syntax::{
+    interface::ReadSyntax,
+    service::{kind_names, kind_of},
+    types::Kind,
+};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
     FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
-    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, WalkVocabulary,
 };
 
 use ryo_language::require_fill_rows;
 
-/// A registered walk and its typed relation dispatcher.
+/// Grammar vocabulary for the linked provider.
 #[derive(Debug)]
-pub(crate) struct WalkService<I, P> {
-    /// The selected provider kit.
-    pub(super) instruments: I,
-    /// File and relation readers.
-    pub(super) ports: P,
+pub(crate) struct GoVocabularyService<I> {
+    /// Instruments used to build the vocabulary.
+    instruments: I,
 }
-impl<I: ryo_language::Instruments, P> WalkService<I, P> {
-    /// Bind the walk to the provider.
-    pub(crate) const fn new(instruments: I, ports: P) -> Self {
-        Self { instruments, ports }
+
+impl<I: ryo_language::Instruments> GoVocabularyService<I> {
+    /// Bind the vocabulary to the provider's kit.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> Syntax for GoVocabularyService<I> {
+    fn completeness<'f>(&self, tree: impl ReadSyntax<'f>) -> FileCompleteness {
+        let coverage = if usize::from(tree.errors()) == 0 {
+            SyntaxCompleteness::Complete
+        } else {
+            SyntaxCompleteness::Incomplete
+        };
+        FileCompleteness {
+            syntax: coverage,
+            lexical: coverage,
+        }
+    }
+    fn names(&self) -> ryo_language::WalkKinds {
+        kind_names(&self.instruments)
+    }
+    fn spells(&self, kind: KindBits) -> TextCarriage {
+        if matches!(
+            kind_of(kind),
+            Kind::Token(_)
+                | Kind::Extra(
+                    Extra::Whitespace
+                        | Extra::Error
+                        | Extra::ModWord
+                        | Extra::ModLParen
+                        | Extra::ModRParen
+                        | Extra::ModComment
+                )
+        ) {
+            TextCarriage::Carries
+        } else {
+            TextCarriage::Omitted
+        }
     }
 }
 
@@ -180,28 +221,6 @@ macro_rules! each_absent {
     };
 }
 
-/// Computes `FileCompleteness` for one Go file from its finished syntax tree.
-fn file_completeness(file: &GoFile<'_, impl ryo_language::Instruments>) -> FileCompleteness {
-    let said = if usize::from(file.tree.table.syntax_error_count()) == 0 {
-        SyntaxCompleteness::Complete
-    } else {
-        SyntaxCompleteness::Incomplete
-    };
-    FileCompleteness {
-        syntax: said,
-        lexical: said,
-    }
-}
-
-/// Computes `FillCompleteness` for one Go file: complete iff syntax is complete.
-fn file_fills_are_complete(file: &GoFile<'_, impl ryo_language::Instruments>) -> FillCompleteness {
-    if file_completeness(file).syntax == SyntaxCompleteness::Complete {
-        FillCompleteness::Complete
-    } else {
-        FillCompleteness::Incomplete
-    }
-}
-
 /// Answers static coverage for every catalog relation in Go.
 const fn go_coverage(relation: Relation) -> Coverage {
     match relation {
@@ -297,11 +316,10 @@ const fn go_coverage(relation: Relation) -> Coverage {
     }
 }
 
-impl<S, N, I, F, L, M, V, A, D, R, K> Fillers
-    for WalkService<I, WalkPorts<S, N, F, L, M, V, A, D, R, K>>
+impl<S, N, I, F, L, M, V, A, D, K> Fillers for GoWalk<I, WalkPorts<S, N, F, L, M, V, A, D, K>>
 where
     K: Syntax + Send + Sync + 'static,
-    R: Roles + Send + Sync + 'static,
+    D::Readers: Relations,
     D: ProviderRelations<I> + Send + Sync + 'static,
     S: Send + Sync + 'static,
     F: Send + Sync + 'static,
@@ -328,7 +346,7 @@ where
     each_absent!(absent);
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        file_completeness(&file.file)
+        self.ports.vocabulary.completeness(file.file.tree)
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
@@ -336,7 +354,11 @@ where
     }
 
     fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
-        file_fills_are_complete(&file.file)
+        if self.completeness(file).syntax == SyntaxCompleteness::Complete {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
     }
 
     fn named<Sink>(&self) -> ryo_language::NamedFills<Self, Sink>
@@ -368,9 +390,11 @@ where
             kinds: self.ports.vocabulary.names(),
             fields: FieldNames(
                 self.ports
-                    .roles
+                    .fills
+                    .readers()
+                    .roles()
                     .fields()
-                    .map(|field| self.ports.roles.field_name(field))
+                    .map(|field| self.ports.fills.readers().roles().field_name(field))
                     .collect(),
             ),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),

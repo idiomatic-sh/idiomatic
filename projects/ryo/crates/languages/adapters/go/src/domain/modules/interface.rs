@@ -1,9 +1,9 @@
 //! Contract for the `modules` domain concept.
 
 use super::types::{
-    Diagnosed, Directory, FilePlacement, Located, Manifest, ManifestPath, ManifestRefusal,
-    Manifestness, ModuleMapping, Relative, Replacement, Replacing, RequiredLine, Wired, Wiring,
-    WorkspaceMembership,
+    Diagnosed, Directory, FilePlacement, GoModules, Located, Manifest, ManifestPath,
+    ManifestRefusal, Manifestness, ModuleMapping, Relative, Replacement, Replacing, RequiredLine,
+    Wired, Wiring, WorkspaceMembership,
 };
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::literals::types::Unquoted;
@@ -11,8 +11,6 @@ use ryo_language::{FileId, FilePath, Position};
 
 /// Operations over Go module/workspace manifests and `go.mod` trees.
 pub(crate) trait Modules {
-    /// Assembled workspace and its lazy projections.
-    type Workspace: ModuleProjection;
     /// Classifies a path as `go.mod`, `go.work`, or other.
     fn manifestness_of(&self, path: &FilePath) -> Manifestness;
     /// Returns the containing directory of a manifest path.
@@ -36,7 +34,7 @@ pub(crate) trait Modules {
         at: Position,
     ) -> Option<ModuleMapping>;
     /// Sort both lists by path, retaining the source order of duplicate paths.
-    fn assemble(&self, manifests: Vec<Manifest>, refused: Vec<ManifestRefusal>) -> Self::Workspace;
+    fn assemble(&self, manifests: Vec<Manifest>, refused: Vec<ManifestRefusal>) -> GoModules;
 }
 
 /// Project only the requested facts from an assembled workspace.
@@ -46,13 +44,13 @@ pub(crate) trait ModuleProjection {
     /// Finds the `FileId` of `manifest` among `files`.
     fn file_of(&self, files: &[FilePath], manifest: &ManifestPath) -> Option<FileId>;
     /// Collects diagnostics for refused manifests present in `files`.
-    fn diagnoses_in(&self, files: &[FilePath]) -> Vec<Diagnosed>;
+    fn diagnoses_in(&self, modules: &GoModules, files: &[FilePath]) -> Vec<Diagnosed>;
     /// Resolves package dependency wirings across modules.
-    fn wirings_in(&self, files: &[FilePath]) -> Wired<Wiring>;
+    fn wirings_in(&self, modules: &GoModules, files: &[FilePath]) -> Wired<Wiring>;
     /// Formats a `replace` target for `package_dependency`.
     fn replacement_text(&self, replacement: Option<&Replacement>) -> Replacing;
     /// Resolves workspace members declared by `go.work` files.
-    fn holdings_in(&self, files: &[FilePath]) -> Wired<WorkspaceMembership>;
+    fn holdings_in(&self, modules: &GoModules, files: &[FilePath]) -> Wired<WorkspaceMembership>;
     /// Assigns each file in `files` to its nearest enclosing Go module.
-    fn placed_in(&self, files: &[FilePath]) -> Wired<FilePlacement>;
+    fn placed_in(&self, modules: &GoModules, files: &[FilePath]) -> Wired<FilePlacement>;
 }

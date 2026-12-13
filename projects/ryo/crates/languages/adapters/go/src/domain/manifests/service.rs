@@ -11,7 +11,7 @@ pub(crate) struct ManifestsService<I> {
     instruments: I,
 }
 
-impl<I> ManifestsService<I> {
+impl<I: ryo_language::Instruments> ManifestsService<I> {
     /// Bind link demand classification to this provider.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }

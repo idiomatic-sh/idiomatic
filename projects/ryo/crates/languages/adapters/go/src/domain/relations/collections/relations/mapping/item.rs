@@ -5,7 +5,7 @@ use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
 use crate::domain::modules::interface::Modules as _;
-use crate::domain::relations::interface::ReadViewsModules;
+use crate::domain::relations::interface::MappingReaders;
 
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
@@ -15,7 +15,7 @@ use ryo_language::{Integer, Mapping, RelationsItem, TreeRead as _};
 pub(crate) struct MappingItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    MappingItem<I> => Mapping, file('f, GoFile<'f, I>) readers(readers: ReadViewsModules) |file, _words, rows| {
+    MappingItem<I> => Mapping, file('f, GoFile<'f, I>) readers(readers: MappingReaders) |file, _words, rows| {
         /// One row of the relation.
         type Row = <Mapping as RelationsItem>::Row;
         let tree = file.tree;

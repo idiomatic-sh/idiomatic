@@ -4,14 +4,14 @@
 use crate::domain::definitions::interface::Definitions as _;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::types::GoFile;
-use crate::domain::relations::interface::ReadViewsDefinitions;
+use crate::domain::relations::interface::DefinitionReaders;
 use ryo_language::Annotates;
 
 /// The reader the `parse` contract hands the `annotates` relation to, which reads its rows from a file's tree.
 pub(crate) struct AnnotatesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    AnnotatesItem<I> => Annotates, file('f, GoFile<'f, I>) readers(readers: ReadViewsDefinitions) |file, words, rows| {
+    AnnotatesItem<I> => Annotates, file('f, GoFile<'f, I>) readers(readers: DefinitionReaders) |file, words, rows| {
         let words = readers.views().words(words, file.scratch);
         readers.definitions().annotates_rows(&file.tree, &words, rows);
     }

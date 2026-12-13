@@ -4,11 +4,10 @@ use super::interface::FieldClassification;
 use super::types::Holding;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::{interface::WriteFields, types::AstField};
+use crate::domain::roles::{interface::Roles, types::AstField};
 use crate::domain::siblings::interface::Siblings;
 use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSibling};
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::types::{Kind, Leaf, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSlice, Count, FileId, FileTreeWriter, Position};
@@ -54,9 +53,7 @@ fn is(
     }
 }
 
-impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
-    FieldClassificationService<I, S, R>
-{
+impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassificationService<I, S, R> {
     /// Compose the field classifier once per provider.
     pub(crate) const fn new(instruments: I, siblings: S, roles: R) -> Self {
         Self {
@@ -369,7 +366,7 @@ impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields>
     }
 }
 
-impl<I: ryo_language::Instruments, S: Siblings, R: WriteFields> FieldClassification
+impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassification
     for FieldClassificationService<I, S, R>
 {
     fn node_role(

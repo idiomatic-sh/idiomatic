@@ -8,7 +8,6 @@ use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Endin
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::interface::ReadSyntax as _;
 use crate::domain::syntax::interface::ReadWords as _;
-
 use ryo_language::{NameText, Position};
 
 /// Provider-bound Constraints operations.

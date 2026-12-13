@@ -5,7 +5,6 @@ use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::interface::ReadSyntax as _;
-
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
 use crate::domain::{go_names::interface::GoNames, scopes::interface::Scopes};
