@@ -51,20 +51,27 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     run(CASES, Word::Succeeds, |text| {
-        Ok(with_table(adapter, text, well_formed))
+        Ok(with_table(
+            crate::fixtures::contract::QuietKit,
+            adapter,
+            text,
+            well_formed,
+        ))
     });
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
-fn with_table<T>(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+fn with_table<T, I>(
+    kit: I,
+    adapter: &impl SyntaxPort<I>,
     text: &str,
-    look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
-) -> T {
-    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    look: impl FnOnce(&FileTree<I>) -> T,
+) -> T
+where
+    I: ryo_language::Instruments,
+{
+    let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
     adapter.read(
@@ -78,11 +85,15 @@ fn with_table<T>(
 
 /// Every element of the tree the adapter walks `source` into, in preorder: its kind and the text it spans.
 #[must_use = "discarding the collected elements drops test assertions"]
-pub(crate) fn elements_of(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+pub(crate) fn elements_of<I>(
+    kit: I,
+    adapter: &impl SyntaxPort<I>,
     source: &str,
-) -> Vec<(Kind, String)> {
-    with_table(adapter, source, |table| {
+) -> Vec<(Kind, String)>
+where
+    I: ryo_language::Instruments,
+{
+    with_table(kit, adapter, source, |table| {
         let mut found = Vec::new();
         let mut pending = vec![Position::from(0_u32)];
         while let Some(at) = pending.pop() {

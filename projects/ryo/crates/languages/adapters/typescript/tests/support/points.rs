@@ -123,7 +123,11 @@ where
 
 /// Count only the primary syntax read. Secondary flow reads use the plain reader.
 fn source_reads(events: &[Event]) -> usize {
-    events.iter().filter(|ev|matches!(ev,Event::Enter(point) if *point==PointName::from("language.source.prefix"))).count()
+    let prefix = PointName::from("language.source.prefix");
+    events
+        .iter()
+        .filter(|ev| matches!(ev, Event::Enter(point) if *point == prefix))
+        .count()
 }
 
 /// A host dispatches its own extractor once, and ordinary TypeScript dispatches neither.
@@ -313,6 +317,13 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
     assert_embedded_blocks(&events);
+    assert_walk_points(&events);
+    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
+    Ok(())
+}
+
+/// Check all three stages of the linked walk.
+fn assert_walk_points(events: &[Event]) {
     for expected in [
         PointName::from(TypescriptPoint::WalkRecognize),
         PointName::from(TypescriptPoint::WalkSyntax),
@@ -325,8 +336,6 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             "expected TypescriptPoint {expected:?} to be entered during walks"
         );
     }
-    check_declined_walk_balanced(&mut *reader, &mut tree, &mut symbols, &log)?;
-    Ok(())
 }
 
 /// Compare repeated ordered rows on a populated document and a file without matching syntax.

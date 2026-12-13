@@ -17,8 +17,6 @@ use serde_json::Value as JsonValue;
 /// Scenarios exercising `SyntaxSwcHtmlParserAdapter`.
 #[derive(Clone, Copy, Debug)]
 enum Given {
-    /// Both source readers preserve the DOM and only the measured reader reports a prefix.
-    SourceReader,
     /// Empty HTML document yields implied html/head/body elements.
     Empty,
     /// Single character yields both native text node and lexical characters token.
@@ -38,12 +36,6 @@ type Failure = String;
 
 /// The rows of what is specific to this adapter.
 const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("parser_uses_the_selected_source_reader"),
-        word: Word::Succeeds,
-        input: || Given::SourceReader,
-        expect: Expect::Value(String::new()),
-    },
     Case {
         name: CaseName("every_pinned_document_including_invalid_html_matches_parse5"),
         word: Word::Succeeds,
@@ -73,10 +65,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `swc_html_parser` adapter scenario.
 fn subject(input: Input) -> Result<Value, Failure> {
     let (actual, expected) = match input {
-        Given::SourceReader => {
-            parser_uses_the_selected_source_reader();
-            return Ok(String::new());
-        }
         Given::Empty => {
             let shown = elements_of(&syntax(), "")
                 .map_err(|err| format!("walk failed: {err:?}"))?
@@ -113,6 +101,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
+    parser_uses_the_selected_source_reader();
     check(&syntax());
     run(CASES, Word::Succeeds, subject);
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(

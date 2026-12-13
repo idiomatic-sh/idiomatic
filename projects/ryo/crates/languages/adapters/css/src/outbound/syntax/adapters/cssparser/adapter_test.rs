@@ -188,11 +188,15 @@ fn agrees(text: &str, print: &str) -> bool {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            let shown = elements_of(&crate::fixtures::contracts::walk().ports.syntax, text)
-                .iter()
-                .map(|(kind, _)| <&str>::from(kind_name(*kind)))
-                .collect::<Vec<_>>()
-                .join(" ");
+            let shown = elements_of(
+                crate::fixtures::contract::QuietKit,
+                &crate::fixtures::contracts::walk().ports.syntax,
+                text,
+            )
+            .iter()
+            .map(|(kind, _)| <&str>::from(kind_name(*kind)))
+            .collect::<Vec<_>>()
+            .join(" ");
             Ok(Seen::Elements(Box::leak(shown.into_boxed_str())))
         }
         Given::Standard(text, print) => {
@@ -235,8 +239,51 @@ fn subject(given: Input) -> Result<Value, Failure> {
     }
 }
 
+/// Counts completed source reads independently of the parser's other measurements.
+#[derive(Clone, Default)]
+struct PrefixLog(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl ryo_language::Instruments for PrefixLog {
+    type Start = ryo_language::PointName;
+
+    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+        point
+    }
+
+    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        if start == ryo_language::PointName::from("language.source.prefix") {
+            let _previous = self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+}
+
+/// Keep the parser kit fixed and change only the selected source reader.
+fn check_source_reader() {
+    use crate::outbound::syntax::factory::cssparser;
+    use std::sync::atomic::Ordering;
+
+    let parser = PrefixLog::default();
+    let reader = PrefixLog::default();
+    let source = ".café { color: red; }";
+    let plain = cssparser(parser.clone(), ryo_language::TreesService);
+    let expected = elements_of(parser.clone(), &plain, source);
+    assert_eq!(parser.0.load(Ordering::Relaxed), 0);
+
+    let measured = cssparser(
+        parser.clone(),
+        ryo_language::SourceTextService::owned(reader.clone()),
+    );
+    let actual = elements_of(parser.clone(), &measured, source);
+    assert_eq!(actual, expected);
+    assert_eq!(reader.0.load(Ordering::Relaxed), 1);
+    assert_eq!(parser.0.load(Ordering::Relaxed), 0);
+}
+
 #[test]
 fn succeeds() {
+    check_source_reader();
     check(&crate::fixtures::contracts::walk().ports.syntax);
     run(CASES, Word::Succeeds, subject);
 }

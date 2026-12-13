@@ -71,22 +71,30 @@ fn well_formed(table: &FileTree<crate::fixtures::contract::QuietKit>) -> bool {
 pub(crate) fn check(adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>) {
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         run(CASES, Word::Succeeds, |text| {
-            Ok(with_table(adapter, text, dialect, well_formed))
+            Ok(with_table(
+                crate::fixtures::contract::QuietKit,
+                adapter,
+                text,
+                dialect,
+                well_formed,
+            ))
         });
     }
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// What `look` says of the file tree the adapter walks `text` into.
-fn with_table<T>(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+fn with_table<T, I>(
+    kit: I,
+    adapter: &impl SyntaxPort<I>,
     text: &str,
     dialect: Dialect,
-    look: impl FnOnce(&FileTree<crate::fixtures::contract::QuietKit>) -> T,
-) -> T {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    look: impl FnOnce(&FileTree<I>) -> T,
+) -> T
+where
+    I: ryo_language::Instruments,
+{
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(kit));
     let mut builder = writer(&mut tree, Count::from(64_usize));
     let mut decodings = Decodings::default();
     let mut open: Vec<OpenConstruct> = Vec::new();
@@ -103,12 +111,16 @@ fn with_table<T>(
 /// Every element of the table the adapter walks `source` into, in the order of the tree (each
 /// before its children): its kind and the text it spans.
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
-pub(crate) fn elements_of(
-    adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
+pub(crate) fn elements_of<I>(
+    kit: I,
+    adapter: &impl SyntaxPort<I>,
     source: &str,
     dialect: Dialect,
-) -> Vec<(Kind, String)> {
-    with_table(adapter, source, dialect, |table| {
+) -> Vec<(Kind, String)>
+where
+    I: ryo_language::Instruments,
+{
+    with_table(kit, adapter, source, dialect, |table| {
         let mut found = Vec::new();
         let mut pending = vec![Position::from(0_u32)];
         while let Some(at) = pending.pop() {

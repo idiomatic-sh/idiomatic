@@ -8,6 +8,10 @@ use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use ryo_language::Position;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// What a row reads: a text whose elements are listed, a text and what the standard's reference tool printed for it, or every file
 /// pinned.
@@ -198,11 +202,6 @@ fn pinned(standard: &Path, fixtures: &Path) -> Result<Vec<(PathBuf, PathBuf)>, s
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            let plain = super::adapter::SyntaxPulldownCmarkAdapter {
-                instruments: crate::fixtures::contract::QuietKit,
-                source: ryo_language::TreesService,
-            };
-            check(&plain);
             let shown = elements_of(
                 &crate::build_syntax(crate::fixtures::contract::QuietKit),
                 text,
@@ -263,8 +262,73 @@ fn subject(given: Input) -> Result<Value, Failure> {
     }
 }
 
+/// Counts completed prefix reads on one independently selected kit.
+#[derive(Clone, Default)]
+struct PrefixLog(Arc<AtomicUsize>);
+
+impl ryo_language::Instruments for PrefixLog {
+    type Start = ryo_language::PointName;
+
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        point
+    }
+
+    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        if <&str>::from(start) == "language.source.prefix" {
+            let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+}
+
+/// The parser must use its supplied reader and leave the parser kit free of prefix reads.
+fn check_source_reader() {
+    use ryo_language::{SourceTextService, TreeRead as _, TreesService};
+
+    let plain = parse_with(TreesService);
+    let log = PrefixLog::default();
+    let measured = parse_with(SourceTextService::owned(log.clone()));
+    assert_eq!(log.0.load(Ordering::Relaxed), 1);
+    assert!(usize::from(plain.element_count()) > 1);
+    assert_eq!(plain.element_count(), measured.element_count());
+    for id in 0..u32::try_from(usize::from(plain.element_count())).expect("short input") {
+        let at = Position::from(id);
+        assert_eq!(plain.kind_of(at), measured.kind_of(at));
+        assert_eq!(plain.span_of(at), measured.span_of(at));
+        assert_eq!(plain.parent_of(at), measured.parent_of(at));
+        assert_eq!(plain.field_of(at), measured.field_of(at));
+    }
+}
+
+/// Parse the same nonempty document with a separately observed parser kit.
+fn parse_with(reader: impl ryo_language::Trees + Send + Sync) -> ryo_language::FileTree<PrefixLog> {
+    use crate::domain::file_view::types::{Decodings, WalkBuffers};
+    use crate::outbound::syntax::{interface::SyntaxPort as _, types::SyntaxSource};
+    use ryo_language::{Count, FileTreeFactory, FileTrees as _, finished, writer};
+
+    let parser = PrefixLog::default();
+    let adapter = crate::outbound::syntax::factory::pulldown_cmark(parser.clone(), reader);
+    let mut tree = FileTreeFactory::new(parser.clone()).empty();
+    let mut sink = writer(&mut tree, Count::from(64_usize));
+    adapter.read(
+        SyntaxSource(b"# Heading\n\nSome *text*.\n"),
+        &mut Decodings::default(),
+        &mut WalkBuffers::default(),
+        &mut sink,
+    );
+    let _finished = finished(&mut sink);
+    assert_eq!(parser.0.load(Ordering::Relaxed), 0);
+    tree
+}
+
 #[test]
 fn succeeds() {
+    check_source_reader();
+    check(&super::adapter::SyntaxPulldownCmarkAdapter {
+        instruments: crate::fixtures::contract::QuietKit,
+        source: ryo_language::TreesService,
+    });
     check(&crate::build_syntax(crate::fixtures::contract::QuietKit));
     run(CASES, Word::Succeeds, subject);
 }
