@@ -27,7 +27,10 @@ pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
 impl<I: Instruments> BindEnv for BenchBindEnv<I> {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Catalog = CatalogService;
     type Instruments = I;
 }
@@ -41,6 +44,7 @@ where
         KernelsService::new(
             &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

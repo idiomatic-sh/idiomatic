@@ -63,9 +63,16 @@ type CliProjector<I> = ryo_relations::form::service::FormService<
 type CliProjectPopulation<I> =
     ProjectPopulation<PackedTable, I, SymbolTableService, CliProjector<I>>;
 /// Concrete operator runner shared by scan and cross-file services.
-type CliRun<I> = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
+type CliRun<I> = RunService<
+    KernelsService<CompareService<I>, I, ryo_operators::SelectExecutionService<I>>,
+    StopsService<I>,
+    I,
+>;
 /// Concrete operator preparer shared by load and bind services.
-type CliPrepare<I> = PrepareService<KernelsService<CompareService<I>, I>, I>;
+type CliPrepare<I> = PrepareService<
+    KernelsService<CompareService<I>, I, ryo_operators::SelectExecutionService<I>>,
+    I,
+>;
 
 /// Composition-time settings for one `query run` invocation, separated from per-execution
 /// [`ryo_query::RunRequest`].
@@ -532,7 +539,12 @@ where
     let function_items = ryo_operators::FunctionItems::all();
     let compare = CompareService::new(function_items.clone(), kit.clone());
     let operators = OperatorCatalogService::new(operator_items, kit.clone());
-    let kernels = KernelsService::new(&operators, compare.clone(), kit.clone());
+    let kernels = KernelsService::new(
+        &operators,
+        compare.clone(),
+        ryo_operators::SelectExecutionService::new(kit.clone()),
+        kit.clone(),
+    );
     let run = RunService::new(
         kernels.clone(),
         StopsService::new(function_items, kit.clone()),

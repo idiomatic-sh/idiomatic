@@ -137,6 +137,7 @@ fn prepared_program_round_trips_pools_and_select_recipes() {
         KernelsService::new(
             &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
             CompareService::new(crate::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

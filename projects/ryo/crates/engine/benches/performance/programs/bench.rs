@@ -26,7 +26,10 @@ use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, TextBytes};
 use ryo_table::{ColumnName, ColumnNumber, Count};
 
 /// Concrete operator prepare service alias used by program construction.
-type BenchPrepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+type BenchPrepare = PrepareService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    Off,
+>;
 
 /// Builds a column expression with optional source alias.
 fn col_expr(name: &str, alias: Option<&str>) -> PlanExpression {
@@ -311,6 +314,7 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
                     Off,
                 ),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             Off,

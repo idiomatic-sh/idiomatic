@@ -29,7 +29,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 type ProjectStore = Store;
 type ProjectStores = Store;
-type ProjectRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type ProjectRun = RunService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    StopsService<Off>,
+    Off,
+>;
 
 /// Configurable `LanguagePort` double counting `project()` calls and emitting `FilePackageRow`s.
 #[derive(Clone)]
@@ -260,6 +264,7 @@ where
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),

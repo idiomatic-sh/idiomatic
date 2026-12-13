@@ -194,6 +194,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         KernelsService::new(
             &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
             counting,
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

@@ -177,7 +177,11 @@ where
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+    type Run = RunService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        StopsService<Off>,
+        Off,
+    >;
     type Locate = LocateService<Off>;
     type Spread = SchedulerCrossFileSpread<S, Recorder>;
     type Budget = B;
@@ -201,6 +205,7 @@ where
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
@@ -348,6 +353,7 @@ fn build_two_group_programs() -> Programs {
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
             CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            ryo_operators::SelectExecutionService::new(rec.clone()),
             rec.clone(),
         ),
         rec,

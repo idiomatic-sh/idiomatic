@@ -148,7 +148,10 @@ impl LoadEnv for RealLoadEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
     type Parse = ParseService<DocumentSyntaxService<RealTestEnv>, Off>;
     type Lower = LowerService<RealTestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Terms = TermsService;
     type Instruments = Off;
 }
@@ -202,6 +205,7 @@ impl CountingRealLoad {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 compare,
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             Off,

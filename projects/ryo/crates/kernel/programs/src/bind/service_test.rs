@@ -280,6 +280,7 @@ impl Prepare for CountingPrepare {
                     Off,
                 ),
                 ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             Off,
@@ -295,7 +296,11 @@ impl crate::load::service::LoadEnv for CountingBindEnv {
     type Parse = ryo_ryoql::ParseService<ryo_ryoql::DocumentSyntaxService<TestEnv>, Off>;
     type Lower = ryo_plan::LowerService<TestEnv>;
     type Prepare = ryo_operators::PrepareService<
-        ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
+        ryo_operators::KernelsService<
+            ryo_operators::CompareService<Off>,
+            Off,
+            ryo_operators::SelectExecutionService<Off>,
+        >,
         Off,
     >;
     type Terms = ryo_relations::TermsService;
@@ -360,6 +365,7 @@ fn load_programs_with_sliced_rule() -> crate::load::types::Programs {
                     Off,
                 ),
                 ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             Off,

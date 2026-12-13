@@ -65,7 +65,10 @@ where
 {
     type Dictionaries = DictionaryFactory<I>;
     type Lower = LowerService<Self>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Catalog = CatalogService;
     type Instruments = I;
 }
@@ -110,11 +113,15 @@ where
 }
 
 /// Builds a real `PrepareService` with `Off` instrumentation.
-pub(crate) fn prepare_service() -> PrepareService<KernelsService<CompareService<Off>, Off>, Off> {
+pub(crate) fn prepare_service() -> PrepareService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    Off,
+> {
     PrepareService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

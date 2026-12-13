@@ -2,6 +2,9 @@
 use super::types::{SelectArguments, Selection};
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
+use crate::operator_catalog::concepts::select_execution::interface::{
+    PredicateFacts as _, ProjectionShape as _,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{ColumnNumber, Shape};
 
@@ -12,7 +15,7 @@ fn inputs(arguments: &SelectArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SelectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    crate::operator_catalog::concepts::select_execution::service::projected(arguments, shapes)
+    arguments.projected(shapes)
 }
 
 /// The prepared predicate used for native input and early-stop decisions.
@@ -73,9 +76,7 @@ pub(crate) fn mapped(
     let Ok(index) = usize::try_from(u32::from(column)) else {
         return None;
     };
-    crate::operator_catalog::concepts::select_execution::service::projected_column(
-        select.values.get(index)?,
-    )
+    select.values.get(index)?.projected_column()
 }
 
 item!(Select, SelectArguments);

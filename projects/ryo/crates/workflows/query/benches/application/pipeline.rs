@@ -328,7 +328,11 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<KernelsService<CompareService<I>, I>, StopsService<I>, I>;
+    type Run = RunService<
+        KernelsService<CompareService<I>, I, ryo_operators::SelectExecutionService<I>>,
+        StopsService<I>,
+        I,
+    >;
     type Locate = LocateService<I>;
     type Spread = SerialSpread<I>;
     type Budget = UnboundedBudget<I>;
@@ -348,7 +352,12 @@ impl<I: Instruments> ReplayCrossFile<I> {
         let functions = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(functions.clone(), kit.clone());
         let operators = OperatorCatalogService::new(items, kit.clone());
-        let kernels = KernelsService::new(&operators, compare, kit.clone());
+        let kernels = KernelsService::new(
+            &operators,
+            compare,
+            ryo_operators::SelectExecutionService::new(kit.clone()),
+            kit.clone(),
+        );
         let stops = StopsService::new(functions, kit.clone());
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
             language: ryo_language::LanguagePortService::new(
@@ -516,7 +525,12 @@ fn admit_replay_rules(
     let functions = ryo_operators::FunctionItems::all();
     let operators = OperatorCatalogService::new(items, InnerOff);
     let compare = CompareService::new(functions, InnerOff);
-    let kernels = KernelsService::new(&operators, compare.clone(), InnerOff);
+    let kernels = KernelsService::new(
+        &operators,
+        compare.clone(),
+        ryo_operators::SelectExecutionService::new(InnerOff),
+        InnerOff,
+    );
     let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),

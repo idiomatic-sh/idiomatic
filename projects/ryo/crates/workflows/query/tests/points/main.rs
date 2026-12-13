@@ -357,7 +357,11 @@ impl CrossFileEnv for CfEnv {
     type Symbols = SymbolTableService;
     type Projector = <PointsCrossFile as CrossFile>::Projector;
     type Run = RunService<
-        KernelsService<CompareService<TestInstruments>, TestInstruments>,
+        KernelsService<
+            CompareService<TestInstruments>,
+            TestInstruments,
+            ryo_operators::SelectExecutionService<TestInstruments>,
+        >,
         StopsService<TestInstruments>,
         TestInstruments,
     >;
@@ -386,6 +390,7 @@ impl PointsCrossFile {
                 KernelsService::new(
                     &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                     CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                    ryo_operators::SelectExecutionService::new(rec.clone()),
                     rec.clone(),
                 ),
                 StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
@@ -582,6 +587,7 @@ fn admit_planned_rules(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+            ryo_operators::SelectExecutionService::new(InnerOff),
             InnerOff,
         ),
         InnerOff,
@@ -902,7 +908,11 @@ impl<S: ryo_query::SchedulerPort + 'static> CrossFileEnv for SpreadEnv<S> {
     type Symbols = SymbolTableService;
     type Projector = <PointsCrossFile as CrossFile>::Projector;
     type Run = RunService<
-        KernelsService<CompareService<TestInstruments>, TestInstruments>,
+        KernelsService<
+            CompareService<TestInstruments>,
+            TestInstruments,
+            ryo_operators::SelectExecutionService<TestInstruments>,
+        >,
         StopsService<TestInstruments>,
         TestInstruments,
     >;
@@ -928,6 +938,7 @@ fn exercise_spread_point(kit: &TestInstruments) {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
+                ryo_operators::SelectExecutionService::new(kit.clone()),
                 kit.clone(),
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), kit.clone()),

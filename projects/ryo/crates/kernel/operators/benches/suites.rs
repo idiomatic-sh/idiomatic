@@ -593,7 +593,12 @@ pub(crate) fn partition_work(
     let operators = op::OperatorCatalogService::new(op::OperatorItems::all(), kit.clone());
     let compare = op::CompareService::new(op::FunctionItems::all(), kit.clone());
     let stop_policy = op::StopsService::new(compare.selected_functions().clone(), kit.clone());
-    let kernels = op::KernelsService::new(&operators, compare, kit.clone());
+    let kernels = op::KernelsService::new(
+        &operators,
+        compare,
+        ryo_operators::SelectExecutionService::new(kit.clone()),
+        kit.clone(),
+    );
     let plan = op::PrepareService::new(kernels.clone(), kit.clone())
         .prepare(&graph, &[], &mut dictionary)
         .map_err(err)?;

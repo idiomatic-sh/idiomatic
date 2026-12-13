@@ -277,6 +277,7 @@ impl crate::subject::ScanEnv for HostScanEnv {
         ryo_operators::KernelsService<
             ryo_operators::CompareService<instrumentation::Off>,
             instrumentation::Off,
+            ryo_operators::SelectExecutionService<instrumentation::Off>,
         >,
         ryo_operators::StopsService<instrumentation::Off>,
         instrumentation::Off,
@@ -334,6 +335,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),

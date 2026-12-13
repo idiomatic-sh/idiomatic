@@ -36,6 +36,7 @@ fn binds_logical_projection_graph() {
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
+        ryo_operators::SelectExecutionService::new(Off),
         Off,
     );
     let prepare = PrepareService::new(kernels, Off);

@@ -3,7 +3,8 @@
 use super::schema::{MergedRel, ResolvedInputChain};
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
@@ -384,7 +385,7 @@ pub(crate) fn compile_multi_reg_select(
     let mut next = prev.clone();
     next.mode = PrefixMaterializeMode::Direct;
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(&selection.condition, &mut conjuncts);
+    selection.condition.flatten_conjuncts(&mut conjuncts);
     let has_filter = conjuncts
         .iter()
         .any(|conjunct| !matches!(conjunct, Scalar::Value(..)));

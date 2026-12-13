@@ -82,7 +82,14 @@ impl LoadEnv for ReplayLoadEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<InnerOff>;
     type Parse = ParseService<DocumentSyntaxService<ReplaySyntaxEnv>, InnerOff>;
     type Lower = LowerService<ReplayLoadLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<InnerOff>, InnerOff>, InnerOff>;
+    type Prepare = PrepareService<
+        KernelsService<
+            CompareService<InnerOff>,
+            InnerOff,
+            ryo_operators::SelectExecutionService<InnerOff>,
+        >,
+        InnerOff,
+    >;
     type Terms = TermsService;
     type Instruments = InnerOff;
 }
@@ -333,6 +340,7 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
                 CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+                ryo_operators::SelectExecutionService::new(InnerOff),
                 InnerOff,
             ),
             InnerOff,

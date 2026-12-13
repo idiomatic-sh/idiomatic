@@ -3,7 +3,8 @@
 use super::schema::ProbedJoinSpec;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Selection;
-use crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
@@ -91,7 +92,7 @@ fn split_probed_conjuncts<'a>(
     probed_map: PrefixColMap<'_>,
 ) -> Option<ProbedConjuncts<'a>> {
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     let mut host_pair: Option<(PrefixReg, PrefixReg)> = None;
     let mut kept_conjuncts: Vec<&'a Scalar> = Vec::new();
     let mut probed_conjuncts: Vec<&'a Scalar> = Vec::new();

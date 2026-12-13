@@ -430,7 +430,11 @@ impl CrossFileEnv for CfEnv {
     type Symbols = SymbolTableService;
     type Projector = <MatrixCrossFile as CrossFile>::Projector;
     type Run = RunService<
-        KernelsService<CompareService<Recorder>, Recorder>,
+        KernelsService<
+            CompareService<Recorder>,
+            Recorder,
+            ryo_operators::SelectExecutionService<Recorder>,
+        >,
         StopsService<Recorder>,
         Recorder,
     >;
@@ -459,6 +463,7 @@ impl MatrixCrossFile {
                 KernelsService::new(
                     &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                     CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                    ryo_operators::SelectExecutionService::new(rec.clone()),
                     rec.clone(),
                 ),
                 StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
@@ -565,7 +570,14 @@ struct MatrixLoad {
 fn load_matrix_group(
     group: &LoadGroup<'_>,
     lower: &LowerService<MatrixLowerEnv>,
-    prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
+    prepare: &PrepareService<
+        KernelsService<
+            CompareService<Recorder>,
+            Recorder,
+            ryo_operators::SelectExecutionService<Recorder>,
+        >,
+        Recorder,
+    >,
 ) -> LoadedRules {
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
@@ -702,6 +714,7 @@ impl LoadPort for MatrixLoad {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                ryo_operators::SelectExecutionService::new(rec.clone()),
                 rec.clone(),
             ),
             rec,

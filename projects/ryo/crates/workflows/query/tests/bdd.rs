@@ -303,7 +303,11 @@ impl CrossFileEnv for BddCrossFileEnv {
     type Symbols = SymbolTableService;
     type Projector = <BddCrossFile as CrossFile>::Projector;
     type Run = RunService<
-        KernelsService<CompareService<Recorder>, Recorder>,
+        KernelsService<
+            CompareService<Recorder>,
+            Recorder,
+            ryo_operators::SelectExecutionService<Recorder>,
+        >,
         StopsService<Recorder>,
         Recorder,
     >;
@@ -321,6 +325,7 @@ impl BddCrossFile {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                ryo_operators::SelectExecutionService::new(rec.clone()),
                 rec.clone(),
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
@@ -515,7 +520,14 @@ fn bdd_admitted_entry(rule: RuleOrdinal, plan: ryo_operators::PreparedProgram) -
 fn bdd_load_group(
     group: &ryo_query::outbound::load::types::LoadGroup<'_>,
     lower: &LowerService<BddLoadEnv>,
-    prepare: &PrepareService<KernelsService<CompareService<Recorder>, Recorder>, Recorder>,
+    prepare: &PrepareService<
+        KernelsService<
+            CompareService<Recorder>,
+            Recorder,
+            ryo_operators::SelectExecutionService<Recorder>,
+        >,
+        Recorder,
+    >,
 ) -> LoadedRules {
     let mut dictionary = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
@@ -646,6 +658,7 @@ impl LoadPort for BddLoad {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                ryo_operators::SelectExecutionService::new(rec.clone()),
                 rec.clone(),
             ),
             rec,

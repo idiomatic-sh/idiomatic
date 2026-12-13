@@ -1,5 +1,8 @@
 //! Read a projected relation directly from the current file's native syntax data.
 use super::schema::Projection;
+use crate::operator_catalog::concepts::select_execution::interface::{
+    PredicateFacts as _, SymbolConstraints as _,
+};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;
@@ -210,9 +213,7 @@ pub(crate) fn materialize_bucket<S>(
 where
     S: Tables,
 {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        Fallibility, flatten_conjuncts, has_fallible, required_column_words,
-    };
+    use crate::operator_catalog::concepts::select_execution::types::Fallibility;
     let BucketScan {
         projection,
         extent,
@@ -221,7 +222,7 @@ where
         condition,
         max_bucket_rows,
     } = scan;
-    if has_fallible(condition) == Fallibility::Fallible {
+    if condition.fallibility() == Fallibility::Fallible {
         return Ok(BucketMaterialize::Declined);
     }
     let target_physical: ColumnNumber = match projection.form {
@@ -247,8 +248,8 @@ where
         return Ok(BucketMaterialize::Declined);
     };
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
-    let Some(required) = required_column_words(&conjuncts, source_ordinal, logical_column) else {
+    condition.flatten_conjuncts(&mut conjuncts);
+    let Some(required) = conjuncts.required_column_words(source_ordinal, logical_column) else {
         return Ok(BucketMaterialize::Declined);
     };
     let Some(slices) = bucket_slices(inputs, resources, projection.form, extent, &required)? else {

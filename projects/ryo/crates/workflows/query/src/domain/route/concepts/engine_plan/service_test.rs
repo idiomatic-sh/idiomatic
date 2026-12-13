@@ -694,6 +694,7 @@ impl Bind for FullBind {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             Off,
@@ -744,7 +745,11 @@ type FullProjectPopulation = ProjectPopulation<
         Off,
     >,
 >;
-type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type FullRun = RunService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    StopsService<Off>,
+    Off,
+>;
 
 pub(crate) struct FullOpeners {
     walk: Arc<NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>>,
@@ -889,6 +894,7 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         StopsService::new(ryo_operators::FunctionItems::all(), Off),
@@ -927,6 +933,7 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             StopsService::new(ryo_operators::FunctionItems::all(), Off),
@@ -951,6 +958,7 @@ fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary<Off>) -> Vec<Load
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

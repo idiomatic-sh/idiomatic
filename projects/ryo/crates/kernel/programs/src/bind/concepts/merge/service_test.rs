@@ -48,6 +48,7 @@ fn prepared_with_partial_fault_on_second() -> PreparedProgram {
         KernelsService::new(
             &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

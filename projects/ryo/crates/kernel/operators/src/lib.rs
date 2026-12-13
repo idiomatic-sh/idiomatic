@@ -69,6 +69,7 @@ pub use compare::service::{CompareService, FunctionItems};
 pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;
 pub use kernels::types::{KernelRun, PreparedStep, Swapped};
+pub use operator_catalog::concepts::select_execution::service::SelectExecutionService;
 pub use operator_catalog::service::{OperatorCatalogService, OperatorItems};
 pub use prepare::concepts::prefix_pattern_snapshot::service::PatternSnapshotService;
 pub use prepare::concepts::prefix_snapshot::service::PrefixSnapshotService;

@@ -308,10 +308,17 @@ type SdkProjectPopulation<K> =
     ProjectPopulation<PackedTable, K, SymbolTableService, SdkProjector<K>>;
 
 /// Concrete operator runner type wired into scan and cross-file services.
-type SdkRun<K> = RunService<KernelsService<CompareService<K>, K>, StopsService<K>, K>;
+type SdkRun<K> = RunService<
+    KernelsService<CompareService<K>, K, ryo_operators::SelectExecutionService<K>>,
+    StopsService<K>,
+    K,
+>;
 
 /// Concrete operator preparer type wired into program loading and binding.
-type SdkPrepare<K> = PrepareService<KernelsService<CompareService<K>, K>, K>;
+type SdkPrepare<K> = PrepareService<
+    KernelsService<CompareService<K>, K, ryo_operators::SelectExecutionService<K>>,
+    K,
+>;
 
 /// Concrete cross-file service specialized for the SDK composition root.
 type SdkCrossFileService<K, B, CS, M> = CrossFileService<SdkCrossFileEnv<K, B, CS, M>>;
@@ -1079,7 +1086,12 @@ impl<K: Instruments> RunComposer<K> {
         let function_items = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(function_items.clone(), self.kit.clone());
         let operators = OperatorCatalogService::new(operator_items, self.kit.clone());
-        let kernels = KernelsService::new(&operators, compare.clone(), self.kit.clone());
+        let kernels = KernelsService::new(
+            &operators,
+            compare.clone(),
+            ryo_operators::SelectExecutionService::new(self.kit.clone()),
+            self.kit.clone(),
+        );
         let stops = StopsService::new(function_items, self.kit.clone());
         let run = RunService::new(kernels.clone(), stops, self.kit.clone());
         let prepare = PrepareService::new(kernels, self.kit.clone());

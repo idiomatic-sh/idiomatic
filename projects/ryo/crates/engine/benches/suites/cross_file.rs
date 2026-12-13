@@ -47,7 +47,11 @@ type BenchStore = Store;
 /// Shared store factory type used by cross-file benchmarks.
 type BenchStores = Store;
 /// Concrete operator graph runner type used by cross-file benchmarks.
-type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type BenchRunner = RunService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    StopsService<Off>,
+    Off,
+>;
 
 /// Corpus-backed [`LanguagePort`] emitting `WorkspaceMemberRow`s from manifest inventories.
 struct BenchLanguagePort<I>(Vec<(u32, u32)>, PhantomData<I>);

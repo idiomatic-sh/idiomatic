@@ -43,7 +43,11 @@ type BenchStore = Store;
 /// Concrete scan service alias used by scan benchmarks.
 type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Operator runner alias for `ScanEnv`.
-type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type BenchRunner = RunService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    StopsService<Off>,
+    Off,
+>;
 
 /// The replay fixtures include the cost of opening a fresh typed walk per captured file.
 struct FreshReaderPerFile<'s, I: Instruments>(

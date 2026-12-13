@@ -27,7 +27,11 @@ use ryo_table::{Count, RowCount, Shape, StoredRead as _, TableError, Tables};
 use ryo_tree::LocateService;
 use std::sync::Arc;
 
-type EngineRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type EngineRun = RunService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    StopsService<Off>,
+    Off,
+>;
 
 /// Static host-table double returning no extra caller-hosted tables.
 #[derive(Clone, Copy, Default)]
@@ -178,6 +182,7 @@ where
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         StopsService::new(ryo_operators::FunctionItems::all(), Off),

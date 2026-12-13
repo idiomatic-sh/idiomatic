@@ -359,6 +359,7 @@ impl Prepare for MockPrepare {
                 KernelsService::new(
                     &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                    ryo_operators::SelectExecutionService::new(Off),
                     Off,
                 ),
                 Off,
@@ -387,6 +388,7 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

@@ -832,7 +832,14 @@ fn prepare_differential_case(
     rng: &mut Rng,
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
-    prep: &PrepareService<crate::KernelsService<crate::CompareService<Off>, Off>, Off>,
+    prep: &PrepareService<
+        crate::KernelsService<
+            crate::CompareService<Off>,
+            Off,
+            ryo_operators::SelectExecutionService<Off>,
+        >,
+        Off,
+    >,
     coverage: &mut OracleCoverage,
 ) -> (
     PreparedProgram,
@@ -940,7 +947,14 @@ fn run_differential_case(
     rng: &mut Rng,
     frozen: &FrozenDictionary,
     kind_words: &[CellWord],
-    prep: &PrepareService<crate::KernelsService<crate::CompareService<Off>, Off>, Off>,
+    prep: &PrepareService<
+        crate::KernelsService<
+            crate::CompareService<Off>,
+            Off,
+            ryo_operators::SelectExecutionService<Off>,
+        >,
+        Off,
+    >,
     coverage: &mut OracleCoverage,
 ) {
     let with_embedded = case_idx.is_multiple_of(3);

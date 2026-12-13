@@ -2,6 +2,7 @@
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark};
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::plan_index;
@@ -95,10 +96,7 @@ pub(crate) fn equijoin_partner_column(
     use crate::compare::types::{Comparator, Scalar};
     let other = other_source(source);
     let mut conjuncts = Vec::new();
-    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
-        &selection.condition,
-        &mut conjuncts,
-    );
+    selection.condition.flatten_conjuncts(&mut conjuncts);
     for conjunct in conjuncts {
         let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {
             continue;

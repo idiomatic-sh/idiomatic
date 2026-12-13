@@ -1,5 +1,8 @@
 //! Verify select shape derivation, candidate scanning, and seed projection matching.
-use super::service::{next_candidate, open_candidates, projected, seed_projection};
+use super::interface::{
+    CandidateRows as _, ProjectionShape as _, SeedBinding as _, SelectExecution as _,
+};
+use super::service::open_candidates;
 use crate::compare::service::CompareService;
 use crate::compare::types::{
     Comparator, ExpressionColumn, PlanExpression, RowComparison, SourceAlias,
@@ -64,13 +67,16 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let shape = projected(&args, &[&left_shape, &right_shape]).expect("projected shape");
+    let shape = args
+        .projected(&[&left_shape, &right_shape])
+        .expect("projected shape");
     assert_eq!(ryo_table::table::service::columns(&shape).len(), 3);
 
     let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
         CompareService::new(crate::FunctionItems::all(), Off),
+        ryo_operators::SelectExecutionService::new(Off),
         Off,
     );
     let call = OperatorCall::Select(args.clone());
@@ -96,7 +102,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         panic!("expected select binding");
     };
-    assert!(seed_projection(selection, &args).is_some());
+    assert!(selection.seed_projection(&args).is_some());
 
     let inputs = [left.reader(), right.reader()];
     let mut scan = open_candidates(
@@ -110,7 +116,7 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
     .expect("open scan");
     let mut visited = Vec::new();
     let mut hit = RowHit::Miss;
-    while let Some(rows) = next_candidate(&mut scan, hit).expect("candidate scan") {
+    while let Some(rows) = scan.next_candidate(hit).expect("candidate scan") {
         visited.push(rows.to_vec());
         hit = RowHit::Hit;
     }
@@ -119,8 +125,9 @@ fn derives_projected_shape_scans_candidates_and_recognizes_seed_join() {
 
 #[test]
 fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
-    use super::interface::CandidatePlanning as _;
-    use super::service::{PairDirection, pair_direction};
+    use super::interface::SelectWorker as _;
+    use super::service::pair_direction;
+    use super::types::PairDirection;
     use crate::compare::types::{Membership, Scalar};
     let kit = instrumentation::recording::Recorder::default();
     let kernels = test_worker::kernels(kit.clone());
@@ -149,7 +156,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(node_eq),
     );
     assert!(matches!(
-        kernels.plan_candidates(&condition, 2.into()),
+        kernels.select_execution().plan_candidates(&condition, 2.into()),
         Candidates::Pair { left, right } if left == 1.into() && right == 2.into()
     ));
 
@@ -170,7 +177,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(single_member),
     );
     assert!(matches!(
-        kernels.plan_candidates(&single_cond, 1.into()),
+        kernels.select_execution().plan_candidates(&single_cond, 1.into()),
         Candidates::Member { column, keys }
             if column == 1.into()
                 && keys.as_ref()
@@ -181,7 +188,9 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     ));
 
     assert!(matches!(
-        kernels.plan_candidates(&single_cond, 3.into()),
+        kernels
+            .select_execution()
+            .plan_candidates(&single_cond, 3.into()),
         Candidates::All
     ));
     let literal = Scalar::Compare(
@@ -190,7 +199,7 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         Box::new(Scalar::Value(CellKind::Number, 9.into())),
     );
     assert!(matches!(
-        kernels.plan_candidates(&literal, 1.into()),
+        kernels.select_execution().plan_candidates(&literal, 1.into()),
         Candidates::Literal { column, key } if column == 0.into() && key == 9.into()
     ));
     let snapshot = kit.snapshot().expect("all candidate decisions closed");
@@ -218,4 +227,135 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
     let probed =
         open_candidates(&pair, &ProbeMark::Probed(1.into()), &inputs).expect("probed scan");
     assert_eq!(pair_direction(&probed), Some(PairDirection::Forward));
+}
+
+/// A deliberately conservative planner whose input reader reports a failure.
+#[derive(Clone)]
+struct UnavailableScan;
+
+impl super::interface::SelectExecution for UnavailableScan {
+    fn plan_candidates(
+        &self,
+        condition: &crate::compare::types::Scalar,
+        sources: ryo_table::Count,
+    ) -> Candidates {
+        assert_eq!(usize::from(sources), 1);
+        assert!(matches!(
+            condition,
+            crate::compare::types::Scalar::Compare(Comparator::Equal, ..)
+        ));
+        Candidates::All
+    }
+
+    fn open_candidates<'a, S>(
+        &self,
+        candidates: &Candidates,
+        probe: &ProbeMark,
+        inputs: &'a [S],
+        reaches: [ryo_table::KeyReach; 2],
+        phase: crate::kernels::concepts::band::schema::PairPhase,
+    ) -> Result<super::types::CandidateScan<'a, S>, crate::OperatorFault>
+    where
+        S: ryo_table::TableRead,
+    {
+        assert!(matches!(candidates, Candidates::All));
+        assert!(matches!(probe, ProbeMark::Unmarked));
+        assert_eq!(inputs.len(), 1);
+        assert_eq!(reaches[0], ryo_table::KeyReach::EveryPiece);
+        assert!(!matches!(
+            phase,
+            crate::kernels::concepts::band::schema::PairPhase::CrossFile
+        ));
+        Err(crate::OperatorFault::NotRun)
+    }
+}
+
+#[test]
+fn kernel_uses_the_configured_plan_and_propagates_its_scan_failure() {
+    use crate::{PlanConstant, PlanNumber, Prepare as _, Run as _};
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "key".to_owned().into(),
+        kind: CellKind::Number,
+    }]);
+    let call = OperatorCall::Select(SelectArguments {
+        sources: vec![SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(PlanExpression::Column(ExpressionColumn {
+                    alias: SourceAlias::Unwritten,
+                    column: "key".to_owned().into(),
+                })),
+                right: Box::new(PlanExpression::Literal(PlanConstant::Number(
+                    PlanNumber::Whole(7_i64.into()),
+                ))),
+            })
+            .into(),
+        ),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+    });
+    let inputs = [PlanInput::Relation(0.into())];
+    let mut work = test_worker::restore(
+        &call,
+        inputs,
+        std::slice::from_ref(&shape),
+        vec![TestTable::from_rows(&shape, &[&[7], &[8]])],
+        Off,
+    )
+    .expect("ordinary selection");
+    let chosen = |program: &crate::PreparedProgram| {
+        let node = crate::prepare::service::bound_node(program, work.node);
+        let BoundOperation::Select(selection) = &node
+            .binding
+            .as_ref()
+            .expect("bound selection")
+            .as_ref()
+            .as_ref()
+            .data
+        else {
+            panic!("selection expected")
+        };
+        selection.candidates.clone()
+    };
+    assert!(matches!(chosen(&work.plan), Candidates::Literal { .. }));
+    let kernels = KernelsService::new(
+        &crate::OperatorCatalogService::new(crate::OperatorItems::all(), Off),
+        CompareService::new(crate::FunctionItems::all(), Off),
+        UnavailableScan,
+        Off,
+    );
+    let mut logical = crate::logical_program();
+    crate::input(&mut logical, inputs[0], shape);
+    let node = crate::node(
+        &mut logical,
+        crate::LogicalNode {
+            call: &call,
+            inputs: crate::PlanInputList(&inputs),
+            scope: crate::StepScope::PerFile,
+        },
+    );
+    let plan = crate::PrepareService::new(kernels.clone(), Off)
+        .prepare(&logical, &[], &mut work.context.dictionary)
+        .expect("substitute planner");
+    assert!(matches!(chosen(&plan), Candidates::All));
+    let runner = crate::RunService::new(
+        kernels,
+        crate::StopsService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
+    assert!(matches!(
+        runner.run(
+            &plan,
+            node,
+            &mut work.worker,
+            &mut work.input,
+            &mut work.context
+        ),
+        Err(crate::OperatorFault::NotRun)
+    ));
 }

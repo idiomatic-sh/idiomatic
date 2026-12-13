@@ -1,6 +1,7 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::demands::service::plan_index;
@@ -183,10 +184,7 @@ fn pair_unique_output_key(
         return None;
     }
     let mut conjuncts = Vec::new();
-    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
-        &selection.condition,
-        &mut conjuncts,
-    );
+    selection.condition.flatten_conjuncts(&mut conjuncts);
     let mut eq_on_k1 = false;
     let mut eq_on_k0 = false;
     let mut eq_k0_k1 = false;
@@ -354,10 +352,7 @@ pub(super) fn preserves_pair_unique_key(
         return KeyUniqueness::NonUnique;
     }
     let mut conjuncts = Vec::new();
-    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
-        condition,
-        &mut conjuncts,
-    );
+    condition.flatten_conjuncts(&mut conjuncts);
     let mut eq_on_k1 = false;
     let mut eq_on_k0 = false;
     let mut eq_k0_k1 = false;
@@ -476,10 +471,7 @@ fn drops_join_witness(
     values: &[Scalar],
 ) -> KeyUniqueness {
     let mut conjuncts = Vec::new();
-    crate::operator_catalog::concepts::select_execution::service::flatten_conjuncts(
-        condition,
-        &mut conjuncts,
-    );
+    condition.flatten_conjuncts(&mut conjuncts);
     let mut eq_pairs = Vec::new();
     for conjunct in conjuncts {
         let Scalar::Compare(Comparator::Equal, left, right) = conjunct else {

@@ -212,7 +212,11 @@ impl ryo_engine::CrossFileEnv for RowsFakeCrossFileEnv {
     type Symbols = SymbolTableService;
     type Projector = <RowsFakeCrossFile as CrossFile>::Projector;
     type Run = RunService<
-        KernelsService<CompareService<Recorder>, Recorder>,
+        KernelsService<
+            CompareService<Recorder>,
+            Recorder,
+            ryo_operators::SelectExecutionService<Recorder>,
+        >,
         StopsService<Recorder>,
         Recorder,
     >;
@@ -241,6 +245,7 @@ impl RowsFakeCrossFile {
                 KernelsService::new(
                     &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                     CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                    ryo_operators::SelectExecutionService::new(rec.clone()),
                     rec.clone(),
                 ),
                 StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
@@ -429,8 +434,9 @@ impl LoadPort for RowsKernelLoad {
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone());
         let compare = CompareService::new(ryo_operators::FunctionItems::all(), rec.clone());
         let lower = build_rows_lower(&rec, &operators, &compare);
-        let prepare =
-            PrepareService::new(KernelsService::new(&operators, compare, rec.clone()), rec);
+        let select = ryo_operators::SelectExecutionService::new(rec.clone());
+        let kernels = KernelsService::new(&operators, compare, select, rec.clone());
+        let prepare = PrepareService::new(kernels, rec);
 
         let mut results = Vec::with_capacity(groups.groups.len());
         for group in groups.groups {

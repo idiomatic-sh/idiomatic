@@ -92,7 +92,10 @@ impl<I: Instruments> LoadEnv for BenchLoadEnv<I> {
     type Dictionaries = ryo_symbols::DictionaryFactory<Self::Instruments>;
     type Parse = ParseService<DocumentSyntaxService<BenchSyntaxEnv>, Off>;
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Terms = TermsService;
     type Instruments = I;
 }
@@ -154,6 +157,7 @@ where
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

@@ -73,7 +73,7 @@ fn binds_columns_literals_and_patterns() {
 fn folds_28_leaf_or_into_one_member_set_and_candidate() {
     use crate::compare::types::{Comparator, ExpressionPair, Membership, RowComparison};
     use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::candidates;
+    use crate::operator_catalog::concepts::select_execution::interface::SelectExecution as _;
 
     let shape = Shape::from(vec![
         ShapeColumn {
@@ -124,7 +124,8 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
             if usize::from(*src) == 0 && u32::from(*col) == 1
     ));
     assert_eq!(set.words.len(), 28);
-    let cand = candidates(&bound, 1.into());
+    let cand =
+        crate::SelectExecutionService::new(instrumentation::Off).plan_candidates(&bound, 1.into());
     let Candidates::Member { column, keys } = cand else {
         panic!("expected Candidates::Member, got {cand:?}");
     };

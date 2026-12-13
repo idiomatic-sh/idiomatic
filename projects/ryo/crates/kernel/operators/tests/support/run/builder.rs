@@ -10,7 +10,11 @@ use ryo_tree::{FileTreeFactory, FileTrees as _};
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I>(
     kit: I,
-) -> ops::kernels::service::KernelsService<ops::compare::service::CompareService<I>, I>
+) -> ops::kernels::service::KernelsService<
+    ops::compare::service::CompareService<I>,
+    I,
+    ryo_operators::SelectExecutionService<I>,
+>
 where
     I: Instruments,
 {
@@ -23,6 +27,7 @@ where
             ryo_operators::FunctionItems::all(),
             kit.clone(),
         ),
+        ryo_operators::SelectExecutionService::new(kit.clone()),
         kit,
     )
 }
@@ -330,6 +335,7 @@ where
     let kernels = ops::KernelsService::new(
         &ops::OperatorCatalogService::new(ops::OperatorItems::all(), kit.clone()),
         compare,
+        ryo_operators::SelectExecutionService::new(kit.clone()),
         kit.clone(),
     );
     let plan = preparing::PrepareService::new(kernels.clone(), kit.clone()).prepare(
@@ -363,7 +369,13 @@ where
 }
 /// A test worker with the same scalar selection type at each boundary.
 type Driver<I, Fns> = ops::RunService<
-    ops::KernelsService<ops::CompareService<I, Fns>, I, ops::OperatorItems, Fns>,
+    ops::KernelsService<
+        ops::CompareService<I, Fns>,
+        I,
+        ryo_operators::SelectExecutionService<I>,
+        ops::OperatorItems,
+        Fns,
+    >,
     ops::StopsService<I, Fns>,
     I,
 >;

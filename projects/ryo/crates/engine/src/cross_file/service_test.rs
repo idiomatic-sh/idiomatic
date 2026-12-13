@@ -127,7 +127,11 @@ impl MissingContribution for TestMissing {
     }
 }
 
-type TestRunService = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
+type TestRunService = RunService<
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+    StopsService<Off>,
+    Off,
+>;
 
 struct TwoShardSpread;
 impl CrossFileSpread<TestStore> for TwoShardSpread {

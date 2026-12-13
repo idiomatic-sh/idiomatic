@@ -481,14 +481,20 @@ impl LoadEnv for RealPrepareEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Parse = ryo_ryoql::ParseService<ryo_ryoql::DocumentSyntaxService<TestEnv>, Off>;
     type Lower = LowerService<TestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, EventKit>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        EventKit,
+    >;
     type Terms = TermsService;
     type Instruments = Off;
 }
 impl BindEnv for RealPrepareEnv {
     type Dictionaries = DictionaryFactory<Self::Instruments>;
     type Lower = LowerService<TestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Catalog = CatalogService;
     type Instruments = Off;
 }
@@ -526,6 +532,7 @@ fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             kit,
@@ -719,6 +726,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             ),
             Off,

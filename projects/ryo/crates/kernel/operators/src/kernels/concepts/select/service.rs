@@ -5,9 +5,10 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::select_execution::service::{
-    SeedProjection, projected_column, seed_key, seed_projection, seed_residual, seed_terms,
+use crate::operator_catalog::concepts::select_execution::interface::{
+    PredicateFacts, SeedBinding as _,
 };
+use crate::operator_catalog::concepts::select_execution::types::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::steps::types::PlanNodeId;
@@ -39,7 +40,7 @@ pub(crate) fn seeded_target<'a, S>(
 where
     S: Tables,
 {
-    let projection = seed_projection(select, arguments)?;
+    let projection = select.seed_projection(arguments)?;
     let [_, crate::prepare::types::Producer::Node(closure_id)] = node.producers.as_slice() else {
         return None;
     };
@@ -114,13 +115,14 @@ where
     S: Tables,
 {
     use ryo_table::{TableFill as _, TableWrite as _};
-    let mut fields = seed_terms(projection)
+    let mut fields = projection
+        .terms
         .iter()
-        .filter_map(projected_column)
+        .filter_map(PredicateFacts::projected_column)
         .map(|term| (writer.take(), bind_column(driver, term)))
         .collect::<Vec<_>>();
-    let keys = driver.column(seed_key(projection));
-    let residuals = seed_residual(projection).map(|column| driver.column(column));
+    let keys = driver.column(projection.key);
+    let residuals = projection.residual.map(|column| driver.column(column));
     let walked = (|| {
         for number in driver.rows().row_numbers()? {
             let origin = keys.at(number);
@@ -319,8 +321,10 @@ pub(crate) fn all_selected_columns(
     Ok(fields)
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::SelectionPlanning for Owner
+impl<
+    Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments
+        + crate::operator_catalog::concepts::select_execution::interface::SelectWorker,
+> super::interface::SelectionPlanning for Owner
 {
     fn build_selection(
         &self,
@@ -337,11 +341,13 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
         let start = kit.enter(point);
         let answer = {
             use crate::kernels::concepts::select_uniqueness::interface::MultiplicityPlanning as _;
-            use crate::operator_catalog::concepts::select_execution::interface::CandidatePlanning as _;
+            use crate::operator_catalog::concepts::select_execution::interface::SelectExecution as _;
             let multiplicity = self.select_multiplicity(program, node, shapes, &condition, &values);
             Selection {
                 admission,
-                candidates: self.plan_candidates(&condition, shapes.len().into()),
+                candidates: self
+                    .select_execution()
+                    .plan_candidates(&condition, shapes.len().into()),
                 values,
                 condition,
                 multiplicity,

@@ -49,6 +49,10 @@ impl LowerEnv for BenchLowerEnv {
     type Instruments = Off;
 }
 
+/// Operator worker shared by the screening preparation and execution fixtures.
+type ScreeningKernels =
+    KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>;
+
 /// Production [`BindEnv`] over measuring adapter `I`.
 pub(crate) struct BenchBindEnv<I>(PhantomData<I>);
 impl<I> BindEnv for BenchBindEnv<I>
@@ -56,7 +60,7 @@ where
     I: Instruments,
 {
     type Lower = LowerService<BenchLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<ScreeningKernels, Off>;
     type Catalog = CatalogService;
     type Dictionaries = ryo_symbols::DictionaryFactory<I>;
     type Instruments = I;
@@ -101,6 +105,7 @@ where
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,
@@ -115,12 +120,12 @@ where
 }
 
 /// Builds the production [`RunService`].
-pub(crate) fn build_run_service()
--> RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off> {
+pub(crate) fn build_run_service() -> RunService<ScreeningKernels, StopsService<Off>, Off> {
     RunService::new(
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         StopsService::new(ryo_operators::FunctionItems::all(), Off),

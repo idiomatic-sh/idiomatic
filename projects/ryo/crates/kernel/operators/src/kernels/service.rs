@@ -46,8 +46,9 @@ use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::concepts::read_columns::interface::ReadColumns;
-use crate::operator_catalog::concepts::select_execution::service::{
-    next_candidate, open_candidates_with_reach,
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::select_execution::interface::{
+    CandidateRows as _, SelectExecution,
 };
 use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
@@ -83,18 +84,21 @@ use std::cell::OnceCell;
 pub struct KernelsService<
     C,
     I,
+    Sel,
     Ops = crate::operator_catalog::service::OperatorItems,
     Fns = crate::compare::service::FunctionItems,
 > {
     /// Scalar evaluation supplied by the composition root.
     compare: C,
+    /// Planner and scanner supplied for this worker.
+    select: Sel,
     /// Operator recipes selected with the worker.
     operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
     functions: ScalarFunctions<I, Fns>,
 }
-impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns>
-    operators::interface::OperatorShape<OperatorCall> for KernelsService<C, I, Ops, Fns>
+impl<C, I, Sel, Ops: OperatorBindings<OperatorCall>, Fns>
+    operators::interface::OperatorShape<OperatorCall> for KernelsService<C, I, Sel, Ops, Fns>
 {
     fn shape_of(
         &self,
@@ -105,8 +109,8 @@ impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns>
     }
 }
 
-impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall>
-    for KernelsService<C, I, Ops, Fns>
+impl<C, I, Sel, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall>
+    for KernelsService<C, I, Sel, Ops, Fns>
 {
     fn bind_item(
         &self,
@@ -117,12 +121,21 @@ impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall
         self.operators.bind_item(call, inputs, symbols)
     }
 }
-impl<C, I: Instruments, Ops, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> OperationInstruments
-    for KernelsService<C, I, Ops, Fns>
+impl<C, I: Instruments, Sel, Ops, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
+    OperationInstruments for KernelsService<C, I, Sel, Ops, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         self.functions.instruments()
+    }
+}
+
+impl<C, I, Sel: SelectExecution, Ops, Fns>
+    crate::operator_catalog::concepts::select_execution::interface::SelectWorker
+    for KernelsService<C, I, Sel, Ops, Fns>
+{
+    fn select_execution(&self) -> &impl SelectExecution {
+        &self.select
     }
 }
 
@@ -358,8 +371,8 @@ where
 {
     use crate::kernels::concepts::flat_eval::service::compile_checks;
     use crate::operator_catalog::collections::operators::select::types::Candidates;
-    use crate::operator_catalog::concepts::select_execution::service::{
-        ColumnWordsMatch, Fallibility, column_symbol_constraint, flatten_conjuncts, has_fallible,
+    use crate::operator_catalog::concepts::select_execution::types::{
+        ColumnWordsMatch, Fallibility,
     };
     let is_single = usize::from(input_count) == 1;
     let skip_bucket_index = is_single
@@ -374,12 +387,12 @@ where
     } else {
         &select.candidates
     };
-    let pure = has_fallible(&select.condition) == Fallibility::Pure;
+    let pure = select.condition.fallibility() == Fallibility::Pure;
     if !matches!(select.condition, Scalar::And(..)) {
         if pure
             && is_single
             && let Some(b_col) = bucketed_first
-            && column_symbol_constraint(&select.condition, 0.into(), b_col)
+            && select.condition.column_symbol_constraint(0.into(), b_col)
                 == ColumnWordsMatch::Matched
         {
             return SelectScanPlan {
@@ -393,13 +406,13 @@ where
         };
     }
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(&select.condition, &mut conjuncts);
+    select.condition.flatten_conjuncts(&mut conjuncts);
     if pure
         && is_single
         && let Some(b_col) = bucketed_first
     {
         conjuncts.retain(|conj| {
-            column_symbol_constraint(conj, 0.into(), b_col) != ColumnWordsMatch::Matched
+            conj.column_symbol_constraint(0.into(), b_col) != ColumnWordsMatch::Matched
         });
     }
     SelectScanPlan {
@@ -408,11 +421,11 @@ where
     }
 }
 
-impl<C, I, Ops, Fns> ScalarFamily for KernelsService<C, I, Ops, Fns> {
+impl<C, I, Sel, Ops, Fns> ScalarFamily for KernelsService<C, I, Sel, Ops, Fns> {
     type Selection = Fns;
 }
 
-impl<C: Compare, I, Ops, Fns> KernelBinding for KernelsService<C, I, Ops, Fns> {
+impl<C: Compare, I, Sel, Ops, Fns> KernelBinding for KernelsService<C, I, Sel, Ops, Fns> {
     fn bind(
         &self,
         function: Function,
@@ -428,14 +441,16 @@ impl<C: Compare, I, Ops, Fns> KernelBinding for KernelsService<C, I, Ops, Fns> {
 impl<
     C: Compare + Clone + Send + Sync,
     I: Instruments,
+    Sel: Clone + Send + Sync,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
-> KernelsService<C, I, Ops, Fns>
+> KernelsService<C, I, Sel, Ops, Fns>
 {
     /// Use the catalog's operator definitions and the binder's scalar selection for this worker.
     pub fn new(
         catalog: &impl operators::interface::OperatorSelection<Items = Ops>,
         compare: C,
+        select: Sel,
         instruments: I,
     ) -> Self
     where
@@ -444,6 +459,7 @@ impl<
         let items = compare.selected_functions().clone();
         Self {
             compare,
+            select,
             operators: catalog.selected_operators().clone(),
             functions: ScalarFunctions::new(items, instruments),
         }
@@ -829,11 +845,9 @@ impl<
         use crate::kernels::concepts::band::schema::{BandHandled, PairContext};
         use crate::kernels::concepts::flat_eval::service::eval_proj;
         use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-        use crate::operator_catalog::concepts::select_execution::service::{
-            Fallibility, has_fallible,
-        };
+        use crate::operator_catalog::concepts::select_execution::types::Fallibility;
         let select = spec.select;
-        if inputs.len() != 2 || has_fallible(&select.condition) == Fallibility::Fallible {
+        if inputs.len() != 2 || select.condition.fallibility() == Fallibility::Fallible {
             return Ok(BandHandled::Fallback);
         }
         if select.multiplicity == Multiplicity::Distinct {
@@ -968,6 +982,7 @@ impl<
         scratch: &mut crate::kernels::schema::SelectScratch<'_>,
     ) -> Result<(), OperatorFault>
     where
+        Sel: SelectExecution,
         S: TableRead,
         Store: Tables,
     {
@@ -991,6 +1006,7 @@ impl<
         scratch: &mut crate::kernels::schema::SelectScratch<'_>,
     ) -> Result<(), OperatorFault>
     where
+        Sel: SelectExecution,
         S: TableRead,
         Store: Tables,
     {
@@ -1012,7 +1028,7 @@ impl<
         let (mut seen_state, mut empty_emit, mut last_hit) =
             (SeenState::Dirty, EmptyEmit::NoneYet, RowHit::Miss);
         let plan = plan_select_scan(select, inputs.len().into(), spec.bucketed[0], &columns);
-        let mut scan = open_candidates_with_reach(
+        let mut scan = self.select.open_candidates(
             plan.candidates,
             &spec.args.probe,
             inputs,
@@ -1023,7 +1039,7 @@ impl<
             self.evaluate_row(term, &columns, rows, scratch.answers, resources)
         };
         let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = next_candidate(&mut scan, last_hit)? {
+            while let Some(current) = scan.next_candidate(last_hit)? {
                 if !plan.checks.is_empty()
                     && eval_checks(&plan.checks, current, &mut eval)? == FlatVerdict::Fails
                 {
@@ -1105,6 +1121,7 @@ impl<
         handles: &[OnceCell<S::Table>],
     ) -> Result<Option<S::Table>, OperatorFault>
     where
+        Sel: SelectExecution,
         S: Tables,
         P: PlanInputs<S>,
         R: Resources<Instruments = P::Instruments>,
@@ -1198,6 +1215,7 @@ impl<
         reaches: [ryo_table::KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1471,6 +1489,7 @@ impl<
         other_read: Store::Reader<'t>,
     ) -> Result<Store::Table, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables + 't,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1554,6 +1573,7 @@ impl<
         current: Option<Store::Table>,
     ) -> Result<Store::Table, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1615,6 +1635,7 @@ impl<
         current: Option<Store::Table>,
     ) -> Result<Option<PairProbeOutcome<Store::Table>>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1692,6 +1713,7 @@ impl<
         filtered_source: &Store::Table,
     ) -> Result<Option<Store::Table>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1768,6 +1790,7 @@ impl<
         entry: crate::kernels::concepts::subgraph::schema::PartitionEntry<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1855,6 +1878,7 @@ impl<
         probe: &mut PairProbeState<'r, Store>,
     ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -1972,6 +1996,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairProbeOutcome<Store::Table>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2047,6 +2072,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2151,6 +2177,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2229,6 +2256,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2340,6 +2368,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2433,6 +2462,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2613,6 +2643,7 @@ impl<
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>
     where
+        Sel: SelectExecution,
         Store: Tables,
         P: PlanInputs<Store>,
         R: Resources<Instruments = P::Instruments>,
@@ -2748,7 +2779,7 @@ impl<
     }
 }
 
-impl<C, I, Ops, Fns> KernelsService<C, I, Ops, Fns> {
+impl<C, I, Sel, Ops, Fns> KernelsService<C, I, Sel, Ops, Fns> {
     /// Replace precisely one operator's preparation and execution.
     pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
     where
@@ -2766,9 +2797,10 @@ impl<
     Store: Tables,
     C: Compare + Clone + Send + Sync,
     I: Instruments,
+    Sel: SelectExecution + Clone + Send + Sync,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
-> Kernels<Store> for KernelsService<C, I, Ops, Fns>
+> Kernels<Store> for KernelsService<C, I, Sel, Ops, Fns>
 {
     fn kernel<N, T, M, P, R>(
         &self,
@@ -2843,7 +2875,7 @@ use crate::operator_catalog::concepts::columns::interface::FilteredRows;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMerge;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
 use crate::operator_catalog::concepts::write_projection::interface::WriteProjection as _;
-impl<C, I, Ops, Fns> FilteredRows for KernelsService<C, I, Ops, Fns>
+impl<C, I, Sel, Ops, Fns> FilteredRows for KernelsService<C, I, Sel, Ops, Fns>
 where
     Self: OperationInstruments,
 {
@@ -2868,7 +2900,7 @@ where
     }
 }
 
-impl<C, I, Ops, Fns> OrderedMerge for KernelsService<C, I, Ops, Fns>
+impl<C, I, Sel, Ops, Fns> OrderedMerge for KernelsService<C, I, Sel, Ops, Fns>
 where
     Self: OperationInstruments,
 {
@@ -2912,7 +2944,7 @@ use crate::operator_catalog::concepts::ordered_match_keys::schema::BoundOrdering
 use crate::operator_catalog::concepts::semantic_ordering::interface::{
     KeyOrdering, SemanticOrdering,
 };
-impl<C, I, Ops, Fns> SemanticOrdering for KernelsService<C, I, Ops, Fns> {
+impl<C, I, Sel, Ops, Fns> SemanticOrdering for KernelsService<C, I, Sel, Ops, Fns> {
     fn bind_ordering<'a>(
         &self,
         symbols: &'a impl ryo_symbols::Lookup,

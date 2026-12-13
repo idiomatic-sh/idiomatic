@@ -275,13 +275,17 @@ impl<D, S: Tables, P, R> std::fmt::Debug for KernelRun<'_, D, S, P, R> {
 impl<
     C: crate::compare::interface::Compare + Clone + Send + Sync,
     I: Instruments,
+    Sel: crate::operator_catalog::concepts::select_execution::interface::SelectExecution
+        + Clone
+        + Send
+        + Sync,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: crate::compare::collections::functions::interface::ScalarSelection<
             crate::compare::service::ScalarFunctions<I, Fns>,
         > + Clone
         + Send
         + Sync,
-> KernelPrepare for crate::kernels::service::KernelsService<C, I, Ops, Fns>
+> KernelPrepare for crate::kernels::service::KernelsService<C, I, Sel, Ops, Fns>
 {
     fn prepare(
         &self,

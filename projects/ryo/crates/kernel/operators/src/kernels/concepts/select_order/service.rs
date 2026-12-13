@@ -2,6 +2,7 @@
 //! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
 
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{
@@ -146,14 +147,11 @@ fn has_bucket_filter(
     condition: &crate::compare::types::Scalar,
     ordinal: SourceOrdinal,
 ) -> BucketFilter {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        flatten_conjuncts, single_source_candidate,
-    };
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     if conjuncts
         .into_iter()
-        .any(|conj| single_source_candidate(conj, ordinal).is_some())
+        .any(|conj| conj.single_source_candidate(ordinal).is_some())
     {
         BucketFilter::Present
     } else {

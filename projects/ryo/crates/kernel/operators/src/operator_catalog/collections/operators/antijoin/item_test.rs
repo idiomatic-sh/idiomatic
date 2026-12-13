@@ -475,9 +475,8 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
 -> Result<(), crate::OperatorFault> {
     use crate::operator_catalog::collections::operators::select::types::Candidates;
     use crate::operator_catalog::concepts::arguments::types::ProbeMark;
-    use crate::operator_catalog::concepts::select_execution::service::{
-        next_candidate, open_candidates,
-    };
+    use crate::operator_catalog::concepts::select_execution::interface::CandidateRows as _;
+    use crate::operator_catalog::concepts::select_execution::service::open_candidates;
     use ryo_table::{CellKind, CellWord, RowHit, Shape, ShapeColumn, TableWrite as _, Tables as _};
 
     let shape = Shape::from(vec![ShapeColumn {
@@ -535,7 +534,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
         &inputs,
     )?;
     let mut pairs = Vec::new();
-    while let Some(pair) = next_candidate(&mut scan, RowHit::Miss)? {
+    while let Some(pair) = scan.next_candidate(RowHit::Miss)? {
         assert!(pair.len() > 1);
         pairs.push((u32::from(pair[0]), u32::from(pair[1])));
     }

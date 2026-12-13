@@ -79,7 +79,10 @@ impl LoadEnv for SchemaLoadEnv {
     type Dictionaries = ryo_symbols::DictionaryFactory<Off>;
     type Parse = ParseService<DocumentSyntaxService<SchemaTestEnv>, Off>;
     type Lower = LowerService<SchemaTestEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Terms = TermsService;
     type Instruments = Off;
 }
@@ -149,6 +152,7 @@ fn sample_programs() -> Programs {
         KernelsService::new(
             &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             compare,
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

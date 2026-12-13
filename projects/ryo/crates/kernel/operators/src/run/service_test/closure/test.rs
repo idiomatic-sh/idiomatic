@@ -54,7 +54,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     use crate::kernels::concepts::traversal::service::{graph_fault, index_reachable};
     use crate::kernels::schema::{Endpoints, GraphScratch};
     use crate::kernels::service::KernelsService;
-    use crate::operator_catalog::concepts::select_execution::service as seed;
+    use crate::operator_catalog::concepts::select_execution::interface::SeedBinding as _;
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::Tables as _;
     let mut work = joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;
@@ -66,6 +66,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let kernels = KernelsService::new(
         &crate::OperatorCatalogService::new(crate::OperatorItems::all(), instrumentation::Off),
         crate::CompareService::new(crate::FunctionItems::all(), instrumentation::Off),
+        ryo_operators::SelectExecutionService::new(instrumentation::Off),
         instrumentation::Off,
     );
     let prepared = kernels.prepare(
@@ -78,7 +79,9 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let BoundOperation::Select(selection) = &prepared.as_ref().data else {
         panic!("expected select binding");
     };
-    let plan = seed::seed_projection(selection, args).expect("an unpartitioned seeded join");
+    let plan = selection
+        .seed_projection(args)
+        .expect("an unpartitioned seeded join");
     let mut graph = GraphScratch::default();
     let mut store = Store::<true>::default();
     let driver = work.input.tables[0].reader();

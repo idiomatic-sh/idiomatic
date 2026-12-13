@@ -210,6 +210,7 @@ pub(crate) fn verify_widening(
         ryo_operators::KernelsService::new(
             &ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             ryo_operators::CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            ryo_operators::SelectExecutionService::new(Off),
             Off,
         ),
         Off,

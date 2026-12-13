@@ -451,20 +451,28 @@ pub(crate) fn test_catalog() -> OperatorCatalogService<Off> {
 }
 
 /// Build a worker whose scalar operations and comparison share the chosen functions.
-pub(crate) fn test_kernels()
--> ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off> {
+pub(crate) fn test_kernels() -> ryo_operators::KernelsService<
+    ryo_operators::CompareService<Off>,
+    Off,
+    ryo_operators::SelectExecutionService<Off>,
+> {
     let functions = ryo_operators::FunctionItems::all();
     let compare = ryo_operators::CompareService::new(functions.clone(), Off);
     ryo_operators::KernelsService::new(
         &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         compare,
+        ryo_operators::SelectExecutionService::new(Off),
         Off,
     )
 }
 
 /// Prepare an engine test graph with ordinary operator recipes.
 pub(crate) fn test_prepare() -> ryo_operators::PrepareService<
-    ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
+    ryo_operators::KernelsService<
+        ryo_operators::CompareService<Off>,
+        Off,
+        ryo_operators::SelectExecutionService<Off>,
+    >,
     Off,
 > {
     ryo_operators::PrepareService::new(test_kernels(), Off)

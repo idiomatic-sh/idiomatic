@@ -75,12 +75,17 @@ impl LowerEnv for SpreadLowerEnv {
 }
 
 /// Use the replay's chosen scalar and operator collections for each worker.
-fn build_spread_kernels() -> KernelsService<CompareService<InnerOff>, InnerOff> {
+fn build_spread_kernels() -> KernelsService<
+    CompareService<InnerOff>,
+    InnerOff,
+    ryo_operators::SelectExecutionService<InnerOff>,
+> {
     let functions = ryo_operators::FunctionItems::all();
     let compare = CompareService::new(functions.clone(), InnerOff);
     KernelsService::new(
         &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         compare,
+        ryo_operators::SelectExecutionService::new(InnerOff),
         InnerOff,
     )
 }
@@ -275,7 +280,11 @@ where
         Self::Instruments,
     >;
     type Run = RunService<
-        KernelsService<CompareService<InnerOff>, InnerOff>,
+        KernelsService<
+            CompareService<InnerOff>,
+            InnerOff,
+            ryo_operators::SelectExecutionService<InnerOff>,
+        >,
         StopsService<InnerOff>,
         InnerOff,
     >;

@@ -10,7 +10,11 @@ fn runs_ordered_and_set_kernels_end_to_end() {
     type Eval<'a> = crate::kernels::types::Evaluation<
         'a,
         crate::RunService<
-            crate::KernelsService<crate::CompareService<Off>, Off>,
+            crate::KernelsService<
+                crate::CompareService<Off>,
+                Off,
+                ryo_operators::SelectExecutionService<Off>,
+            >,
             crate::StopsService<Off>,
             Off,
         >,

@@ -26,6 +26,7 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
                     Off,
                 ),
                 black_box(compare.clone()),
+                ryo_operators::SelectExecutionService::new(Off),
                 Off,
             )
         });
@@ -130,7 +131,14 @@ pub(crate) struct PrepareReplay;
 impl<I: Instruments> ReplayCase<I> for PrepareReplay {
     const OPERATION: OperationId = OperationId::new("prepare-union");
     type Prepared = (
-        ops::PrepareService<ops::KernelsService<ops::CompareService<I>, I>, I>,
+        ops::PrepareService<
+            ops::KernelsService<
+                ops::CompareService<I>,
+                I,
+                ryo_operators::SelectExecutionService<I>,
+            >,
+            I,
+        >,
         ops::OperatorCall,
         Vec<ryo_table::Shape>,
         ryo_symbols::Dictionary<Off>,

@@ -13,9 +13,9 @@ use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::select_execution::service::{
-    Fallibility, PairDirection, SourceMask, flatten_conjuncts, has_fallible,
-    single_source_candidate, source_mask,
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::select_execution::types::{
+    Fallibility, PairDirection, SourceMask,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use rustc_hash::FxHashMap;
@@ -240,7 +240,7 @@ fn values_use_source(values: &[Scalar], side: BandSide) -> ProbedAccess {
     let bit = side_mask(side).0;
     let reads = values
         .iter()
-        .any(|expr| source_mask(expr).is_none_or(|mask| (mask.0 & bit) != 0));
+        .any(|expr| expr.source_mask().is_none_or(|mask| (mask.0 & bit) != 0));
     if reads {
         ProbedAccess::ReadsProbed
     } else {
@@ -301,7 +301,7 @@ pub(crate) fn split_pair(condition: &Scalar) -> Option<SplitPair<'_>> {
         cross: Vec::new(),
     };
     if !matches!(condition, Scalar::And(..)) {
-        match source_mask(condition)?.0 {
+        match condition.source_mask()?.0 {
             0 => split.constants.push(condition),
             1 => split.left.push(condition),
             2 => split.right.push(condition),
@@ -310,9 +310,9 @@ pub(crate) fn split_pair(condition: &Scalar) -> Option<SplitPair<'_>> {
         return Some(split);
     }
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     for conjunct in conjuncts {
-        match source_mask(conjunct)?.0 {
+        match conjunct.source_mask()?.0 {
             0 => split.constants.push(conjunct),
             1 => split.left.push(conjunct),
             2 => split.right.push(conjunct),
@@ -341,7 +341,7 @@ fn place_band_compare<'a>(
         let Scalar::Column(si, col, col_kind) = *probe_expr else {
             continue;
         };
-        if si != side_ordinal(probed_side) || source_mask(kept_expr) != Some(kept_mask) {
+        if si != side_ordinal(probed_side) || kept_expr.source_mask() != Some(kept_mask) {
             continue;
         }
         if norm_op == Comparator::Equal && scalar_kind(kept_expr) == Some(col_kind) {
@@ -407,7 +407,7 @@ fn classify_band_for_phase(
     probed_side: BandSide,
     phase: PairPhase,
 ) -> Option<BandShape<'_>> {
-    if has_fallible(condition) == Fallibility::Fallible {
+    if condition.fallibility() == Fallibility::Fallible {
         return None;
     }
     let elide_file_eq = phase == PairPhase::SingleFileClean;
@@ -415,7 +415,7 @@ fn classify_band_for_phase(
     let kept_mask = side_mask(kept_side);
     let probed_mask = side_mask(probed_side);
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     let mut constants = Vec::new();
     let mut kept_filters = Vec::new();
     let mut probed_filters = Vec::new();
@@ -424,7 +424,7 @@ fn classify_band_for_phase(
     let mut rest = Vec::new();
 
     for conjunct in conjuncts {
-        let mask = source_mask(conjunct)?;
+        let mask = conjunct.source_mask()?;
         if mask == SourceMask(0) {
             constants.push(conjunct);
         } else if mask == kept_mask {
@@ -507,7 +507,7 @@ struct CandidateScore {
     /// Prefer single-key `Literal` over multi-key `Member`.
     kind: CandidateKind,
     /// Cell-domain priority from `key_priority`.
-    priority: crate::operator_catalog::concepts::select_execution::service::KeyPriority,
+    priority: crate::operator_catalog::concepts::select_execution::types::KeyPriority,
     /// Inverse key count so smaller member sets rank higher.
     inv_len: Count,
 }
@@ -528,7 +528,7 @@ fn best_single_candidate(preds: &[&Scalar], side: BandSide) -> Option<IndexedCan
     let source_ordinal = side_ordinal(side);
     let mut best: Option<BestCandidate> = None;
     for (idx, pred) in preds.iter().enumerate() {
-        let Some(scored) = single_source_candidate(pred, source_ordinal) else {
+        let Some(scored) = pred.single_source_candidate(source_ordinal) else {
             continue;
         };
         let tier = if scored.priority.0 > 0 {
@@ -569,9 +569,7 @@ fn strip_bucketed<'b, 'a>(
     side: BandSide,
     bucket_col: Option<ColumnNumber>,
 ) -> std::borrow::Cow<'b, [&'a Scalar]> {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        ColumnWordsMatch, column_symbol_constraint,
-    };
+    use crate::operator_catalog::concepts::select_execution::types::ColumnWordsMatch;
     let Some(column) = bucket_col else {
         return std::borrow::Cow::Borrowed(preds);
     };
@@ -581,7 +579,7 @@ fn strip_bucketed<'b, 'a>(
             .iter()
             .copied()
             .filter(|pred| {
-                column_symbol_constraint(pred, source_ordinal, column) != ColumnWordsMatch::Matched
+                pred.column_symbol_constraint(source_ordinal, column) != ColumnWordsMatch::Matched
             })
             .collect(),
     )
@@ -688,7 +686,7 @@ where
     S: TableRead,
 {
     if has_band_inequality(&select.condition) == ryo_tree::Presence::Absent
-        || has_fallible(&select.condition) == Fallibility::Fallible
+        || select.condition.fallibility() == Fallibility::Fallible
     {
         return None;
     }
@@ -713,7 +711,7 @@ where
             let has_strong_eq = match &select.candidates {
                 Candidates::Pair { left, .. } => {
                     let mut conjuncts = Vec::new();
-                    flatten_conjuncts(&select.condition, &mut conjuncts);
+                    select.condition.flatten_conjuncts(&mut conjuncts);
                     conjuncts.iter().any(|conj| {
                         matches!(
                             conj,

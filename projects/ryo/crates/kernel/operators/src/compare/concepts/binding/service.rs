@@ -5,6 +5,7 @@ use crate::compare::service::ScalarFunctions;
 use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::Intern;
 use ryo_table::{CellKind, Shape};
@@ -710,10 +711,10 @@ fn fold_chain(
     membership: crate::compare::types::Membership,
     combine: fn(Box<Scalar>, Box<Scalar>) -> Scalar,
 ) -> Scalar {
-    use crate::operator_catalog::concepts::select_execution::service::{Fallibility, has_fallible};
+    use crate::operator_catalog::concepts::select_execution::types::Fallibility;
     let all_pure = leaves
         .iter()
-        .all(|leaf| has_fallible(leaf) == Fallibility::Pure);
+        .all(|leaf| leaf.fallibility() == Fallibility::Pure);
     let mut buckets: Vec<FoldBucket> = Vec::new();
     let mut leaf_bucket: Vec<Option<ryo_table::Count>> = Vec::new();
     if all_pure {

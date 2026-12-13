@@ -1654,7 +1654,10 @@ struct C3aBindEnv;
 impl ryo_programs::BindEnv for C3aBindEnv {
     type Dictionaries = DictionaryFactory<Off>;
     type Lower = LowerService<ParityLowerEnv>;
-    type Prepare = PrepareService<KernelsService<CompareService<Off>, Off>, Off>;
+    type Prepare = PrepareService<
+        KernelsService<CompareService<Off>, Off, ryo_operators::SelectExecutionService<Off>>,
+        Off,
+    >;
     type Catalog = CatalogService;
     type Instruments = Off;
 }

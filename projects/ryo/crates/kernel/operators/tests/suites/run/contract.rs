@@ -348,7 +348,12 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let prepare = |substitute| {
         let catalog = ops::OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
         let compare = ops::CompareService::new(ops::FunctionItems::all(), Off);
-        ops::KernelsService::new(&catalog, compare, Off)
+        ops::KernelsService::new(
+            &catalog,
+            compare,
+            ryo_operators::SelectExecutionService::new(Off),
+            Off,
+        )
     };
     let valid = prepare(ops::OperatorCall::Rows(
         ops::RowsArguments {
@@ -429,7 +434,12 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
     let functions = ops::FunctionItems::all();
     let compare = ops::CompareService::new(functions.clone(), Off);
-    let kernels = ops::KernelsService::new(&catalog, compare, Off);
+    let kernels = ops::KernelsService::new(
+        &catalog,
+        compare,
+        ryo_operators::SelectExecutionService::new(Off),
+        Off,
+    );
     let swapped = builder::kernels(Off).with(ops::OperatorName::Rows, kernels.clone());
     let prepare = ops::PrepareService::new(swapped, Off);
     let mut logical = ops::logical_program();
@@ -719,6 +729,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let kernels = ops::KernelsService::new(
         &ops::OperatorCatalogService::new(ops::OperatorItems::all(), Off),
         compare,
+        ryo_operators::SelectExecutionService::new(Off),
         Off,
     );
     let shape = Shape::from(vec![ShapeColumn {

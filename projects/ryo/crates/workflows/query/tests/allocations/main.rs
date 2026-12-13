@@ -249,7 +249,11 @@ impl CrossFileEnv for CfEnv {
     type Symbols = SymbolTableService;
     type Projector = <AllocCrossFile as CrossFile>::Projector;
     type Run = RunService<
-        KernelsService<CompareService<AllocOff>, AllocOff>,
+        KernelsService<
+            CompareService<AllocOff>,
+            AllocOff,
+            ryo_operators::SelectExecutionService<AllocOff>,
+        >,
         StopsService<AllocOff>,
         AllocOff,
     >;
@@ -274,6 +278,7 @@ impl AllocCrossFile {
                 KernelsService::new(
                     &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
                     CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                    ryo_operators::SelectExecutionService::new(AllocOff),
                     AllocOff,
                 ),
                 StopsService::new(ryo_operators::FunctionItems::all(), AllocOff),
@@ -428,6 +433,7 @@ impl Load for AllocProgramsLoad {
             KernelsService::new(
                 &OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
                 CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
+                ryo_operators::SelectExecutionService::new(AllocOff),
                 AllocOff,
             ),
             AllocOff,

@@ -3,6 +3,7 @@ use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::Producer;
@@ -87,15 +88,13 @@ pub(crate) fn lookup(
     partner: SourceOrdinal,
     projection: &[ColumnNumber],
 ) -> Option<Probe> {
-    use crate::operator_catalog::concepts::select_execution::service::{
-        Fallibility, flatten_conjuncts, has_fallible,
-    };
+    use crate::operator_catalog::concepts::select_execution::types::Fallibility;
     use ryo_table::CellKind;
-    if has_fallible(condition) == Fallibility::Fallible {
+    if condition.fallibility() == Fallibility::Fallible {
         return None;
     }
     let mut conjuncts = Vec::new();
-    flatten_conjuncts(condition, &mut conjuncts);
+    condition.flatten_conjuncts(&mut conjuncts);
     let mut element = None;
     let mut parent = None;
     let mut span = None;
