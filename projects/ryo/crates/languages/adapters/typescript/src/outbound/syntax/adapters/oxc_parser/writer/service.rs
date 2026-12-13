@@ -3,7 +3,6 @@
 
 use super::super::arena::service::{ArenaRead, ProjectedPiece};
 use super::super::constants::NO_INDEX;
-
 use super::super::types::{
     FlatArena, FlatLeaf, NodeIndex, PieceHandle, PropIndex, PropValue, ScratchHandles,
 };
@@ -51,14 +50,31 @@ impl<'b, 't, 'buf, I: ryo_language::Instruments> NumberedWriter<'b, 't, 'buf, I>
         buffers.sibling_ends.clear();
         Self { builder, buffers }
     }
+}
 
+/// Output borrowed while projecting a single file.
+pub(crate) trait ProjectionOutput {
     /// Records a syntax diagnostic on the file tree.
-    pub(in super::super) fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset);
+
+    /// Provides mutable access to the reusable handle scratch buffers before tree writing.
+    fn scratch_handles(&mut self) -> ScratchHandles<'_>;
+
+    /// Provides mutable access to the reusable sibling buffer for cursor tracking during leaf attachment.
+    fn sibling_scratch(&mut self) -> &mut Vec<SiblingHandle>;
+
+    /// Sets syntax acceptance on the file tree.
+    fn accept(&mut self, acceptance: SyntaxAcceptance);
+}
+
+impl<I: ryo_language::Instruments> ProjectionOutput for NumberedWriter<'_, '_, '_, I> {
+    /// Records a syntax diagnostic on the file tree.
+    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
         self.builder.diagnose(start, end, message);
     }
 
     /// Provides mutable access to the reusable handle scratch buffers before tree writing.
-    pub(in super::super) fn scratch_handles(&mut self) -> ScratchHandles<'_> {
+    fn scratch_handles(&mut self) -> ScratchHandles<'_> {
         ScratchHandles {
             open: &mut self.buffers.open_nodes,
             sibling: &mut self.buffers.sibling_pieces,
@@ -66,12 +82,12 @@ impl<'b, 't, 'buf, I: ryo_language::Instruments> NumberedWriter<'b, 't, 'buf, I>
     }
 
     /// Provides mutable access to the reusable sibling buffer for cursor tracking during leaf attachment.
-    pub(in super::super) fn sibling_scratch(&mut self) -> &mut Vec<SiblingHandle> {
+    fn sibling_scratch(&mut self) -> &mut Vec<SiblingHandle> {
         &mut self.buffers.sibling_pieces
     }
 
     /// Sets syntax acceptance on the file tree.
-    pub(in super::super) fn accept(&mut self, acceptance: SyntaxAcceptance) {
+    fn accept(&mut self, acceptance: SyntaxAcceptance) {
         self.builder.set_syntax_acceptance(acceptance);
     }
 }
@@ -90,7 +106,7 @@ struct WriteState<'src, 'b, 't, 'buf, I> {
 
 /// The writer pass bound to the provider's selected instruments and collaborators.
 #[derive(Clone, Debug)]
-pub(crate) struct WriterService<I, F, N, D, A> {
+pub(crate) struct OxcWriterService<I, F, N, D, A> {
     /// Records this pass on the linked kit.
     instruments: I,
     /// Grammar field codes.
@@ -102,7 +118,8 @@ pub(crate) struct WriterService<I, F, N, D, A> {
     /// Access to the projected syntax arena.
     arena: A,
 }
-impl<I, F, N, D, A> WriterService<I, F, N, D, A>
+
+impl<I, F, N, D, A> OxcWriterService<I, F, N, D, A>
 where
     I: ryo_language::Instruments,
 {
@@ -117,7 +134,8 @@ where
         }
     }
 }
-impl<I, F, N, D, A: ArenaRead> WriterService<I, F, N, D, A> {
+
+impl<I, F, N, D, A: ArenaRead> OxcWriterService<I, F, N, D, A> {
     /// Writes one leaf handle into `state.builder` and records any decoded spelling.
     fn write_leaf(
         &self,
@@ -156,7 +174,7 @@ impl<I, F, N, D, A: ArenaRead> WriterService<I, F, N, D, A> {
 }
 
 impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, A: ArenaRead>
-    WriterService<I, F, N, D, A>
+    OxcWriterService<I, F, N, D, A>
 {
     /// Writes all linked properties on a node directly into `builder`.
     fn write_properties(
@@ -286,7 +304,7 @@ pub(crate) trait TreeProjection {
 }
 
 impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, A: ArenaRead>
-    TreeProjection for WriterService<I, F, N, D, A>
+    TreeProjection for OxcWriterService<I, F, N, D, A>
 {
     fn write_tree(
         &self,

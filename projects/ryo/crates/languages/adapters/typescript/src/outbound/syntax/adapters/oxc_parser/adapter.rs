@@ -9,9 +9,9 @@ use super::patterns::service::PatternCollection;
 use super::projection::service::LeafProjection;
 use super::schemas::{parse_options, source_type_of};
 use super::semantics::service::SemanticAnalysis;
-use super::types::{NodeIndex, OxcWalkScratch};
-use super::writer::service::NumberedWriter;
+use super::types::{NodeIndex, OxcWalkScratch, ParserPasses};
 use super::writer::service::TreeProjection;
+use super::writer::service::{NumberedWriter, ProjectionOutput as _};
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
 use crate::domain::syntax::types::Dialect;
 use crate::outbound::syntax::interface::SyntaxPort;
@@ -22,22 +22,7 @@ use ryo_language::{
     ByteSlice, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
     SyntaxAcceptance, WalkError, WordForm,
 };
-/// Independently selected passes for the eager syntax walk and lazy analyses.
-#[derive(Debug)]
-pub(crate) struct ParserPasses<A, F, P, L, S, W> {
-    /// The arena pass.
-    pub(crate) arena: A,
-    /// The flow pass.
-    pub(crate) flow: F,
-    /// The patterns pass.
-    pub(crate) patterns: P,
-    /// The projection pass.
-    pub(crate) projection: L,
-    /// The semantics pass.
-    pub(crate) semantics: S,
-    /// The writer pass.
-    pub(crate) writer: W,
-}
+
 /// The Oxc syntax adapter.
 #[derive(Debug)]
 pub(crate) struct SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W> {

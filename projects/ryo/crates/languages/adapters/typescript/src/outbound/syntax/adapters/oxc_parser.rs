@@ -1,4 +1,7 @@
 //! The syntax port, implemented with `oxc_parser`.
+//!
+//! `OxcPasses.*` names are stable measurement identifiers shared with replay captures.
+//! The provider wiring tests pin their full paths and nesting across the six passes.
 
 pub(crate) mod adapter;
 pub(crate) mod arena;

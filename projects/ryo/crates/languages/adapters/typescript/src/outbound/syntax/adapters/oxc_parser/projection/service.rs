@@ -5,7 +5,7 @@ use super::super::schemas::token_kind;
 use super::super::types::{
     DecodedIndex, FlatArena, NodeIndex, OxcDecoded, OxcWalkScratch, RawLeaf,
 };
-use super::super::writer::service::NumberedWriter;
+use super::super::writer::service::{NumberedWriter, ProjectionOutput as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -13,6 +13,7 @@ use crate::outbound::syntax::types::SiblingHandle;
 use oxc_parser::ParserReturn;
 use oxc_span::Span;
 use ryo_language::{NameText, Offset};
+
 /// The projection pass bound to the provider's selected instruments and collaborators.
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectionService<I, A> {
@@ -21,6 +22,7 @@ pub(crate) struct ProjectionService<I, A> {
     /// Access to the projected syntax arena.
     arena: A,
 }
+
 impl<I, A> ProjectionService<I, A>
 where
     I: ryo_language::Instruments,
@@ -30,6 +32,7 @@ where
         Self { instruments, arena }
     }
 }
+
 impl<I, A: LeafPlacement> ProjectionService<I, A> {
     /// Preserve unlexed bytes as whitespace only when ECMAScript classifies them that way.
     fn gap(
@@ -88,6 +91,7 @@ impl<I, A: LeafPlacement> ProjectionService<I, A> {
         }
     }
 }
+
 /// Collects lexed tokens, hashbang, and comments from `parsed` into sorted `RawLeaf` entries.
 fn collect_raw_leaves(
     parsed: &ParserReturn<'_>,
@@ -169,6 +173,7 @@ pub(crate) trait LeafProjection {
         out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
     );
 }
+
 impl<I: ryo_language::Instruments, A: LeafPlacement> LeafProjection for ProjectionService<I, A> {
     fn attach_leaves(
         &self,

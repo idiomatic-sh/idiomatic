@@ -3,7 +3,6 @@
 
 use super::super::arena::service::ArenaScratch as _;
 use super::super::schemas::{parse_options, source_type_of};
-
 use super::super::types::{
     DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcWalkScratch,
 };
@@ -161,17 +160,19 @@ pub(crate) struct SemanticsService<I, T> {
     /// Records this pass on the linked kit.
     instruments: I,
     /// Reads the valid UTF-8 prefix.
-    trees: T,
+    trees: std::sync::Arc<T>,
 }
+
 impl<I, T> SemanticsService<I, T>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the pass once at the provider root.
-    pub(crate) const fn new(instruments: I, trees: T) -> Self {
+    pub(crate) const fn new(instruments: I, trees: std::sync::Arc<T>) -> Self {
         Self { instruments, trees }
     }
 }
+
 /// Reuse binding information produced during a flow analysis.
 pub(crate) trait FlowBindings {
     /// Drafts `SemanticFacts` diagnostics immediately and records `IdentifierReference` and
@@ -205,6 +206,7 @@ pub(crate) trait FlowBindings {
         out: &mut SemanticFacts,
     );
 }
+
 impl<I: ryo_language::Instruments, T> FlowBindings for SemanticsService<I, T> {
     /// Drafts `SemanticFacts` diagnostics immediately and records `IdentifierReference` and
     /// `BindingIdentifier` entries by parser `NodeId` in a single flat pass over `semantic.nodes()`,

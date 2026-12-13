@@ -8,10 +8,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
+use crate::outbound::syntax::composition::oxc_parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
-use crate::oxc_parser;
 use ryo_language::{
     Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
     finished, writer,
@@ -23,6 +23,8 @@ use strum::EnumCount as _;
 /// Adapter test question.
 #[derive(Clone, Copy, Debug)]
 enum Ask {
+    /// The leaf pass receives its selected placement policy across files.
+    LinkedPlacement,
     /// Empty file produces only the `program` root node.
     EmptyRoot,
     /// Pinned `typescript-estree` reference dump under `tests/fixtures/standard/output.txt` matches root projection.
@@ -52,6 +54,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("selected_placement_receives_tokens_comments_and_gaps_in_order"),
+        word: Word::Succeeds,
+        input: || Ask::LinkedPlacement,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("the_provider_records_prefix_reads_in_order_for_each_adapter_call"),
         word: Word::Succeeds,
@@ -132,9 +140,7 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
 }
 
 /// Compose the parser with the same grammar passes as a linked walk.
-fn parser<I>(
-    instruments: I,
-) -> impl crate::outbound::syntax::interface::SyntaxPort<I, Scratch = super::types::OxcWalkScratch>
+fn parser<I>(instruments: I) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
 where
     I: Instruments,
 {
@@ -143,7 +149,7 @@ where
         crate::domain::fields::service::FieldsService,
         crate::numbered_fields(instruments.clone()),
         ryo_language::DecodedService,
-        || ryo_language::TreesService,
+        ryo_language::TreesService,
         ryo_language::SourceTextService::owned(instruments),
     )
 }
@@ -153,6 +159,7 @@ fn subject(ask: Input) -> Value {
     let adapter = parser(crate::fixtures::contract::QuietKit);
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::LinkedPlacement => check_placement(),
         Ask::RootPrefixReader => check_root_prefix().err().unwrap_or_default(),
         Ask::InvalidTail => check_invalid_tail(),
         Ask::LinkedPrefixReader => check_linked_prefix(),
@@ -200,7 +207,7 @@ fn subject(ask: Input) -> Value {
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
-            let mut scratch = super::types::OxcWalkScratch::default();
+            let mut scratch = Default::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
@@ -285,7 +292,7 @@ fn check_piggybacked_semantics() -> String {
             ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
-        let mut scratch = super::types::OxcWalkScratch::default();
+        let mut scratch = Default::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,
@@ -364,18 +371,18 @@ fn check_piggybacked_semantics() -> String {
 }
 
 /// Compare graph-only, full and nodes-only work with the standalone semantic pass.
-fn check_flow_passes(
-    adapter: &impl crate::outbound::syntax::interface::SyntaxPort<
-        OxcPassLog,
-        Scratch = super::types::OxcWalkScratch,
-    >,
+fn check_flow_passes<S>(
+    adapter: &S,
     log: &OxcPassLog,
     dialect: Dialect,
     source: &str,
     finalized: &FileTree<OxcPassLog>,
-    scratch: &mut super::types::OxcWalkScratch,
+    scratch: &mut S::Scratch,
     standalone: &SemanticFacts,
-) -> Result<(), String> {
+) -> Result<(), String>
+where
+    S: crate::outbound::syntax::interface::SyntaxPort<OxcPassLog>,
+{
     let pass = PointName::from(
         "ryo_typescript::outbound::syntax::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter.read_flow",
     );
@@ -482,7 +489,7 @@ fn check_linked_classifier() -> String {
         crate::domain::fields::service::FieldsService,
         roles,
         ryo_language::DecodedService,
-        || ryo_language::TreesService,
+        ryo_language::TreesService,
         ryo_language::SourceTextService::owned(QuietKit),
     );
     for text in ["const a = 1;", "const b = 2;"] {
@@ -506,7 +513,7 @@ fn check_linked_prefix() -> String {
         crate::domain::fields::service::FieldsService,
         crate::numbered_fields(log),
         ryo_language::DecodedService,
-        || ryo_language::SourceTextService::new(&lazy),
+        ryo_language::SourceTextService::new(&lazy),
         ryo_language::SourceTextService::owned(eager.clone()),
     );
     let source = SyntaxSource(b"const pattern = /ab+/;");
@@ -517,7 +524,7 @@ fn check_linked_prefix() -> String {
         Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
     );
     let mut buffers = WalkBuffers::default();
-    let mut scratch = super::types::OxcWalkScratch::default();
+    let mut scratch = Default::default();
     if let Err(error) = adapter.read(
         source,
         dialect,
@@ -583,7 +590,7 @@ fn check_invalid_tail() -> String {
             Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
         );
         let mut buffers = WalkBuffers::default();
-        let mut scratch = super::types::OxcWalkScratch::default();
+        let mut scratch = Default::default();
         adapter.read(source, dialect, &mut output, &mut buffers, &mut scratch)?;
         adapter.read_flow(
             FlowInput {
@@ -731,4 +738,99 @@ fn check_root_prefix() -> Result<(), String> {
         Leave("SyntaxOxcParserAdapter.read_flow"),
     ])?;
     Ok(())
+}
+
+/// Place every leaf directly under the program, in reverse storage order.
+/// This makes the writer responsible for restoring source order.
+struct FlatPlacement<'a>(&'a Mutex<Vec<Kind>>);
+
+impl super::arena::service::LeafPlacement for FlatPlacement<'_> {
+    fn insert_leaf(
+        &self,
+        arena: &mut super::types::FlatArena,
+        cursors: &mut [crate::outbound::syntax::types::SiblingHandle],
+        root: super::types::NodeIndex,
+        raw: super::types::RawLeaf,
+    ) {
+        use super::constants::{LEAF_TAG, NO_INDEX};
+        use super::types::{FlatLeaf, PieceHandle};
+        let slot = usize::try_from(root.0).unwrap();
+        let program = &mut arena.nodes[slot];
+        assert_eq!(program.kind, Kind::Node(Node::Program));
+        let handle = PieceHandle(LEAF_TAG | u32::try_from(arena.leaves.len()).unwrap());
+        arena.leaves.push(FlatLeaf {
+            kind: raw.kind,
+            span: raw.span,
+            decoded: raw.decoded,
+            next_sibling: program.first_child,
+        });
+        program.first_child = handle;
+        if program.last_child.0 == NO_INDEX {
+            program.last_child = handle;
+        }
+        cursors[slot].0 = handle.0;
+        self.0.lock().unwrap().push(raw.kind);
+    }
+}
+
+/// Exercise an alternative leaf placement policy through the production parser.
+fn check_placement() -> String {
+    use super::{
+        arena::service::ArenaService, flow::service::OxcFlowService,
+        patterns::service::OxcPatternsService, projection::service::ProjectionService,
+        semantics::service::SemanticsService, types::ParserPasses,
+        writer::service::OxcWriterService,
+    };
+    use crate::fixtures::contract::QuietKit;
+    let seen = Mutex::new(Vec::new());
+    let arena = ArenaService::new(QuietKit);
+    let lazy = Arc::new(ryo_language::TreesService);
+    let semantics = SemanticsService::new(QuietKit, Arc::clone(&lazy));
+    let passes = ParserPasses {
+        arena: arena.clone(),
+        flow: OxcFlowService::new(
+            QuietKit,
+            Arc::clone(&lazy),
+            arena.clone(),
+            semantics.clone(),
+        ),
+        patterns: OxcPatternsService::new(QuietKit, lazy),
+        projection: ProjectionService::new(QuietKit, FlatPlacement(&seen)),
+        semantics,
+        writer: OxcWriterService::new(
+            QuietKit,
+            crate::domain::fields::service::FieldsService,
+            crate::numbered_fields(QuietKit),
+            ryo_language::DecodedService,
+            arena,
+        ),
+    };
+    let adapter =
+        crate::outbound::syntax::factory::oxc_parser(QuietKit, ryo_language::TreesService, passes);
+    for comment in ["/* one */", "/* two */"] {
+        let source = format!("{comment} ;");
+        let elements = elements_of(&adapter, &source);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                Kind::Token(Token::Block),
+                Kind::Extra(Extra::Whitespace),
+                Kind::Token(Token::Punctuator)
+            ]
+        );
+        seen.lock().unwrap().clear();
+        let leaves = elements
+            .into_iter()
+            .filter(|(kind, _)| !matches!(kind, Kind::Node(_)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            leaves,
+            [
+                (Kind::Token(Token::Block), comment.to_owned()),
+                (Kind::Extra(Extra::Whitespace), " ".to_owned()),
+                (Kind::Token(Token::Punctuator), ";".to_owned()),
+            ]
+        );
+    }
+    String::new()
 }

@@ -386,3 +386,20 @@ pub(crate) struct DraftStep {
 /// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
 #[derive(Debug, Default)]
 pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);
+
+/// Independently selected passes for the eager syntax walk and lazy analyses.
+#[derive(Debug)]
+pub(crate) struct ParserPasses<A, F, P, L, S, W> {
+    /// The arena pass.
+    pub(crate) arena: A,
+    /// The flow pass.
+    pub(crate) flow: F,
+    /// The patterns pass.
+    pub(crate) patterns: P,
+    /// The projection pass.
+    pub(crate) projection: L,
+    /// The semantics pass.
+    pub(crate) semantics: S,
+    /// The writer pass.
+    pub(crate) writer: W,
+}

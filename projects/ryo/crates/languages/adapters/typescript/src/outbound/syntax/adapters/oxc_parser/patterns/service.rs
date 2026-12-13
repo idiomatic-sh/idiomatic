@@ -7,7 +7,6 @@
 //! high-bit namespace starting at `PATTERN_ELEMENT_BASE` (`0xC000_0000`).
 
 use super::super::constants::{EMPTY_PATTERN, NO_FLAGS, PATTERN_ELEMENT_BASE, UNKNOWN_FLAGS};
-
 use super::super::types::{Carrier, PatternFlags, PatternForm, PatternOrigin, PatternReach};
 use crate::domain::file_view::types::{
     CarrierFacts, PatternElementFact, PatternFacts, PatternFlagStatus, PatternFlagText,
@@ -534,7 +533,7 @@ pub(crate) trait PatternCollection {
 }
 
 impl<I: ryo_language::Instruments, T: ryo_language::Trees> PatternCollection
-    for PatternsService<I, T>
+    for OxcPatternsService<I, T>
 {
     fn pattern_facts(
         &self,
@@ -564,18 +563,19 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees> PatternCollection
 
 /// The patterns pass bound to the provider's selected instruments and collaborators.
 #[derive(Clone, Debug)]
-pub(crate) struct PatternsService<I, T> {
+pub(crate) struct OxcPatternsService<I, T> {
     /// Records this pass on the linked kit.
     instruments: I,
     /// Reads the valid UTF-8 prefix.
-    trees: T,
+    trees: std::sync::Arc<T>,
 }
-impl<I, T> PatternsService<I, T>
+
+impl<I, T> OxcPatternsService<I, T>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the pass once at the provider root.
-    pub(crate) const fn new(instruments: I, trees: T) -> Self {
+    pub(crate) const fn new(instruments: I, trees: std::sync::Arc<T>) -> Self {
         Self { instruments, trees }
     }
 }

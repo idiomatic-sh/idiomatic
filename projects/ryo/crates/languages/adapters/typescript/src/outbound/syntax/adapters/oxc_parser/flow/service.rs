@@ -8,11 +8,7 @@ use super::super::schemas::{parse_options, source_type_of};
 use super::super::semantics::service::FlowBindings;
 use super::super::types::{DraftStep, FlowDraft, NodeIndex, OxcWalkScratch, WrittenNodePosition};
 use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
-use crate::outbound::syntax::types::{FlowScope, SyntaxSource};
-use oxc_parser::Parser;
-use ryo_language::ByteSlice;
-
-use crate::outbound::syntax::types::FlowInput;
+use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource};
 use oxc_ast::AstKind;
 use oxc_cfg::graph::Direction;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _, set_depth_first_search};
@@ -20,10 +16,11 @@ use oxc_cfg::{
     BlockNodeId, ControlFlowGraph, EdgeType, ErrorEdgeKind, EvalConstConditionResult, Instruction,
     InstructionKind, IterationInstructionKind, LabeledInstruction, ReturnInstructionKind,
 };
+use oxc_parser::Parser;
 use oxc_semantic::{AstNodes, Semantic};
 use ryo_language::{
-    BlockNumber, Count, EdgeOrdinal, FileTree, Flag, FlowBlockFact, FlowEdgeFact, FlowEdgeKind,
-    FlowMemberFact, FlowStepFact, FlowStepKind, Position, StepOrdinal, TreeRead as _,
+    BlockNumber, ByteSlice, Count, EdgeOrdinal, FileTree, Flag, FlowBlockFact, FlowEdgeFact,
+    FlowEdgeKind, FlowMemberFact, FlowStepFact, FlowStepKind, Position, StepOrdinal, TreeRead as _,
 };
 
 /// Populates CFG blocks and edges directly onto `out` without node-position remapping or
@@ -310,22 +307,28 @@ fn remap_flow_and_semantics(
 
 /// The flow pass bound to the provider's selected instruments and collaborators.
 #[derive(Clone, Debug)]
-pub(crate) struct FlowService<I, T, A, S> {
+pub(crate) struct OxcFlowService<I, T, A, S> {
     /// Records this pass on the linked kit.
     instruments: I,
     /// Reads the valid UTF-8 prefix.
-    trees: T,
+    trees: std::sync::Arc<T>,
     /// Access to the projected syntax arena.
     arena: A,
     /// Maps Oxc bindings to the finalized tree.
     semantics: S,
 }
-impl<I, T, A, S> FlowService<I, T, A, S>
+
+impl<I, T, A, S> OxcFlowService<I, T, A, S>
 where
     I: ryo_language::Instruments,
 {
     /// Bind the pass once at the provider root.
-    pub(crate) const fn new(instruments: I, trees: T, arena: A, semantics: S) -> Self {
+    pub(crate) const fn new(
+        instruments: I,
+        trees: std::sync::Arc<T>,
+        arena: A,
+        semantics: S,
+    ) -> Self {
         Self {
             instruments,
             trees,
@@ -334,8 +337,9 @@ where
         }
     }
 }
+
 impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
-    FlowService<I, T, A, S>
+    OxcFlowService<I, T, A, S>
 {
     /// Project a completed control-flow graph into blocks and edges.
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
@@ -356,7 +360,6 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: Flow
         input: FlowInput<ryo_language::NameText<'_>>,
         tree: &FileTree<impl ryo_language::Instruments>,
         root: NodeIndex,
-
         scratch: &mut OxcWalkScratch,
         out: &mut FlowFacts,
         semantics_target: Option<&mut SemanticFacts>,
@@ -398,6 +401,7 @@ impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: Flow
         scratch.clear_and_shrink_lazy_scratch();
     }
 }
+
 /// Read graph, node and requested semantic facts together.
 pub(crate) trait OxcGraphCollection {
     /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
@@ -410,8 +414,9 @@ pub(crate) trait OxcGraphCollection {
         semantics_out: Option<&mut SemanticFacts>,
     );
 }
+
 impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
-    OxcGraphCollection for FlowService<I, T, A, S>
+    OxcGraphCollection for OxcFlowService<I, T, A, S>
 {
     /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
     fn collect_flow(
