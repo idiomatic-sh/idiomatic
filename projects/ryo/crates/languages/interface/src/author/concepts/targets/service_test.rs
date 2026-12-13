@@ -15,6 +15,14 @@ fn assert_resolved(located: &str, written: &str, expected: &str) {
         );
     assert_eq!(
         resolved,
+        super::service::TargetResolutionService::owned(instrumentation::Off).resolve_target(
+            SourcePath::from(located),
+            WrittenTarget(NameText::from(written))
+        ),
+        "owned and borrowed kits must resolve the same target"
+    );
+    assert_eq!(
+        resolved,
         TargetsService.resolve_target(
             SourcePath::from(located),
             WrittenTarget(NameText::from(written))
