@@ -162,6 +162,17 @@ impl<I: Instruments> ManifestReaders for TypeScriptManifestReaders<I> {
     }
 }
 
+/// Bind the two grammar passes to the same placement policy and worker kit.
+fn numbered_fields<I>(instruments: I) -> impl domain::numbered_fields::interface::NumberedFields
+where
+    I: Instruments,
+{
+    let placing = domain::field_placing::service::FieldPlacingService;
+    let holding =
+        domain::field_holding::service::FieldHoldingService::new(instruments.clone(), placing);
+    domain::numbered_fields::service::NumberedFieldsService::new(instruments, placing, holding)
+}
+
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
 fn build_walk<I>(
     instruments: I,
@@ -180,7 +191,12 @@ where
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
-            syntax: oxc_parser(instruments.clone()),
+            syntax: oxc_parser(
+                instruments.clone(),
+                domain::fields::service::FieldsService,
+                numbered_fields(instruments.clone()),
+                ryo_language::DecodedService,
+            ),
             embedded: TypeScriptEmbeddedReaders {
                 vue: vue(instruments.clone()),
                 svelte: svelte(instruments.clone()),

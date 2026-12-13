@@ -534,7 +534,7 @@ pub(in super::super) trait PatternCollection {
     );
 }
 
-impl<I: ryo_language::Instruments> PatternCollection for OxcPasses<I> {
+impl<I: ryo_language::Instruments, F, N, D> PatternCollection for OxcPasses<I, F, N, D> {
     fn pattern_facts(
         &self,
         bytes: ByteSlice<'_>,

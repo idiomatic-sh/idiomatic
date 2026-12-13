@@ -1,7 +1,7 @@
 //! Unit cases for `NumberedFieldsService`.
 
 use super::interface::NumberedFields as _;
-use super::service::NumberedFieldsService;
+
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
@@ -87,8 +87,7 @@ fn subject(scenario: Scenario) -> Field {
                     "f<T>(x,1)"
                 }),
             };
-            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
-                .field_of_child(&family, at)
+            crate::numbered_fields(crate::fixtures::contract::QuietKit).field_of_child(&family, at)
         }
         Scenario::BinaryExpr => {
             let kinds = [
@@ -113,7 +112,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("a + 1"),
             };
-            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
+            crate::numbered_fields(crate::fixtures::contract::QuietKit)
                 .field_of_child(&family, ChildIndex(1))
         }
         Scenario::ReturnTypeAnnotation => {
@@ -127,7 +126,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from(": number"),
             };
-            NumberedFieldsService::new(&crate::fixtures::contract::QuietKit)
+            crate::numbered_fields(crate::fixtures::contract::QuietKit)
                 .field_of_child(&family, ChildIndex(0))
         }
     }

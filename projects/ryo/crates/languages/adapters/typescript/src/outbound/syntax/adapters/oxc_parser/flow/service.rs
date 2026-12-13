@@ -424,7 +424,7 @@ pub(in super::super) trait OxcGraphCollection {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
 }
 
-impl<I: ryo_language::Instruments> OxcGraphCollection for OxcPasses<I> {
+impl<I: ryo_language::Instruments, F, N, D> OxcGraphCollection for OxcPasses<I, F, N, D> {
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
         let mark = self
             .instruments

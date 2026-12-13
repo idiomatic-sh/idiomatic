@@ -3,10 +3,11 @@
 use super::adapter::SyntaxOxcParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::file_view::types::{FlowFacts, SemanticFacts};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
-use crate::domain::syntax::types::{Dialect, PatternNode};
+use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
@@ -32,6 +33,8 @@ enum Ask {
     SemanticEarlyErrorDeferredToLazyPass,
     /// Standalone `read_semantics` and piggybacked `read_flow(..., Some)` produce identical facts.
     PiggybackedSemanticsMatchesStandalone,
+    /// The same injected classifier serves nested holders in both files.
+    LinkedClassifier,
 }
 
 /// Adapter test input.
@@ -43,6 +46,12 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("linked_classifier_reaches_nested_holders_across_files"),
+        word: Word::Succeeds,
+        input: || Ask::LinkedClassifier,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("an_empty_file_is_its_program_root"),
         word: Word::Succeeds,
@@ -98,11 +107,27 @@ fn diff_root(actual_root: &str, dump: &str) -> Option<String> {
     }
 }
 
+/// Compose the parser with the same grammar passes as a linked walk.
+fn parser<I>(
+    instruments: I,
+) -> impl crate::outbound::syntax::interface::SyntaxPort<I, Scratch = super::types::OxcWalkScratch>
+where
+    I: Instruments,
+{
+    SyntaxOxcParserAdapter::new(
+        instruments.clone(),
+        crate::domain::fields::service::FieldsService,
+        crate::numbered_fields(instruments),
+        ryo_language::DecodedService,
+    )
+}
+
 /// Evaluates one `Ask` case against `SyntaxOxcParserAdapter`.
 fn subject(ask: Input) -> Value {
-    let adapter = SyntaxOxcParserAdapter::new(crate::fixtures::contract::QuietKit);
+    let adapter = parser(crate::fixtures::contract::QuietKit);
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::LinkedClassifier => check_linked_classifier(),
         Ask::EmptyRoot => {
             let elements = elements_of(&adapter, "");
             let first = elements
@@ -146,8 +171,7 @@ fn subject(ask: Input) -> Value {
                 Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
             let mut file_writer = writer(&mut tree, kind_count);
             let mut buffers = WalkBuffers::default();
-            let mut scratch =
-                <SyntaxOxcParserAdapter<crate::fixtures::contract::QuietKit> as crate::outbound::syntax::interface::SyntaxPort<crate::fixtures::contract::QuietKit>>::Scratch::default();
+            let mut scratch = super::types::OxcWalkScratch::default();
             let source = "let dup = 1;\nlet dup = 2;\n";
             let walked = adapter.read(
                 SyntaxSource(source.as_bytes()),
@@ -211,7 +235,7 @@ impl OxcPassLog {
 /// redeclarations, shadowing, shorthand properties, exports, parameter properties, JSX, and loops).
 fn check_piggybacked_semantics() -> String {
     let log = OxcPassLog::default();
-    let adapter = SyntaxOxcParserAdapter::new(log.clone());
+    let adapter = parser(log.clone());
     let samples = [
         (
             Dialect::TypeScript,
@@ -232,8 +256,7 @@ fn check_piggybacked_semantics() -> String {
             ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(log.clone()));
         let mut file_writer = writer(&mut tree, kind_count);
         let mut buffers = WalkBuffers::default();
-        let mut scratch =
-            <SyntaxOxcParserAdapter<OxcPassLog> as crate::outbound::syntax::interface::SyntaxPort<OxcPassLog>>::Scratch::default();
+        let mut scratch = super::types::OxcWalkScratch::default();
         if let Err(err) = adapter.read(
             SyntaxSource(source.as_bytes()),
             dialect,
@@ -313,7 +336,10 @@ fn check_piggybacked_semantics() -> String {
 
 /// Compare graph-only, full and nodes-only work with the standalone semantic pass.
 fn check_flow_passes(
-    adapter: &SyntaxOxcParserAdapter<OxcPassLog>,
+    adapter: &impl crate::outbound::syntax::interface::SyntaxPort<
+        OxcPassLog,
+        Scratch = super::types::OxcWalkScratch,
+    >,
     log: &OxcPassLog,
     dialect: Dialect,
     source: &str,
@@ -388,7 +414,50 @@ fn check_flow_passes(
 
 #[test]
 fn succeeds() {
-    let adapter = SyntaxOxcParserAdapter::new(crate::fixtures::contract::QuietKit);
+    let adapter = parser(crate::fixtures::contract::QuietKit);
     check(&adapter);
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// Records which holders reach the injected field rules during real Oxc projection.
+struct RecordingHolder<'a>(&'a Mutex<Vec<Node>>);
+
+impl crate::domain::field_holding::interface::FieldHolding for RecordingHolder<'_> {
+    fn type_parameter(&self, _: &ChildFamily<'_>, _: ChildIndex) -> Field {
+        Field::None
+    }
+
+    fn held(&self, _: &ChildFamily<'_>, _: ChildIndex, holder: Node, _: Kind) -> Field {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(holder);
+        Field::Body
+    }
+}
+
+/// Check injection through real file projection.
+fn check_linked_classifier() -> String {
+    use crate::fixtures::contract::QuietKit;
+    let seen = Mutex::new(Vec::new());
+    let roles = crate::domain::numbered_fields::service::NumberedFieldsService::new(
+        QuietKit,
+        crate::domain::field_placing::service::FieldPlacingService,
+        RecordingHolder(&seen),
+    );
+    let parser = SyntaxOxcParserAdapter::new(
+        QuietKit,
+        crate::domain::fields::service::FieldsService,
+        roles,
+        ryo_language::DecodedService,
+    );
+    for text in ["const a = 1;", "const b = 2;"] {
+        let _elements = elements_of(&parser, text);
+        let mut holders = seen.lock().unwrap_or_else(PoisonError::into_inner);
+        if !holders.contains(&Node::Program) || !holders.contains(&Node::VariableDeclarator) {
+            return format!("expected both program and declarator holders, got {holders:?}");
+        }
+        holders.clear();
+    }
+    String::new()
 }

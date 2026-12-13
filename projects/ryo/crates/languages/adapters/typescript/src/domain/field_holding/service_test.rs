@@ -3,6 +3,7 @@
 use super::interface::FieldHolding as _;
 use super::service::FieldHoldingService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::field_placing::service::FieldPlacingService;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
@@ -76,7 +77,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("T extends V = W"),
             };
-            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
+            FieldHoldingService::new(crate::fixtures::contract::QuietKit, FieldPlacingService).held(
                 &family,
                 at,
                 family.holder,
@@ -95,7 +96,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("x"),
             };
-            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
+            FieldHoldingService::new(crate::fixtures::contract::QuietKit, FieldPlacingService).held(
                 &family,
                 ChildIndex(0),
                 Node::Program,
@@ -113,7 +114,7 @@ fn subject(scenario: Scenario) -> Field {
                 ends: &ends,
                 source: NameText::from("a + 1"),
             };
-            FieldHoldingService::new(&crate::fixtures::contract::QuietKit).held(
+            FieldHoldingService::new(crate::fixtures::contract::QuietKit, FieldPlacingService).held(
                 &family,
                 ChildIndex(1),
                 Node::BinaryExpression,

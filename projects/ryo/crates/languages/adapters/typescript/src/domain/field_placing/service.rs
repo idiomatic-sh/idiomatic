@@ -32,16 +32,21 @@ fn spelled<'a>(family: &ChildFamily<'a>, at: ChildIndex) -> NameText<'a> {
     )
 }
 
-/// Iterates indices of placed node children in source order.
-fn placed_children<'a>(family: &'a ChildFamily<'_>) -> impl Iterator<Item = ChildIndex> + 'a {
-    family
-        .kinds
-        .iter()
-        .enumerate()
-        .filter(|&(_, &kind)| {
-            matches!(kind, Kind::Node(_)) && FieldPlacingService.setting(kind) == Setting::Placed
-        })
-        .map(|(index, _)| ChildIndex(index))
+impl FieldPlacingService {
+    /// Iterates indices of placed node children in source order.
+    fn placed_children<'a>(
+        &'a self,
+        family: &'a ChildFamily<'_>,
+    ) -> impl Iterator<Item = ChildIndex> + 'a {
+        family
+            .kinds
+            .iter()
+            .enumerate()
+            .filter(|&(_, &kind)| {
+                matches!(kind, Kind::Node(_)) && self.setting(kind) == Setting::Placed
+            })
+            .map(|(index, _)| ChildIndex(index))
+    }
 }
 
 /// Iterates indices of leaf children spelled `marker`.
@@ -80,7 +85,7 @@ impl FieldPlacing for FieldPlacingService {
     fn place(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Standing {
         let mut ordinal = 0;
         let mut last = None;
-        for (at_place, each) in placed_children(family).enumerate() {
+        for (at_place, each) in self.placed_children(family).enumerate() {
             if each == at {
                 ordinal = at_place;
             }
@@ -98,7 +103,8 @@ impl FieldPlacing for FieldPlacingService {
 
     fn placed_nth(&self, family: &ChildFamily<'_>, at: ChildIndex, roles: &[Field]) -> Field {
         let bound = roles.len().saturating_sub(1);
-        let ordinal = placed_children(family)
+        let ordinal = self
+            .placed_children(family)
             .take(bound)
             .position(|each| each == at)
             .unwrap_or(bound);
