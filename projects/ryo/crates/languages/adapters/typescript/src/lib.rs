@@ -329,7 +329,7 @@ fn build_walk<I, K>(
         I,
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::FactNotes,
-        impl Model + Clone,
+        impl Model,
         ryo_language::FillService<I, ryo_language::CatalogService, impl RelationReaders>,
         impl domain::fields::interface::Fields,
         impl domain::patterns::interface::DetectCarriers,

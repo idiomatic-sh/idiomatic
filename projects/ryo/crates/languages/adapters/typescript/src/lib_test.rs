@@ -551,6 +551,28 @@ fn walk_uses_selected_keys_on_success_and_rejected_host_cleanup() {
         assert_eq!(keys.0.load(Ordering::Relaxed), clears, "{path}");
     }
     assert_eq!(visits, 2);
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("panic.ts"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(b"let c=3;".as_slice()),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Wanted,
+        words: WordRequest::Unwanted,
+    };
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        reader.visit(request, &mut tree, &mut symbols, &mut |_, _| {
+            panic!("consumer stopped")
+        })
+    }));
+    let _panic = failure.expect_err("consumer must unwind");
+    assert_eq!(
+        keys.0.load(Ordering::Relaxed),
+        7,
+        "unwinding must clear the selected model"
+    );
 }
 
 /// Make all names emitted by the selected manifest readers observable.

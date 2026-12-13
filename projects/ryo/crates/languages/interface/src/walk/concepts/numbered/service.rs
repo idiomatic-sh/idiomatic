@@ -31,7 +31,7 @@ use crate::connection::types::{
     Coverage, FileRelation, LanguageNaming, NoteRequest, ProjectUse, Recognition, RenderSupport,
     VisitRequest, WordRequest,
 };
-use crate::walk::interface::{WalkScratch as _, WalkUseCase};
+use crate::walk::interface::WalkUseCase;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -48,6 +48,20 @@ use ryo_relations::{
 use ryo_symbols::Dictionary;
 use ryo_table::{Count, NameText, Position};
 use ryo_tree::{ElementForm, FileTree, KindBits, TokenText, TreeRead as _, TreeText as _};
+
+/// Keep cleanup paired with every walk that passes the recognition gate.
+struct WalkCleanup<'a, W: WalkUseCase> {
+    /// The worker owns cleanup operations, including any provider-specific policy.
+    walk: &'a W,
+    /// Transient buffers lent to this visit.
+    scratch: &'a mut W::Scratch,
+}
+
+impl<W: WalkUseCase> Drop for WalkCleanup<'_, W> {
+    fn drop(&mut self) {
+        self.walk.reset_after_file(self.scratch);
+    }
+}
 
 impl<W, I, D> FileSources<W> for NumberedWalk<W, I, D>
 where
@@ -344,17 +358,19 @@ where
                 elements: CountAmount::from(0_u64),
                 visits: Count::from(0_usize),
             };
-            let walk = self.walk;
-            let outcome = walk.walk(
+            let cleanup = WalkCleanup {
+                walk: self.walk,
+                scratch: &mut self.scratch,
+            };
+            let outcome = cleanup.walk.walk(
                 request,
                 &mut writer,
-                &mut self.scratch,
+                cleanup.scratch,
                 &mut self.files.bind(&mut lend),
             );
             (outcome, lend.elements, lend.visits)
         };
 
-        self.scratch.reset_after_file();
         shrink_reader_buffers(
             &mut self.words,
             &mut self.notes,

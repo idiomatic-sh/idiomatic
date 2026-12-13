@@ -13,12 +13,8 @@ use ryo_relations::{Expansions, OptionalCapability, Relation, UnknownName};
 use ryo_table::Count;
 use ryo_tree::FileTreeWriter;
 
-/// Lifecycle contract for per-worker scratch buffers reused across file walks.
-///
-/// The owning wrapper (`TypedWalkReader`) calls [`reset_after_file`](Self::reset_after_file)
-/// once at the end of every file visit that reaches `walk` on both success and error paths. Implementations must
-/// clear transient per-file state and shrink oversized buffers back to bounded soft caps while
-/// preserving normal small-file capacities for warm zero-allocation reuse.
+/// Clear and shrink plain per-worker buffers. A walk with additional cleanup
+/// policies invokes these operations from its own `reset_after_file`.
 pub trait WalkScratch: Default + Send + 'static {
     /// Clears per-file transient state and shrinks buffers that grew past their soft caps.
     fn reset_after_file(&mut self);
@@ -28,6 +24,13 @@ pub trait WalkScratch: Default + Send + 'static {
 pub trait WalkUseCase: Fillers {
     /// Per-worker scratch buffers created once per worker and reused across files.
     type Scratch: WalkScratch;
+
+    /// The numbered reader calls this once whenever a walk finishes, including
+    /// failures and unwinding. Keep normal capacities for the next file, and
+    /// release oversized buffers. Override when cleanup needs bound services.
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     /// Number of grammar kinds in this language's trees, sizing `FileTreeWriter` once per file.
     const KIND_COUNT: Count;
