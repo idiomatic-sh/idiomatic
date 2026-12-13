@@ -254,8 +254,8 @@ impl ModelLexicalService {
     }
 }
 impl ModelLexical for ModelLexicalService {
-    type Builder<I: ryo_language::Instruments, N: InternNames> =
-        super::types::LexicalBuilder<I, Self, N>;
+    type Builder<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> =
+        super::types::LexicalBuilder<I, L, N>;
 
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
@@ -396,6 +396,11 @@ impl ModelLexical for ModelLexicalService {
         let Some(node) = nodes.get(usize::from(self.index_of(at))).copied() else {
             return;
         };
+        debug_assert_eq!(
+            origin.as_ref().map(|import| import.at),
+            matches!(node, AnyNodeRef::Alias(_)).then_some(at),
+            "import origin must identify exactly the opened alias"
+        );
         let class = class_of(node);
         model.class.push(class);
         model.name.push(name);
@@ -440,27 +445,17 @@ impl ModelLexical for ModelLexicalService {
         };
         model.scope_of.push(scope);
         self.read(model, nodes, at, scope);
-        model.imports.extend(origin);
+        if let (AnyNodeRef::Alias(_), Some(import)) = (node, origin)
+            && import.at == at
+        {
+            model.imports.push(import);
+        }
     }
 }
 
 impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::interface::BuildLexical
     for super::types::LexicalBuilder<I, L, N>
 {
-    fn named(&self, names: &mut NameTable, node: AnyNodeRef<'_>) -> NameCode {
-        if let AnyNodeRef::ExprName(name) = node {
-            self.names.intern(names, NameText::from(name.id.as_str()))
-        } else if let AnyNodeRef::ExprAttribute(attribute) = node {
-            self.names
-                .intern(names, NameText::from(attribute.attr.as_str()))
-        } else if let AnyNodeRef::Identifier(identifier) = node {
-            self.names
-                .intern(names, NameText::from(identifier.id.as_str()))
-        } else {
-            NO_NAME
-        }
-    }
-
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
         let mark = self
             .instruments
@@ -472,7 +467,17 @@ impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::inter
         reset_lexical(model, names);
         for (index, node) in tree.nodes.iter().copied().enumerate() {
             let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
-            let name = self.named(names, node);
+            let name = if let AnyNodeRef::ExprName(name) = node {
+                self.names.intern(names, NameText::from(name.id.as_str()))
+            } else if let AnyNodeRef::ExprAttribute(attribute) = node {
+                self.names
+                    .intern(names, NameText::from(attribute.attr.as_str()))
+            } else if let AnyNodeRef::Identifier(identifier) = node {
+                self.names
+                    .intern(names, NameText::from(identifier.id.as_str()))
+            } else {
+                NO_NAME
+            };
             let origin = if let AnyNodeRef::Alias(alias) = node {
                 let written = alias.name.as_str();
                 let head = written.split(DOT).next().unwrap_or_default();

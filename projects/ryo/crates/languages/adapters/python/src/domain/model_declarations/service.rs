@@ -1,7 +1,7 @@
 //! The `declarations` service of the model: bound whole-file pass and read operations. A `global` or a `nonlocal`
 //! routes the bindings of a name to another namespace; a deletion leaves the origin of its name unproven after it.
 
-use super::interface::ModelDeclarations;
+use super::interface::{BindingScopes, ModelDeclarations};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
@@ -17,8 +17,8 @@ use ryo_language::Position;
 pub(crate) struct ModelDeclarationsService;
 
 impl ModelDeclarations for ModelDeclarationsService {
-    type Builder<I: ryo_language::Instruments, L: ModelLexical> =
-        super::types::DeclarationsBuilder<I, L, Self>;
+    type Builder<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes> =
+        super::types::DeclarationsBuilder<I, L, C>;
 
     fn lexical_scope(
         &self,
@@ -74,19 +74,9 @@ impl ModelDeclarations for ModelDeclarationsService {
             None => scope,
         }
     }
-
-    fn binding_scope(
-        &self,
-        model: &LexicalModel,
-        tree: TypedTree<'_, '_>,
-        at: Position,
-        name: NameCode,
-    ) -> Position {
-        self.redirected(model, self.lexical_scope(model, tree, at), name)
-    }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarations>
+impl<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>
     super::interface::BuildDeclarations for super::types::DeclarationsBuilder<I, L, C>
 {
     fn build(&self, model: &mut LexicalModel, tree: TypedTree<'_, '_>) {
@@ -132,5 +122,17 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: ModelDeclarations>
         }
         model.hazards.sort_unstable_by_key(|hazard| hazard.at);
         self.instruments.leave(mark, &[]);
+    }
+}
+
+impl BindingScopes for ModelDeclarationsService {
+    fn binding_scope(
+        &self,
+        model: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        name: NameCode,
+    ) -> Position {
+        self.redirected(model, self.lexical_scope(model, tree, at), name)
     }
 }

@@ -5,7 +5,7 @@ use super::service::ModelDefinitionsService;
 use super::types::DefinitionWord;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::constants::MODULE;
-use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
 
 use crate::domain::model_view::interface::SemanticsAccess as _;

@@ -9,7 +9,7 @@ use ryo_language::{ByteSpan, Count, Position};
 /// The `model_lexical` concept interface.
 pub(crate) trait ModelLexical {
     /// Whole-file writer with the provider's selected interner.
-    type Builder<I: ryo_language::Instruments, N: InternNames>: BuildLexical;
+    type Builder<I: ryo_language::Instruments, L: ModelLexical, N: InternNames>: BuildLexical;
 
     /// Converts a node position to a slice index.
     #[must_use = "the caller indexes into per-node vectors with this offset"]
@@ -74,10 +74,6 @@ pub(crate) trait ModelLexical {
 
 /// Builds the file's lexical model.
 pub(crate) trait BuildLexical {
-    /// The name the node carries, interned: a name's identifier, an attribute's attribute, an identifier's text; the code of no
-    /// name for every other node. The walk calls it as each node opens.
-    fn named(&self, names: &mut NameTable, node: AnyNodeRef<'_>) -> NameCode;
-
     /// Builds the lexical part of the model and its name table directly from `tree` on demand,
     /// reusing existing vector capacities across files.
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>);

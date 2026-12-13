@@ -308,15 +308,23 @@ where
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type Builder = ModelBuilder<
         I,
-        <ModelLexicalService as ModelLexical>::Builder<I, ModelNamesService>,
-        <ModelDeclarationsService as ModelDeclarations>::Builder<I, ModelLexicalService>,
+        <ModelLexicalService as ModelLexical>::Builder<I, ModelLexicalService, ModelNamesService>,
+        <ModelDeclarationsService as ModelDeclarations>::Builder<
+            I,
+            ModelLexicalService,
+            ModelDeclarationsService,
+        >,
         <ModelDefinitionsService as ModelDefinitions>::Builder<
             I,
             ModelLexicalService,
             ModelDeclarationsService,
             ModelNamesService,
         >,
-        <ModelResolutionService as ModelResolution>::Builder<I, ModelLexicalService>,
+        <ModelResolutionService as ModelResolution>::Builder<
+            I,
+            ModelLexicalService,
+            ModelResolutionService,
+        >,
         ModelScheduleService<I, ModelLexicalService, ModelDefinitionsService>,
         ModelFlowService<
             I,

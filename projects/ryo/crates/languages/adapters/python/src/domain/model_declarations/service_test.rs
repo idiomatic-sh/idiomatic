@@ -5,7 +5,7 @@ use super::service::ModelDeclarationsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames as _;
+use crate::domain::model_names::interface::FindName as _;
 use crate::domain::model_names::service::ModelNamesService;
 
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};

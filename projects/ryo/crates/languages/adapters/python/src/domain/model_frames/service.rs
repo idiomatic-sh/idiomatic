@@ -1,5 +1,5 @@
-//! The frame interpreter maintains sparse environments for the flow pass. A frame holds only the names it wrote over the frame it was opened from; the arms of alternatives
-//! are joined as sets.
+//! The frame interpreter maintains sparse environments for the flow pass. Each frame records
+//! only names written in that frame. Alternative arms are joined as sets.
 
 use super::interface::{FrameLookup, FrameTraversal, ModelFrames};
 use super::types::{FrameAction, FrameCursor, FrameState, OpenBranch};

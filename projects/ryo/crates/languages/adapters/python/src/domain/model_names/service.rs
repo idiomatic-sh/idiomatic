@@ -110,10 +110,6 @@ impl ModelNames for ModelNamesService {
         super::types::NameBatch { instruments }
     }
 
-    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
-        found(table, text, hashed(text))
-    }
-
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
         if code >= UNKNOWN_NAME {
             return None;
@@ -265,5 +261,11 @@ impl super::interface::InternNames for ModelNamesService {
         });
         place(table, code, hash);
         code
+    }
+}
+
+impl super::interface::FindName for ModelNamesService {
+    fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
+        found(table, text, hashed(text))
     }
 }

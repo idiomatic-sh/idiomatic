@@ -6,12 +6,12 @@ use super::types::{
     DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, NameDefinition,
     PlacedParameter, Routing,
 };
-use crate::domain::model_declarations::interface::ModelDeclarations;
+use crate::domain::model_declarations::interface::{BindingScopes, ModelDeclarations as _};
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE, WILDCARD};
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::FindName;
 use crate::domain::syntax::constants::DOT;
 
 use crate::domain::model_lexical::types::{
@@ -78,12 +78,8 @@ fn nonlocal_target(
 pub(crate) struct ModelDefinitionsService;
 
 impl ModelDefinitions for ModelDefinitionsService {
-    type Builder<
-        I: ryo_language::Instruments,
-        L: ModelLexical,
-        D: ModelDeclarations,
-        N: ModelNames,
-    > = super::types::DefinitionsBuilder<I, L, D, N>;
+    type Builder<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindName> =
+        super::types::DefinitionsBuilder<I, L, D, N>;
 
     fn definition_of<'a>(
         &self,
@@ -158,8 +154,8 @@ impl ModelDefinitions for ModelDefinitionsService {
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDeclarations, N: ModelNames>
-    DefinitionRules for super::types::DefinitionsBuilder<I, L, D, N>
+impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindName> DefinitionRules
+    for super::types::DefinitionsBuilder<I, L, D, N>
 {
     /// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
     fn named(
@@ -430,7 +426,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDeclarations, N: Mod
         }
     }
 }
-impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDeclarations, N: ModelNames>
+impl<I: ryo_language::Instruments, L: ModelLexical, D: BindingScopes, N: FindName>
     super::interface::BuildDefinitions for super::types::DefinitionsBuilder<I, L, D, N>
 {
     fn build(

@@ -3,7 +3,15 @@
 use super::interface::BuildModel as _;
 use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_lexical::service::ModelLexicalService;
+use crate::domain::model_lexical::types::{
+    ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree,
+};
+use crate::domain::model_names::types::{NameCode, NameTable};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use ruff_python_ast::AnyNodeRef;
+use ryo_language::{ByteSpan, Count, Position};
 use ryo_language::{FileId, Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{
     Arc,
@@ -22,6 +30,8 @@ enum Request {
     EmptySchedule,
     /// Supply an unmatched alternative to the frame interpreter.
     BrokenSchedule,
+    /// Route declaration, definition, and resolution passes through test policies.
+    SelectedLookups,
 }
 /// What is built after the asks, and how many steps the schedule has.
 type Value = (Built, usize);
@@ -155,6 +165,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             2,
         )),
     },
+    Case {
+        name: CaseName("the_selected_scopes_and_resolver_determine_the_whole_file_model"),
+        word: Word::Succeeds,
+        input: || Request::SelectedLookups,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                resolution: PartState::Ready,
+                ..PENDING
+            },
+            0,
+        )),
+    },
 ];
 
 fn subject(input: Input) -> Value {
@@ -162,6 +185,7 @@ fn subject(input: Input) -> Value {
     use crate::domain::model_flow::types::FlowState;
     let parts = match input {
         Request::Standard(parts) => parts,
+        Request::SelectedLookups => return with_lookups(),
         Request::EmptySchedule => return with_schedule(None, FlowState::Complete),
         Request::BrokenSchedule => {
             return with_schedule(Some(BindingAction::EndAlternatives), FlowState::Incomplete);
@@ -209,6 +233,7 @@ impl crate::domain::model_schedule::interface::ModelSchedule for SelectedSchedul
         model.steps.clear();
         if let Some(action) = self.action {
             let root = crate::domain::model_lexical::constants::MODULE;
+            // Open the phase so the unmatched alternative, rather than a missing frame, rejects the second step.
             model.steps.push(crate::domain::model::types::BindingStep {
                 occurrence: root,
                 phase: root,
@@ -318,6 +343,174 @@ fn with_schedule(
             assert_eq!(model.flow.reads.len(), 0);
             assert_eq!(state.reads_by_name, PartState::Ready);
         },
+    );
+    (state, model.schedule.steps.len())
+}
+
+/// Distinct positions make bypass of any one of the three policies observable.
+struct SelectedPosition(Position);
+
+impl crate::domain::model_declarations::interface::BindingScopes for SelectedPosition {
+    fn binding_scope(
+        &self,
+        _model: &LexicalModel,
+        _tree: TypedTree<'_, '_>,
+        _at: Position,
+        _name: NameCode,
+    ) -> Position {
+        self.0
+    }
+}
+impl crate::domain::model_resolution::interface::ResolveName for SelectedPosition {
+    fn resolve(
+        &self,
+        _model: &crate::domain::model_definitions::types::DefinitionModel,
+        _lexical: &LexicalModel,
+        _tree: TypedTree<'_, '_>,
+        _at: Position,
+        _name: NameCode,
+    ) -> Option<Position> {
+        Some(self.0)
+    }
+}
+
+/// Track the exact reader selected by each pass, without changing the parser's data.
+struct LexicalProbe<'a>(&'a std::cell::Cell<usize>);
+
+impl ModelLexical for LexicalProbe<'_> {
+    type Builder<
+        I: Instruments,
+        L: ModelLexical,
+        N: crate::domain::model_names::interface::InternNames,
+    > = crate::domain::model_lexical::types::LexicalBuilder<I, L, N>;
+    fn index_of(&self, at: Position) -> Count {
+        ModelLexicalService.index_of(at)
+    }
+    fn id_of<'a>(&self, node: impl Into<AnyNodeRef<'a>>) -> Position {
+        ModelLexicalService.id_of(node)
+    }
+    fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
+        ModelLexicalService.parent_of(tree, at)
+    }
+    fn subtree_end_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
+        ModelLexicalService.subtree_end_of(tree, at)
+    }
+    fn span_of(&self, tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
+        ModelLexicalService.span_of(tree, at)
+    }
+    fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>> {
+        self.0.set(self.0.get().saturating_add(1));
+        ModelLexicalService.node_at(tree, at)
+    }
+    fn entry<T>(&self, column: &[T], at: Position) -> T
+    where
+        T: Copy + Default,
+    {
+        self.0.set(self.0.get().saturating_add(1));
+        ModelLexicalService.entry(column, at)
+    }
+    fn put<T>(&self, column: &mut [T], at: Position, value: T) {
+        ModelLexicalService.put(column, at, value);
+    }
+    fn scope_at(&self, model: &LexicalModel, at: Position) -> Position {
+        ModelLexicalService.scope_at(model, at)
+    }
+    fn name_of(&self, model: &LexicalModel, at: Position) -> NameCode {
+        ModelLexicalService.name_of(model, at)
+    }
+    fn scope_form(&self, class: NodeClass) -> Option<ScopeForm> {
+        ModelLexicalService.scope_form(class)
+    }
+    fn syntax_form(&self, class: NodeClass) -> SyntaxForm {
+        ModelLexicalService.syntax_form(class)
+    }
+    fn opened(
+        &self,
+        model: &mut LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        name: NameCode,
+        origin: Option<ImportOrigin>,
+    ) {
+        ModelLexicalService.opened(model, tree, at, name, origin);
+    }
+}
+
+/// Return a distinctive code only when asked for the undotted head of an import.
+struct ImportHead;
+
+impl crate::domain::model_names::interface::FindName for ImportHead {
+    fn find(&self, _table: &NameTable, text: ryo_language::NameText<'_>) -> Option<NameCode> {
+        (<&str>::from(text) == "package").then_some(NameCode(47))
+    }
+}
+
+fn with_lookups() -> Value {
+    use crate::domain::model_declarations::types::DeclarationsBuilder;
+    use crate::domain::model_definitions::types::DefinitionsBuilder;
+    use crate::domain::model_resolution::types::ResolutionBuilder;
+    use crate::fixtures::contract::QuietKit;
+
+    let declarations = std::cell::Cell::new(0);
+    let definitions = std::cell::Cell::new(0);
+    let resolution = std::cell::Cell::new(0);
+    let bound = crate::model_builder(QuietKit);
+    let custom = super::types::ModelBuilder {
+        lexical: bound.lexical,
+        declarations: DeclarationsBuilder {
+            lexical: LexicalProbe(&declarations),
+            declarations: SelectedPosition(Position::from(31)),
+            instruments: QuietKit,
+        },
+        definitions: DefinitionsBuilder {
+            lexical: LexicalProbe(&definitions),
+            declarations: SelectedPosition(Position::from(32)),
+            names: ImportHead,
+            instruments: QuietKit,
+        },
+        resolution: ResolutionBuilder {
+            lexical: LexicalProbe(&resolution),
+            resolution: SelectedPosition(Position::from(33)),
+            instruments: QuietKit,
+        },
+        schedule: bound.schedule,
+        flow: bound.flow,
+        names: bound.names,
+        routing: bound.routing,
+        instruments: QuietKit,
+    };
+    let mut model = SemanticModel::default();
+    let mut state = Built::default();
+    viewed(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        "x = 1\ndel x\nx\nimport package.library\n",
+        FileId::from(0),
+        &mut |view| {
+            custom.built(&mut model, &mut state, ModelPart::Resolution, view.tree);
+        },
+    );
+    assert_eq!(
+        model.lexical.hazards.first().map(|hazard| hazard.scope),
+        Some(Position::from(31))
+    );
+    assert_eq!(
+        model
+            .definitions
+            .all
+            .first()
+            .map(|definition| definition.owner),
+        Some(Position::from(32))
+    );
+    assert!(model.resolution.resolved.contains(&Position::from(33)));
+    assert!(declarations.get() > 0);
+    assert!(definitions.get() > 0);
+    assert!(resolution.get() > 0);
+    assert!(
+        model
+            .definitions
+            .all
+            .iter()
+            .any(|definition| definition.name == NameCode(47))
     );
     (state, model.schedule.steps.len())
 }

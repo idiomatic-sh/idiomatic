@@ -40,7 +40,8 @@ pub(crate) trait ModelFrames: FrameLookup {
 
 /// Traversal of a single schedule, from the first frame to completion.
 pub(crate) trait FrameTraversal {
-    /// Yield the next name action, completion, or None for an unmatched control step.
+    /// Yield the next name action or completion. Return `None` if the schedule requires a missing
+    /// phase task, parent frame, current frame or alternative, or ends a phase with open alternatives.
     fn advance(&mut self, model: &mut FrameState) -> Option<FrameAction>;
 }
 
