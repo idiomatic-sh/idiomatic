@@ -10,6 +10,14 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
+### Screen state and proof contracts
+
+The code at `160e172d5` follows #806. Screen callers use contracts for plans, results, clause evaluation, word demand and worker cleanup. A three-token fixture checks the selected nodes and the unfiltered fallback outside the timed pass. A unit test protects mask alignment when a root has no certificate. Another exercises the worker's end-of-file, reset and ephemeral word cleanup sequence.
+
+- Local Tastemaker dropped from 4,530 to 4,510 findings. The 20 removals are all engine operations moved behind traits. There were no additions.
+- Formatting, strict workspace Clippy, 2,497 library tests, 26 language compile cases, 17 language and 24 engine contracts passed. All 1,791 captures and wrong-answer controls and 45 individual engine operations passed. Claude Opus reviewed the code and passed it. These checks establish behavior and coverage. No speedup is claimed.
+- At 12:18 UTC on December 13 the preceding 72 GitHub heads had 33 passes, 37 failures and two runs in progress. This branch still needs its own remote check. Profiling remains on hold.
+
 ### Check standalone and CLI provider metadata
 
 The test at `a83f95f07` builds on #805. The CLI generator uses the discovered adapters for both paths. With recording disabled the test compares provider order, names, builds, parser configuration identities, grammar kind counts, projections, project use and manifest names. The registry supplies the recorder. The shared list cannot detect a provider missed during discovery. Matching metadata cannot establish identical behavior.
