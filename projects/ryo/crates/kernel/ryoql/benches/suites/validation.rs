@@ -144,7 +144,7 @@ pub(crate) struct LinkedInput {
 
 /// Only admitted roots have linked input. `ValidationReplay` and `EmitReplay`
 /// exercise refusals through the checker, including the diagnostic location.
-fn linked_expected(capture: &Capture, id: &str) -> Result<(String, usize), ReplayError> {
+fn linked_expected(capture: &Capture, id: &str) -> Result<usize, ReplayError> {
     use super::syntax::expected;
     let admissions = expected(capture, &format!("FRONT\t{id}\t"))?;
     let roots = expected(capture, &format!("ROOT\t{id}\t"))?;
@@ -154,7 +154,7 @@ fn linked_expected(capture: &Capture, id: &str) -> Result<(String, usize), Repla
         ));
     };
     let front = front.split('\t').collect::<Vec<_>>();
-    let ["FRONT", _, status @ "accepted"] = front.as_slice() else {
+    let ["FRONT", _, "accepted"] = front.as_slice() else {
         return Err(ReplayError::new("linked validation needs an admitted root"));
     };
     let root = root.split('\t').collect::<Vec<_>>();
@@ -171,7 +171,13 @@ fn linked_expected(capture: &Capture, id: &str) -> Result<(String, usize), Repla
     let count = parameters
         .parse::<usize>()
         .map_err(|error| ReplayError::new(format!("invalid archived parameter count {error}")))?;
-    Ok(((*status).to_owned(), count))
+    // These archives store counts only. Zero specifies the entire parameter list.
+    if count != 0 {
+        return Err(ReplayError::new(
+            "archive parameter names and types before replaying a parameterized root",
+        ));
+    }
+    Ok(count)
 }
 
 /// Run the full validation operation independently of parsing and linking.
@@ -179,7 +185,7 @@ pub(crate) struct LinkedReplay;
 impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.validate-linked");
     type Prepared = LinkedInput;
-    type Expected = (String, usize);
+    type Expected = usize;
     type Output<'a> = Result<Vec<ryo_ryoql::PlanParameter>, ryo_ryoql::ValidationError>;
     fn prepare(
         capture: &Capture,
@@ -224,11 +230,9 @@ impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
         checks.check(
             "linked-admission-and-parameters",
             match actual {
-                Ok(parameters) if expected.0 == "accepted" && expected.1 == parameters.len() => {
-                    Ok(())
-                }
+                Ok(parameters) if *expected == parameters.len() => Ok(()),
                 result => Err(ReplayError::new(format!(
-                    "expected {expected:?}, observed {result:?}"
+                    "expected admission with {expected} parameters, observed {result:?}"
                 ))),
             },
         );

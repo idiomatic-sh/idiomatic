@@ -297,7 +297,12 @@ fn invalid_parameter_type_keeps_the_written_type_and_declaration_span() {
         .validate(&program, &request(&source, &catalog(&[])))
         .expect_err("unsupported parameter type");
     assert!(
-        matches!(error, ValidationError::UnknownParameterType { kind, span }
-        if crate::program::service::spelling(&kind) == "set<>" && span == program.parameters[0].span)
+        matches!(error, ValidationError::UnknownParameterType { ref kind, span }
+        if crate::program::service::spelling(kind) == "set<>" && span == program.parameters[0].span)
     );
+    assert!(matches!(
+        crate::CheckError::from(error),
+        crate::CheckError::Invalid { span, message }
+            if span == program.parameters[0].span && message.to_string() == "no parameter type `set<>`"
+    ));
 }
