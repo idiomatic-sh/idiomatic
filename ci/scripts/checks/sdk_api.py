@@ -185,14 +185,10 @@ def check(directory: Path) -> None:
         sys.path.insert(0, str(root))
     workspace = directory.resolve().relative_to(root.resolve()).as_posix()
     package, nightly = api["package"], api["nightly"]
-    # All features: a feature-gated item is public API to whoever switches its feature on, so the leaks and the listing are read
-    # with every feature, `fixtures` included. `fixtures` is test support (tokio's `test-util` is the same practice) and may change
-    # without notice, so semver is checked on the default features alone, the surface a shipped build compiles; what keeps
-    # `fixtures` out of a shipped build is Tastemaker's `fixtures-feature` rules (the crate spec's and the language spec's, and
-    # `workspace-fixtures-feature` for `[workspace.dependencies]`).
+    # The public listing and leak check include feature-gated test support.
     subprocess.run(
         [
-            "cargo", f"+{nightly}", "rustdoc", "--lib", "-p", package, "--all-features",
+            "cargo", f"+{nightly}", "rustdoc", "--lib", "--locked", "-p", package, "--all-features",
             "--", "-Z", "unstable-options", "--output-format", "json", "--document-hidden-items",
         ],
         cwd=directory,
@@ -258,8 +254,23 @@ def check(directory: Path) -> None:
         subprocess.run(["git", "archive", "--format=tar", "-o", str(archive), baseline(root, Path(workspace).name), workspace], cwd=root, check=True)
         with tarfile.open(archive) as tar:
             tar.extractall(tree, members=[each for each in tar if not each.name.startswith((f"{workspace}/tastemaker/", f"{workspace}/canonical/"))], filter="data")
+        # A fresh resolution can reject a yanked version in a released manifest. Build the exact
+        # tagged graph with its lockfile. Include private fields so semver can check constructibility.
+        # The original semver run enables fixtures on this SDK (its only feature). Preserve that
+        # coverage in the archived build and use the same pinned toolchain for both sides.
+        target_dir = Path(scratch) / "baseline-target"
         subprocess.run(
-            ["cargo", "semver-checks", "--manifest-path", manifest, "-p", package, "--baseline-root", str(tree / workspace)],
+            [
+                "cargo", f"+{nightly}", "rustdoc", "--lib", "--locked", "-p", package, "--all-features",
+                "--target-dir", str(target_dir), "--", "-Z", "unstable-options", "--output-format", "json",
+                "--document-hidden-items", "--document-private-items",
+            ],
+            cwd=tree / workspace,
+            check=True,
+        )
+        reference = target_dir / "doc" / f"{api['library']}.json"
+        subprocess.run(
+            ["cargo", f"+{nightly}", "semver-checks", "--manifest-path", manifest, "-p", package, "--baseline-rustdoc", str(reference)],
             cwd=directory,
             check=True,
         )

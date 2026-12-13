@@ -169,7 +169,7 @@ def test_a_product_that_pins_only_the_doctest_nightly_names_no_api_and_passes(tm
     assert calls == []
 
 
-# The manifests of the baseline the last check handed to semver-checks.
+# The manifests read by the locked baseline build.
 CHECKED: list[str] = []
 
 
@@ -212,8 +212,10 @@ def run_check(
                     entry = tarfile.TarInfo(name)
                     entry.size = 2
                     tar.addfile(entry, io.BytesIO(b"[]"))
-        elif argv[:2] == ["cargo", "semver-checks"]:
-            root = Path(argv[argv.index("--baseline-root") + 1])
+        elif "rustdoc" in argv and "--target-dir" in argv:
+            root = options["cwd"]
+            assert root.as_posix().endswith("/tree/crates/demo")
+            assert options["check"]
             baseline.extend(sorted(str(each.relative_to(root)) for each in root.rglob("Cargo.toml")))
         return subprocess.CompletedProcess(argv, 0, stdout=out)
 
@@ -228,12 +230,21 @@ def test_it_checks_the_leaks_the_listing_and_the_semver_baseline(tmp_path, monke
     calls = run_check(tmp_path, monkeypatch, "pub fn demo::lint()\n", document("lint", "serde"))
     # The SDK is named by its own manifest, and the baseline is the newest release tag's workspace without its assets, so a fixture crate
     # of the same name in either is no ambiguity.
-    assert calls[-1][:7] == ["cargo", "semver-checks", "--manifest-path", str(tmp_path / "crates/demo/sdk/Cargo.toml"), "-p", "demo-sdk", "--baseline-root"]
-    assert calls[-1][7].endswith("/tree/crates/demo")
-    assert ["git", "archive", "--format=tar", "-o", calls[-2][4], "idiomatic-sh-demo-v0.1.4", "crates/demo"] == calls[-2]
+    assert calls[-1][:7] == ["cargo", "+nightly-2026-08-01", "semver-checks", "--manifest-path", str(tmp_path / "crates/demo/sdk/Cargo.toml"), "-p", "demo-sdk"]
+    assert ["git", "archive", "--format=tar", "-o", calls[-3][4], "idiomatic-sh-demo-v0.1.4", "crates/demo"] == calls[-3]
     assert CHECKED == ["Cargo.toml"]
     # The rustdoc JSON the leaks are read from lists the `doc(hidden)` items too.
     assert any("rustdoc" in call and "--document-hidden-items" in call for call in calls)
+
+
+def test_semver_uses_locked_release_even_if_fresh_resolution_is_impossible(tmp_path, monkeypatch) -> None:
+    calls = run_check(tmp_path, monkeypatch, "pub fn demo::lint()\n", document("lint", "serde"))
+    build, compare = calls[-2:]
+    assert build[:3] == ["cargo", "+nightly-2026-08-01", "rustdoc"]
+    assert {"--locked", "--all-features", "--document-private-items", "--document-hidden-items"} <= set(build)
+    reference = Path(build[build.index("--target-dir") + 1]) / "doc/demo.json"
+    assert compare[-2:] == ["--baseline-rustdoc", str(reference)]
+    assert "--baseline-root" not in compare
 
 
 def test_a_leak_fails_the_check(tmp_path, monkeypatch) -> None:
