@@ -17,9 +17,8 @@ pub(crate) struct KeyReplay;
 impl ReplayCase<RecordingKit> for KeyReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.match_key");
     type Prepared = (
-        [Column; 2],
         Column,
-        FillService<ComponentKit, ryo_language::CatalogService>,
+        FillService<ComponentKit, ryo_language::CatalogService, [Column; 2]>,
     );
     type Expected = usize;
     type Output<'a> = Count;
@@ -50,19 +49,19 @@ impl ReplayCase<RecordingKit> for KeyReplay {
             .map_err(|err| ReplayError::new(err.to_string()))?;
         Ok(Preparation {
             prepared: (
-                [column(first)?, column(second)?],
                 column(requested)?,
-                FillService::new(
+                FillService::with_readers(
                     ryo_language::CatalogService,
                     kit.at_point("ryo_language::walk::service::FillKeyService.key_ordinal"),
+                    [column(first)?, column(second)?],
                 ),
             ),
             expected,
         })
     }
 
-    fn run((declared, requested, selector): &mut Self::Prepared) -> Self::Output<'_> {
-        Self::select(selector, declared, *requested)
+    fn run((requested, selector): &mut Self::Prepared) -> Self::Output<'_> {
+        Self::select(selector, *requested)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

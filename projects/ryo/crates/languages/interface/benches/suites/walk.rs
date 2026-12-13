@@ -781,10 +781,9 @@ impl crate::walk_requests::ScratchReplay {
 impl crate::walk_requests::KeyReplay {
     /// Select a declared key on the worker prepared from the capture.
     pub(crate) fn select(
-        selector: &FillService<ComponentKit, ryo_language::CatalogService>,
-        declared: &[Column],
+        selector: &FillService<ComponentKit, ryo_language::CatalogService, [Column; 2]>,
         requested: Column,
     ) -> Count {
-        selector.key_ordinal(declared, requested)
+        selector.key_ordinal(selector.readers(), requested)
     }
 }
