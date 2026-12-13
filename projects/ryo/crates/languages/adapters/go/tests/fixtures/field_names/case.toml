@@ -1,0 +1,31 @@
+corpus_revision = "ecfc98c7aaaeecc49eb61ba86f5e3ccbfa7c106d"
+engine_revision = "ecfc98c7aaaeecc49eb61ba86f5e3ccbfa7c106d"
+producer = "Go AstField declaration order, with the specified x and y spellings, transcribed independently of the walk."
+
+[[files]]
+path = "language.txt"
+roles = ["input"]
+sha256 = "c2fc355f2b52e01ea670dc8b27f1c8f3a268d68b4b399a0cf91544cb975792df"
+
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "5b95dd077be898d6307dac88c4bec0721c2a18dcd6dfa4892b148ded4408d12c"
+
+[components]
+"fields.names" = "src/inbound/use_cases/walk/service.rs"
+
+[operations]
+"fields.names" = 1
+
+[entry_clocks]
+"fields.names" = "ryo_go::inbound::use_cases::walk::service::vocabulary"
+
+[expected_outputs]
+"fields.names" = ["ordered-fields"]
+
+[[points]]
+operation = "fields.names"
+point = "ryo_go::inbound::use_cases::walk::service::vocabulary"
+calls = 1
+counts = {}

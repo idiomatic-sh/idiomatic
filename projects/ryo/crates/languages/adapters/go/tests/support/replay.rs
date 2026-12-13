@@ -197,7 +197,7 @@ fn register_file_rows(suite: &mut Suite, root: &Path) -> Result<(), ReplayError>
     Ok(())
 }
 
-/// Select path recognition and ordered kind names through the linked walk.
+/// Select path recognition and ordered kind and field names through the linked walk.
 fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayError> {
     ryo_replay::vocabulary_case!(
         suite,
@@ -205,6 +205,13 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
         Provider,
         "go",
         "ryo_go::domain::syntax::service::kind_names",
+    );
+    ryo_replay::vocabulary_case!(fields;
+        suite,
+        Path::new(manifest_dir).join("tests/fixtures/field_names/case.toml"),
+        Provider,
+        "go",
+        "ryo_go::inbound::use_cases::walk::service::vocabulary",
     );
     ryo_replay::recognition_cases!(
         suite,

@@ -214,3 +214,20 @@ fn selected_literal_reader_reaches_notes_and_both_import_projections() {
         assert_eq!(decoder.spellings.load(Ordering::Relaxed), expected);
     }
 }
+
+#[test]
+fn vocabulary_field_codes_agree_with_the_selected_relation_readers() {
+    use crate::domain::relations::interface::ReadRoles as _;
+    use crate::domain::roles::interface::Roles as _;
+    use ryo_language::{FillDispatch as _, Fillers as _};
+
+    let walk = crate::build_walk(QuietKit);
+    let names = walk.vocabulary();
+    let roles = walk.ports.fills.readers().roles();
+    let expected = roles
+        .fields()
+        .map(|field| roles.field_name(field))
+        .collect::<Vec<_>>();
+    assert_eq!(names.fields.0, expected);
+    assert!(names.fixed.0.is_empty());
+}
