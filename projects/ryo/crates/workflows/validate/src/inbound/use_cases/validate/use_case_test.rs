@@ -1162,21 +1162,20 @@ fn multi_language_unknown_kind_lists_all_languages() {
         fields: Vec::new(),
         fixed: Vec::new(),
     };
+    let expected = KindVocabularies(vec![
+        vocab("alpha", "alpha_def"),
+        vocab("beta", "beta_item"),
+        vocab("gamma", "gamma_decl"),
+    ]);
+    let resolver = ValidationLanguagesService::new(
+        ScriptedLanguage::new(expected.clone(), Vec::new(), None),
+        NoopInstruments,
+    );
+    assert_eq!(resolver.kind_vocabularies(), expected);
     let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
         check_adapter(real_check_service(), NoopInstruments),
         judge_adapter(real_lower_service(), NoopInstruments),
-        ValidationLanguagesService::new(
-            ScriptedLanguage::new(
-                KindVocabularies(vec![
-                    vocab("alpha", "alpha_def"),
-                    vocab("beta", "beta_item"),
-                    vocab("gamma", "gamma_decl"),
-                ]),
-                Vec::new(),
-                None,
-            ),
-            NoopInstruments,
-        ),
+        resolver,
         NoopInstruments,
     );
     let accepted = validator
