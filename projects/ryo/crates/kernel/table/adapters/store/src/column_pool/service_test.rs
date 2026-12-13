@@ -4,7 +4,6 @@ use super::interface::ColumnPool as _;
 use super::service::ColumnPoolService;
 use super::types::{CellBudget, PoolColumns};
 use crate::column_pool::interface::ColumnBuffers as _;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::constants::{POOL_CELLS, POOL_COLUMN_CAP};
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -45,7 +44,7 @@ fn succeeds_buffer_within_cap_keeps_room_and_oversized_drops() {
 #[test]
 fn keeps_tables_reuses_dropped_table_columns_and_enforces_caps() {
     let pool = ColumnPoolService::new(Off);
-    let stores = Stores::new(pool.clone(), Off);
+    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -127,7 +126,7 @@ fn keeps_indexes_rejects_zero_room_and_excess_columns() {
 #[test]
 fn a_retained_table_takes_no_pooled_column() {
     let pool = ColumnPoolService::new(Off);
-    let stores = Stores::new(pool.clone(), Off);
+    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("v", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -161,7 +160,7 @@ fn a_retained_table_takes_no_pooled_column() {
 #[test]
 fn open_retained_accounts_against_pool_budget_evicts_excess_and_restores_on_drop() {
     let pool = ColumnPoolService::new(Off);
-    let stores = Stores::new(pool.clone(), Off);
+    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(8)));
     let limit = POOL_CELLS / 8;
     let shape = test_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);

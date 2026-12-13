@@ -16,13 +16,14 @@ use std::rc::Rc;
 fn writer_filler_and_validated_fill_accessors_hold_state() {
     let shape = test_shape(&[("x", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
-    let context = ryo_table::StoreFactory::worker(
-        &crate::Stores::new(pool, Off),
+    let worker = ryo_table::StoreFactory::worker(
+        &crate::tables::worker_builder::stores(pool, Off),
         ryo_table::WorkerShare(Count::from(1)),
-    )
-    .parts
-    .context;
-    let mut writer: crate::WorkerWriter<ColumnPoolService<Off>, Off> = WorkerWriter::from_parts(
+    );
+    let context = Rc::clone(&worker.parts.context);
+    let mut writer: WorkerWriter<
+        crate::tables::worker_builder::Worker<ColumnPoolService<Off>, Off>,
+    > = WorkerWriter::from_parts(
         shape.clone(),
         Vec::new(),
         RowCount::from(0),
@@ -36,7 +37,9 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     assert_eq!(writer.filled_columns, Count::from(1));
     drop(writer.finish());
 
-    let mut filler: crate::WorkerFiller<ColumnPoolService<Off>, Off> = WorkerFiller::from_parts(
+    let mut filler: WorkerFiller<
+        crate::tables::worker_builder::Worker<ColumnPoolService<Off>, Off>,
+    > = WorkerFiller::from_parts(
         shape.clone(),
         Vec::new(),
         Count::from(1),
@@ -46,7 +49,9 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     ryo_table::TableFill::column(&mut filler, col);
     assert_eq!(filler.submitted.len(), 1);
 
-    let validated: crate::ValidatedFill<ColumnPoolService<Off>, Off> = ValidatedFill::from_parts(
+    let validated: ValidatedFill<
+        crate::tables::worker_builder::Worker<ColumnPoolService<Off>, Off>,
+    > = ValidatedFill::from_parts(
         Rc::new(FilledInner {
             shape,
             rows: RowCount::from(0),

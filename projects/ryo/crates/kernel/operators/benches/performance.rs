@@ -109,7 +109,7 @@ mod prepare;
 mod run;
 #[path = "suites/stops.rs"]
 mod stops;
-#[path = "suites/worker.rs"]
+#[path = "performance/worker/bench.rs"]
 mod worker;
 
 /// Rows in the first growth input; the second contains four times as many.

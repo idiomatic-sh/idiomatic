@@ -1,12 +1,16 @@
 //! Unit tests for `Stores` factory construction and cloning.
 
-use super::types::Stores;
 use crate::column_pool::service::ColumnPoolService;
 use instrumentation::Off;
+use ryo_table::{Count, StoreFactory as _, WorkerShare};
 
 #[test]
 fn stores_new_and_clone_preserve_handles() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let cloned = stores.clone();
-    let _handles = (cloned.pool(), cloned.instruments());
+    let limit = stores.pool.current_limit();
+    let worker = cloned.worker(WorkerShare(Count::from(2)));
+    assert_eq!(stores.pool.current_limit().0, limit.0 / 2);
+    drop(worker);
+    assert_eq!(stores.pool.current_limit(), limit);
 }

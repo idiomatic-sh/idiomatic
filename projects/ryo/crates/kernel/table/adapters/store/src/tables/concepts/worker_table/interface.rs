@@ -5,7 +5,7 @@ use crate::tables::concepts::population::interface::Populations;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::interface::LentColumns;
 use crate::tables::concepts::worker_room::interface::WorkerRooms;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+
 use instrumentation::Instruments;
 
 use ryo_table::{CellWord, Count, RowCount, Shape};
@@ -34,7 +34,7 @@ pub(crate) trait TableHandles: FillColumns {
     /// The recorder chosen for the run.
     type Kit: Instruments;
     /// Scratch and piece lookup operations.
-    type Rooms: WorkerRooms<Self::Kit, Shared = WorkerRoom>;
+    type Rooms: WorkerRooms<Self::Kit>;
     /// Column index cache.
     type Indexes: Indexes;
     /// Lent column translator.

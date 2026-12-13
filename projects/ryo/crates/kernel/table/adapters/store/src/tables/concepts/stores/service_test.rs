@@ -1,6 +1,5 @@
 //! Unit tests for `Stores` factory (`StoreFactory`), pool share budgets and thread-safety bounds.
 
-use super::types::Stores;
 use crate::column_pool::interface::ColumnPool;
 use crate::column_pool::service::ColumnPoolService;
 use crate::column_pool::types::{CellBudget, PoolColumns};
@@ -83,7 +82,7 @@ impl ColumnPool for ShareRecordingPool {
 fn a_store_takes_its_share_of_the_pool() {
     let pool = ShareRecordingPool::new();
     let inner = pool.inner.as_ref().expect("inner pool");
-    let stores = Stores::new(pool.clone(), Off);
+    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
 
     // Zero share counts as one (full budget).
     {
@@ -150,11 +149,11 @@ fn stores_is_send_and_sync_and_sendable_forms_cross_threads() {
     {
     }
 
-    require_send_sync::<Stores<ColumnPoolService<Off>, Off>>();
-    require_clone::<Stores<ColumnPoolService<Off>, Off>>();
+    require_send_sync::<crate::tables::worker_builder::Stores<ColumnPoolService<Off>, Off>>();
+    require_clone::<crate::tables::worker_builder::Stores<ColumnPoolService<Off>, Off>>();
     require_send_sync::<PackedTable>();
     require_send_sync::<AnswerRows>();
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let _worker = stores.worker(WorkerShare(Count::from(1)));
 }

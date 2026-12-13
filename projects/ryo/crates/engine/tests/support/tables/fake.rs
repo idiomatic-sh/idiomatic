@@ -1294,6 +1294,7 @@ where
 
 impl<C: CrossingCounter> ryo_operators::run::interface::WorkerFactory for Store<C> {
     fn open(&self, share: WorkerShare) -> ryo_operators::FileBuffers<Self::Store> {
-        self.worker(share).into()
+        ryo_operators::run::service::WorkerStores::new(Self::new(self.counter.clone()), Off)
+            .open(share)
     }
 }

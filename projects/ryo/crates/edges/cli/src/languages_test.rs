@@ -245,8 +245,8 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         WordRequest,
     };
 
+    use crate::resources::query::run::composition::worker_stores;
     use ryo_language::Relation;
-    use ryo_store::{ColumnPoolService, Stores};
     use ryo_table::{Count, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare};
 
     let kit = instrumentation::recording::Recorder::default();
@@ -254,7 +254,7 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         .connect()
         .expect("all registered languages link");
 
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = worker_stores(kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = relation_shape(Relation::SourceLocation);
     let prepared = store.prepare(&shape);
@@ -328,8 +328,8 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
         Symbols, VisitRequest, WalkRequest, WordRequest,
     };
 
+    use crate::resources::query::run::composition::worker_stores;
     use ryo_language::Relation;
-    use ryo_store::{ColumnPoolService, Stores};
     use ryo_table::{Count, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare};
 
     let kit = instrumentation::recording::Recorder::default();
@@ -338,7 +338,7 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
         .expect("all registered languages link");
 
     let scratch = instrumentation::recording::Recorder::default();
-    let stores = Stores::new(ColumnPoolService::new(scratch.clone()), scratch.clone());
+    let stores = worker_stores(scratch.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = relation_shape(Relation::SyntaxError);
     let prepared = store.prepare(&shape);

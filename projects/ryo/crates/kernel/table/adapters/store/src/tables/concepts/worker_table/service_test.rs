@@ -11,12 +11,11 @@ use ryo_table::{CellKind, CellWord, RowCount};
 fn table_rows_and_shape_report_owned_metadata() {
     let shape = test_shape(&[("n", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
-    let tables = ryo_table::StoreFactory::worker(
-        &crate::Stores::new(pool, Off),
+    let worker = ryo_table::StoreFactory::worker(
+        &crate::tables::worker_builder::stores(pool, Off),
         ryo_table::WorkerShare(ryo_table::Count::from(1)),
-    )
-    .parts
-    .context;
+    );
+    let tables = &worker.parts.context;
     let table = tables.wrap_owned(
         shape.clone(),
         RowCount::from(2),

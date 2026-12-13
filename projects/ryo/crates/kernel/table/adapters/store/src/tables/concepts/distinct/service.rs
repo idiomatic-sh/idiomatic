@@ -62,15 +62,18 @@ pub struct DistinctService<C, I> {
     context: Rc<C>,
     /// Select first occurrences for multi-column keys.
     grouping: RowGrouping<I>,
+    /// Recorder for row deduplication.
+    instruments: I,
 }
 
 impl<C, I: Instruments> DistinctService<C, I> {
     /// Constructs a distinct service over a shared worker context.
     #[must_use = "discarding the distinct service drops its worker context handle"]
-    pub(crate) const fn new(context: Rc<C>, instruments: I) -> Self {
+    pub const fn new(context: Rc<C>, grouping: RowGrouping<I>, instruments: I) -> Self {
         Self {
             context,
-            grouping: RowGrouping::new(instruments),
+            grouping,
+            instruments,
         }
     }
     /// Deduplicates rows of `storage` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
@@ -340,18 +343,13 @@ impl<C: TableHandles<Table = WorkerTable<C>>, I: Instruments> Distinct<C>
     /// Deduplicate one worker table, preserving original order and the all-distinct fast path.
     fn distinct(&self, table: WorkerTable<C>) -> WorkerTable<C> {
         let rows_in = table.row_count();
-        let start = self
-            .context
-            .instruments()
-            .enter(StorePoint::TablesDistinct.into());
+        let start = self.instruments.enter(StorePoint::TablesDistinct.into());
         let result = match table.inner() {
             Some(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
             None => table,
         };
         let rows_out = result.row_count();
-        self.context
-            .instruments()
-            .leave_rows(start, rows_in, rows_out);
+        self.instruments.leave_rows(start, rows_in, rows_out);
         result
     }
 

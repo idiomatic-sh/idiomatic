@@ -4,7 +4,6 @@ use super::service::{append, at, pack_owned, pack_slice, payload_bytes};
 use super::types::Words;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::PackedTable;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test::test_shape;
 use instrumentation::Off;
@@ -87,7 +86,7 @@ fn discriminating_columns() -> [Vec<CellWord>; 6] {
 
 #[test]
 fn every_packed_form_reads_back_the_word_written() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("c_const", CellKind::Number),

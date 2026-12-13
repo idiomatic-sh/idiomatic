@@ -1,7 +1,7 @@
 //! Crossing sequence and in-place filled-read contract tests (`tests.tsv:29`).
 
+use crate::subject::ColumnPoolService;
 use crate::subject::tables::types::StorePoint;
-use crate::subject::{ColumnPoolService, Stores};
 use crate::support::instruments::recorder::{Event, LocalInstruments};
 use crate::support::shape::builder::make_shape;
 use instrumentation::PointName;
@@ -14,7 +14,7 @@ use ryo_table::{
 #[test]
 fn store_reads_filled_cells_in_place() {
     let kit = LocalInstruments::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);

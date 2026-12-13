@@ -123,7 +123,7 @@ pub struct ColumnService<I> {
 impl<I: Instruments> ColumnService<I> {
     /// Constructs a column service backed by `instruments`.
     #[must_use = "discarding the column service drops its measuring adapter"]
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 

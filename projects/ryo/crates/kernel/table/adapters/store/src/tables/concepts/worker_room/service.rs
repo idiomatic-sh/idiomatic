@@ -47,7 +47,7 @@ pub struct RoomService<I> {
 impl<I: Instruments> RoomService<I> {
     /// Constructs a worker-room service over `room` and `instruments`.
     #[must_use = "discarding the room service drops its worker room handle"]
-    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
+    pub const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
         Self { room, instruments }
     }
     /// Lazily initializes and borrows the posting for `column` without holding any `RefCell`.

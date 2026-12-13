@@ -39,7 +39,7 @@ pub struct PopulationService<I, R, X> {
 impl<I: Instruments, R, X> PopulationService<I, R, X> {
     /// Constructs a population service from its composed worker room and index services.
     #[must_use = "discarding the population service drops its room and index handles"]
-    pub(crate) const fn new(rooms: Rc<R>, indexes: Rc<X>, instruments: I) -> Self {
+    pub const fn new(rooms: Rc<R>, indexes: Rc<X>, instruments: I) -> Self {
         Self {
             rooms,
             indexes,

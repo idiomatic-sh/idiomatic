@@ -1,7 +1,7 @@
 //! Threshold-triggered lent-column translation contract tests (`tests.tsv:30`).
 
+use crate::subject::ColumnPoolService;
 use crate::subject::tables::types::StorePoint;
-use crate::subject::{ColumnPoolService, Stores};
 use crate::support::instruments::recorder::LocalInstruments;
 use crate::support::shape::builder::make_shape;
 use ryo_table::{
@@ -12,8 +12,10 @@ use ryo_table::{reserved_words, word_map};
 
 /// Asserts that numeric columns stay lent across > `rows` cell and cursor asks without translating.
 fn assert_numeric_stays_lent(
-    store: &crate::subject::Store<ColumnPoolService<LocalInstruments>, LocalInstruments>,
-    view: &crate::subject::WorkerTable<ColumnPoolService<LocalInstruments>, LocalInstruments>,
+    store: &crate::worker_builder::Store<ColumnPoolService<LocalInstruments>, LocalInstruments>,
+    view: &crate::tables::concepts::worker_table::types::WorkerTable<
+        crate::worker_builder::Worker<ColumnPoolService<LocalInstruments>, LocalInstruments>,
+    >,
     kit: &LocalInstruments,
     rows: u32,
 ) {
@@ -31,7 +33,7 @@ fn assert_numeric_stays_lent(
 #[test]
 fn a_lent_column_is_translated_once_inside_the_store() {
     let kit = LocalInstruments::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = make_shape(&[
         ("node", CellKind::Node),

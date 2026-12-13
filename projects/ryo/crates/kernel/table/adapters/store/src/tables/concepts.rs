@@ -1,4 +1,4 @@
-//! Private sub-concepts decomposing the store's tables implementation.
+//! Worker services and handles assembled by the application composition roots.
 
 /// Packed answer rows reported per rule and file.
 pub mod answer_rows;

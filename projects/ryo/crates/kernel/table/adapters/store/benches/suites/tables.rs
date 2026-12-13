@@ -8,7 +8,7 @@ use crate::builder::{
 
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_store::{ColumnPoolService, Stores};
+use ryo_store::ColumnPoolService;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
     Shape, ShapeColumn, StoreFactory as _, TableRead as _, TableWrite as _, Tables as _,
@@ -18,7 +18,7 @@ use ryo_table::{
 /// Prepared state for `TablesReplay`.
 pub(crate) struct TablesPrepared<I> {
     /// Store factory parameterized by the replay's measuring adapter.
-    stores: Stores<ColumnPoolService<I>, I>,
+    stores: crate::worker_builder::Stores<ColumnPoolService<I>, I>,
     /// Two-column `(file: File, key: Number)` shape.
     shape: Shape,
     /// Captured key words for each row.
@@ -86,7 +86,7 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
             .unzip();
         let rows = RowCount::from(keys.len());
         let shape = file_word_shape();
-        let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit);
+        let stores = crate::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit);
         Ok(Preparation {
             prepared: TablesPrepared {
                 stores,
@@ -192,9 +192,11 @@ impl<I: Instruments> ReplayCase<I> for TablesReplay {
 /// A filled table with unbuilt per-column indexes. Construction is outside the timed interval.
 pub(crate) struct IndexPrepared<I: Instruments> {
     /// Owns the pooled buffers and the injected measuring adapter.
-    store: Store<ColumnPoolService<I>, I>,
+    store: crate::worker_builder::Store<ColumnPoolService<I>, I>,
     /// Owned table populated with the captured keys during preparation.
-    table: WorkerTable<ColumnPoolService<I>, I>,
+    table: crate::tables::concepts::worker_table::types::WorkerTable<
+        crate::worker_builder::Worker<ColumnPoolService<I>, I>,
+    >,
     /// Probe keys in reference order.
     probes: Vec<CellWord>,
 }
@@ -218,7 +220,7 @@ impl<I: Instruments> ReplayCase<I> for KeptIndexReplay {
             <Self as ReplayCase<I>>::OPERATION,
             fixture.index.probes.len(),
         )?;
-        let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit);
+        let factory = crate::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit);
         let mut store = factory.worker(WorkerShare(Count::from(1)));
         let step = store.prepare(&file_word_shape());
         let mut writer = store.write(&step, RowCount::from(fixture.index.keys.len()));
@@ -266,13 +268,15 @@ impl<I: Instruments> ReplayCase<I> for KeptIndexReplay {
 }
 
 use ryo_replay::{ComponentKit, RecordingKit};
-use ryo_store::{PackedTable, Store, WorkerTable};
+use ryo_store::PackedTable;
 use ryo_table::{StoredRead as _, TableError, TableFill as _};
 
 /// One worker and its measured production collaborators.
-type MeasuredStore = Store<ColumnPoolService<ComponentKit>, ComponentKit>;
+type MeasuredStore = crate::worker_builder::Store<ColumnPoolService<ComponentKit>, ComponentKit>;
 /// Worker-owned handle to captured rows.
-type MeasuredTable = WorkerTable<ColumnPoolService<ComponentKit>, ComponentKit>;
+type MeasuredTable = crate::tables::concepts::worker_table::types::WorkerTable<
+    crate::worker_builder::Worker<ColumnPoolService<ComponentKit>, ComponentKit>,
+>;
 
 /// Select exactly one lifecycle call, with every finished row checked after recording.
 macro_rules! write_case {

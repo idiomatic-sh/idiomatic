@@ -23,7 +23,7 @@ pub struct IndexService<I> {
 impl<I: Instruments> IndexService<I> {
     /// Constructs an index service over `room` and `instruments`.
     #[must_use = "discarding the index service drops its room and measuring adapter"]
-    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
+    pub const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
         Self { room, instruments }
     }
 }

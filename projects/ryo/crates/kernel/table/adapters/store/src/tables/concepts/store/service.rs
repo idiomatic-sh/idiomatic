@@ -38,15 +38,25 @@ pub struct PackService<I, R, M> {
     rooms: Rc<R>,
     /// Materialize packed populations.
     population: Rc<M>,
+    /// Recorder for packing attempts and row counts.
+    instruments: I,
 }
 impl<I: Instruments, R, M> PackService<I, R, M> {
     /// Bind the shared room and population operations.
-    pub(crate) fn new(rooms: Rc<R>, population: Rc<M>, instruments: I) -> Self {
+    #[must_use = "the worker needs this service to perform table operations"]
+    pub fn new(
+        rooms: Rc<R>,
+        population: Rc<M>,
+        translator: WordTranslator<I>,
+        encoder: words_service::WordEncoder<I>,
+        instruments: I,
+    ) -> Self {
         Self {
-            translator: WordTranslator::new(instruments.clone()),
-            encoder: words_service::WordEncoder::new(instruments),
+            translator,
+            encoder,
             rooms,
             population,
+            instruments,
         }
     }
     /// Wraps newly encoded `words` in an `Arc<StoredWords>` carrying a fresh `WordsId`.
@@ -124,8 +134,7 @@ impl<I: Instruments, R, M> PackService<I, R, M> {
             }
         }
     }
-}
-impl<I: Instruments, R: WorkerRooms<I>, M: Populations> PackColumns for PackService<I, R, M> {
+
     /// Packs one descriptor per column of `storage`, checking actual consumed descriptor count and lengths.
     fn pack_columns(
         &self,
@@ -135,7 +144,11 @@ impl<I: Instruments, R: WorkerRooms<I>, M: Populations> PackColumns for PackServ
         rows: RowCount,
         origin: CellWord,
         descriptors: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
-    ) -> Result<PackedTable, TableError> {
+    ) -> Result<PackedTable, TableError>
+    where
+        R: WorkerRooms<I>,
+        M: Populations,
+    {
         let expected_width = usize::from(width);
         let row_len = usize::from(rows);
         let mut iter = descriptors.into_iter();
@@ -200,7 +213,7 @@ impl<I: Instruments, R: WorkerRooms<I>, M: Populations> PackColumns for PackServ
     }
 }
 
-impl<C: TableHandles, I: Instruments, D, W, B: PackColumns, S, A, R> PackTables
+impl<C: TableHandles, I: Instruments, D, W, B: PackColumns<C>, S, A, R> PackTables
     for StoreService<C, I, D, W, B, S, A, R>
 {
     type Table = WorkerTable<C>;
@@ -222,6 +235,19 @@ impl<C: TableHandles, I: Instruments, D, W, B: PackColumns, S, A, R> PackTables
         origin: CellWord,
         columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<PackedTable, TableError> {
+        self.parts.packs.pack(table, origin, columns)
+    }
+}
+
+impl<C: TableHandles, I: Instruments, R: WorkerRooms<I>, M: Populations> PackColumns<C>
+    for PackService<I, R, M>
+{
+    fn pack(
+        &self,
+        table: &WorkerTable<C>,
+        origin: CellWord,
+        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
+    ) -> Result<PackedTable, TableError> {
         let start = self.instruments.enter(StorePoint::TablesPack.into());
         let rows = table.row_count();
         let Some(inner) = table.inner() else {
@@ -236,10 +262,7 @@ impl<C: TableHandles, I: Instruments, D, W, B: PackColumns, S, A, R> PackTables
         };
         let shape = inner.shape();
         let width = Count::from(shape_columns(shape).len());
-        let result =
-            self.parts
-                .packs
-                .pack_columns(&inner.storage, shape, width, rows, origin, columns);
+        let result = self.pack_columns(&inner.storage, shape, width, rows, origin, columns);
         let outcome = if result.is_ok() {
             StoreOutcome::Ok
         } else {

@@ -1,7 +1,7 @@
 //! `DistinctKeys` iterator and its shared `WorkerRoom`-backed key storage.
 
-use crate::tables::concepts::worker_room::interface::KeyScratch as _;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+use crate::tables::concepts::worker_room::interface::KeyScratch;
+
 use ryo_table::{CellWord, Count};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -35,7 +35,7 @@ pub(crate) struct SharedKeyVec {
     /// Cached key count.
     pub len: Count,
     /// Owning worker room receiving the scratch vector on drop.
-    pub room: Rc<WorkerRoom>,
+    pub room: Rc<dyn KeyScratch>,
 }
 
 impl Drop for SharedKeyVec {

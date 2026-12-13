@@ -219,7 +219,7 @@ pub(crate) fn payload_bytes(words: &Words) -> Count {
 
 /// Encode a slice of column words during transfer out of a worker.
 #[derive(Debug)]
-pub(crate) struct WordEncoder<I> {
+pub struct WordEncoder<I> {
     /// Worker-local measurement adapter.
     instruments: I,
 }
@@ -229,7 +229,8 @@ where
     I: instrumentation::Instruments,
 {
     /// Bind before packing any columns.
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "the worker needs this service to perform table operations"]
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
     /// Preserve source order and nulls in the narrowest lossless representation.

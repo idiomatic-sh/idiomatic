@@ -110,7 +110,11 @@ fn file_buffers_keep_their_tables_on_the_worker() {
         }
     }
     let threads = std::sync::Arc::default();
-    let factory = crate::run::service::WorkerStores::new(Factory(std::sync::Arc::clone(&threads)));
+    let recorder = instrumentation::recording::Recorder::default();
+    let factory = crate::run::service::WorkerStores::new(
+        Factory(std::sync::Arc::clone(&threads)),
+        recorder.clone(),
+    );
     let caller = std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -132,6 +136,11 @@ fn file_buffers_keep_their_tables_on_the_worker() {
             .unwrap()
     });
     assert_eq!(*threads.lock().unwrap(), [caller]);
+    let observed = recorder.snapshot().unwrap();
+    assert_eq!(
+        observed.threads[&caller].points["ryo_operators::run::service::open"].calls,
+        1
+    );
 }
 
 /// Run the three historical switchable operations in fresh processes against the same row oracles.
@@ -342,7 +351,7 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
 
 /// Publication must recycle a zero-row handle and retain an actual result until replacement.
 #[test]
-fn publishing_empty_and_unopened_outputs_releases_the_previous_table() {
+fn publication_recycles_empty_tables_and_drops_a_replaced_result() {
     use crate::run::interface::{Publication as _, WorkerTables as _};
     use ryo_table::TableWrite as _;
     use ryo_table::{CellKind, Shape, ShapeColumn};

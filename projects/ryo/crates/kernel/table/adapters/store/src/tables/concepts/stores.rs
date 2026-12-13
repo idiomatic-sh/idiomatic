@@ -1,7 +1,8 @@
-//! Run-wide store factory (`Stores<P, I>`).
+//! Factory opening worker stores on assigned column pool shares.
 
+pub mod interface;
 pub(crate) mod service;
-pub(crate) mod types;
+pub mod types;
 
 #[cfg(test)]
 mod service_test;

@@ -1,7 +1,7 @@
 //! DHAT heap allocation suites for multi-piece populations and prefix-append handoff (`tests.tsv:3, 32`).
 
 use crate::shape_builder::make_shape;
-use crate::subject::{ColumnPoolService, Stores};
+use crate::subject::ColumnPoolService;
 use crate::{blocks, bytes, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{
@@ -12,7 +12,7 @@ use ryo_table::{
 
 /// Checks cold 1-to-3 `write_prefix` + `append` adopts external tails without copying them.
 fn assert_prefix_append_adopts_tails(
-    store: &mut crate::subject::Store<ColumnPoolService<Off>, Off>,
+    store: &mut crate::worker_builder::Store<ColumnPoolService<Off>, Off>,
 ) {
     let one_shape = make_shape(&[("a", CellKind::Number)]);
     let three_shape = make_shape(&[
@@ -82,7 +82,7 @@ fn store_reads_empty_and_multi_piece_populations() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = make_shape(&[("file", CellKind::File), ("val", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -157,7 +157,7 @@ fn the_facts_finish_reads_a_stored_population_without_copying_its_words() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = make_shape(&[("file", CellKind::File), ("word", CellKind::Number)]);
     let prepared = store.prepare(&shape);

@@ -1,7 +1,7 @@
 //! DHAT heap allocation suites for steady worker loops, clones, prepare, and isolation (`tests.tsv:27, 28, 35`).
 
 use crate::shape_builder::make_shape;
-use crate::subject::{ColumnPoolService, Store, Stores};
+use crate::subject::ColumnPoolService;
 use crate::{blocks, bytes, isolated, live_bytes};
 use instrumentation::Off;
 use ryo_table::{
@@ -20,7 +20,7 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = make_shape(&[("a", CellKind::Number), ("b", CellKind::Number)]);
     let prepared = store.prepare(&shape);
@@ -58,10 +58,13 @@ fn allocations_do_not_grow_with_rows_or_the_graph() {
 }
 
 /// Measures constant metadata cost of population assembly and `prepare()` independent of rows/columns.
-fn assert_metadata_only_assembly_and_prepare(store: &mut Store<ColumnPoolService<Off>, Off>) {
+fn assert_metadata_only_assembly_and_prepare(
+    store: &mut crate::worker_builder::Store<ColumnPoolService<Off>, Off>,
+) {
     let pop_shape = make_shape(&[("file", CellKind::File), ("n", CellKind::Number)]);
     let pop_prep = store.prepare(&pop_shape);
-    let build_pair = |worker: &mut Store<ColumnPoolService<Off>, Off>, count: usize| {
+    let build_pair = |worker: &mut crate::worker_builder::Store<ColumnPoolService<Off>, Off>,
+                      count: usize| {
         let mut pieces = Vec::new();
         for home in [1_u64, 2_u64] {
             let mut writer = worker.write(&pop_prep, RowCount::from(count));
@@ -158,7 +161,7 @@ fn worker_reads_and_clones_reuse_storage() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = make_shape(&[
         ("c0", CellKind::Number),
@@ -213,7 +216,7 @@ fn workers_keep_separate_tables() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let shape = make_shape(&[("id", CellKind::Number)]);
 
     let mut worker_a = stores.worker(WorkerShare(Count::from(1)));

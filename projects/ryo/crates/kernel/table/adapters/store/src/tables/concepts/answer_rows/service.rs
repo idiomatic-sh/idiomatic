@@ -113,7 +113,8 @@ where
     I: instrumentation::Instruments,
 {
     /// Bind the recorder when the worker opens.
-    pub(crate) const fn new(instruments: I) -> Self {
+    #[must_use = "the worker needs this service to perform table operations"]
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }

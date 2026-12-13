@@ -1,7 +1,14 @@
-//! Run-wide store factory (`Stores<P, I>`), `Send + Sync + Clone`.
+//! Run-wide store factory (`Stores<P, I, B>`), `Send + Sync + Clone`.
 
 use crate::column_pool::interface::ColumnPool;
-use instrumentation::Instruments;
+/// The assigned pool and live budget guard for one worker.
+#[derive(Debug)]
+pub struct WorkerLease<P: ColumnPool> {
+    /// Handle to the worker's share of the column pool.
+    pub pool: P,
+    /// Restore the previous budget when the worker drops.
+    pub share: P::Share,
+}
 
 /// The run's store factory (`Send + Sync + Clone`); cloning shares the run's pool and instruments.
 ///
@@ -9,38 +16,38 @@ use instrumentation::Instruments;
 /// and `PreparedShape`) are bound to their worker thread and cannot be sent across threads:
 ///
 /// ```compile_fail,E0277
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, Store};
+/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// use ryo_store::tables::service::StoreService;
 /// fn require_send<T: Send>() {}
-/// fn check() { require_send::<Store<ColumnPoolService<Off>, Off>>(); }
+/// fn check<C:FillColumns>() { require_send::<StoreService<C,instrumentation::Off,(),(),(),(),(),()>>(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, WorkerTable};
+/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// use ryo_store::{WorkerTable};
 /// fn require_send<T: Send>() {}
-/// fn check() { require_send::<WorkerTable<ColumnPoolService<Off>, Off>>(); }
+/// fn check<C:FillColumns+'static>() { require_send::<WorkerTable<C>>(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, WorkerReader};
+/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// use ryo_store::{WorkerReader};
 /// fn require_send<T: Send>() {}
-/// fn check() { require_send::<WorkerReader<'static, ColumnPoolService<Off>, Off>>(); }
+/// fn check<C:FillColumns+'static>() { require_send::<WorkerReader<'static, C>>(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, WorkerWriter};
+/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// use ryo_store::{WorkerWriter};
 /// fn require_send<T: Send>() {}
-/// fn check() { require_send::<WorkerWriter<ColumnPoolService<Off>, Off>>(); }
+/// fn check<C:FillColumns+'static>() { require_send::<WorkerWriter<C>>(); }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, WorkerFiller};
+/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// use ryo_store::{WorkerFiller};
 /// fn require_send<T: Send>() {}
-/// fn check() { require_send::<WorkerFiller<ColumnPoolService<Off>, Off>>(); }
+/// fn check<C:FillColumns+'static>() { require_send::<WorkerFiller<C>>(); }
 /// ```
 ///
 /// ```compile_fail,E0277
@@ -48,19 +55,12 @@ use instrumentation::Instruments;
 /// fn require_send<T: Send>() {}
 /// fn check() { require_send::<PreparedShape>(); }
 /// ```
-#[derive(Debug)]
-pub struct Stores<P, I> {
+#[derive(Debug, Clone)]
+pub struct Stores<P, I, B> {
     /// Shared run-wide column pool cloned into each worker store.
     pub(super) pool: P,
     /// Shared measuring adapter cloned into each worker store.
     pub(super) instruments: I,
-}
-
-impl<P: ColumnPool, I: Instruments> Clone for Stores<P, I> {
-    fn clone(&self) -> Stores<P, I> {
-        Self {
-            pool: self.pool.clone(),
-            instruments: self.instruments.clone(),
-        }
-    }
+    /// The application-selected builder for each worker.
+    pub(super) builder: B,
 }

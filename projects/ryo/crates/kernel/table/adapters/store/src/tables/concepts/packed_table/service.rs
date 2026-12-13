@@ -284,7 +284,8 @@ where
     I: instrumentation::Instruments,
 {
     /// Bind the worker's shared room once when the store opens.
-    pub(crate) const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
+    #[must_use = "the worker needs this service to perform table operations"]
+    pub const fn new(room: Rc<WorkerRoom>, instruments: I) -> Self {
         Self { room, instruments }
     }
 }

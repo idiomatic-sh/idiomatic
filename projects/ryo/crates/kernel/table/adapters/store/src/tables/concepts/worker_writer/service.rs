@@ -181,7 +181,7 @@ pub struct WriterService<C, I> {
 impl<C, I: Instruments> WriterService<C, I> {
     /// Constructs a writer service over a shared worker context.
     #[must_use = "discarding the writer service drops its worker context handle"]
-    pub(crate) const fn new(context: Rc<C>, instruments: I) -> Self {
+    pub const fn new(context: Rc<C>, instruments: I) -> Self {
         Self {
             context,
             instruments,

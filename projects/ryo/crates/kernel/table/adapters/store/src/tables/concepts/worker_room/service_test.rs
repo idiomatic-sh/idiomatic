@@ -6,7 +6,6 @@ use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::service::pack_slice;
 use crate::tables::concepts::packed_words::types::StoredWords;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::interface::KeyScratch as _;
 use crate::tables::concepts::worker_room::interface::WorkerRooms as _;
 use crate::tables::constants::NULL_WORD;
@@ -67,7 +66,7 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
 
 /// Builds a 5-column packed block covering Constant, Sequence, Ordered, Unsorted, and Full encodings.
 fn multi_encoding_packed(
-    store: &mut crate::tables::composition::Store<ColumnPoolService<Off>, Off>,
+    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> (PackedTable, CellWord) {
     let mut writer = store.write(prepared, RowCount::from(4));
@@ -114,7 +113,7 @@ fn multi_encoding_packed(
 
 #[test]
 fn nested_find_on_population_piece_does_not_panic() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("const_col", CellKind::Number),
@@ -157,7 +156,7 @@ fn nested_find_on_population_piece_does_not_panic() {
 
 #[test]
 fn piece_rows_of_matches_every_encoding() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("const_col", CellKind::Number),

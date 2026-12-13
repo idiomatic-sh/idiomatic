@@ -16,7 +16,7 @@ use crate::tables::concepts::worker_column::interface::NodeWord as _;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, WorkerColumn};
 use crate::tables::concepts::worker_reader::interface::{TableLookup, TableView};
 use crate::tables::concepts::worker_room::interface::WorkerRooms;
-use crate::tables::concepts::worker_room::types::WorkerRoom;
+
 use crate::tables::constants::{MAX_SPARE_COLUMN_CAP, NULL_WORD};
 use instrumentation::Instruments;
 use ryo_table::ColumnRead as _;
@@ -47,7 +47,7 @@ pub struct TableService<P, I, R, X, L, M> {
 impl<P, I: Instruments, R, X, L, M> TableService<P, I, R, X, L, M> {
     /// Bind one worker's dependencies.
     #[must_use = "discarding the service releases the worker resources"]
-    pub(crate) const fn new(
+    pub const fn new(
         pool: P,
         instruments: I,
         rooms: Rc<R>,
@@ -138,14 +138,8 @@ impl<C: FillColumns> WorkerTable<C> {
     }
 }
 
-impl<
-    P: ColumnPool,
-    I: Instruments,
-    R: WorkerRooms<I, Shared = WorkerRoom>,
-    X: Indexes,
-    L: LentColumns,
-    M: Populations,
-> TableHandles for TableService<P, I, R, X, L, M>
+impl<P: ColumnPool, I: Instruments, R: WorkerRooms<I>, X: Indexes, L: LentColumns, M: Populations>
+    TableHandles for TableService<P, I, R, X, L, M>
 {
     type Table = WorkerTable<Self>;
     type Filled = FilledInner;

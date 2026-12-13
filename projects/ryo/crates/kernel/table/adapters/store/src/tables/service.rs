@@ -40,7 +40,8 @@ pub struct StoreService<C: FillColumns, I, D, W, B, S, A, R> {
 }
 impl<C: FillColumns, I: Instruments, D, W, B, S, A, R> StoreService<C, I, D, W, B, S, A, R> {
     /// Retain all worker-local operations and the share guard.
-    pub(crate) const fn new(parts: StoreParts<C, D, W, B, S, A, R>, instruments: I) -> Self {
+    #[must_use = "the worker needs this service to perform table operations"]
+    pub const fn new(parts: StoreParts<C, D, W, B, S, A, R>, instruments: I) -> Self {
         Self { parts, instruments }
     }
 }
@@ -75,7 +76,7 @@ where
     I: Instruments,
     D: Distinct<C>,
     W: Writers<C, Slot = ValidatedFill<C>>,
-    B: PackColumns,
+    B: PackColumns<C>,
     S: PrepareShape,
     A: Answers,
     R: Receive,

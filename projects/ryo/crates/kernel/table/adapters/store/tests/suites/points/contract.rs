@@ -1,7 +1,7 @@
 //! Store instrumentation point coverage and typed outcome contract tests (`tests.tsv:36`).
 
+use crate::subject::ColumnPoolService;
 use crate::subject::tables::types::StorePoint;
-use crate::subject::{ColumnPoolService, Stores};
 use crate::support::instruments::recorder::LocalInstruments;
 use crate::support::shape::builder::make_shape;
 use instrumentation::outcome_literal;
@@ -47,7 +47,7 @@ const ALL_STORE_POINTS: [StorePoint; 29] = [
 
 /// Exercises pack, renumber, population, postings, full materialization, and answers on `store`.
 fn exercise_pack_population_and_answers(
-    store: &mut crate::subject::Store<ColumnPoolService<LocalInstruments>, LocalInstruments>,
+    store: &mut crate::worker_builder::Store<ColumnPoolService<LocalInstruments>, LocalInstruments>,
     prepared: &crate::subject::PreparedShape,
     prepared_wrong: &crate::subject::PreparedShape,
 ) {
@@ -124,7 +124,7 @@ fn exercise_pack_population_and_answers(
 #[test]
 fn store_enters_every_point() {
     let kit = LocalInstruments::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores = crate::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
 
     let shape = make_shape(&[("node", CellKind::Node), ("num", CellKind::Number)]);

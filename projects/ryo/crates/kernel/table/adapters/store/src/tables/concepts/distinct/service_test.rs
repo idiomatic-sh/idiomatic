@@ -1,9 +1,8 @@
 //! Unit tests for `distinct` row deduplication and `DistinctKeys` iteration.
 
 use super::interface::Distinct as _;
-use super::service::DistinctService;
+
 use crate::column_pool::service::ColumnPoolService;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_reader::interface::TableView as _;
 use crate::tables::concepts::worker_table::interface::TableHandles as _;
 
@@ -19,12 +18,10 @@ use std::rc::Rc;
 fn distinct_table_and_keys_deduplicate_in_order() {
     let shape = test_shape(&[("k", CellKind::Number)]);
     let pool = ColumnPoolService::new(Off);
-    let context =
-        ryo_table::StoreFactory::worker(&Stores::new(pool, Off), WorkerShare(Count::from(1)))
-            .parts
-            .context;
-    let tables = Rc::clone(&context);
-    let distinct = DistinctService::new(context, Off);
+    let worker =
+        crate::tables::worker_builder::stores(pool, Off).worker(WorkerShare(Count::from(1)));
+    let tables = &worker.parts.context;
+    let distinct = &worker.parts.distinct;
     let table = tables.wrap_owned(
         shape,
         RowCount::from(4),
@@ -53,7 +50,7 @@ fn distinct_table_and_keys_deduplicate_in_order() {
 
 #[test]
 fn distinct_filled_table_compares_in_place_without_copying_when_already_distinct() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("node", CellKind::Node), ("num", CellKind::Number)]);
     let prepared = store.prepare(&shape);

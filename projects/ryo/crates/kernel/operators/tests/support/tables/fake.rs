@@ -404,6 +404,7 @@ impl<const COUNTED: bool> ryo_table::StoreFactory for Store<COUNTED> {
 
 impl<const COUNTED: bool> ryo_operators::run::interface::WorkerFactory for Store<COUNTED> {
     fn open(&self, share: ryo_table::WorkerShare) -> ryo_operators::FileBuffers<Self::Store> {
-        ryo_table::StoreFactory::worker(self, share).into()
+        ryo_operators::run::service::WorkerStores::new(Self::default(), instrumentation::Off)
+            .open(share)
     }
 }

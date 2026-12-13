@@ -8,7 +8,6 @@ use crate::tables::concepts::packed_words::service::payload_bytes;
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::interface::Populations as _;
 use crate::tables::concepts::population::service::PopulationService;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::constants::NULL_WORD;
@@ -35,7 +34,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
     let canon_2 = intern_shape(&mut interner, &shape_a2);
     assert_eq!(canon_1, canon_2);
 
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prep_a = store.prepare(&shape_a1);
     let prep_b = store.prepare(&shape_b);
@@ -134,7 +133,7 @@ fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {
 
 /// Builds a packed 7-column block covering File, Node, Symbol (narrow & widen), Span, Number, Flag.
 fn build_renumber_fixture(
-    store: &mut crate::tables::composition::Store<ColumnPoolService<Off>, Off>,
+    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(3));
@@ -190,7 +189,7 @@ fn build_renumber_fixture(
 
 #[test]
 fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file_const", CellKind::File),
@@ -283,7 +282,7 @@ fn renumber_maps_file_and_symbol_cells_and_keeps_the_rest() {
 
 #[test]
 fn renumber_maps_out_of_range_node_file_to_null() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("node", CellKind::Node)]);
     let prepared = store.prepare(&shape);

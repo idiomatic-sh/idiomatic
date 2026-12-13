@@ -6,10 +6,14 @@ use instrumentation::Off;
 
 #[test]
 fn empty_reader_and_single_pieces_preserve_cursor_state() {
-    let reader: crate::WorkerReader<'_, ColumnPoolService<Off>, Off> =
-        WorkerReader::from_source(ReaderSource::Empty);
+    let reader: WorkerReader<
+        '_,
+        crate::tables::worker_builder::Worker<ColumnPoolService<Off>, Off>,
+    > = WorkerReader::from_source(ReaderSource::Empty);
     assert!(matches!(reader.0, ReaderSource::Empty));
-    let pieces: crate::WorkerPieces<'_, ColumnPoolService<Off>, Off> =
-        WorkerPieces::from_cursor(PiecesCursor::Single(Some(reader)));
+    let pieces: WorkerPieces<
+        '_,
+        crate::tables::worker_builder::Worker<ColumnPoolService<Off>, Off>,
+    > = WorkerPieces::from_cursor(PiecesCursor::Single(Some(reader)));
     assert!(matches!(pieces.0, PiecesCursor::Single(Some(_))));
 }

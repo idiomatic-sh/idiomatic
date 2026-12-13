@@ -1,9 +1,8 @@
 //! Unit tests for `Store` (`PackTables` + `Tables`) lifecycle, packing, release, and cross-worker reads.
 
 use crate::column_pool::service::ColumnPoolService;
-use crate::tables::composition::Store;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::types_test::test_shape;
+use crate::tables::worker_builder::Store;
 use instrumentation::Off;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
@@ -18,7 +17,7 @@ fn pair_shape() -> Shape {
 
 /// Opens a worker store on a fresh `Stores` factory.
 fn open_store() -> Store<ColumnPoolService<Off>, Off> {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     stores.worker(WorkerShare(Count::from(1)))
 }
 
@@ -185,7 +184,7 @@ fn packed_words_come_back_as_the_words_kept() {
 #[test]
 fn succeeds_empty_worker_release_and_borrow_finish() {
     let pool = ColumnPoolService::new(Off);
-    let stores = Stores::new(pool.clone(), Off);
+    let stores = crate::tables::worker_builder::stores(pool.clone(), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(&pair_shape());
 
@@ -268,7 +267,10 @@ fn packing_a_bound_symbol_column_translates_it_once_in_source_order() {
         table::service::{reserved_words, word_map},
     };
     let recorder = Recorder::default();
-    let factory = Stores::new(ColumnPoolService::new(recorder.clone()), recorder.clone());
+    let factory = crate::tables::worker_builder::stores(
+        ColumnPoolService::new(recorder.clone()),
+        recorder.clone(),
+    );
     let mut store = factory.worker(WorkerShare(Count::from(1)));
     let step = store.prepare(&test_shape(&[("word", CellKind::Symbol)]));
     let mut fill = store.write_filled(&step);

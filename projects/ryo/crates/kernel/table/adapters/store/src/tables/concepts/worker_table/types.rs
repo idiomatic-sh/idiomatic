@@ -77,10 +77,10 @@ pub(crate) struct WorkerTableInner<C: FillColumns> {
 /// Internal table layout is private and cannot be reached by callers:
 ///
 /// ```compile_fail,E0616
-/// use instrumentation::Off;
-/// use ryo_store::{ColumnPoolService, Stores, WorkerTable};
+/// use ryo_store::tables::concepts::worker_table::interface::FillColumns;
+/// use ryo_store::WorkerTable;
 ///
-/// fn expose(table: &WorkerTable<ColumnPoolService<Off>, Off>) {
+/// fn expose<C: FillColumns>(table: &WorkerTable<C>) {
 ///     let _ = &table.inner;
 /// }
 /// ```

@@ -1,6 +1,6 @@
 //! Pinned store capture, worker setup and independent row verification.
 use ryo_replay::{Capture, ComponentKit, OperationId, OracleChecks, Preparation, ReplayError};
-use ryo_store::{ColumnPoolService, PackedTable, Store, Stores, WorkerTable};
+use ryo_store::{ColumnPoolService, PackedTable};
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, Count, PackTables as _, PackedColumn, RowCount, RowNumber,
     Shape, ShapeColumn, StoreFactory as _, StoredRead, TableError, TableWrite as _, Tables as _,
@@ -9,8 +9,10 @@ use ryo_table::{
 
 /// A worker together with its independently readable table.
 type WrittenRows = (
-    Store<ColumnPoolService<ComponentKit>, ComponentKit>,
-    WorkerTable<ColumnPoolService<ComponentKit>, ComponentKit>,
+    crate::worker_builder::Store<ColumnPoolService<ComponentKit>, ComponentKit>,
+    crate::tables::concepts::worker_table::types::WorkerTable<
+        crate::worker_builder::Worker<ColumnPoolService<ComponentKit>, ComponentKit>,
+    >,
 );
 
 /// Magic prefix guarding `RYOREPL1` capture payloads.
@@ -77,7 +79,7 @@ pub(crate) fn file_word_shape() -> Shape {
 
 /// Worker factory and the captured input sequence, before any thread-local storage is opened.
 pub(crate) type SourceRows = (
-    Stores<ColumnPoolService<ComponentKit>, ComponentKit>,
+    crate::worker_builder::Stores<ColumnPoolService<ComponentKit>, ComponentKit>,
     Vec<u64>,
 );
 
@@ -99,7 +101,10 @@ fn source_with_probes(
         ));
     }
     Ok((
-        (Stores::new(ColumnPoolService::new(kit.clone()), kit), keys),
+        (
+            crate::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit),
+            keys,
+        ),
         fixture.index.probes,
     ))
 }
@@ -206,7 +211,7 @@ pub(crate) fn pack_file(state: &mut WrittenRows, file: u64) -> Result<PackedTabl
 
 /// One populated file with independent keys for hits, misses and repeated lookups.
 pub(crate) type PopulationInput = (
-    Store<ColumnPoolService<ComponentKit>, ComponentKit>,
+    crate::worker_builder::Store<ColumnPoolService<ComponentKit>, ComponentKit>,
     ryo_store::PreparedShape,
     PackedTable,
     Vec<CellWord>,

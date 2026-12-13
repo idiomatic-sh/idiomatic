@@ -82,24 +82,24 @@ pub(crate) struct DistinctScratch {
 
 /// Shared worker-local state held behind one `Rc` across a `Store` and its tables.
 #[derive(Debug, Default)]
-pub(crate) struct WorkerRoom {
+pub struct WorkerRoom {
     /// Unique 128-bit identity for this worker room.
-    pub room_id: RoomId,
+    pub(crate) room_id: RoomId,
     /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
-    pub next_id: Cell<SequenceNumber>,
+    pub(crate) next_id: Cell<SequenceNumber>,
     /// Reusable index-building buffers (`IX_SCRATCH` / `IX_KEPT` in build 139).
-    pub index_spare: RefCell<IndexSpare>,
+    pub(crate) index_spare: RefCell<IndexSpare>,
     /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
     /// drop their piece postings and column references immediately.
-    pub piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
+    pub(crate) piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
     /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
-    pub empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
+    pub(crate) empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
     /// Content-hashed schema interner for transfer and receipt.
-    pub schemas: RefCell<SchemaInterner>,
+    pub(crate) schemas: RefCell<SchemaInterner>,
     /// Reusable scratch for `Tables::distinct`.
-    pub distinct: RefCell<DistinctScratch>,
+    pub(crate) distinct: RefCell<DistinctScratch>,
     /// Reusable sorted key scratch vectors returned when the last `DistinctKeys` clone drops.
-    pub key_scratch: RefCell<Vec<Vec<CellWord>>>,
+    pub(crate) key_scratch: RefCell<Vec<Vec<CellWord>>>,
 }
 
 /// One cached empty `PackedTable` sharing its immutable schema, stable ID, and empty column slice.

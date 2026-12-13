@@ -95,7 +95,8 @@ fn request(worker: &mut FileBuffers<Store<false>>) -> Result<[u64; 6], ryo_table
 
 /// Check independent raw, mapped, retained and packed answers across reuse.
 pub(crate) fn verify() {
-    let mut worker = WorkerStores::new(Store::<false>::default()).open(WorkerShare(1.into()));
+    let mut worker = WorkerStores::new(Store::<false>::default(), instrumentation::Off)
+        .open(WorkerShare(1.into()));
     for turn in 0_u32..2 {
         assert_eq!(
             checked(request(&mut worker), "worker request"),
@@ -107,7 +108,8 @@ pub(crate) fn verify() {
 
 /// Reuse the selected worker for N complete small requests.
 pub(crate) fn worker_lifecycle(bencher: divan::Bencher<'_, '_>, size: u32) {
-    let mut worker = WorkerStores::new(Store::<false>::default()).open(WorkerShare(1.into()));
+    let mut worker = WorkerStores::new(Store::<false>::default(), instrumentation::Off)
+        .open(WorkerShare(1.into()));
     bencher.bench_local(|| {
         crate::suites::repeat(size, || checked(request(&mut worker), "worker request"));
     });

@@ -1,10 +1,10 @@
 //! External `ColumnPool` batching, `write_prefix`, drop returns, and `StorePoint` conversion tests (`tests.tsv:37`).
 
+use crate::subject::ColumnPoolService;
 use crate::subject::column_pool::interface::ColumnBatch as _;
 use crate::subject::column_pool::interface::ColumnPool as _;
 use crate::subject::column_pool::types::PoolColumns;
 use crate::subject::tables::types::StorePoint;
-use crate::subject::{ColumnPoolService, Stores};
 use crate::support::pool::fake::CountingPool;
 use crate::support::shape::builder::make_shape;
 use instrumentation::{Off, PointName, point_literal};
@@ -20,7 +20,7 @@ fn stores_take_and_give_columns_through_the_injected_pool() {
     assert_eq!(take_point, point_literal(b"store.pool.take"));
 
     let pool = CountingPool::default();
-    let stores = Stores::new(pool.clone(), Off);
+    let stores = crate::worker_builder::stores(pool.clone(), Off);
     let shape_one = make_shape(&[("a", CellKind::Number)]);
     let shape_three = make_shape(&[
         ("a", CellKind::Number),

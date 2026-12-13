@@ -1,7 +1,6 @@
 //! Unit tests for `Tables` population routing, `same_rows`, `each_key`, empty pack caching, and compact access.
 
 use super::concepts::packed_table::types::PackedTable;
-use super::concepts::stores::types::Stores;
 use super::constants::NULL_WORD;
 use super::types::StorePoint;
 use super::types_test::{test_node, test_shape};
@@ -68,7 +67,7 @@ impl Instruments for LocalCounter {
 
 /// Packs one piece of `(file: File, node: Node, sym: Symbol, num: Number)` rows.
 fn pack_piece<I>(
-    store: &mut super::composition::Store<ColumnPoolService<I>, I>,
+    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<I>, I>,
     prepared: &super::concepts::prepared_shape::types::PreparedShape,
     home: u64,
     rows: &[(u64, CellWord, u64, u64)],
@@ -103,7 +102,7 @@ where
 
 #[test]
 fn compact_packed_blocks_decode_rows_and_random_access() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -147,9 +146,12 @@ fn compact_packed_blocks_decode_rows_and_random_access() {
 }
 
 /// Worker store alias for population unit tests.
-type TestStore = super::composition::Store<ColumnPoolService<LocalCounter>, LocalCounter>;
+type TestStore =
+    crate::tables::worker_builder::Store<ColumnPoolService<LocalCounter>, LocalCounter>;
 /// Worker table alias for population unit tests.
-type TestTable = crate::WorkerTable<ColumnPoolService<LocalCounter>, LocalCounter>;
+type TestTable = crate::tables::concepts::worker_table::types::WorkerTable<
+    crate::tables::worker_builder::Worker<ColumnPoolService<LocalCounter>, LocalCounter>,
+>;
 
 /// Shorthand `CellWord` constructor for compact test assertions.
 fn word(value: u64) -> CellWord {
@@ -262,7 +264,8 @@ fn assert_reach_and_pruning(
 #[test]
 fn a_population_hands_its_pieces_in_hand() {
     let kit = LocalCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores =
+        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -347,7 +350,7 @@ fn a_population_hands_its_pieces_in_hand() {
 
 #[test]
 fn pack_interns_a_new_path_before_absent_refusal() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("file", CellKind::File), ("sym", CellKind::Symbol)]);
     let prepared = store.prepare(&shape);

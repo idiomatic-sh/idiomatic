@@ -4,7 +4,6 @@ use super::service::IndexService;
 use crate::column_pool::service::ColumnPoolService;
 use crate::tables::concepts::kept_indexes::interface::IndexRows as _;
 use crate::tables::concepts::kept_indexes::interface::Indexes as _;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_reader::interface::TableView as _;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::concepts::worker_table::types::TableStorage;
@@ -60,7 +59,8 @@ impl Instruments for PointCounter {
 #[test]
 fn an_index_is_built_once_per_column_and_kept() {
     let kit = PointCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores =
+        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[("k", CellKind::Number), ("v", CellKind::Number)]);
     let prepared = store.prepare(&shape);

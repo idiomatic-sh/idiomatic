@@ -6,7 +6,6 @@ use crate::tables::concepts::kept_indexes::service::IndexService;
 use crate::tables::concepts::packed_table::types::{HomeFile, PackedTable};
 use crate::tables::concepts::packed_words::types::{StoredWords, Words};
 use crate::tables::concepts::population::interface::Populations as _;
-use crate::tables::concepts::stores::types::Stores;
 use crate::tables::concepts::worker_room::service::RoomService;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::test_shape;
@@ -84,7 +83,7 @@ fn assemble_routes_local_file_pieces_and_compares_equality() {
 
 /// Builds a packed `(file, span, num)` fixture with non-constant Span and Full-width Number columns.
 fn build_words_id_fixture(
-    store: &mut crate::tables::composition::Store<ColumnPoolService<Off>, Off>,
+    store: &mut crate::tables::worker_builder::Store<ColumnPoolService<Off>, Off>,
     prepared: &crate::tables::concepts::prepared_shape::types::PreparedShape,
 ) -> PackedTable {
     let mut writer = store.write(prepared, RowCount::from(4));
@@ -117,7 +116,7 @@ fn build_words_id_fixture(
 
 #[test]
 fn same_rows_reuses_shared_words_id_across_renumber_and_repack() {
-    let stores = Stores::new(ColumnPoolService::new(Off), Off);
+    let stores = crate::tables::worker_builder::stores(ColumnPoolService::new(Off), Off);
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -234,7 +233,7 @@ impl instrumentation::Instruments for FullPopCounter {
 
 /// Packs two multi-encoding pieces for zero-materialization population cursor tests.
 fn pack_mixed_pieces(
-    store: &mut crate::tables::composition::Store<
+    store: &mut crate::tables::worker_builder::Store<
         ColumnPoolService<FullPopCounter>,
         FullPopCounter,
     >,
@@ -300,7 +299,8 @@ fn population_empty_and_single_piece_decode_without_materializing() {
     use std::sync::atomic::Ordering;
 
     let kit = FullPopCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores =
+        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -359,7 +359,8 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
     use std::sync::atomic::Ordering;
 
     let kit = FullPopCounter::default();
-    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let stores =
+        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
@@ -446,8 +447,9 @@ fn population_multi_piece_column_cell_and_file_pieces_do_not_materialize() {
 fn repeated_multi_piece_lookups_materialize_once_in_population_owner() {
     use ryo_table::TableRead as _;
     let kit = FullPopCounter::default();
-    let mut store = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())
-        .worker(WorkerShare(Count::from(1)));
+    let mut store =
+        crate::tables::worker_builder::stores(ColumnPoolService::new(kit.clone()), kit.clone())
+            .worker(WorkerShare(Count::from(1)));
     let shape = test_shape(&[
         ("file", CellKind::File),
         ("node", CellKind::Node),

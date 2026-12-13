@@ -1,19 +1,16 @@
 //! Encode worker columns for transport.
-
 use crate::tables::concepts::packed_table::types::PackedTable;
-use crate::tables::concepts::worker_table::types::TableStorage;
-use ryo_table::{CellWord, Count, PackedColumn, RowCount, Shape, TableError};
+use crate::tables::concepts::worker_table::interface::FillColumns;
+use crate::tables::concepts::worker_table::types::WorkerTable;
+use ryo_table::{CellWord, PackedColumn, TableError};
 
 /// Encode worker columns for transport.
-pub(crate) trait PackColumns {
-    /// Packs one descriptor per column of `storage`, checking actual consumed descriptor count and lengths.
-    fn pack_columns(
+pub(crate) trait PackColumns<C: FillColumns> {
+    /// Validate descriptors and encode one transport block.
+    fn pack(
         &self,
-        storage: &TableStorage,
-        shape: &Shape,
-        width: Count,
-        rows: RowCount,
+        table: &WorkerTable<C>,
         origin: CellWord,
-        descriptors: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
+        columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<PackedTable, TableError>;
 }

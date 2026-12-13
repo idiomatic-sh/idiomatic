@@ -19,33 +19,39 @@ use ryo_table::{
 };
 /// Compose the worker buffer lifecycle with a particular table factory at the edge.
 #[derive(Clone, Debug)]
-pub struct WorkerStores<F>(F);
+pub struct WorkerStores<F, I> {
+    /// Table implementation selected for this run.
+    stores: F,
+    /// Same observer as the worker's other services.
+    instruments: I,
+}
 
-impl<F: StoreFactory> WorkerStores<F> {
+impl<F: StoreFactory, I: Instruments> WorkerStores<F, I> {
     /// Retain the factory chosen for worker and coordinator stores.
     #[must_use = "install the worker factory on the scan and cross-file services"]
-    pub const fn new(stores: F) -> Self {
-        Self(stores)
+    pub const fn new(stores: F, instruments: I) -> Self {
+        Self {
+            stores,
+            instruments,
+        }
     }
 }
 
-impl<F: StoreFactory> StoreFactory for WorkerStores<F> {
+impl<F: StoreFactory, I: Instruments> StoreFactory for WorkerStores<F, I> {
     type Store = F::Store;
 
     fn worker(&self, share: WorkerShare) -> Self::Store {
-        self.0.worker(share)
+        self.stores.worker(share)
     }
 }
 
-impl<F: StoreFactory> WorkerFactory for WorkerStores<F> {
+impl<F: StoreFactory, I: Instruments> WorkerFactory for WorkerStores<F, I> {
     fn open(&self, share: WorkerShare) -> FileBuffers<Self::Store> {
-        self.worker(share).into()
-    }
-}
-
-impl<S: Tables> From<S> for FileBuffers<S> {
-    fn from(store: S) -> Self {
-        Self::from(super::types::WorkerStorage {
+        let start = self
+            .instruments
+            .enter(concat!(module_path!(), "::open").into());
+        let store = self.worker(share);
+        let buffers = FileBuffers::from(super::types::WorkerStorage {
             store,
             frame: Vec::new(),
             frame_dirty: Vec::new(),
@@ -81,7 +87,9 @@ impl<S: Tables> From<S> for FileBuffers<S> {
                 nodes_made: 0.into(),
                 step_runs: 0.into(),
             },
-        })
+        });
+        self.instruments.leave(start, &[]);
+        buffers
     }
 }
 impl<S: Tables> WorkerResults<S> for FileBuffers<S> {
