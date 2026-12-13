@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::errors::ScaffoldError;
 use super::interface::ScaffoldUseCase;
-use super::types::{ScaffoldReport, ScaffoldRequest, Workspace};
+use super::types::{RenderedDrafts, ScaffoldReport, ScaffoldRequest, Workspace};
 use crate::domain::loading::service::{begin, definition_loaded, finish, next};
 use crate::domain::loading::types::{Loading, WorkspaceLoad};
 use crate::domain::scaffolding::service::{
@@ -43,7 +43,9 @@ use tastemaker_values::domain::definitions::service::{lock_file, workspace_file}
 use tastemaker_values::domain::definitions::types::{
     Governed, LoadedWorkspace, RepositoryText, Role,
 };
-use tastemaker_values::domain::entries::service::{reference, spec_release, template_release};
+use tastemaker_values::domain::entries::service::{
+    identity, reference, spec_release, template_release,
+};
 use tastemaker_values::domain::entries::types::{
     Amount, Composition, Count, SpecEntry, TemplateEntry,
 };
@@ -452,7 +454,9 @@ impl ScaffoldUseCaseImpl {
             });
         };
         if repository.exists(&path) == Presence::Present {
-            report.kept.push(path);
+            if staged.kept.insert(path.clone()) {
+                report.kept.push(path);
+            }
             return Ok(());
         }
         let Some(template) = workspace.loaded.templates.get(&template_release(entry)) else {
@@ -465,11 +469,32 @@ impl ScaffoldUseCaseImpl {
             values: placing.values.clone(),
             entry: entry.clone(),
         };
-        if !staged.drafts.contains_key(&path) {
+        let candidates = staged.drafts.entry(path.clone()).or_default();
+        // Overlapping selectors can reach the same entry with the same captures.
+        if candidates.contains(&draft) {
+            return Ok(());
+        }
+        if candidates.is_empty() {
             staged.order.push(path.clone());
         }
-        drop(staged.drafts.insert(path.clone(), draft));
+        candidates.push(draft);
+        if candidates.len() > 1 {
+            candidates.sort_by_cached_key(|candidate| {
+                let entry = &candidate.entry;
+                identity(&entry.header, DefinitionKind::Template, &entry.template).0
+            });
+        }
         if matches!(entry.count, Count::When { .. }) {
+            return Ok(());
+        }
+        // Only an unambiguous unconditional draft can seed the prospective tree.
+        if candidates
+            .iter()
+            .filter(|d| !matches!(d.entry.count, Count::When { .. }))
+            .nth(1)
+            .is_some()
+        {
+            drop(staged.texts.remove(&path));
             return Ok(());
         }
         let context = first_render(
@@ -508,10 +533,19 @@ impl ScaffoldUseCaseImpl {
         staged: &mut Staging,
     ) -> Result<(), ScaffoldError> {
         let repository = Arc::clone(&workspace.found);
-        let mut visited = BTreeSet::new();
-        let limit = staged.drafts.len().saturating_mul(2).saturating_add(2);
-        for _ in 0..limit {
-            if !visited.insert(service::staged_state_digest(&staged.texts)) {
+        let mut visited = BTreeMap::new();
+        let mut last_conflict = None;
+        let drafts = staged.drafts.values().map(Vec::len).sum::<usize>();
+        let limit = drafts.saturating_mul(2).saturating_add(2);
+        for step in 0..limit {
+            if let Some(start) = visited.insert(service::staged_state_digest(&staged.texts), step) {
+                // A conflict that recurs in a cycle is more specific than a generic
+                // failure to settle. Ignore transient overlaps before the cycle.
+                if let Some((at, error)) = last_conflict
+                    && at >= start
+                {
+                    return Err(error);
+                }
                 return Err(ScaffoldError::Unsettled);
             }
             let mut loaded = workspace.loaded.clone();
@@ -526,8 +560,16 @@ impl ScaffoldUseCaseImpl {
                 &*self.manifest,
             )?;
             let holds = self.conditions(workspace, &loaded, &placement, staged)?;
-            let next = self.render_drafts(&loaded, &placement, staged, &holds)?;
-            if next == staged.texts {
+            let RenderedDrafts {
+                texts: next,
+                conflict,
+            } = self.render_drafts(&loaded, &placement, staged, &holds)?;
+            if let Some(error) = conflict {
+                if next == staged.texts {
+                    return Err(error);
+                }
+                last_conflict = Some((step, error));
+            } else if next == staged.texts {
                 for path in &staged.order {
                     if let Some(text) = next.get(path) {
                         if request.writing == Writing::Write {
@@ -569,7 +611,7 @@ impl ScaffoldUseCaseImpl {
         .rules
         .iter()
         .filter(|rule| match plan.purposes.get(&rule.id) {
-            Some(Purpose::Condition { scope, name, .. }) => staged.drafts.values().any(|draft| {
+            Some(Purpose::Condition { scope, name, .. }) => staged.drafts.values().flatten().any(|draft| {
                 placement
                     .scopes
                     .get(scope.0)
@@ -631,84 +673,128 @@ impl ScaffoldUseCaseImpl {
         placement: &Placement,
         staged: &Staging,
         holds: &BTreeSet<ConditionAt>,
-    ) -> Result<BTreeMap<RepoPath, FileText>, ScaffoldError> {
+    ) -> Result<RenderedDrafts, ScaffoldError> {
         let mut next = BTreeMap::new();
-        for (path, draft) in &staged.drafts {
-            let template = loaded
-                .templates
-                .get(&template_release(&draft.entry))
-                .ok_or_else(|| ScaffoldError::NoEntry {
-                    entry: draft.entry.template.0.to_string(),
-                })?;
-            let owner = placement.scopes.iter().enumerate().find(|(_, scope)| {
-                scope.dir == draft.directory
-                    && composition_of(loaded, &scope.composition)
-                        .templates
-                        .iter()
-                        .any(|entry| entry == &draft.entry)
-            });
-            if let Count::When {
-                condition,
-                then,
-                otherwise,
-            } = &draft.entry.count
-            {
-                let Some((index, _)) = owner else {
-                    return Err(ScaffoldError::Undecided {
-                        reason: format!("no placement for conditional file `{}`", path.0),
-                    });
-                };
-                let count = if holds.contains(&ConditionAt {
-                    scope: ScopeIndex(index),
-                    condition: condition.clone(),
-                }) {
-                    then
-                } else {
-                    otherwise
-                };
-                if *count == Amount(0) {
+        let mut conflict = None;
+        for (path, candidates) in &staged.drafts {
+            let mut active: Option<&Draft> = None;
+            for draft in candidates {
+                let Some(text) = self.render_candidate(loaded, placement, holds, path, draft)?
+                else {
                     continue;
+                };
+                if let Some(previous) = active {
+                    // Different outer captures can reach the same entry. A capture
+                    // the template never reads does not create a second owner.
+                    if previous.directory == draft.directory
+                        && previous.entry == draft.entry
+                        && next.get(path) == Some(&text)
+                    {
+                        continue;
+                    }
+                    // Other files can still change which conditions hold. Omit ambiguous
+                    // paths until the prospective tree settles, then reject the conflict.
+                    drop(next.remove(path));
+                    let [first, second] = [&previous.entry, &draft.entry].map(|entry| {
+                        identity(&entry.header, DefinitionKind::Template, &entry.template).0
+                    });
+                    let _ = conflict.get_or_insert_with(|| ScaffoldError::CompetingTemplates {
+                        file: path.0.to_string(),
+                        first,
+                        second,
+                    });
+                    break;
                 }
-            }
-            let mut context = first_render(
-                &draft.values,
-                &template.params,
-                &draft.entry.header.params,
-                &draft.directory,
-                &*self.manifest,
-            )
-            .map_err(|MissingParam(param)| ScaffoldError::Param {
-                file: path.0.to_string(),
-                param,
-            })?;
-            if let Some((index, _)) = owner {
-                let captures = placement
-                    .placed
-                    .get(path)
-                    .map_or(&draft.values, |placed| &placed.captures);
-                tastemaker_values::domain::contexts::service::surroundings(
-                    tastemaker_values::domain::contexts::types::Surroundings {
-                        workspace: loaded,
-                        scopes: &placement.scopes,
-                        matched: &placement.matched,
-                        index: ScopeIndex(index),
-                        captures,
-                    },
-                    &mut context,
-                );
-            }
-            let text = self
-                .templates
-                .render(&content(template), &context)
-                .map_err(|source| ScaffoldError::Render {
-                    file: path.0.to_string(),
-                    source,
-                })?;
-            if !text.0.trim().is_empty() {
+                active = Some(draft);
                 drop(next.insert(path.clone(), text));
             }
         }
-        Ok(next)
+        Ok(RenderedDrafts {
+            texts: next,
+            conflict,
+        })
+    }
+
+    /// Evaluate one candidate with the conditions and captures of its owning scope.
+    fn render_candidate(
+        &self,
+        loaded: &LoadedWorkspace,
+        placement: &Placement,
+        holds: &BTreeSet<ConditionAt>,
+        path: &RepoPath,
+        draft: &Draft,
+    ) -> Result<Option<FileText>, ScaffoldError> {
+        let template = loaded
+            .templates
+            .get(&template_release(&draft.entry))
+            .ok_or_else(|| ScaffoldError::NoEntry {
+                entry: draft.entry.template.0.to_string(),
+            })?;
+        let owner = placement.scopes.iter().enumerate().find(|(_, scope)| {
+            scope.dir == draft.directory
+                && composition_of(loaded, &scope.composition)
+                    .templates
+                    .iter()
+                    .any(|entry| entry == &draft.entry)
+        });
+        if let Count::When {
+            condition,
+            then,
+            otherwise,
+        } = &draft.entry.count
+        {
+            let Some((index, _)) = owner else {
+                return Err(ScaffoldError::Undecided {
+                    reason: format!("no placement for conditional file `{}`", path.0),
+                });
+            };
+            let count = if holds.contains(&ConditionAt {
+                scope: ScopeIndex(index),
+                condition: condition.clone(),
+            }) {
+                then
+            } else {
+                otherwise
+            };
+            if *count == Amount(0) {
+                return Ok(None);
+            }
+        }
+        let mut context = first_render(
+            &draft.values,
+            &template.params,
+            &draft.entry.header.params,
+            &draft.directory,
+            &*self.manifest,
+        )
+        .map_err(|MissingParam(param)| ScaffoldError::Param {
+            file: path.0.to_string(),
+            param,
+        })?;
+        if let Some((index, _)) = owner {
+            let captures = placement
+                .placed
+                .get(path)
+                .map_or(&draft.values, |placed| &placed.captures);
+            tastemaker_values::domain::contexts::service::surroundings(
+                tastemaker_values::domain::contexts::types::Surroundings {
+                    workspace: loaded,
+                    scopes: &placement.scopes,
+                    matched: &placement.matched,
+                    index: ScopeIndex(index),
+                    captures,
+                },
+                &mut context,
+            );
+        }
+        let text = self
+            .templates
+            .render(&content(template), &context)
+            .map_err(|source| ScaffoldError::Render {
+                file: path.0.to_string(),
+                source,
+            })?;
+        Ok((!text.0.trim().is_empty()).then_some(text))
     }
 
     /// Adds the names a template entry reads from what is set: those its patterns and params name, and those its

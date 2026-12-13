@@ -88,7 +88,7 @@ pub struct Placing<'a> {
 }
 
 /// A prospective file and the values its entry needs before placement fills its context.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Draft {
     /// The instance's directory.
     pub directory: tastemaker_values::domain::paths::types::RepoPath,
@@ -101,9 +101,11 @@ pub struct Draft {
 /// Files planned by this invocation; nothing is written until their conditions and contents settle.
 #[derive(Debug, Default)]
 pub struct Staging {
-    /// The prospective files, by path.
+    /// All candidate templates for each path. A condition can leave only one active.
     pub drafts:
-        std::collections::BTreeMap<tastemaker_values::domain::paths::types::RepoPath, Draft>,
+        std::collections::BTreeMap<tastemaker_values::domain::paths::types::RepoPath, Vec<Draft>>,
+    /// Authored paths already included in the report.
+    pub kept: std::collections::BTreeSet<tastemaker_values::domain::paths::types::RepoPath>,
     /// The order they were planned in.
     pub order: Vec<tastemaker_values::domain::paths::types::RepoPath>,
     /// The directories they need.

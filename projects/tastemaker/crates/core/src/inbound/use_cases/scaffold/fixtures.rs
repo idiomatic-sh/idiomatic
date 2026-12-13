@@ -86,3 +86,36 @@ pub const CYCLING_TEMPLATE: &str = r#"description = "A self-negating file."
 why = "The scaffold must refuse a cycle without publishing files."
 content = '{% if not (present.cycling | default(false)) %}flag{% endif %}'
 "#;
+
+/// A parent and child both try to generate the same resolved path after an unrelated file.
+pub const COMPETING_SPEC: &str = r#"description = "A package."
+why = "All files must be checked before any writes."
+specs = [{ spec = "p/nested@0.1.0", include = ["nested"], description = "A nested part." }]
+templates = [
+    { template = "first", file = "first.txt", description = "An unrelated file." },
+    { template = "outer", file = "nested/content.txt", description = "The outer entry." },
+]
+"#;
+
+/// A template at the child scope that targets the same file as the outer entry.
+pub const NESTED_SPEC: &str = r#"description = "Nested part."
+why = "The child has its own template."
+templates = [{ template = "inner", file = "content.txt", description = "The inner entry." }]
+"#;
+
+/// The inactive child must leave the outer file and its contents intact.
+pub const INACTIVE_SPEC: &str = r#"description = "Conditional part."
+why = "The child only owns a file when its marker is present."
+conditions = { marked = { description = "Has a marker.", rule = { rule = "present", include = ["marker.txt"] } } }
+templates = [{ template = "inner", file = "content.txt", count = { when = { condition = "marked" }, then = 1, else = 0 }, description = "The conditional entry." }]
+"#;
+
+/// Two placements of one child in a directory supply different capture values.
+pub const REPEATED_SPEC: &str = r#"description = "Repeated part."
+why = "A reused template must not silently choose the last captures."
+specs = [
+    { spec = "p/nested@0.1.0", alias = "one", include = ["nested"], params = { label = "left" }, description = "One binding." },
+    { spec = "p/nested@0.1.0", alias = "two", include = ["nested"], params = { label = "right" }, description = "Another binding." },
+]
+templates = [{ template = "first", file = "first.txt", description = "An unrelated file." }]
+"#;
