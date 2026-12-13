@@ -1,5 +1,5 @@
 //! Telemetry contract for `ryo_python`: every `PythonPoint` enters and leaves paired and records
-//! its associated measurement counts when exercised through `linked(kit)`.
+//! its associated measurement counts through both standalone linking and registration.
 
 /// Test support owned by this provider.
 mod support;

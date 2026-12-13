@@ -620,3 +620,38 @@ impl ryo_language::Instruments for QuietKit {
 
     fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
 }
+
+/// Preserve the typed walk and project supplied to the registration entry point.
+struct ConnectionRegistrar;
+
+impl<I: ryo_language::Instruments> ryo_language::LanguageRegistration<I> for ConnectionRegistrar {
+    type Registered = ryo_language::LanguageConnection<I>;
+
+    fn register<W, P, D>(
+        &mut self,
+        name: ryo_language::LanguageName,
+        build: ryo_language::LanguageBuild,
+        walk: ryo_language::NumberedWalk<W, I, D>,
+        project: P,
+    ) -> Self::Registered
+    where
+        W: ryo_language::walk::interface::WalkUseCase<Instruments = I>,
+        D: ryo_language::Dictionaries<Instruments = I>,
+        P: ryo_language::ProjectEngine + 'static,
+    {
+        walk.into_connection(name, build, project)
+    }
+}
+
+impl<I: ryo_language::Instruments> FixtureLanguage<I> {
+    /// Run the registered pair with the selected recorder on both language and tree construction.
+    pub(super) fn registered(kit: I) -> Result<Self, ryo_language::FixedNamesError> {
+        Self::with(kit, |instruments| {
+            ryo_python::register(
+                instruments.clone(),
+                ryo_language::DictionaryFactory::new(instruments),
+                &mut ConnectionRegistrar,
+            )
+        })
+    }
+}

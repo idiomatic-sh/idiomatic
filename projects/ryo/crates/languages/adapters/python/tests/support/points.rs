@@ -703,17 +703,28 @@ fn exercise_project_error_points(
 
 /// Verifies every `PythonPoint` enters and leaves in strict LIFO order across happy and error paths.
 pub(crate) fn run() {
-    let log = PointLog::default();
-    let language = crate::support::contract::FixtureLanguage::linked(log.clone());
-    assert!(
-        language.is_ok(),
-        "python language should link cleanly: {:?}",
-        language.err()
-    );
-    let Ok(language) = language else {
-        return;
-    };
+    use super::contract::FixtureLanguage;
+    check_provider(FixtureLanguage::linked);
+    check_provider(FixtureLanguage::registered);
+}
 
+/// Each route must propagate its own recorder to the walk and project use cases.
+fn check_provider(
+    build: impl FnOnce(
+        PointLog,
+    ) -> Result<
+        super::contract::FixtureLanguage<PointLog>,
+        ryo_language::FixedNamesError,
+    >,
+) {
+    let log = PointLog::default();
+    let result = build(log.clone());
+    assert!(
+        result.is_ok(),
+        "Python provider failed to link: {:?}",
+        result.err()
+    );
+    let Ok(language) = result else { return };
     exercise_walk_points(&language, &log);
     exercise_string_rounds(&language, &log);
     exercise_semantic_passes(&language, &log);
