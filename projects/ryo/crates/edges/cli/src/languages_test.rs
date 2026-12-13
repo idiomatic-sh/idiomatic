@@ -216,6 +216,25 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
     }
 }
 
+/// Prepare the exact catalog columns used by a direct registered fill.
+fn relation_shape(relation: ryo_language::Relation) -> ryo_table::Shape {
+    use ryo_language::{Catalog as _, CatalogService};
+    use ryo_table::{Shape, ShapeColumn};
+
+    Shape::from(
+        CatalogService
+            .columns(relation)
+            .iter()
+            .map(|&column| ShapeColumn {
+                name: <&str>::from(CatalogService.column_name(column))
+                    .to_owned()
+                    .into(),
+                kind: CatalogService.kind(column),
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
 /// Every registered language must report `FillCompleteness::Complete` on a syntax-complete file
 /// without unconditionally forcing eager upfront semantic fills.
 #[test]
@@ -226,11 +245,9 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         WordRequest,
     };
 
-    use ryo_language::{Catalog as _, CatalogService, Relation};
+    use ryo_language::Relation;
     use ryo_store::{ColumnPoolService, Stores};
-    use ryo_table::{
-        Count, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
-    };
+    use ryo_table::{Count, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare};
 
     let kit = instrumentation::recording::Recorder::default();
     let registered = LanguageRegistry::new(kit.clone())
@@ -239,18 +256,7 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
 
     let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = Shape::from(
-        CatalogService
-            .columns(Relation::SourceLocation)
-            .iter()
-            .map(|&column| ShapeColumn {
-                name: <&str>::from(CatalogService.column_name(column))
-                    .to_owned()
-                    .into(),
-                kind: CatalogService.kind(column),
-            })
-            .collect::<Vec<_>>(),
-    );
+    let shape = relation_shape(Relation::SourceLocation);
     let prepared = store.prepare(&shape);
 
     for connection in &registered.languages.0 {
@@ -322,11 +328,9 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
         Symbols, VisitRequest, WalkRequest, WordRequest,
     };
 
-    use ryo_language::{Catalog as _, CatalogService, Relation};
+    use ryo_language::Relation;
     use ryo_store::{ColumnPoolService, Stores};
-    use ryo_table::{
-        Count, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
-    };
+    use ryo_table::{Count, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare};
 
     let kit = instrumentation::recording::Recorder::default();
     let registered = LanguageRegistry::new(kit.clone())
@@ -336,18 +340,7 @@ fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
     let scratch = instrumentation::recording::Recorder::default();
     let stores = Stores::new(ColumnPoolService::new(scratch.clone()), scratch.clone());
     let mut store = stores.worker(WorkerShare(Count::from(1)));
-    let shape = Shape::from(
-        CatalogService
-            .columns(Relation::SyntaxError)
-            .iter()
-            .map(|&column| ShapeColumn {
-                name: <&str>::from(CatalogService.column_name(column))
-                    .to_owned()
-                    .into(),
-                kind: CatalogService.kind(column),
-            })
-            .collect::<Vec<_>>(),
-    );
+    let shape = relation_shape(Relation::SyntaxError);
     let prepared = store.prepare(&shape);
 
     let mut providers = std::collections::BTreeSet::new();
