@@ -1,13 +1,11 @@
 //! Writes the finished flat Oxc syntax projection into the engine's numbered `FileTreeWriter`,
 //! reusing flat sibling stacks.
 
-use super::super::arena::service::{
-    kind_and_span_of, leaf_at, next_sibling, node_at, node_handle, piece_ref, pooled_text, span_of,
-};
+use super::super::arena::service::{ArenaRead, ProjectedPiece};
 use super::super::constants::NO_INDEX;
-use super::super::types::OxcPasses;
+
 use super::super::types::{
-    FlatArena, LeafIndex, NodeIndex, PieceHandle, PieceRef, PropIndex, PropValue, ScratchHandles,
+    FlatArena, FlatLeaf, NodeIndex, PieceHandle, PropIndex, PropValue, ScratchHandles,
 };
 use crate::domain::fields::interface::Fields;
 use crate::domain::fields::types::{ChildFamily, ChildIndex};
@@ -22,7 +20,7 @@ use ryo_language::{
 };
 
 /// Writes the projected flat Oxc syntax tree and parser diagnostics into `FileTreeWriter` and `WalkBuffers`.
-pub(in super::super) struct NumberedWriter<'b, 't, 'buf, I> {
+pub(crate) struct NumberedWriter<'b, 't, 'buf, I> {
     /// The file tree writer for the current file.
     builder: &'b mut FileTreeWriter<'t, I>,
     /// Reusable per-worker scratch buffers.
@@ -90,44 +88,75 @@ struct WriteState<'src, 'b, 't, 'buf, I> {
     builder: &'b mut FileTreeWriter<'t, I>,
 }
 
-/// Writes one leaf handle into `state.builder` and records any decoded spelling.
-fn write_leaf(
-    arena: &FlatArena,
-    leaf_idx: LeafIndex,
-    field: FieldCode,
-    state: &mut WriteState<'_, '_, '_, '_, impl ryo_language::Instruments>,
-) {
-    let Some(&leaf) = leaf_at(arena, leaf_idx) else {
-        return;
-    };
-    let (start, end) = (Offset::from(leaf.span.start), Offset::from(leaf.span.end));
-    if leaf.decoded.0 == NO_INDEX {
-        state.tokens = TokenOrdinal(state.tokens.0.saturating_add(1_u32));
-        state.builder.token(kind_bits(leaf.kind), field, start, end);
-    } else if let Some(&range) = arena
-        .decoded_ranges
-        .get(usize::try_from(leaf.decoded.0).unwrap_or(usize::MAX))
-    {
-        let text = pooled_text(&arena.text_pool, range);
-        let from =
-            Offset::from(u32::try_from(state.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
-        state.buffers.decoded.texts.0.push_str(<&str>::from(text));
-        let to =
-            Offset::from(u32::try_from(state.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX));
-        state.buffers.decoded.places.push(DecodedEntry {
-            token: state.tokens,
-            start: from,
-            end: to,
-        });
-        state.tokens = TokenOrdinal(state.tokens.0.saturating_add(1_u32));
-        state.builder.token(kind_bits(leaf.kind), field, start, end);
-    } else {
-        // Out-of-bounds decoded range index is skipped.
+/// The writer pass bound to the provider's selected instruments and collaborators.
+#[derive(Clone, Debug)]
+pub(crate) struct WriterService<I, F, N, D, A> {
+    /// Records this pass on the linked kit.
+    instruments: I,
+    /// Grammar field codes.
+    fields: F,
+    /// Assigns roles to siblings.
+    roles: N,
+    /// Spells numeric properties.
+    decoded: D,
+    /// Access to the projected syntax arena.
+    arena: A,
+}
+impl<I, F, N, D, A> WriterService<I, F, N, D, A>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind the pass once at the provider root.
+    pub(crate) const fn new(instruments: I, fields: F, roles: N, decoded: D, arena: A) -> Self {
+        Self {
+            instruments,
+            fields,
+            roles,
+            decoded,
+            arena,
+        }
+    }
+}
+impl<I, F, N, D, A: ArenaRead> WriterService<I, F, N, D, A> {
+    /// Writes one leaf handle into `state.builder` and records any decoded spelling.
+    fn write_leaf(
+        &self,
+        arena: &FlatArena,
+        leaf: FlatLeaf,
+        field: FieldCode,
+        state: &mut WriteState<'_, '_, '_, '_, impl ryo_language::Instruments>,
+    ) {
+        let (start, end) = (Offset::from(leaf.span.start), Offset::from(leaf.span.end));
+        if leaf.decoded.0 == NO_INDEX {
+            state.tokens = TokenOrdinal(state.tokens.0.saturating_add(1_u32));
+            state.builder.token(kind_bits(leaf.kind), field, start, end);
+        } else if let Some(&range) = arena
+            .decoded_ranges
+            .get(usize::try_from(leaf.decoded.0).unwrap_or(usize::MAX))
+        {
+            let text = self.arena.pooled_text(&arena.text_pool, range);
+            let from = Offset::from(
+                u32::try_from(state.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX),
+            );
+            state.buffers.decoded.texts.0.push_str(<&str>::from(text));
+            let to = Offset::from(
+                u32::try_from(state.buffers.decoded.texts.0.len()).unwrap_or(u32::MAX),
+            );
+            state.buffers.decoded.places.push(DecodedEntry {
+                token: state.tokens,
+                start: from,
+                end: to,
+            });
+            state.tokens = TokenOrdinal(state.tokens.0.saturating_add(1_u32));
+            state.builder.token(kind_bits(leaf.kind), field, start, end);
+        } else {
+            // Out-of-bounds decoded range index is skipped.
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
-    OxcPasses<I, F, N, D, T>
+impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, A: ArenaRead>
+    WriterService<I, F, N, D, A>
 {
     /// Writes all linked properties on a node directly into `builder`.
     fn write_properties(
@@ -153,7 +182,7 @@ impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
                     builder.node_property(prop.id, text);
                 }
                 PropValue::Pooled(range) => {
-                    builder.node_property(prop.id, pooled_text(&arena.text_pool, range));
+                    builder.node_property(prop.id, self.arena.pooled_text(&arena.text_pool, range));
                 }
             }
             prop_idx = prop.next;
@@ -168,16 +197,13 @@ impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
         field: FieldCode,
         state: &mut WriteState<'_, '_, '_, '_, impl ryo_language::Instruments>,
     ) {
-        let node_idx = match piece_ref(handle) {
-            Some(PieceRef::Leaf(leaf_idx)) => {
-                write_leaf(arena, leaf_idx, field, state);
+        let node = match self.arena.piece(arena, handle) {
+            Some(ProjectedPiece::Leaf(leaf)) => {
+                self.write_leaf(arena, leaf, field, state);
                 return;
             }
-            Some(PieceRef::Node(node_idx)) => node_idx,
+            Some(ProjectedPiece::Node(node)) => node,
             None => return,
-        };
-        let Some(&node) = node_at(arena, node_idx) else {
-            return;
         };
         let (start, end) = (Offset::from(node.span.start), Offset::from(node.span.end));
         let Kind::Node(holder) = node.kind else {
@@ -189,17 +215,8 @@ impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
         self.write_properties(arena, node.first_prop, state.builder);
 
         let piece_base = state.buffers.sibling_pieces.len();
-        let mut cur = node.first_child;
-        while cur.0 != NO_INDEX {
-            state.buffers.sibling_pieces.push(SiblingHandle(cur.0));
-            cur = next_sibling(arena, cur);
-        }
-        if let Some(slice) = state.buffers.sibling_pieces.get_mut(piece_base..) {
-            slice.sort_by_key(|&raw| {
-                let span = span_of(arena, PieceHandle(raw.0));
-                (span.start, std::cmp::Reverse(span.end))
-            });
-        }
+        self.arena
+            .children(arena, node.first_child, &mut state.buffers.sibling_pieces);
         let child_count = state
             .buffers
             .sibling_pieces
@@ -208,7 +225,7 @@ impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
         let kind_base = state.buffers.sibling_kinds.len();
         for offset in 0..child_count {
             if let Some(&raw) = state.buffers.sibling_pieces.get(piece_base + offset) {
-                let child = kind_and_span_of(arena, PieceHandle(raw.0));
+                let child = self.arena.kind_and_span_of(arena, PieceHandle(raw.0));
                 state.buffers.sibling_kinds.push(child.kind);
                 state
                     .buffers
@@ -257,7 +274,7 @@ impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T>
 }
 
 /// The Oxc adapter's writer pass over one file.
-pub(in super::super) trait TreeProjection {
+pub(crate) trait TreeProjection {
     /// Publish one projected syntax tree with all grammar roles.
     fn write_tree(
         &self,
@@ -268,8 +285,8 @@ pub(in super::super) trait TreeProjection {
     );
 }
 
-impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T> TreeProjection
-    for OxcPasses<I, F, N, D, T>
+impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, A: ArenaRead>
+    TreeProjection for WriterService<I, F, N, D, A>
 {
     fn write_tree(
         &self,
@@ -291,7 +308,12 @@ impl<I: ryo_language::Instruments, F: Fields, N: NumberedFields, D: Decoded, T> 
             buffers: out.buffers,
             builder: out.builder,
         };
-        self.write_numbered(arena, node_handle(root), FieldCode::from(0_u16), &mut state);
+        self.write_numbered(
+            arena,
+            PieceHandle(root.0),
+            FieldCode::from(0_u16),
+            &mut state,
+        );
         self.instruments.leave(mark, &[]);
     }
 }

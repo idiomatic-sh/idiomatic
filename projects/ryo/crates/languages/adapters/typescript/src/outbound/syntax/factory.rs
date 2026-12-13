@@ -1,31 +1,28 @@
-//! Builds the syntax adapters, one function each. Every dependency arrives as a
-//! parameter from the edge that composes. A factory builds nothing else, chooses nothing, and is called
-//! only by an edge.
+//! Builds the Oxc adapter from the passes selected by the provider root.
+use super::adapters::oxc_parser::adapter::{ParserPasses, SyntaxOxcParserAdapter};
+use super::adapters::oxc_parser::arena::service::SyntaxArena;
+use super::adapters::oxc_parser::flow::service::OxcGraphCollection;
+use super::adapters::oxc_parser::patterns::service::PatternCollection;
+use super::adapters::oxc_parser::projection::service::LeafProjection;
+use super::adapters::oxc_parser::semantics::service::SemanticAnalysis;
+use super::adapters::oxc_parser::types::OxcWalkScratch;
+use super::adapters::oxc_parser::writer::service::TreeProjection;
 
-/// The `oxc_parser` syntax adapter: the parser library the language reads with.
-#[must_use = "constructs the Oxc syntax adapter"]
-pub(crate) fn oxc_parser<I, F, N, D, T, E>(
+/// Assemble the specified Oxc passes.
+pub(crate) fn oxc_parser<I, E, A, F, P, L, S, W>(
     instruments: I,
-    fields: F,
-    roles: N,
-    decoded: D,
-    trees: T,
     source: E,
-) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
+    passes: ParserPasses<A, F, P, L, S, W>,
+) -> impl super::interface::SyntaxPort<I, Scratch = OxcWalkScratch>
 where
     I: ryo_language::Instruments,
-    F: crate::domain::fields::interface::Fields + Send + Sync,
-    N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
-    D: ryo_language::Decoded + Send + Sync,
-    T: ryo_language::Trees + Send + Sync,
     E: ryo_language::Trees + Send + Sync,
+    A: SyntaxArena + Send + Sync,
+    F: OxcGraphCollection + Send + Sync,
+    P: PatternCollection + Send + Sync,
+    L: LeafProjection + Send + Sync,
+    S: SemanticAnalysis + Send + Sync,
+    W: TreeProjection + Send + Sync,
 {
-    super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter::new(
-        instruments,
-        fields,
-        roles,
-        decoded,
-        trees,
-        source,
-    )
+    SyntaxOxcParserAdapter::new(instruments, source, passes)
 }

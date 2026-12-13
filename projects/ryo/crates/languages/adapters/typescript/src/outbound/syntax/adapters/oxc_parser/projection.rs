@@ -1,3 +1,3 @@
 //! The projection of the adapter.
 
-pub(super) mod service;
+pub(crate) mod service;

@@ -42,7 +42,7 @@ pub(crate) struct PieceHandle(pub u32);
 
 /// Index of one AST node inside `FlatArena::nodes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct NodeIndex(pub u32);
+pub(crate) struct NodeIndex(pub u32);
 
 /// Index of one leaf inside `FlatArena::leaves`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,7 +110,7 @@ pub(super) struct DecoratorSplit {
 
 /// Standard kind and source span of one child piece.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct ChildSpan {
+pub(crate) struct ChildSpan {
     /// Standard kind of the piece.
     pub kind: Kind,
     /// Source byte range of the piece.
@@ -244,7 +244,7 @@ pub(crate) struct FlatArena {
 }
 
 /// Borrowed reusable handle buffers lent from `WalkBuffers` during AST projection.
-pub(super) struct ScratchHandles<'buf> {
+pub(crate) struct ScratchHandles<'buf> {
     /// Stack of open AST nodes currently being visited.
     pub open: &'buf mut Vec<SiblingHandle>,
     /// Reusable buffer for sorting children during `attach` and tracking cursors during `attach_leaves`.
@@ -386,18 +386,3 @@ pub(crate) struct DraftStep {
 /// The written tree position (`WrittenNodePosition`, or `NO_INDEX` if absent) of each parser semantic node, indexed by `NodeId::index()`.
 #[derive(Debug, Default)]
 pub(crate) struct NodePositions(pub Vec<WrittenNodePosition>);
-
-/// File-level parser passes bound to the adapter's single instrument kit.
-#[derive(Debug)]
-pub(super) struct OxcPasses<I, F, N, D, T> {
-    /// The instrument kit supplied by the language composition root.
-    pub(super) instruments: I,
-    /// Maps roles to the linked grammar's field codes.
-    pub(super) fields: F,
-    /// Assigns child roles using the sibling context.
-    pub(super) roles: N,
-    /// Spells binary numeric properties for the writer.
-    pub(super) decoded: D,
-    /// Reads the same valid UTF-8 prefix for every lazy pass.
-    pub(super) trees: T,
-}

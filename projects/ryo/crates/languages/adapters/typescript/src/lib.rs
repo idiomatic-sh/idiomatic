@@ -56,7 +56,7 @@ use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::syntax::factory::oxc_parser;
+
 use domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use ryo_language::{
     ByteSlice, FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
@@ -324,7 +324,8 @@ where
 {
     // The provider root selects independent readers, both recording on the linked kit.
     let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
-    let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
+    let lazy_kit = instruments.clone();
+    let lazy_source = move || ryo_language::SourceTextService::owned(lazy_kit.clone());
     let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
     let names = domain::name_facts::service::NameFactsService::new(
         SyntaxReadingService,
@@ -486,4 +487,46 @@ where
         instruments: instruments,
         register: registrar,
     )
+}
+
+/// Select Oxc passes and bind each to the provider kit.
+fn oxc_parser<I, F, N, D, T, E>(
+    instruments: I,
+    fields: F,
+    roles: N,
+    decoded: D,
+    lazy: impl Fn() -> T,
+    source: E,
+) -> impl outbound::syntax::interface::SyntaxPort<
+    I,
+    Scratch = outbound::syntax::adapters::oxc_parser::types::OxcWalkScratch,
+>
+where
+    I: Instruments,
+    F: Fields + Send + Sync,
+    N: domain::numbered_fields::interface::NumberedFields + Send + Sync,
+    D: ryo_language::Decoded + Send + Sync,
+    T: ryo_language::Trees + Send + Sync,
+    E: ryo_language::Trees + Send + Sync,
+{
+    use outbound::syntax::adapters::oxc_parser::{
+        adapter::ParserPasses, arena::service::ArenaService, flow::service::FlowService,
+        patterns::service::PatternsService, projection::service::ProjectionService,
+        semantics::service::SemanticsService, writer::service::WriterService,
+    };
+    let arena = ArenaService::new(instruments.clone());
+    let passes = ParserPasses {
+        flow: FlowService::new(
+            instruments.clone(),
+            lazy(),
+            arena.clone(),
+            SemanticsService::new(instruments.clone(), lazy()),
+        ),
+        projection: ProjectionService::new(instruments.clone(), arena.clone()),
+        writer: WriterService::new(instruments.clone(), fields, roles, decoded, arena.clone()),
+        semantics: SemanticsService::new(instruments.clone(), lazy()),
+        patterns: PatternsService::new(instruments.clone(), lazy()),
+        arena,
+    };
+    outbound::syntax::factory::oxc_parser(instruments, source, passes)
 }

@@ -15,9 +15,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
-use crate::outbound::syntax::factory::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
+use crate::oxc_parser;
 use ryo_language::{ByteSlice, Count, FileId, FileTreeFactory, FileTrees as _, finished, writer};
 use strum::EnumCount as _;
 
@@ -117,14 +117,15 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
             crate::domain::fields::service::FieldsService,
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
-            ryo_language::TreesService,
+            || ryo_language::TreesService,
             ryo_language::SourceTextService::owned(QuietKit),
         );
         let mut tree = FileTreeFactory::new(QuietKit).empty();
         let kinds = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT);
         let mut builder = writer(&mut tree, kinds);
         let mut buffers = WalkBuffers::default();
-        let mut scratch = Default::default();
+        let mut scratch =
+            crate::outbound::syntax::adapters::oxc_parser::types::OxcWalkScratch::default();
         syntax
             .read(
                 SyntaxSource(text.as_bytes()),

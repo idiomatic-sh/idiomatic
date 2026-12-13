@@ -1,63 +1,52 @@
 //! Read TypeScript with Oxc: syntax-only `FileTree` projection during `walk()`, plus independent
 //! lazy `oxc_semantic` binding, CFG, and regex-pattern passes invoked only on demand.
 
-use super::arena::service::{
-    SyntaxArena as _, alloc_node, append_child, clear_and_shrink_arena_scratch,
-    clear_and_shrink_leaf_scratch, clear_and_shrink_sorted_idents, node_at, node_at_mut,
-    node_handle, push_decoded, push_prop, return_allocator, take_allocator, visitor_stack,
-};
-use super::constants::{
-    IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NO_INDEX, NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS,
-};
-use super::flow::service::OxcGraphCollection as _;
-use super::flow::service::{draft_flow_nodes, finalize_flow_positions};
-use super::patterns::service::PatternCollection as _;
-use super::projection::service::{
-    LeafProjection as _, annotate, attach, expression_body, jsx_names, meta_words, node_properties,
-    normalized, parameter,
-};
-use super::schemas::{node_kind, parse_options, source_type_of};
-use super::semantics::service::SemanticAnalysis as _;
-use super::semantics::service::{draft_semantics_from_nodes, populate_semantics_from_return};
-use super::types::{
-    ArenaCapacity, CollectDecoded, NodeIndex, OxcDecoded, OxcPasses, OxcWalkScratch, PropIndex,
-    PropValue, ScratchHandles, SemanticNodeIndex, TrackNodes, VisitorStack,
-};
+use super::arena::service::ArenaScratch as _;
+use super::arena::service::SyntaxArena;
+use super::constants::{NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS};
+use super::flow::service::OxcGraphCollection;
+use super::patterns::service::PatternCollection;
+use super::projection::service::LeafProjection;
+use super::schemas::{parse_options, source_type_of};
+use super::semantics::service::SemanticAnalysis;
+use super::types::{NodeIndex, OxcWalkScratch};
 use super::writer::service::NumberedWriter;
-use super::writer::service::TreeProjection as _;
-use crate::domain::extras::types::Extra;
+use super::writer::service::TreeProjection;
 use crate::domain::file_view::types::{FlowFacts, PatternFacts, SemanticFacts, TokenSpellings};
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
-use crate::domain::syntax::types::{Dialect, Kind};
-use crate::domain::tokens::types::Token;
+use crate::domain::syntax::types::Dialect;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::{
-    FlowInput, FlowScope, SiblingHandle, SyntaxSource, WalkBuffers,
-};
-use oxc_ast::{
-    AstKind,
-    ast::{
-        ArrowFunctionExpression, FormalParameter, FormalParameterRest, ImportMeta, JSXAttribute,
-        JSXClosingElement, JSXMemberExpression, JSXNamespacedName, JSXOpeningElement, NewTarget,
-        TSGlobalDeclaration, VariableDeclarator,
-    },
-};
-use oxc_ast_visit::{Visit, walk};
+use crate::outbound::syntax::types::{FlowInput, SyntaxSource, WalkBuffers};
 use oxc_parser::{Parser, ParserReturn, config::TokensParserConfig};
-use oxc_span::{GetSpan as _, Span};
+use oxc_span::Span;
 use ryo_language::{
-    ByteSlice, Count, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
+    ByteSlice, FileTree, FileTreeWriter, IdentifierTest, NameText, Offset, SourceWords,
     SyntaxAcceptance, WalkError, WordForm,
 };
-
+/// Independently selected passes for the eager syntax walk and lazy analyses.
+#[derive(Debug)]
+pub(crate) struct ParserPasses<A, F, P, L, S, W> {
+    /// The arena pass.
+    pub(crate) arena: A,
+    /// The flow pass.
+    pub(crate) flow: F,
+    /// The patterns pass.
+    pub(crate) patterns: P,
+    /// The projection pass.
+    pub(crate) projection: L,
+    /// The semantics pass.
+    pub(crate) semantics: S,
+    /// The writer pass.
+    pub(crate) writer: W,
+}
 /// The Oxc syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxOxcParserAdapter<I, F, N, D, T, E> {
+pub(crate) struct SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W> {
     /// Measured source reader selected for the initial parse.
     source: E,
     /// File-level passes sharing the adapter instrument kit.
-    passes: OxcPasses<I, F, N, D, T>,
+    passes: ParserPasses<A, F, P, L, S, W>,
+    /// Provider instrumentation.
+    instruments: I,
 }
 
 /// Unit ECMAScript identifier classifier exposed through `SyntaxPort::source_words`.
@@ -75,227 +64,16 @@ impl IdentifierTest for TypeScriptIdentifierTest {
     }
 }
 
-impl<'a> Visit<'a> for VisitorStack<'_> {
-    fn enter_node(&mut self, kind: AstKind<'a>) {
-        if self.collect_decoded == CollectDecoded::Yes {
-            collect_decoded_for_node(self, kind);
-        }
-        let first_prop = if self.collect_decoded == CollectDecoded::Yes {
-            node_properties(self.arena, kind)
-        } else {
-            PropIndex(NO_INDEX)
-        };
-        let sem_node_id = if self.track_nodes == TrackNodes::Yes {
-            SemanticNodeIndex(u32::try_from(kind.node_id().index()).unwrap_or(NO_INDEX))
-        } else {
-            SemanticNodeIndex(NO_INDEX)
-        };
-        let index = alloc_node(
-            self.arena,
-            self.track_nodes,
-            node_kind(kind).map_or(Kind::Extra(Extra::Error), Kind::Node),
-            kind.span(),
-            first_prop,
-            sem_node_id,
-        );
-        self.open.push(SiblingHandle(index.0));
-    }
-
-    fn visit_jsx_attribute(&mut self, it: &JSXAttribute<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_jsx_attribute(projection, it),
-            jsx_names,
-        );
-    }
-    fn visit_jsx_opening_element(&mut self, it: &JSXOpeningElement<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_jsx_opening_element(projection, it),
-            jsx_names,
-        );
-    }
-    fn visit_jsx_closing_element(&mut self, it: &JSXClosingElement<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_jsx_closing_element(projection, it),
-            jsx_names,
-        );
-    }
-    fn visit_jsx_member_expression(&mut self, it: &JSXMemberExpression<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_jsx_member_expression(projection, it),
-            jsx_names,
-        );
-    }
-    fn visit_jsx_namespaced_name(&mut self, it: &JSXNamespacedName<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_jsx_namespaced_name(projection, it),
-            jsx_names,
-        );
-    }
-    fn visit_import_meta(&mut self, it: &ImportMeta) {
-        let words = meta_words(self, it.span, IMPORT_META.map(NameText::from));
-        normalized(
-            self,
-            |projection| walk::walk_import_meta(projection, it),
-            |arena, _track_nodes, piece| {
-                for word in words {
-                    append_child(arena, piece, node_handle(word));
-                }
-            },
-        );
-    }
-    fn visit_new_target(&mut self, it: &NewTarget) {
-        let words = meta_words(self, it.span, NEW_TARGET.map(NameText::from));
-        normalized(
-            self,
-            |projection| walk::walk_new_target(projection, it),
-            |arena, _track_nodes, piece| {
-                for word in words {
-                    append_child(arena, piece, node_handle(word));
-                }
-            },
-        );
-    }
-    fn visit_ts_global_declaration(&mut self, it: &TSGlobalDeclaration<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_ts_global_declaration(projection, it),
-            |arena, track_nodes, piece| {
-                let global = alloc_node(
-                    arena,
-                    track_nodes,
-                    Kind::Node(Node::Identifier),
-                    it.global_span,
-                    PropIndex(NO_INDEX),
-                    SemanticNodeIndex(NO_INDEX),
-                );
-                append_child(arena, piece, node_handle(global));
-            },
-        );
-    }
-    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_variable_declarator(projection, it),
-            |arena, _track_nodes, piece| annotate(arena, piece),
-        );
-    }
-    fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_formal_parameter(projection, it),
-            |arena, track_nodes, piece| parameter(arena, track_nodes, piece, it),
-        );
-    }
-    fn visit_formal_parameter_rest(&mut self, it: &FormalParameterRest<'a>) {
-        normalized(
-            self,
-            |projection| walk::walk_formal_parameter_rest(projection, it),
-            |arena, _track_nodes, piece| {
-                annotate(arena, piece);
-                if let Some(node) = node_at_mut(arena, piece) {
-                    node.kind = Kind::Extra(Extra::Error);
-                }
-            },
-        );
-    }
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        if it.expression {
-            normalized(
-                self,
-                |projection| walk::walk_arrow_function_expression(projection, it),
-                expression_body,
-            );
-        } else {
-            walk::walk_arrow_function_expression(self, it);
-        }
-    }
-    fn leave_node(&mut self, _node: AstKind<'a>) {
-        if self
-            .deferred
-            .as_ref()
-            .is_some_and(|depth| self.open.len() == depth.0 + 1_usize)
-        {
-            return;
-        }
-        if let Some(piece) = self.open.pop() {
-            attach(self, NodeIndex(piece.0));
-        }
-    }
-}
-
-/// Records parser-decoded spellings for identifiers, private identifiers, templates, and strings.
-fn collect_decoded_for_node(stack: &mut VisitorStack<'_>, kind: AstKind<'_>) {
-    if let Some(value) = kind.identifier_name() {
-        let import_options = value == IMPORT_OPTIONS_KEY
-            && stack
-                .open
-                .iter()
-                .rev()
-                .take(3)
-                .filter_map(|&idx| node_at(stack.arena, NodeIndex(idx.0)).map(|node| node.kind))
-                .eq([
-                    Kind::Node(Node::Property),
-                    Kind::Node(Node::ObjectExpression),
-                    Kind::Node(Node::TSImportType),
-                ]);
-        let range = push_decoded(stack.arena, NameText::from(value.as_str()));
-        stack.decoded.push(OxcDecoded {
-            span: kind.span(),
-            range,
-            token_kind: if import_options {
-                Token::Keyword
-            } else {
-                Token::Identifier
-            },
-        });
-    }
-    if let Some(value) = kind.as_private_identifier() {
-        let range = push_decoded(stack.arena, NameText::from(value.name.as_str()));
-        stack.decoded.push(OxcDecoded {
-            span: value.span,
-            range,
-            token_kind: Token::PrivateIdentifier,
-        });
-    }
-    if let AstKind::TemplateLiteral(template) = kind
-        && template.expressions.is_empty()
-        && !stack.open.last().is_some_and(|&idx| {
-            node_at(stack.arena, NodeIndex(idx.0))
-                .is_some_and(|node| node.kind == Kind::Node(Node::TaggedTemplateExpression))
-        })
-        && let [quasi] = template.quasis.as_slice()
-        && let Some(cooked) = &quasi.value.cooked
-    {
-        let range = push_decoded(stack.arena, NameText::from(cooked.as_str()));
-        stack.decoded.push(OxcDecoded {
-            span: template.span,
-            range,
-            token_kind: Token::Template,
-        });
-    }
-    if let AstKind::StringLiteral(literal) = kind {
-        let range = push_decoded(stack.arena, NameText::from(literal.value.as_str()));
-        stack.decoded.push(OxcDecoded {
-            span: literal.span,
-            range,
-            token_kind: Token::String,
-        });
-    }
-}
-
 impl<
     I: ryo_language::Instruments,
-    F: crate::domain::fields::interface::Fields + Send + Sync,
-    N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
-    D: ryo_language::Decoded + Send + Sync,
-    T: ryo_language::Trees + Send + Sync,
     E: ryo_language::Trees + Send + Sync,
-> SyntaxPort<I> for SyntaxOxcParserAdapter<I, F, N, D, T, E>
+    A: SyntaxArena + Send + Sync,
+    F: OxcGraphCollection + Send + Sync,
+    P: PatternCollection + Send + Sync,
+    L: LeafProjection + Send + Sync,
+    S: SemanticAnalysis + Send + Sync,
+    W: TreeProjection + Send + Sync,
+> SyntaxPort<I> for SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W>
 {
     type Scratch = OxcWalkScratch;
 
@@ -308,7 +86,6 @@ impl<
         scratch: &mut Self::Scratch,
     ) -> Result<(), WalkError> {
         let mark = self
-            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -317,7 +94,7 @@ impl<
             )));
         let mut out = NumberedWriter::new(builder, buffers);
         self.project(text, dialect, &mut out, scratch);
-        self.passes.instruments.leave(mark, &[]);
+        self.instruments.leave(mark, &[]);
         Ok(())
     }
 
@@ -330,6 +107,7 @@ impl<
         out: &mut SemanticFacts,
     ) {
         self.passes
+            .semantics
             .semantic_facts(text, dialect, tree, scratch, out);
     }
 
@@ -342,15 +120,16 @@ impl<
         semantics_out: Option<&mut SemanticFacts>,
     ) {
         let mark = self
-            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(SyntaxOxcParserAdapter.read_flow)
             )));
-        self.collect_flow(input, tree, scratch, out, semantics_out);
-        self.passes.instruments.leave(mark, &[]);
+        self.passes
+            .flow
+            .collect_flow(input, tree, scratch, out, semantics_out);
+        self.instruments.leave(mark, &[]);
     }
 
     fn read_patterns(
@@ -362,6 +141,7 @@ impl<
         out: &mut PatternFacts,
     ) {
         self.passes
+            .patterns
             .pattern_facts(ByteSlice::from(text.0), tree, decoded, semantics, out);
     }
 
@@ -406,61 +186,27 @@ fn report_parser_diagnostics(
     }
 }
 
-/// Projects `program` into `scratch.arena` with `TrackNodes::Yes` to record semantic `NodeId`s.
-fn project_flow_root(
-    program: &oxc_ast::ast::Program<'_>,
-    node_count: Count,
-    scratch: &mut OxcWalkScratch,
-) -> NodeIndex {
-    scratch.flow_open.clear();
-    scratch.flow_sibling.clear();
-    let mut handles = ScratchHandles {
-        open: &mut scratch.flow_open,
-        sibling: &mut scratch.flow_sibling,
-    };
-    let mut projection = visitor_stack(
-        TrackNodes::Yes,
-        CollectDecoded::No,
-        ArenaCapacity {
-            nodes: Count::from(usize::from(node_count).saturating_add(16_usize)),
-            tokens: Count::from(0_usize),
-            source_bytes: Count::from(0_usize),
-        },
-        &mut scratch.arena,
-        &mut scratch.decoded,
-        &mut handles,
-    );
-    projection.visit_program(program);
-    projection.root.unwrap_or(NodeIndex(0_u32))
-}
-
 impl<
     I: ryo_language::Instruments,
-    F: crate::domain::fields::interface::Fields + Send + Sync,
-    N: crate::domain::numbered_fields::interface::NumberedFields + Send + Sync,
-    D: ryo_language::Decoded + Send + Sync,
-    T: ryo_language::Trees + Send + Sync,
     E: ryo_language::Trees + Send + Sync,
-> SyntaxOxcParserAdapter<I, F, N, D, T, E>
+    A: SyntaxArena + Send + Sync,
+    F: OxcGraphCollection + Send + Sync,
+    P: PatternCollection + Send + Sync,
+    L: LeafProjection + Send + Sync,
+    S: SemanticAnalysis + Send + Sync,
+    W: TreeProjection + Send + Sync,
+> SyntaxOxcParserAdapter<I, E, A, F, P, L, S, W>
 {
-    /// Bind all Oxc passes to the kit supplied by the composition root.
+    /// Bind the selected parser collaborators.
     pub(crate) const fn new(
         instruments: I,
-        fields: F,
-        roles: N,
-        decoded: D,
-        trees: T,
         source: E,
+        passes: ParserPasses<A, F, P, L, S, W>,
     ) -> Self {
         Self {
             source,
-            passes: OxcPasses {
-                instruments,
-                fields,
-                roles,
-                decoded,
-                trees,
-            },
+            passes,
+            instruments,
         }
     }
 
@@ -479,7 +225,7 @@ impl<
         let readable = Offset::from(u32::try_from(source_str.len()).unwrap_or(u32::MAX));
         let length = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let root = {
-            let allocator = take_allocator(scratch);
+            let allocator = scratch.take_allocator();
             let parsed = Parser::new(&allocator, source_str, source_type)
                 .with_options(parse_options())
                 .with_config(TokensParserConfig)
@@ -487,12 +233,14 @@ impl<
             report_parser_diagnostics(&parsed, readable, length, out);
             let root = self.project_program(&parsed, source, source_type, length, out, scratch);
             drop(parsed);
-            return_allocator(scratch, allocator);
+            scratch.return_allocator(allocator);
             root
         };
-        clear_and_shrink_leaf_scratch(scratch);
-        self.passes.write_tree(out, &scratch.arena, root, source);
-        clear_and_shrink_arena_scratch(scratch);
+        scratch.clear_and_shrink_leaf_scratch();
+        self.passes
+            .writer
+            .write_tree(out, &scratch.arena, root, source);
+        scratch.clear_and_shrink_arena_scratch();
     }
 
     /// Projects an already-parsed Oxc `ParserReturn` into reused `scratch.arena` and attaches leaves.
@@ -505,112 +253,17 @@ impl<
         out: &mut NumberedWriter<'_, '_, '_, impl ryo_language::Instruments>,
         scratch: &mut OxcWalkScratch,
     ) -> NodeIndex {
-        let root = self
-            .passes
-            .build_arena(parsed, source, scratch, &mut out.scratch_handles());
-        let root_prop_head =
-            node_at(&scratch.arena, root).map_or(PropIndex(NO_INDEX), |node| node.first_prop);
-        let flag_prop = push_prop(
-            &mut scratch.arena,
-            root_prop_head,
-            TYPESCRIPT_SYNTAX_FLAG,
-            PropValue::Static(NameText::from(if source_type.is_typescript() {
-                RAISED_FLAG
-            } else {
-                LOWERED_FLAG
-            })),
+        let root = self.passes.arena.build_arena(
+            parsed,
+            source,
+            source_type,
+            length,
+            scratch,
+            &mut out.scratch_handles(),
         );
-        if let Some(root_node) = node_at_mut(&mut scratch.arena, root) {
-            root_node.span = Span::new(0_u32, u32::from(length));
-            root_node.first_prop = flag_prop;
-        }
         self.passes
+            .projection
             .attach_leaves(parsed, source, length, root, scratch, out);
         root
-    }
-
-    /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
-    fn collect_flow(
-        &self,
-        input: FlowInput<SyntaxSource<'_>>,
-        tree: &FileTree<impl ryo_language::Instruments>,
-        scratch: &mut OxcWalkScratch,
-        out: &mut FlowFacts,
-        semantics_out: Option<&mut SemanticFacts>,
-    ) {
-        let readable = self
-            .passes
-            .trees
-            .readable_text(ByteSlice::from(input.text.0))
-            .0;
-        let allocator = take_allocator(scratch);
-        let parsed = Parser::new(
-            &allocator,
-            <&str>::from(readable),
-            source_type_of(input.dialect),
-        )
-        .with_options(parse_options())
-        .parse();
-        let semantic = oxc_semantic::SemanticBuilder::new()
-            .with_check_syntax_error(semantics_out.is_some())
-            .with_build_nodes(true)
-            .with_cfg(true)
-            .build(&parsed.program);
-        match input.scope {
-            FlowScope::GraphOnly => {
-                self.passes.project_graph(&semantic.semantic, out);
-                let populated_semantics = if let Some(sem_out) = semantics_out {
-                    populate_semantics_from_return(
-                        readable,
-                        &parsed.program,
-                        &semantic,
-                        tree,
-                        &mut scratch.sorted_idents,
-                        sem_out,
-                    );
-                    true
-                } else {
-                    false
-                };
-                drop(semantic);
-                drop(parsed);
-                return_allocator(scratch, allocator);
-                if populated_semantics {
-                    clear_and_shrink_sorted_idents(scratch);
-                }
-                return;
-            }
-            FlowScope::Full => self.passes.project_graph(&semantic.semantic, out),
-            FlowScope::NodesOnly => {}
-        }
-        out.steps.clear();
-        out.members.clear();
-        scratch.flow_draft.cfg_steps.clear();
-        scratch.flow_draft.node_blocks.clear();
-        scratch.flow_draft.references.clear();
-        scratch.flow_draft.redeclarations.clear();
-        let mut semantics_target = semantics_out;
-        if let Some(sem_out) = semantics_target.as_deref_mut() {
-            draft_semantics_from_nodes(readable, &semantic, &mut scratch.flow_draft, sem_out);
-        }
-        draft_flow_nodes(&semantic.semantic, &mut scratch.flow_draft);
-        let node_count = Count::from(semantic.semantic.nodes().len());
-        drop(semantic);
-        let root = project_flow_root(&parsed.program, node_count, scratch);
-        drop(parsed);
-        return_allocator(scratch, allocator);
-        finalize_flow_positions(
-            FlowInput {
-                text: readable,
-                dialect: input.dialect,
-                scope: input.scope,
-            },
-            tree,
-            root,
-            node_count,
-            scratch,
-            out,
-            semantics_target,
-        );
     }
 }

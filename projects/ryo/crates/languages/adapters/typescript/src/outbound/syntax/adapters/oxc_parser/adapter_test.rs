@@ -1,6 +1,5 @@
 //! The `oxc_parser` adapter of the syntax port: runs the port contract and pinned standard checks.
 
-use super::adapter::SyntaxOxcParserAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::fields::types::{ChildFamily, ChildIndex, Field};
@@ -12,6 +11,7 @@ use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
+use crate::oxc_parser;
 use ryo_language::{
     Count, FileTree, Instruments, MeasurementCount, OutcomeName, PointName, TreeText as _,
     finished, writer,
@@ -138,12 +138,12 @@ fn parser<I>(
 where
     I: Instruments,
 {
-    SyntaxOxcParserAdapter::new(
+    oxc_parser(
         instruments.clone(),
         crate::domain::fields::service::FieldsService,
         crate::numbered_fields(instruments.clone()),
         ryo_language::DecodedService,
-        ryo_language::TreesService,
+        || ryo_language::TreesService,
         ryo_language::SourceTextService::owned(instruments),
     )
 }
@@ -477,12 +477,12 @@ fn check_linked_classifier() -> String {
             instruments: QuietKit,
         },
     );
-    let parser = SyntaxOxcParserAdapter::new(
+    let parser = oxc_parser(
         QuietKit,
         crate::domain::fields::service::FieldsService,
         roles,
         ryo_language::DecodedService,
-        ryo_language::TreesService,
+        || ryo_language::TreesService,
         ryo_language::SourceTextService::owned(QuietKit),
     );
     for text in ["const a = 1;", "const b = 2;"] {
@@ -501,12 +501,12 @@ fn check_linked_prefix() -> String {
     let eager = OxcPassLog::default();
     let lazy = OxcPassLog::default();
     let log = crate::fixtures::contract::QuietKit;
-    let adapter = crate::outbound::syntax::factory::oxc_parser(
+    let adapter = oxc_parser(
         log,
         crate::domain::fields::service::FieldsService,
         crate::numbered_fields(log),
         ryo_language::DecodedService,
-        ryo_language::SourceTextService::new(&lazy),
+        || ryo_language::SourceTextService::new(&lazy),
         ryo_language::SourceTextService::owned(eager.clone()),
     );
     let source = SyntaxSource(b"const pattern = /ab+/;");
@@ -517,7 +517,7 @@ fn check_linked_prefix() -> String {
         Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
     );
     let mut buffers = WalkBuffers::default();
-    let mut scratch = Default::default();
+    let mut scratch = super::types::OxcWalkScratch::default();
     if let Err(error) = adapter.read(
         source,
         dialect,

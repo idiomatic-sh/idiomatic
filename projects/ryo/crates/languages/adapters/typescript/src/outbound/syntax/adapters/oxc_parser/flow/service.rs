@@ -2,20 +2,17 @@
 //! block each node is evaluated in, drafted by the parser's node ids before the semantic pass is dropped and kept in the table by
 //! element position once the projection has written every element.
 
-use super::super::arena::service::{
-    clear_and_shrink_arena_scratch, clear_and_shrink_lazy_scratch, next_sibling, node_at,
-    node_handle, piece_ref, return_allocator, semantic_id_of, span_of, take_allocator,
-};
+use super::super::arena::service::{ArenaScratch as _, FlowArena};
 use super::super::constants::NO_INDEX;
-use super::super::semantics::service::collect_semantics;
-use super::super::types::OxcPasses;
-use super::super::types::{
-    DraftStep, FlatArena, FlowDraft, NodeIndex, OxcWalkScratch, PieceHandle, PieceRef,
-    WrittenNodePosition,
-};
+use super::super::schemas::{parse_options, source_type_of};
+use super::super::semantics::service::FlowBindings;
+use super::super::types::{DraftStep, FlowDraft, NodeIndex, OxcWalkScratch, WrittenNodePosition};
 use crate::domain::file_view::types::{FlowFacts, RedeclarationFact, ReferenceFact, SemanticFacts};
-use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::types::{FlowInput, SiblingHandle};
+use crate::outbound::syntax::types::{FlowScope, SyntaxSource};
+use oxc_parser::Parser;
+use ryo_language::ByteSlice;
+
+use crate::outbound::syntax::types::FlowInput;
 use oxc_ast::AstKind;
 use oxc_cfg::graph::Direction;
 use oxc_cfg::graph::visit::{Control, DfsEvent, EdgeRef as _, set_depth_first_search};
@@ -90,7 +87,7 @@ fn collect_flow_graph(semantic: &Semantic<'_>, out: &mut FlowFacts) {
 
 /// Drafts node-keyed CFG steps and per-node block memberships by parser `NodeId` prior to
 /// `FileTree` position translation.
-pub(in super::super) fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut FlowDraft) {
+fn draft_flow_nodes(semantic: &Semantic<'_>, draft: &mut FlowDraft) {
     let Some(cfg) = semantic.cfg() else {
         return;
     };
@@ -252,113 +249,6 @@ fn number(block: BlockNodeId) -> BlockNumber {
     BlockNumber::from(u32::try_from(block.index()).unwrap_or(u32::MAX))
 }
 
-/// Assigns `FileTree` preorder positions from `scratch.arena`, releases arena scratch, remaps
-/// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
-pub(in super::super) fn finalize_flow_positions(
-    input: FlowInput<ryo_language::NameText<'_>>,
-    tree: &FileTree<impl ryo_language::Instruments>,
-    root: NodeIndex,
-    node_count: Count,
-    scratch: &mut OxcWalkScratch,
-    out: &mut FlowFacts,
-    semantics_target: Option<&mut SemanticFacts>,
-) {
-    scratch.flow_positions.0.clear();
-    scratch
-        .flow_positions
-        .0
-        .resize(usize::from(node_count), WrittenNodePosition(NO_INDEX));
-    scratch.flow_sibling.clear();
-    let mut next_node = Position::from(0_u32);
-    assign_flow_positions(
-        &scratch.arena,
-        node_handle(root),
-        &mut scratch.flow_sibling,
-        &mut next_node,
-        &mut scratch.flow_positions.0,
-    );
-    clear_and_shrink_arena_scratch(scratch);
-    let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
-    let expected_nodes = usize::from(tree.node_count());
-    debug_assert_eq!(
-        walked_nodes, expected_nodes,
-        "lazy CFG projection node count diverged from FileTree node_count"
-    );
-    if walked_nodes != expected_nodes {
-        if input.scope == crate::outbound::syntax::types::FlowScope::Full {
-            out.blocks.clear();
-            out.edges.clear();
-        }
-        if let Some(sem_out) = semantics_target {
-            let fallback_alloc = take_allocator(scratch);
-            collect_semantics(
-                input.text,
-                input.dialect,
-                tree,
-                &fallback_alloc,
-                &mut scratch.sorted_idents,
-                sem_out,
-            );
-            return_allocator(scratch, fallback_alloc);
-        }
-        clear_and_shrink_lazy_scratch(scratch);
-        return;
-    }
-    remap_flow_and_semantics(
-        &scratch.flow_positions.0,
-        &scratch.flow_draft,
-        out,
-        semantics_target,
-    );
-    clear_and_shrink_lazy_scratch(scratch);
-}
-
-/// Assigns exact `FileTree` preorder node positions onto `positions[sem_id]` by walking `arena` in
-/// the identical `(span.start, Reverse(span.end))` child order used by `NumberedWriter`.
-fn assign_flow_positions(
-    arena: &FlatArena,
-    handle: PieceHandle,
-    sibling_buf: &mut Vec<SiblingHandle>,
-    next_node: &mut Position,
-    positions: &mut [WrittenNodePosition],
-) {
-    let Some(PieceRef::Node(node_idx)) = piece_ref(handle) else {
-        return;
-    };
-    let Some(&node) = node_at(arena, node_idx) else {
-        return;
-    };
-    if !matches!(node.kind, Kind::Node(_)) {
-        return;
-    }
-    let current = u32::from(*next_node);
-    if let Some(sem_id) = semantic_id_of(arena, node_idx)
-        && let Some(slot) = positions.get_mut(usize::try_from(sem_id.0).unwrap_or(usize::MAX))
-    {
-        *slot = WrittenNodePosition(current);
-    }
-    *next_node = Position::from(current.saturating_add(1_u32));
-    let base = sibling_buf.len();
-    let mut cur = node.first_child;
-    while cur.0 != NO_INDEX {
-        sibling_buf.push(SiblingHandle(cur.0));
-        cur = next_sibling(arena, cur);
-    }
-    if let Some(slice) = sibling_buf.get_mut(base..) {
-        slice.sort_by_key(|&raw| {
-            let span = span_of(arena, PieceHandle(raw.0));
-            (span.start, std::cmp::Reverse(span.end))
-        });
-    }
-    let count = sibling_buf.len().saturating_sub(base);
-    for idx in 0..count {
-        if let Some(&raw) = sibling_buf.get(base + idx) {
-            assign_flow_positions(arena, PieceHandle(raw.0), sibling_buf, next_node, positions);
-        }
-    }
-    sibling_buf.truncate(base);
-}
-
 /// Remaps drafted node-keyed CFG steps, memberships, and semantic facts onto finalized `FileTree`
 /// positions (`out.blocks` and `out.edges` are written directly during graph collection).
 fn remap_flow_and_semantics(
@@ -418,13 +308,36 @@ fn remap_flow_and_semantics(
     }
 }
 
-/// Project blocks and edges from an existing CFG. The enclosing `read_flow` clock includes parsing and CFG construction.
-pub(in super::super) trait OxcGraphCollection {
-    /// Project a completed control-flow graph into blocks and edges.
-    fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts);
+/// The flow pass bound to the provider's selected instruments and collaborators.
+#[derive(Clone, Debug)]
+pub(crate) struct FlowService<I, T, A, S> {
+    /// Records this pass on the linked kit.
+    instruments: I,
+    /// Reads the valid UTF-8 prefix.
+    trees: T,
+    /// Access to the projected syntax arena.
+    arena: A,
+    /// Maps Oxc bindings to the finalized tree.
+    semantics: S,
 }
-
-impl<I: ryo_language::Instruments, F, N, D, T> OxcGraphCollection for OxcPasses<I, F, N, D, T> {
+impl<I, T, A, S> FlowService<I, T, A, S>
+where
+    I: ryo_language::Instruments,
+{
+    /// Bind the pass once at the provider root.
+    pub(crate) const fn new(instruments: I, trees: T, arena: A, semantics: S) -> Self {
+        Self {
+            instruments,
+            trees,
+            arena,
+            semantics,
+        }
+    }
+}
+impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
+    FlowService<I, T, A, S>
+{
+    /// Project a completed control-flow graph into blocks and edges.
     fn project_graph(&self, semantic: &Semantic<'_>, out: &mut FlowFacts) {
         let mark = self
             .instruments
@@ -435,5 +348,161 @@ impl<I: ryo_language::Instruments, F, N, D, T> OxcGraphCollection for OxcPasses<
             )));
         collect_flow_graph(semantic, out);
         self.instruments.leave(mark, &[]);
+    }
+    /// Assigns `FileTree` preorder positions from `scratch.arena`, releases arena scratch, remaps
+    /// drafted flow/semantic records onto `out` / `semantics_target`, and clears lazy scratch.
+    fn finalize_flow_positions(
+        &self,
+        input: FlowInput<ryo_language::NameText<'_>>,
+        tree: &FileTree<impl ryo_language::Instruments>,
+        root: NodeIndex,
+
+        scratch: &mut OxcWalkScratch,
+        out: &mut FlowFacts,
+        semantics_target: Option<&mut SemanticFacts>,
+    ) {
+        let next_node = self.arena.assign_positions(scratch, root);
+        scratch.clear_and_shrink_arena_scratch();
+        let walked_nodes = usize::try_from(u32::from(next_node)).unwrap_or(usize::MAX);
+        let expected_nodes = usize::from(tree.node_count());
+        debug_assert_eq!(
+            walked_nodes, expected_nodes,
+            "lazy CFG projection node count diverged from FileTree node_count"
+        );
+        if walked_nodes != expected_nodes {
+            if input.scope == FlowScope::Full {
+                out.blocks.clear();
+                out.edges.clear();
+            }
+            if let Some(sem_out) = semantics_target {
+                let fallback_alloc = scratch.take_allocator();
+                self.semantics.collect_semantics(
+                    input.text,
+                    input.dialect,
+                    tree,
+                    &fallback_alloc,
+                    &mut scratch.sorted_idents,
+                    sem_out,
+                );
+                scratch.return_allocator(fallback_alloc);
+            }
+            scratch.clear_and_shrink_lazy_scratch();
+            return;
+        }
+        remap_flow_and_semantics(
+            &scratch.flow_positions.0,
+            &scratch.flow_draft,
+            out,
+            semantics_target,
+        );
+        scratch.clear_and_shrink_lazy_scratch();
+    }
+}
+/// Read graph, node and requested semantic facts together.
+pub(crate) trait OxcGraphCollection {
+    /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
+    fn collect_flow(
+        &self,
+        input: FlowInput<SyntaxSource<'_>>,
+        tree: &FileTree<impl ryo_language::Instruments>,
+        scratch: &mut OxcWalkScratch,
+        out: &mut FlowFacts,
+        semantics_out: Option<&mut SemanticFacts>,
+    );
+}
+impl<I: ryo_language::Instruments, T: ryo_language::Trees, A: FlowArena, S: FlowBindings>
+    OxcGraphCollection for FlowService<I, T, A, S>
+{
+    /// Lazily computes `oxc_semantic` CFG facts at `input.scope` (`GraphOnly` skips the second `FlatArena`).
+    fn collect_flow(
+        &self,
+        input: FlowInput<SyntaxSource<'_>>,
+        tree: &FileTree<impl ryo_language::Instruments>,
+        scratch: &mut OxcWalkScratch,
+        out: &mut FlowFacts,
+        semantics_out: Option<&mut SemanticFacts>,
+    ) {
+        let readable = self.trees.readable_text(ByteSlice::from(input.text.0)).0;
+        let allocator = scratch.take_allocator();
+        let parsed = Parser::new(
+            &allocator,
+            <&str>::from(readable),
+            source_type_of(input.dialect),
+        )
+        .with_options(parse_options())
+        .parse();
+        let semantic = oxc_semantic::SemanticBuilder::new()
+            .with_check_syntax_error(semantics_out.is_some())
+            .with_build_nodes(true)
+            .with_cfg(true)
+            .build(&parsed.program);
+        match input.scope {
+            FlowScope::GraphOnly => {
+                self.project_graph(&semantic.semantic, out);
+                let populated_semantics = if let Some(sem_out) = semantics_out {
+                    self.semantics.populate_semantics_from_return(
+                        readable,
+                        &parsed.program,
+                        &semantic,
+                        tree,
+                        &mut scratch.sorted_idents,
+                        sem_out,
+                    );
+                    true
+                } else {
+                    false
+                };
+                drop(semantic);
+                drop(parsed);
+                scratch.return_allocator(allocator);
+                if populated_semantics {
+                    scratch.clear_and_shrink_sorted_idents();
+                }
+                return;
+            }
+            FlowScope::Full => self.project_graph(&semantic.semantic, out),
+            FlowScope::NodesOnly => {}
+        }
+        out.steps.clear();
+        out.members.clear();
+        scratch.flow_draft.cfg_steps.clear();
+        scratch.flow_draft.node_blocks.clear();
+        scratch.flow_draft.references.clear();
+        scratch.flow_draft.redeclarations.clear();
+        let mut semantics_target = semantics_out;
+        if let Some(sem_out) = semantics_target.as_deref_mut() {
+            self.semantics.draft_semantics_from_nodes(
+                readable,
+                &semantic,
+                &mut scratch.flow_draft,
+                sem_out,
+            );
+        }
+        draft_flow_nodes(&semantic.semantic, &mut scratch.flow_draft);
+        let node_count = Count::from(semantic.semantic.nodes().len());
+        drop(semantic);
+        let root = self
+            .arena
+            .project_flow_root(&parsed.program, node_count, scratch);
+        drop(parsed);
+        scratch.return_allocator(allocator);
+        scratch.flow_positions.0.clear();
+        scratch
+            .flow_positions
+            .0
+            .resize(usize::from(node_count), WrittenNodePosition(NO_INDEX));
+        scratch.flow_sibling.clear();
+        self.finalize_flow_positions(
+            FlowInput {
+                text: readable,
+                dialect: input.dialect,
+                scope: input.scope,
+            },
+            tree,
+            root,
+            scratch,
+            out,
+            semantics_target,
+        );
     }
 }

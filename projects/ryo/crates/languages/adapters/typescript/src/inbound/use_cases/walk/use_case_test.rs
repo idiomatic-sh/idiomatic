@@ -15,9 +15,9 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
-use crate::outbound::syntax::factory::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
+use crate::oxc_parser;
 use ryo_language::FileSources as _;
 use ryo_language::walk::interface::WalkUseCase as _;
 use ryo_language::{
@@ -692,7 +692,7 @@ where
             crate::domain::fields::service::FieldsService,
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
-            ryo_language::TreesService,
+            || ryo_language::TreesService,
             ryo_language::SourceTextService::owned(QuietKit),
         ),
         reads: AtomicUsize::new(0_usize),

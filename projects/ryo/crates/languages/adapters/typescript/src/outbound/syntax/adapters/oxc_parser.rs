@@ -1,17 +1,17 @@
 //! The syntax port, implemented with `oxc_parser`.
 
 pub(crate) mod adapter;
-mod arena;
+pub(crate) mod arena;
 mod constants;
 #[cfg(test)]
 pub(crate) mod fixtures;
-mod flow;
-mod patterns;
-mod projection;
+pub(crate) mod flow;
+pub(crate) mod patterns;
+pub(crate) mod projection;
 mod schemas;
-mod semantics;
+pub(crate) mod semantics;
 pub(crate) mod types;
-mod writer;
+pub(crate) mod writer;
 
 #[cfg(test)]
 mod adapter_test;
