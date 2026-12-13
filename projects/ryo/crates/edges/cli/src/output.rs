@@ -24,6 +24,29 @@ use crate::outcome::remedy::Remedy;
 use crate::output::render::interface::{Encoded, Render};
 use crate::output::render::types::{Document, Format};
 
+/// Writes a finished [`ryo_query::RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
+/// (`Document::Lines`) form.
+#[derive(Debug)]
+pub(crate) struct RowWriter<C, I> {
+    /// The codec for stored spans and node identities.
+    cells: C,
+    /// Framing selected for this invocation.
+    document: Document,
+    /// Recorder selected by the caller.
+    kit: I,
+}
+
+impl<C, I> RowWriter<C, I> {
+    /// Bind cell interpretation and output framing once for the command.
+    pub(crate) const fn new(cells: C, document: Document, kit: I) -> Self {
+        Self {
+            cells,
+            document,
+            kit,
+        }
+    }
+}
+
 /// The `--format` switch every command flattens into its arguments, with `--json` and
 /// `-q/--quiet`, the spellings other command lines use.
 #[derive(Clone, Copy, Debug, clap::Args)]

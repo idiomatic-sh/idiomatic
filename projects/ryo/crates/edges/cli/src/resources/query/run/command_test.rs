@@ -21,6 +21,7 @@ use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::{ValidateError, ValidateReport, ValidateRequest};
 
 use super::command::{RunArguments, RunCommand, RunExecutor};
+use super::composition::report_writer;
 use super::composition::{Pool, RunSettings, build_ports};
 use super::connections::CliRefusal;
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -28,7 +29,7 @@ use crate::edge::Edge;
 use crate::languages::LanguageRegistry;
 use crate::outcome::Outcome;
 use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::{render, report_writer};
+use crate::output::render::factory::render;
 use crate::output::render::types::Format;
 use crate::resources::{CliRunner, CommandLine, command};
 

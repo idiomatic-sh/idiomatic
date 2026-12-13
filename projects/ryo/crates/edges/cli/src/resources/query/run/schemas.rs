@@ -2,7 +2,6 @@
 //! and the service's end becomes what the command reports.
 
 use crate::outcome::remedy::{Next, PASS_TEXT_REMEDY, Remedy, RemedyText};
-use crate::output::schemas::RowsSchemaError;
 use ryo_query::{MemoryBudget, MemoryBytes, RowLimit, RowsError, RunRequest};
 use ryo_ryoql::{QueryView, RyoQlQuery};
 
@@ -84,6 +83,16 @@ pub(super) fn memory(bytes: u64) -> MemoryBudget {
     })
 }
 
+/// Maps an output stream I/O failure to [`RunSchemaError`].
+#[must_use = "propagate stream write failure as RunSchemaError"]
+pub(super) fn unwritten(error: &std::io::Error) -> RunSchemaError {
+    if error.kind() == std::io::ErrorKind::BrokenPipe {
+        RunSchemaError::OutputClosed
+    } else {
+        RunSchemaError::Output(error.to_string())
+    }
+}
+
 /// Treats a closed downstream pipe (`BrokenPipe`) as a clean end; propagates any other failure.
 ///
 /// # Errors
@@ -93,15 +102,6 @@ pub(super) fn delivered(ended: Result<(), RunSchemaError>) -> Result<(), RunSche
     match ended {
         Err(RunSchemaError::OutputClosed) => Ok(()),
         other => other,
-    }
-}
-
-impl From<RowsSchemaError> for RunSchemaError {
-    fn from(error: RowsSchemaError) -> Self {
-        match error {
-            RowsSchemaError::Closed => Self::OutputClosed,
-            RowsSchemaError::Failed { reason } => Self::Output(reason),
-        }
     }
 }
 

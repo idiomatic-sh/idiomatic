@@ -660,3 +660,14 @@ where
     let worker_pool = build_pool(settings.machine, kit.clone());
     build(settings, registered, worker_pool, kit)
 }
+
+/// Bind query serialization to this invocation's framing, cell codec and instruments.
+pub(super) fn report_writer<I>(
+    document: crate::output::render::types::Document,
+    kit: I,
+) -> impl crate::output::render::interface::ReportWriter
+where
+    I: Instruments,
+{
+    crate::output::RowWriter::new(ryo_relations::CellsService, document, kit)
+}

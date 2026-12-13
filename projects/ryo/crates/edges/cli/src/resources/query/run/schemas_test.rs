@@ -4,8 +4,7 @@ use super::super::command::RunArguments;
 use super::RunSchemaError;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::output::progress::ProgressSlot;
-use crate::output::render::factory::{render, report_writer};
-use crate::output::render::interface::ReportWriter as _;
+use crate::output::render::factory::render;
 use crate::output::render::types::Format;
 
 /// What a row gives the schemas: a command line, as clap reads it, or the error a stream refuses
@@ -156,8 +155,13 @@ fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunSchemaError> {
         crate::output::render::types::Destination::Console,
         instrumentation::Off,
     );
-    let ended = report_writer(json_render.document(), instrumentation::Off)
-        .write_report(&ryo_query::RunReport::default(), Box::new(Refusing(kind)))
-        .map_err(RunSchemaError::from);
+    let ended = crate::output::written(
+        json_render.document(),
+        Box::new(Refusing(kind)),
+        |mut held| {
+            std::io::Write::write_all(&mut held, b"{}").map_err(|error| super::unwritten(&error))
+        },
+        super::unwritten,
+    );
     super::delivered(ended)
 }

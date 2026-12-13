@@ -14,8 +14,8 @@ use ryo_query::{
 use ryo_relations::{CellsService, NodeId};
 use ryo_table::{ByteSpan, NO_SPAN, Offset, RowCount};
 
-use super::{CellSchema, RowsSchema, RowsSchemaError};
-use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
+use super::{CellSchema, RowWriter};
+use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::output::render::types::Document;
 
 /// A stream the test can read back.
@@ -86,7 +86,7 @@ type Input = Offered;
 /// Empty string when output matches expected, otherwise the unexpected actual string.
 type Value = String;
 /// Why the answer could not be written.
-type Failure = RowsSchemaError;
+type Failure = std::io::ErrorKind;
 
 /// A span value from `start` to `end`.
 fn span_slot(start: u32, end: u32) -> Slot {
@@ -201,7 +201,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 1_usize,
             )
         },
-        expect: Expect::Error(RowsSchemaError::Closed),
+        expect: Expect::Error(std::io::ErrorKind::BrokenPipe),
     },
     Case {
         name: CaseName("a_stream_that_fails_fails_the_answer"),
@@ -214,10 +214,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 1_usize,
             )
         },
-        expect: Expect::Refusal(|error| match error {
-            RowsSchemaError::Failed { .. } => Selection::Matches,
-            RowsSchemaError::Closed => Selection::Differs,
-        }),
+        expect: Expect::Error(std::io::ErrorKind::StorageFull),
     },
     Case {
         name: CaseName("a_reader_that_left_before_the_flush_closes_the_answer"),
@@ -230,7 +227,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 1_usize,
             )
         },
-        expect: Expect::Error(RowsSchemaError::Closed),
+        expect: Expect::Error(std::io::ErrorKind::BrokenPipe),
     },
     Case {
         name: CaseName("a_flush_that_fails_fails_the_answer"),
@@ -243,10 +240,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 1_usize,
             )
         },
-        expect: Expect::Refusal(|error| match error {
-            RowsSchemaError::Failed { .. } => Selection::Matches,
-            RowsSchemaError::Closed => Selection::Differs,
-        }),
+        expect: Expect::Error(std::io::ErrorKind::StorageFull),
     },
 ];
 
@@ -312,8 +306,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
             }];
             report.total = RowCount::from(total);
             report.shown = RowCount::from(shown);
-            RowsSchema::new(CellsService, document, instrumentation::Off)
-                .write_report(&report, out)?;
+            RowWriter::new(CellsService, document, instrumentation::Off)
+                .write_report(&report, out)
+                .map_err(|error| error.kind())?;
             kept.lock()
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()

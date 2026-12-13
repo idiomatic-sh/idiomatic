@@ -62,6 +62,26 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecu
         self.rows_use_case.rows(request).map_err(RunRefusal::Failed)
     }
 
+    /// Buffer a whole document until encoding succeeds, or stream lines directly.
+    fn write_finished(
+        &self,
+        report: &RunReport,
+        // ignore: idiomatic.arch/no-dyn-trait - CLI presentation boundary writes to runtime-selected output stream
+        out: Box<dyn std::io::Write + Send>,
+    ) -> Result<(), RunRefusal> {
+        let writer = &self.writer;
+        crate::output::written(
+            writer.document(),
+            out,
+            |stream| {
+                writer
+                    .write_report(report, stream)
+                    .map_err(|error| super::schemas::unwritten(&error))
+            },
+            super::schemas::unwritten,
+        )
+    }
+
     /// Executes `request` once and writes the finished report to `out` in the render's framing
     /// (`Document::Whole` for JSON, `Document::Lines` for text).
     ///
@@ -78,9 +98,7 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecu
         out: Box<dyn std::io::Write + Send>,
     ) -> Result<(), RunRefusal> {
         let report = self.execute(request)?;
-        self.writer
-            .write_report(&report, out)
-            .map_err(RunRefusal::from)
+        self.write_finished(&report, out)
     }
 
     /// Executes `request` first (while progress draws cleanly without an open pager), and only
@@ -94,10 +112,7 @@ impl<U: RowsUseCase, W: crate::output::render::interface::ReportWriter> RunExecu
         };
         let mut ended = Ok(());
         let outcome = render.stream(Outcome::Success, |out| {
-            ended = self
-                .writer
-                .write_report(&report, out)
-                .map_err(RunRefusal::from);
+            ended = self.write_finished(&report, out);
         });
         match super::schemas::delivered(ended) {
             Ok(()) => outcome,
@@ -158,8 +173,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
                 return render.fail(&RunRefusal::Failed(error), Outcome::Error);
             }
         };
-        let writer =
-            crate::output::render::factory::report_writer(render.document(), self.edge.kit.clone());
+        let writer = super::composition::report_writer(render.document(), self.edge.kit.clone());
         RunExecutor::new(rows_use_case, writer, render).deliver(request)
     }
 
@@ -189,8 +203,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
             super::composition::build_rows(&settings, &self.edge.registered, self.edge.kit.clone())
                 .map_err(RunRefusal::Failed)?;
         let render = self.edge.render.as_ref();
-        let writer =
-            crate::output::render::factory::report_writer(render.document(), self.edge.kit.clone());
+        let writer = super::composition::report_writer(render.document(), self.edge.kit.clone());
         RunExecutor::new(rows_use_case, writer, render).answer(request, out)
     }
 }

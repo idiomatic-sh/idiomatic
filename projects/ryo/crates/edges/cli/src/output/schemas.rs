@@ -11,6 +11,7 @@ use ryo_query::{Cell, NodeFile, RunReport, Slot, Unread};
 use ryo_relations::{Cells, Locatedness, UNLOCATED};
 use ryo_table::RowCount;
 
+use super::RowWriter;
 use crate::output::render::types::{Document, RenderPoint};
 
 /// Between the cells of a line of text.
@@ -56,20 +57,6 @@ enum JsonKeySchema {
     Shown,
 }
 
-/// Why writing rows to the output stream failed.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum RowsSchemaError {
-    /// Whoever reads the answer stopped reading (`BrokenPipe`).
-    #[error("whoever reads the answer stopped reading")]
-    Closed,
-    /// The stream refused the bytes with an I/O failure.
-    #[error("{reason}")]
-    Failed {
-        /// Original I/O failure text.
-        reason: String,
-    },
-}
-
 /// A typed cell slot as the command line prints it, the one place a cell becomes text or JSON.
 ///
 /// As text: a file and a symbol as they are, a number in decimal, a flag as `true`/`false`, a node
@@ -84,6 +71,12 @@ struct CellSchema<'a, C> {
     slot: &'a Slot,
     /// Codec selected by the command's composition root.
     cells: &'a C,
+}
+
+impl<'a, C> From<(&'a Slot, &'a C)> for CellSchema<'a, C> {
+    fn from((slot, cells): (&'a Slot, &'a C)) -> Self {
+        Self { slot, cells }
+    }
 }
 
 impl<C: Cells> std::fmt::Display for CellSchema<'_, C> {
@@ -135,55 +128,29 @@ impl<C: Cells> serde::Serialize for CellSchema<'_, C> {
     }
 }
 
-/// Writes a finished [`RunReport`] to a stream in either JSON (`Document::Whole`) or tabular text
-/// (`Document::Lines`) form.
-#[derive(Debug)]
-pub(super) struct RowsSchema<C, I> {
-    /// The codec for stored spans and node identities.
-    cells: C,
-    /// Framing selected for this invocation.
-    document: Document,
-    /// Recorder selected by the caller.
-    kit: I,
-}
-
 impl<C: Cells, I: instrumentation::Instruments> crate::output::render::interface::ReportWriter
-    for RowsSchema<C, I>
+    for RowWriter<C, I>
 {
+    fn document(&self) -> Document {
+        self.document
+    }
+
     fn write_report(
         &self,
         report: &RunReport,
-        out: Box<dyn std::io::Write + Send>,
-    ) -> Result<(), RowsSchemaError> {
+        mut stream: impl std::io::Write,
+    ) -> std::io::Result<()> {
         self.kit.measure(RenderPoint::Rows.into(), || {
-            super::written(
-                self.document,
-                out,
-                |mut stream| {
-                    let written = match self.document {
-                        Document::Whole => self.write_json(report, &mut stream),
-                        Document::Lines => self.write_text(report, &mut stream),
-                    };
-                    written
-                        .and_then(|()| std::io::Write::flush(&mut stream))
-                        .map_err(|error| map_io_error(&error))
-                },
-                map_io_error,
-            )
+            match self.document {
+                Document::Whole => self.write_json(report, &mut stream),
+                Document::Lines => self.write_text(report, &mut stream),
+            }?;
+            stream.flush()
         })
     }
 }
 
-impl<C: Cells, I> RowsSchema<C, I> {
-    /// Bind cell interpretation and output framing once for the command.
-    pub(super) const fn new(cells: C, document: Document, kit: I) -> Self {
-        Self {
-            cells,
-            document,
-            kit,
-        }
-    }
-
+impl<C: Cells, I> RowWriter<C, I> {
     /// Writes `report` as one compact JSON document.
     fn write_json(&self, report: &RunReport, mut out: impl std::io::Write) -> std::io::Result<()> {
         let names: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
@@ -203,13 +170,7 @@ impl<C: Cells, I> RowsSchema<C, I> {
                 if cell_index > 0_usize {
                     out.write_all(COMMA)?;
                 }
-                serde_json::to_writer(
-                    &mut out,
-                    &CellSchema {
-                        slot,
-                        cells: &self.cells,
-                    },
-                )?;
+                serde_json::to_writer(&mut out, &CellSchema::from((slot, &self.cells)))?;
             }
             out.write_all(CLOSE)?;
         }
@@ -237,14 +198,7 @@ impl<C: Cells, I> RowsSchema<C, I> {
         for row in &report.rows {
             for (place, slot) in row.cells.iter().enumerate() {
                 out.write_all(if place == 0_usize { NEWLINE } else { TAB })?;
-                write!(
-                    out,
-                    "{}",
-                    CellSchema {
-                        slot,
-                        cells: &self.cells
-                    }
-                )?;
+                write!(out, "{}", CellSchema::from((slot, &self.cells)))?;
             }
         }
         if usize::from(report.shown) < usize::from(report.total) {
@@ -259,17 +213,6 @@ impl<C: Cells, I> RowsSchema<C, I> {
             out.write_all(unread_line(file).as_bytes())?;
         }
         out.write_all(NEWLINE)
-    }
-}
-
-/// Maps an I/O write/flush error to [`RowsSchemaError`].
-fn map_io_error(error: &std::io::Error) -> RowsSchemaError {
-    if error.kind() == std::io::ErrorKind::BrokenPipe {
-        RowsSchemaError::Closed
-    } else {
-        RowsSchemaError::Failed {
-            reason: error.to_string(),
-        }
     }
 }
 

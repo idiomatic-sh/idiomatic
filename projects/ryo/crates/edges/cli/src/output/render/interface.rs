@@ -52,14 +52,17 @@ pub(crate) trait Render: Send + Sync {
 
 /// Encode a completed query using the framing and cell codec selected at composition.
 pub(crate) trait ReportWriter {
-    /// Write and flush the report. A failed JSON encoding must leave no partial document.
+    /// Framing required by this encoder.
+    fn document(&self) -> Document;
+
+    /// Encode a report into the prepared stream and flush it.
     ///
     /// # Errors
     ///
-    /// Distinguishes a closed pipe from other output failures.
+    /// Propagates encoding, writing and flushing failures.
     fn write_report(
         &self,
         report: &ryo_query::RunReport,
-        out: Box<dyn std::io::Write + Send>,
-    ) -> Result<(), crate::output::schemas::RowsSchemaError>;
+        stream: impl std::io::Write,
+    ) -> std::io::Result<()>;
 }
