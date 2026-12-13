@@ -68,7 +68,6 @@ workload = "Django Ruff gate (413 rules). LOG009 with 12 transitive fragments pl
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
-"plan.expansion.decode-arguments" = 1
 "plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
@@ -288,7 +287,7 @@ sha256 = "ac7f61a35b9cd5a627fbae1e38cbf7e87736842ed5f3e9dd7a4a95e5f6bd713c"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "6b939e8b826abff75a57004345e83a7872c95765d3aabf5214164ba85fb6456b"
+sha256 = "79e11e7efcd7ab00a7a2956a9e10c4294200e89f9c832c95be301ae9b495718b"
 
 [[files]]
 path = "fragments/directive-active-file.ryoql"
@@ -1767,32 +1766,7 @@ point = "ryo_plan::typing::concepts::patterns::service::type_replace"
 calls = 7
 counts = {}
 
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
-calls = 1
-counts = {}
-
 [expected_outputs]
-"plan.expansion.decode-arguments" = ["decoded-arguments"]
 "plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]
