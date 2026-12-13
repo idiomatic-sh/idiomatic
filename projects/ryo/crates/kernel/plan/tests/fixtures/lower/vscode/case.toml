@@ -68,6 +68,7 @@ workload = "VS Code Oxlint gate (96 rules). oxc.bad-match-all-arg with 5 transit
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
+"plan.expansion.decode-arguments" = 1
 "plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
@@ -291,7 +292,7 @@ sha256 = "373e7c29a1750f309afcefd1e058215d0dfd8ae8c50e80317eb049ad018b4af2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "8d4849dbaf260143629c8dbbb6a3e688b743943da90e00a84ab73069283a0632"
+sha256 = "97f6f75c5250594d437db794431cb4ff8fac079512ec9c510208941b257e2f5a"
 
 [[files]]
 path = "fragments/constant-values.ryoql"
@@ -1694,7 +1695,32 @@ point = "ryo_plan::typing::concepts::patterns::service::type_replace"
 calls = 6
 counts = {}
 
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "plan.expansion.decode-arguments"
+point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"plan.expansion.decode-arguments" = ["decoded-arguments"]
 "plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]

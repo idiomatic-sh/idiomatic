@@ -2,8 +2,11 @@
 
 use crate::expansion::concepts::arguments::interface::ReadArguments;
 use crate::expansion::concepts::operators::interface::BuildOperatorCall;
-use crate::expansion::concepts::state::types::ArgKeyRef;
-use crate::expansion::concepts::state::types::{LoweredArg, OperatorSpelling};
+use crate::expansion::concepts::parsers::interface::ParseArguments;
+use crate::expansion::concepts::state::types::{
+    ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
+};
+use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 use crate::expansion::constants::{
     ARG_AFTER, ARG_BEFORE, ARG_COLUMN, ARG_COLUMNS, ARG_COUNT, ARG_DESTINATION, ARG_DIGEST,
     ARG_DISTINCT, ARG_DOMAIN, ARG_EDGE, ARG_EDGES, ARG_FROM, ARG_KEYS, ARG_LATTICE, ARG_LEFT,
@@ -11,21 +14,16 @@ use crate::expansion::constants::{
     ARG_RELATION, ARG_RIGHT, ARG_RIGHT_ON, ARG_RIGHT_ORDER, ARG_ROOT, ARG_SETS, ARG_SOURCE,
     ARG_STATE, ARG_STEP, ARG_TEXT, ARG_UPPER, ARG_WORD,
 };
-use crate::lower::types::PlanLoweringError;
-use crate::lower::types::WrittenText;
+use crate::lower::types::{PlanLoweringError, WrittenText};
 use instrumentation::Instruments;
 use ryo_operators::{
     AntijoinArguments, AsOfArguments, AxisArguments, CountedRows, CyclesArguments, ExistsMark,
     ExtendArguments, GroupCountArguments, GroupDigestArguments, GroupOrdinalArguments,
-    OperatorName, OptionalColumn, OrderArguments, OrderedDfsArguments, OrderedMatchArguments,
-    ProjectArguments, RankArguments, RowsArguments, SetArguments, SharedRows, StepInputs,
-    UnionArguments, WordsArguments, WorklistArguments,
+    OperatorCall, OperatorLookup, OperatorName, OptionalColumn, OrderArguments,
+    OrderedDfsArguments, OrderedMatchArguments, ProjectArguments, RankArguments, RowsArguments,
+    SetArguments, SharedRows, StepInputs, StepNumber, UnionArguments, WordsArguments,
+    WorklistArguments,
 };
-use ryo_operators::{OperatorCall, OperatorLookup, StepNumber};
-
-use crate::expansion::concepts::parsers::interface::ParseArguments;
-use crate::expansion::concepts::state::types::{GivenArgPresence, GivenArgs};
-use crate::expansion::concepts::text_ops::interface::BuildTextCall;
 
 /// Build typed operator calls and reject unconsumed arguments.
 #[derive(Debug)]
@@ -44,7 +42,7 @@ impl<A: ReadArguments, P: ParseArguments, T: BuildTextCall, I: Instruments>
     OperatorsService<A, P, T, I>
 {
     /// Bind the selected collaborators and recorder for expansion.
-    #[must_use]
+    #[must_use = "The selected recorder is only used when the service runs."]
     pub const fn new(arguments: A, parsers: P, text: T, instruments: I) -> Self {
         Self {
             arguments,

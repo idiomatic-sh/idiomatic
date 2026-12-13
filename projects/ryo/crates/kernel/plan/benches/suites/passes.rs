@@ -91,7 +91,7 @@ pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, Repl
     let runner = LowerService::<CaptureEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: crate::suites::expansion(
+        expand: crate::suites::build_expansion(
             CatalogService,
             OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,

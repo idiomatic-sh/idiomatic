@@ -5,9 +5,14 @@ use crate::cases::{
 };
 use crate::lower::interface::Lower as _;
 use crate::lower::types::{LowerRequest, PackPrograms, RuleContext, RuleId, WrittenText};
+use crate::{ArgKeyRef, GivenArgPresence, GivenArgs, PlanLoweringError};
+use instrumentation::Instruments as _;
 use ryo_operators::{
-    ConstantEntry, ConstantEntryKey, LiteralText, OperatorCall, ParameterName, PlanConstant,
+    AsOfBound, CaptureSeparator, ConstantEntry, ConstantEntryKey, ConstantRow, Direction,
+    EdgeArguments, ExtendedValue, GroupOrderArguments, LiteralText, OperatorCall, OptionalColumn,
+    OrderComparison, OutputColumn, ParameterName, PlanConstant, StepNumber, WholeNumber,
 };
+use ryo_table::ColumnName;
 use std::collections::BTreeMap;
 
 fn pack_with_param(
@@ -261,7 +266,6 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
     use crate::expansion::interface::{Expand as _, ExpandRequest};
     use crate::expansion::service::calls;
     use crate::expansion::types::ExpandedFailure;
-    use crate::lower::types::PlanLoweringError;
     use instrumentation::Off;
     use ryo_operators::OperatorCatalogService;
     use ryo_relations::CatalogService;
@@ -333,22 +337,152 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
     );
 }
 
-/// Observe actual capture decoding without changing the parser's result.
-struct RecordingCaptures<P> {
-    parser: P,
-    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+/// Record the argument operations reached by the real builders.
+#[derive(Clone)]
+struct Observed<T> {
+    inner: T,
+    log: crate::cases::TestEventLog,
 }
 
-impl<P: crate::ParseCaptures> crate::ParseCaptures for RecordingCaptures<P> {
+impl<T: crate::ReadArguments> crate::ReadArguments for Observed<T> {
+    fn arg_err(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> PlanLoweringError {
+        self.inner.arg_err(given, name)
+    }
+    fn has_arg(&self, given: &GivenArgs<'_>, name: ArgKeyRef<'_>) -> GivenArgPresence {
+        self.inner.has_arg(given, name)
+    }
+    fn take_step(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<StepNumber, PlanLoweringError> {
+        self.log.measure("fixture.take_step".into(), || {
+            self.inner.take_step(given, name)
+        })
+    }
+    fn take_constant(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<PlanConstant, PlanLoweringError> {
+        self.log.measure("fixture.take_constant".into(), || {
+            self.inner.take_constant(given, name)
+        })
+    }
+    fn require_text(
+        &self,
+        given: &GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+        constant: PlanConstant,
+    ) -> Result<LiteralText, PlanLoweringError> {
+        self.inner.require_text(given, name, constant)
+    }
+    fn take_text(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<LiteralText, PlanLoweringError> {
+        self.inner.take_text(given, name)
+    }
+    fn take_capture_separator(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<CaptureSeparator, PlanLoweringError> {
+        self.inner.take_capture_separator(given, name)
+    }
+    fn take_column(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<ColumnName, PlanLoweringError> {
+        self.inner.take_column(given, name)
+    }
+    fn take_optional_column(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<OptionalColumn, PlanLoweringError> {
+        self.inner.take_optional_column(given, name)
+    }
+    fn take_texts(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<Vec<LiteralText>, PlanLoweringError> {
+        self.inner.take_texts(given, name)
+    }
+    fn take_columns(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<Vec<ColumnName>, PlanLoweringError> {
+        self.log.measure("fixture.take_columns".into(), || {
+            self.inner.take_columns(given, name)
+        })
+    }
+    fn take_whole(
+        &self,
+        given: &mut GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+    ) -> Result<WholeNumber, PlanLoweringError> {
+        self.inner.take_whole(given, name)
+    }
+}
+
+impl<T: crate::ParseArguments> crate::ParseArguments for Observed<T> {
+    fn take_direction(&self, given: &mut GivenArgs<'_>) -> Result<Direction, PlanLoweringError> {
+        self.inner.take_direction(given)
+    }
+    fn take_bound(&self, given: &mut GivenArgs<'_>) -> Result<AsOfBound, PlanLoweringError> {
+        self.inner.take_bound(given)
+    }
+    fn take_output_columns(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<OutputColumn>, PlanLoweringError> {
+        self.inner.take_output_columns(given)
+    }
+    fn take_extended_values(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<ExtendedValue>, PlanLoweringError> {
+        self.inner.take_extended_values(given)
+    }
+    fn take_constant_rows(
+        &self,
+        given: &mut GivenArgs<'_>,
+        columns: &[ColumnName],
+    ) -> Result<Vec<ConstantRow>, PlanLoweringError> {
+        self.log.measure("fixture.take_constant_rows".into(), || {
+            self.inner.take_constant_rows(given, columns)
+        })
+    }
+    fn take_edges(&self, given: &mut GivenArgs<'_>) -> Result<EdgeArguments, PlanLoweringError> {
+        self.inner.take_edges(given)
+    }
+    fn take_group_order(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<GroupOrderArguments, PlanLoweringError> {
+        self.inner.take_group_order(given)
+    }
+    fn take_order_by(
+        &self,
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<OrderComparison>, PlanLoweringError> {
+        self.inner.take_order_by(given)
+    }
+}
+
+impl<T: crate::ParseCaptures> crate::ParseCaptures for Observed<T> {
     fn take_capture_texts(
         &self,
-        given: &mut crate::GivenArgs<'_>,
-    ) -> Result<Vec<ryo_operators::CapturedText>, crate::PlanLoweringError> {
-        let parsed = self.parser.take_capture_texts(given)?;
-        let _previous = self
-            .calls
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Ok(parsed)
+        given: &mut GivenArgs<'_>,
+    ) -> Result<Vec<ryo_operators::CapturedText>, PlanLoweringError> {
+        self.log.measure("fixture.take_capture_texts".into(), || {
+            self.inner.take_capture_texts(given)
+        })
     }
 }
 
@@ -362,8 +496,6 @@ fn expansion_uses_the_selected_capture_parser_for_source_matches() {
     };
     use ryo_operators::{OperatorCatalogService, OperatorItems};
     use ryo_relations::CatalogService;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     let pack = single_pack(
         "matches",
@@ -372,14 +504,20 @@ let sm = source-matches(from=a, span="span", pattern="(?P<name>todo)", output="h
 emit sm subject "file" key("span");"#,
     );
     let log = TestEventLog::default();
-    let observed = Arc::new(AtomicUsize::new(0));
     let arguments = ArgumentsService::new(log.clone());
     let parsers = ParsersService::new(arguments.clone(), log.clone());
-    let captures = RecordingCaptures {
-        parser: parsers.clone(),
-        calls: Arc::clone(&observed),
+    let captures = Observed {
+        inner: parsers.clone(),
+        log: log.clone(),
     };
-    let text = TextOpsService::new(arguments.clone(), captures, log.clone());
+    let text = TextOpsService::new(
+        Observed {
+            inner: arguments.clone(),
+            log: log.clone(),
+        },
+        captures,
+        log.clone(),
+    );
     let builders = OperatorsService::new(arguments.clone(), parsers, text, log.clone());
     let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
     let service = ExpansionService::new(CatalogService, catalog, arguments, builders, log.clone());
@@ -398,13 +536,98 @@ emit sm subject "file" key("span");"#,
     };
     assert_eq!(capture.group.as_ref(), "name");
     assert_eq!(capture.output.as_ref(), "matched");
-    assert_eq!(observed.load(Ordering::Relaxed), 1);
     for point in [
+        "fixture.take_capture_texts",
+        "fixture.take_step",
         "ryo_plan::expansion::concepts::arguments::service::deduplicate_args",
         "ryo_plan::expansion::concepts::operators::service::build_operator_call",
         "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call",
     ] {
         assert_eq!(count_enters(&log.events(), point), 1, "{point}");
         assert_eq!(count_leaves(&log.events(), point), 1, "{point}");
+    }
+}
+
+#[test]
+fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
+    use crate::cases::{TestEventLog, count_enters, count_leaves};
+    use crate::expansion::service::calls;
+    use crate::{
+        ArgumentsService, Expand as _, ExpandRequest, ExpandedFailure, ExpansionService,
+        OperatorsService, ParsersService, TextOpsService,
+    };
+    use ryo_operators::{OperatorCatalogService, OperatorItems};
+    use ryo_relations::CatalogService;
+
+    let log = TestEventLog::default();
+    let arguments = ArgumentsService::new(log.clone());
+    let reader = Observed {
+        inner: arguments.clone(),
+        log: log.clone(),
+    };
+    let parsers = ParsersService::new(reader.clone(), log.clone());
+    let text = TextOpsService::new(reader.clone(), parsers.clone(), log.clone());
+    let structured = Observed {
+        inner: parsers,
+        log: log.clone(),
+    };
+    let builders = OperatorsService::new(reader, structured, text, log.clone());
+    let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
+    let service = ExpansionService::new(CatalogService, catalog, arguments, builders, log.clone());
+    let pack = PackPrograms {
+        rules: vec![
+            pack_rule(
+                0,
+                "valid",
+                r#"let r = rows(from=[["west","east"]], columns=["a","b"]); emit r subject "a" key("b");"#,
+            ),
+            pack_rule(
+                1,
+                "invalid",
+                r#"let r = rows(from=[["short"]], columns=["a","b"]); emit r subject "a" key("b");"#,
+            ),
+        ],
+        fragments: parse_modules(&[]),
+    };
+    let expanded = service.expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
+    let [OperatorCall::Rows(rows)] = calls(&expanded.steps) else {
+        panic!("expected one admitted rows call")
+    };
+    let result = ryo_operators::operator_catalog::service::arguments(rows);
+    assert_eq!(
+        result
+            .columns
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>(),
+        ["a", "b"]
+    );
+    assert_eq!(
+        result.rows[0]
+            .cells
+            .iter()
+            .map(AsRef::as_ref)
+            .collect::<Vec<&str>>(),
+        ["west", "east"]
+    );
+    let [refusal] = expanded.unplanned.as_slice() else {
+        panic!("expected a refusal for the short row")
+    };
+    assert!(
+        matches!(&refusal.failure,ExpandedFailure::Lowering(PlanLoweringError::OperatorArgument{operator,argument}) if operator.as_ref()=="rows" && argument.as_ref()=="from")
+    );
+    for point in [
+        "fixture.take_columns",
+        "fixture.take_constant_rows",
+        "fixture.take_constant",
+        "ryo_plan::expansion::concepts::parsers::service::take_constant_rows",
+    ] {
+        assert_eq!(count_enters(&log.events(), point), 2, "{point}");
+        assert_eq!(count_leaves(&log.events(), point), 2, "{point}");
     }
 }

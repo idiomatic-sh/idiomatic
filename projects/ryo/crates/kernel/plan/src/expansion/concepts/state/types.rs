@@ -128,7 +128,11 @@ pub enum LoweredArgValue {
     Constant(PlanConstant),
 }
 
-/// Mutable operator argument bag consumed one field at a time.
+/// Mutable operator argument bag shared with the selected readers and parsers.
+///
+/// Readers remove each consumed value from `arguments`. Preserve `operator` for
+/// diagnostics and `written_inputs` for operators whose input order matters.
+/// The builder rejects any arguments left over after constructing a call.
 #[derive(Debug)]
 pub struct GivenArgs<'a> {
     /// Operator name for refusal diagnostics.

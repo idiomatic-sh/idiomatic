@@ -1,6 +1,6 @@
 //! Expansion service: lowers a pack's rules and fragments into numbered, hash-consed steps.
 
-use crate::expansion::concepts::arguments::interface::DeduplicateArguments;
+use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
 use crate::expansion::concepts::filters::service::{
     SelectConditions, lower_constant, lower_selected_columns,
 };

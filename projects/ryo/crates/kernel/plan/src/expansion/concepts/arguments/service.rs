@@ -1,14 +1,17 @@
 //! Resolve repeated arguments and consume typed values by name.
 
-use crate::expansion::concepts::arguments::interface::{DeduplicateArguments, ReadArguments};
+use crate::expansion::concepts::arguments::interface::ReadArguments;
+use crate::expansion::concepts::deduplication::interface::DeduplicateArguments;
 use crate::expansion::concepts::state::service::arg_key_ref;
-use crate::expansion::concepts::state::types::LoweredArgValue;
-use crate::expansion::concepts::state::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
-use crate::lower::types::PlanLoweringError;
-use crate::lower::types::WrittenText;
+use crate::expansion::concepts::state::types::{
+    ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgValue,
+};
+use crate::lower::types::{PlanLoweringError, WrittenText};
 use instrumentation::Instruments;
-use ryo_operators::PlanNumber;
-use ryo_operators::{LiteralText, OptionalColumn, PlanConstant, StepNumber, WholeNumber};
+use ryo_operators::{
+    CaptureSeparator, LiteralText, OptionalColumn, PlanConstant, PlanNumber, StepNumber,
+    WholeNumber,
+};
 use ryo_ryoql::Argument;
 use ryo_ryoql::syntax::service::argument_name_text;
 use ryo_table::ColumnName;
@@ -21,8 +24,8 @@ pub struct ArgumentsService<I> {
 }
 
 impl<I: Instruments> ArgumentsService<I> {
-    /// Bind the selected collaborators and recorder for expansion.
-    #[must_use]
+    /// Bind argument resolution to the selected recorder.
+    #[must_use = "The selected recorder is only used when the service runs."]
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
@@ -83,13 +86,18 @@ impl<I: Instruments> ReadArguments for ArgumentsService<I> {
             Some(LoweredArgValue::Step(_)) | None => Err(self.arg_err(given, name)),
         }
     }
-    fn as_text(&self, constant: PlanConstant) -> Option<LiteralText> {
+    fn require_text(
+        &self,
+        given: &GivenArgs<'_>,
+        name: ArgKeyRef<'_>,
+        constant: PlanConstant,
+    ) -> Result<LiteralText, PlanLoweringError> {
         match constant {
-            PlanConstant::Text(text) => Some(text),
+            PlanConstant::Text(text) => Ok(text),
             PlanConstant::Number(_)
             | PlanConstant::List(_)
             | PlanConstant::Map(_)
-            | PlanConstant::Absent => None,
+            | PlanConstant::Absent => Err(self.arg_err(given, name)),
         }
     }
     fn take_text(
@@ -98,17 +106,18 @@ impl<I: Instruments> ReadArguments for ArgumentsService<I> {
         name: ArgKeyRef<'_>,
     ) -> Result<LiteralText, PlanLoweringError> {
         let constant = self.take_constant(given, name)?;
-        self.as_text(constant)
-            .ok_or_else(|| self.arg_err(given, name))
+        self.require_text(given, name, constant)
     }
-    fn take_optional_text(
+    fn take_capture_separator(
         &self,
         given: &mut GivenArgs<'_>,
         name: ArgKeyRef<'_>,
-    ) -> Result<Option<LiteralText>, PlanLoweringError> {
+    ) -> Result<CaptureSeparator, PlanLoweringError> {
         match self.has_arg(given, name) {
-            GivenArgPresence::Present => Ok(Some(self.take_text(given, name)?)),
-            GivenArgPresence::Absent => Ok(None),
+            GivenArgPresence::Present => {
+                Ok(CaptureSeparator::Written(self.take_text(given, name)?))
+            }
+            GivenArgPresence::Absent => Ok(CaptureSeparator::Unwritten),
         }
     }
     fn take_column(
@@ -141,7 +150,7 @@ impl<I: Instruments> ReadArguments for ArgumentsService<I> {
         };
         items
             .into_iter()
-            .map(|item| self.as_text(item).ok_or_else(|| self.arg_err(given, name)))
+            .map(|item| self.require_text(given, name, item))
             .collect()
     }
     fn take_columns(

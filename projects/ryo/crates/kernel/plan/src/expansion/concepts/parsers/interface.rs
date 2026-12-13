@@ -3,8 +3,8 @@
 use crate::expansion::concepts::state::types::GivenArgs;
 use crate::lower::types::PlanLoweringError;
 use ryo_operators::{
-    AsOfBound, CapturedText, ConstantRow, Direction, EdgeArguments, ExtendedValue,
-    GroupOrderArguments, OrderComparison, OutputColumn,
+    AsOfBound, ConstantRow, Direction, EdgeArguments, ExtendedValue, GroupOrderArguments,
+    OrderComparison, OutputColumn,
 };
 use ryo_table::ColumnName;
 
@@ -74,17 +74,4 @@ pub trait ParseArguments: Send + Sync {
         &self,
         given: &mut GivenArgs<'_>,
     ) -> Result<Vec<OrderComparison>, PlanLoweringError>;
-}
-
-/// Parse capture bindings for source matching.
-pub trait ParseCaptures: Send + Sync {
-    /// Take `source-matches`'s optional `capture-texts` map.
-    ///
-    /// # Errors
-    ///
-    /// Returns the operator and argument that failed validation.
-    fn take_capture_texts(
-        &self,
-        given: &mut GivenArgs<'_>,
-    ) -> Result<Vec<CapturedText>, PlanLoweringError>;
 }
