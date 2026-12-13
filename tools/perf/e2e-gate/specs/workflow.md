@@ -2,12 +2,13 @@
 
 This example keeps weighing private to Atlas. See [external composition](composition.md) for the verified split that lets the final caller replace the whole weighing service as well as its source.
 
-The workflow crate composes `idiomatic.arch/nu-hex`. In an isolated workspace with the spec registered at `workflows/{workflow}`, name the inbound operation and the application service independently. Select the domain features and generate their complete roles. The filled tree includes the application’s own types and errors.
+The workflow crate composes `idiomatic.arch/nu-hex`. From the Ryo workspace root, name the operation, service, port and implementation. Scaffold each nested role at its discovered directory. The names are independent. These commands generate a skeleton with required slots for your domain and dependencies.
 
 ```sh
-tm scaffold idiomatic.arch/nu-hex --at workflows/atlas --set application=weigh --set use-case=plan --set port=archive
-tm scaffold idiomatic.arch/application-service --at workflows/atlas/src/application/weigh
-tm scaffold idiomatic.arch/use-case --at workflows/atlas/src/inbound/use_cases/plan
+tm scaffold idiomatic.ryo/workflow-crate --at crates/workflows/atlas --set use-case=plan --set application=weigh --set port=archive --set implementation=positional
+tm scaffold idiomatic.arch/port --at crates/workflows/atlas/src/outbound/archive --set implementation=positional
+tm scaffold idiomatic.arch/use-case --at crates/workflows/atlas/src/inbound/use_cases/plan
+tm scaffold idiomatic.arch/application-service --at crates/workflows/atlas/src/application/weigh
 ```
 
 ```text
@@ -49,7 +50,7 @@ workflows/atlas
 
 The entry point is `atlas::factory::new`. The caller supplies an archive client implementing `Read + Seek`, its starting offset and an instrumentation kit. The public factory calls three component factories in order. The positional adapter receives the client, converted offset and kit. Weigh receives the archive port and kit. Plan receives the weighing operation and kit. Each factory returns an opaque implementation of its contract. The instrumentation contract requires `Clone`, so the first two constructors receive clones of the caller’s kit. The caller keeps the returned `impl PlanUseCase` and supplies a record identifier on each call.
 
-The application and inbound operation can have different names. Add `pub(crate) mod types;`, `pub(crate) mod errors;` and `pub(crate) mod interface;` to `src/application/weigh.rs`. Keep `application` and `outbound` private in the library root.
+The application and inbound operation can have different names. Add `pub(crate) mod types;` and `pub(crate) mod errors;` to `src/application/weigh.rs`. Keep `application` and `outbound` private in the library root.
 
 Compile the fixture trees only in test builds. The inbound cases depend on the shared runner, and the archive fixtures use the development dependency `tempfile`.
 
@@ -72,17 +73,7 @@ pub(crate) mod fixtures;
 
 ## Outbound port and adapter
 
-The workflow discovers ports and adapters from their directories. Run these commands from the workspace root.
-
-```sh
-tm scaffold idiomatic.arch/port/interface --at workflows/atlas/src/outbound/archive
-tm scaffold idiomatic.arch/adapter --at workflows/atlas/src/outbound/archive/adapters/positional
-tm scaffold adapter-module --at workflows/atlas/src/outbound/archive --set implementation=positional
-tm scaffold idiomatic.arch/port/adapters --at workflows/atlas/src/outbound/archive
-tm scaffold port --at workflows/atlas/src/outbound/archive
-tm scaffold port-module --at workflows/atlas --set port=archive
-tm scaffold outbound --at workflows/atlas --set port=archive
-```
+The port command above generates the implementation and its adapter module. Additional siblings need a declaration in an existing module list. A second scaffold preserves edits.
 
 ```text
 src/outbound/archive/
