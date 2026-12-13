@@ -30,16 +30,20 @@ where
     // All deferred passes read from the same selected source reader.
     let lazy = std::sync::Arc::new(lazy);
     let arena = ArenaService::new(instruments.clone());
+    let semantics = std::sync::Arc::new(SemanticsService::new(
+        instruments.clone(),
+        std::sync::Arc::clone(&lazy),
+    ));
     let passes = ParserPasses {
         flow: OxcFlowService::new(
             instruments.clone(),
             std::sync::Arc::clone(&lazy),
             arena.clone(),
-            SemanticsService::new(instruments.clone(), std::sync::Arc::clone(&lazy)),
+            std::sync::Arc::clone(&semantics),
         ),
         projection: ProjectionService::new(instruments.clone(), arena.clone()),
         writer: OxcWriterService::new(instruments.clone(), fields, roles, decoded, arena.clone()),
-        semantics: SemanticsService::new(instruments.clone(), std::sync::Arc::clone(&lazy)),
+        semantics,
         patterns: OxcPatternsService::new(instruments.clone(), lazy),
         arena,
     };

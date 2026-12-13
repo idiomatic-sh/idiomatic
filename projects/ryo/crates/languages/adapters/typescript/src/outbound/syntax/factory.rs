@@ -1,4 +1,6 @@
-//! Builds the Oxc adapter from the passes selected by the provider root.
+//! Only the provider composition root and its test equivalents call this factory.
+//! They supply every pass and select its lifetime and instruments.
+
 use super::adapters::oxc_parser::adapter::SyntaxOxcParserAdapter;
 use super::adapters::oxc_parser::arena::service::SyntaxArena;
 use super::adapters::oxc_parser::flow::service::OxcGraphCollection;

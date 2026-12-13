@@ -315,7 +315,7 @@ pub(crate) struct OxcFlowService<I, T, A, S> {
     /// Access to the projected syntax arena.
     arena: A,
     /// Maps Oxc bindings to the finalized tree.
-    semantics: S,
+    semantics: std::sync::Arc<S>,
 }
 
 impl<I, T, A, S> OxcFlowService<I, T, A, S>
@@ -327,7 +327,7 @@ where
         instruments: I,
         trees: std::sync::Arc<T>,
         arena: A,
-        semantics: S,
+        semantics: std::sync::Arc<S>,
     ) -> Self {
         Self {
             instruments,

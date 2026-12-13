@@ -1,7 +1,8 @@
 //! The syntax port, implemented with `oxc_parser`.
 //!
 //! `OxcPasses.*` names are stable measurement identifiers shared with replay captures.
-//! The provider wiring tests pin their full paths and nesting across the six passes.
+//! The `check_piggybacked_semantics` and `check_flow_passes` cases pin the paths.
+//! The `check_root_prefix` case verifies the nesting of the corresponding spans.
 
 pub(crate) mod adapter;
 pub(crate) mod arena;

@@ -783,20 +783,22 @@ fn check_placement() -> String {
     let seen = Mutex::new(Vec::new());
     let arena = ArenaService::new(QuietKit);
     let lazy = Arc::new(ryo_language::TreesService);
-    let semantics = SemanticsService::new(QuietKit, Arc::clone(&lazy));
+    let semantics = Arc::new(SemanticsService::new(QuietKit, Arc::clone(&lazy)));
+    let writer_log = OxcPassLog::default();
+    let mapped = std::sync::atomic::AtomicUsize::new(0);
     let passes = ParserPasses {
         arena: arena.clone(),
         flow: OxcFlowService::new(
             QuietKit,
             Arc::clone(&lazy),
-            arena.clone(),
-            semantics.clone(),
+            CommentFlowArena(&mapped),
+            Arc::clone(&semantics),
         ),
         patterns: OxcPatternsService::new(QuietKit, lazy),
         projection: ProjectionService::new(QuietKit, FlatPlacement(&seen)),
         semantics,
         writer: OxcWriterService::new(
-            QuietKit,
+            writer_log.clone(),
             crate::domain::fields::service::FieldsService::new(QuietKit),
             crate::numbered_fields(QuietKit),
             ryo_language::DecodedService,
@@ -808,6 +810,12 @@ fn check_placement() -> String {
     for comment in ["/* one */", "/* two */"] {
         let source = format!("{comment} ;");
         let elements = elements_of(&adapter, &source);
+        assert_eq!(
+            writer_log.completed(),
+            [PointName::from(
+                "ryo_typescript::outbound::syntax::adapters::oxc_parser::writer::service::OxcPasses.write_tree"
+            )]
+        );
         assert_eq!(
             *seen.lock().unwrap(),
             [
@@ -830,5 +838,59 @@ fn check_placement() -> String {
             ]
         );
     }
+    let source = SyntaxSource(b"/* flow */");
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
+    let mut output = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT + PatternNode::COUNT),
+    );
+    let mut scratch = Default::default();
+    let mut buffers = WalkBuffers::default();
+    let dialect = Dialect::TypeScript;
+    adapter
+        .read(source, dialect, &mut output, &mut buffers, &mut scratch)
+        .expect("read comment");
+    adapter.read_flow(
+        FlowInput {
+            text: source,
+            dialect,
+            scope: FlowScope::Full,
+        },
+        finished(&mut output),
+        &mut scratch,
+        &mut buffers.flow,
+        Some(&mut buffers.semantics),
+    );
+    assert_eq!(mapped.load(std::sync::atomic::Ordering::Relaxed), 1);
+    assert_eq!(buffers.flow.blocks.len(), 2);
     String::new()
+}
+
+/// The only syntax node in a comment-only file is its program.
+/// Translate the single semantic identifier directly without an AST walk.
+struct CommentFlowArena<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl super::arena::service::FlowArena for CommentFlowArena<'_> {
+    fn project_flow_root(
+        &self,
+        program: &oxc_ast::ast::Program<'_>,
+        node_count: Count,
+        scratch: &mut super::types::OxcWalkScratch,
+    ) -> super::types::NodeIndex {
+        assert!(program.body.is_empty());
+        assert_eq!(usize::from(node_count), 1);
+        assert!(scratch.arena.nodes.is_empty());
+        super::types::NodeIndex(0_u32)
+    }
+    fn assign_positions(
+        &self,
+        scratch: &mut super::types::OxcWalkScratch,
+        root: super::types::NodeIndex,
+    ) -> ryo_language::Position {
+        assert_eq!(root.0, 0);
+        assert_eq!(scratch.flow_positions.0.len(), 1);
+        scratch.flow_positions.0[0] = super::types::WrittenNodePosition(0);
+        assert_eq!(self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed), 0);
+        ryo_language::Position::from(1_u32)
+    }
 }

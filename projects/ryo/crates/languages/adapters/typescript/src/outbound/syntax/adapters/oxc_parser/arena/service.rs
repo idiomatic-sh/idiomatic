@@ -796,6 +796,8 @@ impl<I: ryo_language::Instruments> SyntaxArena for ArenaService<I> {
             .decoded
             .sort_unstable_by_key(|entry| (entry.span.start, entry.span.end));
 
+        // Preserve the measured build phase. Root metadata belongs to the enclosing read.
+        self.instruments.leave(mark, &[]);
         let root_prop_head =
             node_at(&scratch.arena, root).map_or(PropIndex(NO_INDEX), |node| node.first_prop);
         let flag_prop = push_prop(
@@ -812,7 +814,6 @@ impl<I: ryo_language::Instruments> SyntaxArena for ArenaService<I> {
             root_node.span = Span::new(0_u32, u32::from(length));
             root_node.first_prop = flag_prop;
         }
-        self.instruments.leave(mark, &[]);
         root
     }
 }
