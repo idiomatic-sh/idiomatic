@@ -1,0 +1,36 @@
+## 0.2.7
+
+Require composition tests and discover connection tests when the operation opens clients.
+
+## 0.2.6
+
+Bind the supplied workflow once and expose each SDK entry through the resource contract.
+
+## 0.2.5
+
+Wire each discovered edge operation through its own factory and typed contract.
+
+## 0.2.4
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.2.3
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.2.2
+
+Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.
+
+## 0.2.1
+
+Route SDK requests through composed inbound contracts.
+
+# entry 0.2.0
+
+- Support composed SDK handle entries (`Linter`, `Runner`, `Validator`) and nominal handle selectors (`cache::*`, `report::*`) alongside classic verb functions.
+- Place optional `entry-helper` modules (`constants.rs`, `pool.rs`, `corpus.rs`, `headings.rs`, `openers.rs`, excluding `interface.rs`), use `entry-types` for `types.rs`, allow optional `connections.rs` (`min = 0, max = 1`), and permit `instrumentation::*` / `crate::domain::*` imports in `entry.rs`.
+
+# entry 0.1.3
+
+Test support stays inside the crate under test.

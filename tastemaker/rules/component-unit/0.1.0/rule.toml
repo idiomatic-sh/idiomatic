@@ -1,0 +1,113 @@
+description = "Every executable role owns an adjacent unit test or the prescribed proof of its governing spec."
+why = "A replay measures one operation. A unit test must exercise the role independently. Follow declared test groups from the role’s exact sibling file. Only a prescribed vocabulary proof or a collection already governed by a central per-member contract can use its own layout."
+query = '''
+param roles: set<string>;
+param proofs: list<table>;
+let files = project(from="filesystem.file", columns=["path"]);
+let nested = capture(from=files, path="path", pattern="{*crate}/src/{*role}", captures=["crate","role"]);
+let direct = capture(from=files, path="path", pattern="src/{*role}", captures=["role"]);
+let root = extend(from=direct, values={"crate":"/"});
+let sources = union(left=nested, right=root);
+let selected = select path from sources where glob_any(role, $roles);
+let components = replace(from=selected, text="path", pattern="[.]rs$", replacement="", output="stem");
+
+let prescribed = rows(from=$proofs, columns=["package","spec","template","layout"]);
+let owners = select l.path as path, r.layout as layout from "tastemaker.placed" as l join prescribed as r on l.package = r.package and l.spec = r.spec where glob_any(l.template, r.template);
+let central = select path from owners where layout = "collection";
+let suites = replace(from=central, text="path", pattern="[.]rs$", replacement="", output="collection");
+let members = capture(from=components, path="path", pattern="{*collection}/{member}/item.rs", captures=["collection","member"]);
+let delegated = select l.path as path from members as l join suites as r on l.collection = r.collection;
+let local = antijoin(left=components, right=delegated, left-on=["path"], right-on=["path"]);
+let vocabularies = select path from owners where layout = "vocabulary";
+let vocabulary = replace(from=vocabularies, text="path", pattern="/vocabulary_test[.]rs$", replacement="/service", output="stem");
+let services = select l.path as path, r.path as test from local as l join vocabulary as r on l.stem = r.stem;
+let ordinary = antijoin(left=local, right=services, left-on=["path"], right-on=["path"]);
+let adjacent = replace(from=ordinary, text="path", pattern="[.]rs$", replacement="_test.rs", output="expected");
+let named = replace(from=files, text="path", pattern="^", replacement="", output="full");
+let siblings = select l.path as path, r.path as test from adjacent as l join named as r on l.expected = r.full;
+let required = union(left=siblings, right=services);
+
+let marks = select declaration as id from "decorates" where target = "test" or glob_any(target, "*::test");
+let ignored = select declaration as id from "decorates" where target = "ignore";
+let active = antijoin(left=marks, right=ignored, left-on=["id"], right-on=["id"]);
+let functions = select l.id as id, l.file as file from "function" as l join active as r on l.id = r.id;
+let operations = select id from "syntax-tree" where text = "" and glob_any(kind,"{call-expr,method-call-expr,macro-call}") and glob_any(file,"{**/*_test.rs,**/*_test/**/*.rs}");
+let invoked = axis(from=functions, relation="syntax-child", direction=descendant, domain=operations);
+let runners = project(from=invoked, columns=["file"]);
+let modules = select id, file from "syntax-tree" where kind = "module" and text = "" and glob_any(file, "{**/*_test.rs,**/*_test/**/*.rs}");
+let blocks = select id from "syntax-tree" where text = "" and kind = "item-list";
+let inline = select l.parent as id from "syntax-child" as l join blocks as r on l.child = r.id;
+let external = antijoin(left=modules, right=inline, left-on=["id"], right-on=["id"]);
+let groups = select l.file as file, r.name as name from external as l join "defines" as r on l.id = r.id;
+let parents = replace(from=groups, text="file", pattern="[.]rs$", replacement="", output="dir");
+let children = capture(from=files, path="path", pattern="{*dir}/{name}.rs", captures=["dir","name"]);
+let edges = select l.file as src, r.path as dst from parents as l join children as r on l.dir = r.dir and l.name = r.name;
+let reaches = closure(edges=edges, source="src", destination="dst");
+let grouped = select l.src as file from reaches as l join runners as r on l.dst = r.file;
+let tests = union(left=runners, right=grouped);
+let proven = select l.path as path from required as l join tests as r on l.test = r.file;
+let missing = antijoin(left=local, right=proven, left-on=["path"], right-on=["path"]);
+emit missing subject "path" key("path");
+'''
+[params]
+roles = { type = "set<string>", description = "Executable placements relative to src, shared with component-replay." }
+proofs = { type = "list<table>", description = "Mandatory vocabulary test and centrally contracted collection module templates selected by the enclosing spec." }
+[diagnostic]
+primary = "path"
+message = "Executable role `{path}` lacks its own unit test."
+help = "Add a #[test] in the adjacent <role>_test.rs or a test group declared from it. A prescribed vocabulary test must exercise its service there."
+
+[given]
+include = ["**/*.rs"]
+params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "**/use_case.rs", "**/command.rs", "resources/**/entry.rs"], proofs = [] }
+
+[[scenarios]]
+id = "nested"
+scenario = "A service, a nested service and a co-located operation need separate tests."
+given.files.'one/src/a/service.rs' = ''
+given.files.'one/src/a/service_test.rs' = '#[test] fn succeeds() { check(); }'
+given.files.'one/src/a/use_case.rs' = ''
+given.files.'one/src/a/concepts/b/service.rs' = ''
+given.files.'two/src/a/concepts/b/service_test.rs' = '#[test] fn checks() { check(); }'
+then.findings = [{ path = "one/src/a/use_case.rs" }, { path = "one/src/a/concepts/b/service.rs" }]
+
+[[scenarios]]
+id = "groups"
+scenario = "The test module must declare the chain of groups to a runner."
+given.files.'src/decode/service.rs' = ''
+given.files.'src/decode/service_test.rs' = 'mod rows;'
+given.files.'src/decode/service_test/rows.rs' = 'mod test;'
+given.files.'src/decode/service_test/rows/test.rs' = '#[test] fn succeeds() { check(); }'
+given.files.'src/fetch/adapter.rs' = ''
+given.files.'src/fetch/adapter_test.rs' = 'mod cases;'
+given.files.'src/fetch/adapter_test/other.rs' = '#[test] fn succeeds() { check(); }'
+then.findings = [{ path = "src/fetch/adapter.rs" }]
+
+[[scenarios]]
+id = "members-and-edges"
+scenario = "An empty companion, a helper, an unrelated vocabulary test and a sibling item cannot provide a unit test."
+given.files.'src/work/command.rs' = ''
+given.files.'src/work/command_test.rs' = 'fn run() {}'
+given.files.'src/resources/files/add/entry.rs' = ''
+given.files.'src/resources/files/add/entry_test.rs' = ''
+given.files.'src/parse/service.rs' = ''
+given.files.'src/parse/vocabulary_test.rs' = '#[test] fn checks() { check(); }'
+given.files.'src/a/collections/maps/north/item.rs' = ''
+given.files.'src/a/collections/maps/north/item_test.rs' = '#[test] fn checks() { check(); }'
+given.files.'src/a/collections/maps/south/item.rs' = ''
+then.findings = [{ path = "src/work/command.rs" }, { path = "src/resources/files/add/entry.rs" }, { path = "src/parse/service.rs" }, { path = "src/a/collections/maps/south/item.rs" }]
+
+[[scenarios]]
+id = "paired"
+scenario = "A command and an entry carry their own unit tests."
+given.files.'src/resources/user/save/entry.rs' = ''
+given.files.'src/resources/user/save/entry_test.rs' = '#[test] fn saves() { check(); }'
+given.files.'src/resources/user/open/command.rs' = ''
+given.files.'src/resources/user/open/command_test.rs' = '#[test] fn opens() { check(); }'
+
+[[scenarios]]
+id = "empty-or-disabled"
+scenario = "An empty test or an ignored runner cannot supply a component's proof."
+given.files.'src/convert/service.rs' = ''
+given.files.'src/convert/service_test.rs' = '#[test] fn no_work() {} #[test] #[ignore] fn disabled() { run(); }'
+then.findings = [{ path = "src/convert/service.rs" }]
