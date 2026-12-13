@@ -3,7 +3,7 @@
 
 use super::connections::canonical_root_key;
 use super::constants::MISSING_ANSWER_MESSAGE;
-use crate::domain::cache::types::{KeptRun as _, SharedKeptRun};
+use crate::domain::cache::types::{CacheIdentity, KeptRun};
 use core::fmt;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
@@ -43,7 +43,7 @@ pub(super) struct SdkDiskCorpusFactory<C, K, F, D> {
     /// Static directory names skipped by the registered languages.
     pub(super) language_skips: Arc<[FilePath]>,
     /// Shared caller cache consulted for root-relative store directory skips.
-    pub(super) cache: SharedKeptRun<C>,
+    pub(super) cache: C,
     /// Measuring kit forwarded to `ignore` corpus adapters.
     pub(super) kit: K,
     /// Zero-sized builder constructing one concrete disk corpus adapter for a root.
@@ -52,7 +52,7 @@ pub(super) struct SdkDiskCorpusFactory<C, K, F, D> {
     pub(super) corpus: PhantomData<D>,
 }
 
-impl<C, K: Clone, F: Clone, D> Clone for SdkDiskCorpusFactory<C, K, F, D> {
+impl<C: Clone, K: Clone, F: Clone, D> Clone for SdkDiskCorpusFactory<C, K, F, D> {
     fn clone(&self) -> Self {
         Self {
             language_skips: Arc::clone(&self.language_skips),
@@ -66,7 +66,7 @@ impl<C, K: Clone, F: Clone, D> Clone for SdkDiskCorpusFactory<C, K, F, D> {
 
 impl<C, K, F, D> DiskCorpusFactory for SdkDiskCorpusFactory<C, K, F, D>
 where
-    C: crate::domain::cache::types::KeptRun,
+    C: KeptRun,
     K: Instruments,
     F: Fn(RootPath, SkippedDirectories, K) -> D + Send + Sync,
     D: CorpusPort,
@@ -105,18 +105,26 @@ impl<F: DiskCorpusFactory> RoundDiskCorpus<F> {
         }
     }
 
-    /// Replaces the active disk corpus with a brand-new adapter so every `lint` round observes
-    /// live filesystem creation and deletion with an empty `observe_entry` memo.
-    pub(super) fn begin_round(&self) {
-        let fresh = Arc::new(self.open_disk.create_corpus(self.root.clone()));
-        let mut guard = self.current.write().unwrap_or_else(PoisonError::into_inner);
-        *guard = fresh;
-    }
-
     /// Clones the current round's corpus handle and drops the read lock immediately before any I/O.
     fn snapshot(&self) -> Arc<F::Corpus> {
         let guard = self.current.read().unwrap_or_else(PoisonError::into_inner);
         Arc::clone(&guard)
+    }
+}
+
+/// Refreshes a retained root before dispatch so new files become visible.
+pub(super) trait RoundCorpus: Send + Sync {
+    /// Start the next round with a fresh filesystem view.
+    fn begin_round(&self);
+}
+
+impl<F: DiskCorpusFactory> RoundCorpus for RoundDiskCorpus<F> {
+    /// Replaces the active disk corpus with a brand-new adapter so every `lint` round observes
+    /// live filesystem creation and deletion with an empty `observe_entry` memo.
+    fn begin_round(&self) {
+        let fresh = Arc::new(self.open_disk.create_corpus(self.root.clone()));
+        let mut guard = self.current.write().unwrap_or_else(PoisonError::into_inner);
+        *guard = fresh;
     }
 }
 
@@ -237,22 +245,22 @@ struct IndexedSlot {
 }
 
 /// Retained per-root query use case paired with its round-scoped disk corpus.
-pub(super) struct RootEntry<U, F: DiskCorpusFactory> {
+pub(super) struct RootEntry<U, F: RoundCorpus> {
     /// Query use case bound to this canonical root (preserving its `SessionCache` across rounds).
     pub(super) use_case: U,
     /// Round-scoped disk corpus refreshed at the start of every `lint` call.
-    pub(super) corpus: RoundDiskCorpus<F>,
+    pub(super) corpus: F,
 }
 
 /// Bounded map of canonical root keys to retained [`RootEntry`] handles.
-struct RootTable<U, F: DiskCorpusFactory> {
+struct RootTable<U, F: RoundCorpus> {
     /// Entries keyed by canonical root path.
     entries: BTreeMap<OrderedRoot, Arc<RootEntry<U, F>>>,
     /// Insertion order for bounded eviction past [`MAX_RETAINED_ROOTS`].
     order: VecDeque<OrderedRoot>,
 }
 
-impl<U, F: DiskCorpusFactory> Default for RootTable<U, F> {
+impl<U, F: RoundCorpus> Default for RootTable<U, F> {
     fn default() -> Self {
         Self {
             entries: BTreeMap::new(),
@@ -271,7 +279,7 @@ impl<U, F: DiskCorpusFactory> Default for RootTable<U, F> {
 /// - Enforces REQ-SDK-9 when the cache reports `CacheError::Unidentified`.
 pub(super) struct RootedQuery<G, U, B, F, C>
 where
-    F: DiskCorpusFactory,
+    F: RoundCorpus,
 {
     /// Dedicated use case for `Corpus::Given`-only batches (zero disk corpus work).
     given_use_case: G,
@@ -280,12 +288,12 @@ where
     /// Bounded table of per-root use cases (locked only for nanoseconds during lookup/insert).
     roots: Mutex<RootTable<U, F>>,
     /// Shared cache handle inspected for `CacheError::Unidentified` (REQ-SDK-9).
-    cache: SharedKeptRun<C>,
+    cache: C,
 }
 
 impl<G, U, B, F, C> fmt::Debug for RootedQuery<G, U, B, F, C>
 where
-    F: DiskCorpusFactory,
+    F: RoundCorpus,
 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(RootedQuery))
@@ -295,12 +303,13 @@ where
 
 impl<G, U, B, F, C> RootedQuery<G, U, B, F, C>
 where
-    F: DiskCorpusFactory,
+    F: RoundCorpus,
+    C: CacheIdentity,
     B: Fn(RootPath) -> RootEntry<U, F> + Send + Sync,
 {
     /// Builds a [`RootedQuery`] over its given-only use case, per-root builder, and cache handle.
     #[must_use = "wrap RootedQuery in Measured before placing inside Linter"]
-    pub(super) fn new(given_use_case: G, build_root: B, cache: SharedKeptRun<C>) -> Self {
+    pub(super) fn new(given_use_case: G, build_root: B, cache: C) -> Self {
         Self {
             given_use_case,
             build_root,
@@ -387,8 +396,8 @@ where
     G: QueryUseCase,
     U: QueryUseCase,
     B: Fn(RootPath) -> RootEntry<U, F> + Send + Sync,
-    F: DiskCorpusFactory,
-    C: Send + Sync,
+    F: RoundCorpus,
+    C: CacheIdentity,
 {
     fn query(&self, requests: Vec<QueryRequest>) -> Vec<Result<QueryReport, QueryError>> {
         let mut distinct_roots: Vec<RootPath> = Vec::new();

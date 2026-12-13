@@ -121,13 +121,13 @@ fn store_skip_with(
 
 /// Builds the discard findings store that keeps nothing across calls.
 #[must_use = "pass the constructed cache store into Linter::new or Linter::instrumented"]
-pub(crate) fn build_off() -> OffCache<InstrumentsOff, impl CachePort> {
+pub(crate) fn build_off() -> OffCache<InstrumentsOff, impl KeptRun> {
     build_off_with(InstrumentsOff)
 }
 
 /// Builds the discard adapter on the caller's kit without enabling persistence.
 #[must_use = "pass the constructed cache store into Linter::new or Linter::instrumented"]
-pub(crate) fn build_off_with<I>(kit: I) -> OffCache<I, impl CachePort>
+pub(crate) fn build_off_with<I>(kit: I) -> OffCache<I, impl KeptRun>
 where
     I: Instruments,
 {
@@ -141,13 +141,13 @@ where
 
 /// Builds an uninstrumented in-process memory findings store.
 #[must_use = "pass the constructed cache store into Linter::new or Linter::instrumented"]
-pub(crate) fn build_memory_silent() -> MemoryCache<InstrumentsOff, impl CachePort> {
+pub(crate) fn build_memory_silent() -> MemoryCache<InstrumentsOff, impl KeptRun> {
     build_memory(InstrumentsOff)
 }
 
 /// Builds an in-process memory findings store instrumented with `kit`.
 #[must_use = "pass the constructed cache store into Linter::new or Linter::instrumented"]
-pub(crate) fn build_memory<I>(kit: I) -> MemoryCache<I, impl CachePort>
+pub(crate) fn build_memory<I>(kit: I) -> MemoryCache<I, impl KeptRun>
 where
     I: Instruments,
 {
@@ -164,7 +164,7 @@ where
 pub(crate) fn build_at_silent(
     connections: QueryCacheConnections,
     directory: PathBuf,
-) -> FileCache<InstrumentsOff, impl CachePort> {
+) -> FileCache<InstrumentsOff, impl KeptRun> {
     build_at(connections, directory, InstrumentsOff)
 }
 
@@ -175,7 +175,7 @@ pub(crate) fn build_at<I>(
     connections: QueryCacheConnections,
     directory: PathBuf,
     kit: I,
-) -> FileCache<I, impl CachePort>
+) -> FileCache<I, impl KeptRun>
 where
     I: Instruments,
 {
@@ -190,7 +190,7 @@ pub(crate) fn build_at_with_build<I>(
     directory: PathBuf,
     build: CacheBuild,
     kit: I,
-) -> FileCache<I, impl CachePort>
+) -> FileCache<I, impl KeptRun>
 where
     I: Instruments,
 {

@@ -1,7 +1,7 @@
 //! Public findings store wrapper types for `query cache`.
 
 use super::connections::QueryCacheConnections;
-use crate::domain::cache::types::{InProcessStore, KeptRun};
+use crate::domain::cache::types::KeptRun;
 use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_language::RootPath;
@@ -28,7 +28,7 @@ pub(super) struct DiskStore<C> {
 #[derive(Debug)]
 pub struct OffCache<I: Instruments, C> {
     /// Underlying in-process discard store.
-    pub(super) inner: InProcessStore<C>,
+    pub(super) inner: C,
     /// Marker tying this store to its instrumentation kit type.
     pub(super) kit: PhantomData<I>,
 }
@@ -47,7 +47,7 @@ impl<I: Instruments, C: CachePort> CachePort for OffCache<I, C> {
     }
 }
 
-impl<I: Instruments, C: CachePort> KeptRun for OffCache<I, C> {
+impl<I: Instruments, C: KeptRun> KeptRun for OffCache<I, C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         self.inner.skipped(root)
     }
@@ -65,7 +65,7 @@ impl<I: Instruments, C: CachePort> KeptRun for OffCache<I, C> {
 #[derive(Debug)]
 pub struct MemoryCache<I: Instruments, C> {
     /// Underlying in-process memory store.
-    pub(super) inner: InProcessStore<C>,
+    pub(super) inner: C,
     /// Marker tying this store to its instrumentation kit type.
     pub(super) kit: PhantomData<I>,
 }
@@ -84,7 +84,7 @@ impl<I: Instruments, C: CachePort> CachePort for MemoryCache<I, C> {
     }
 }
 
-impl<I: Instruments, C: CachePort> KeptRun for MemoryCache<I, C> {
+impl<I: Instruments, C: KeptRun> KeptRun for MemoryCache<I, C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         self.inner.skipped(root)
     }
@@ -102,7 +102,7 @@ impl<I: Instruments, C: CachePort> KeptRun for MemoryCache<I, C> {
 #[derive(Debug)]
 pub struct FileCache<I: Instruments, C> {
     /// Underlying on-disk findings store.
-    pub(super) inner: DiskStore<C>,
+    pub(super) inner: C,
     /// Marker tying this store to its instrumentation kit type.
     pub(super) kit: PhantomData<I>,
 }
@@ -121,7 +121,7 @@ impl<I: Instruments, C: CachePort> CachePort for FileCache<I, C> {
     }
 }
 
-impl<I: Instruments, C: CachePort> KeptRun for FileCache<I, C> {
+impl<I: Instruments, C: KeptRun> KeptRun for FileCache<I, C> {
     fn skipped(&self, root: &RootPath) -> SkippedDirectories {
         self.inner.skipped(root)
     }

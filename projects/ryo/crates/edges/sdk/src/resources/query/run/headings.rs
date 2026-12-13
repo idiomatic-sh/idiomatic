@@ -1,11 +1,10 @@
 //! Spec-aligned [`SdkRefusal`], [`SdkHeadings`], and single-probe [`FixedBudgetMemory`] adapters.
 
 use super::constants::ROOT_SOURCE_ID;
-use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SharedCheck, SharedLower};
 use core::fmt;
 use instrumentation::Instruments;
 use ryo_language::LanguageConnection;
-use ryo_plan::{Lower as _, LowerService, PlanError};
+use ryo_plan::{Lower, PlanError};
 use ryo_query::outbound::memory::errors::MemoryError;
 use ryo_query::outbound::query_headings::types::Heading;
 use ryo_query::{
@@ -14,9 +13,8 @@ use ryo_query::{
 use ryo_relations::{HostedRelation, KindVocabularies, RelationName};
 use ryo_ryoql::syntax::service::{query_source_id_text, root as query_root, sites as trace_sites};
 use ryo_ryoql::{
-    Attribution, ByteOffset, Check as _, CheckError, CheckService, NamedRelationSchema,
-    QueryOrigin, QueryRequest as RyoQlCheckRequest, QuerySpan, RefusalMessage, RefusedQuery,
-    RyoQlQuery,
+    Attribution, ByteOffset, Check, CheckError, NamedRelationSchema, QueryOrigin,
+    QueryRequest as RyoQlCheckRequest, QuerySpan, RefusalMessage, RefusedQuery, RyoQlQuery,
 };
 use ryo_table::{ColumnName, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
@@ -154,46 +152,32 @@ pub(crate) fn collect_named_declarations(
     Ok(declared)
 }
 
-/// Ordered projection headings resolver backing `query::run` over the SDK's `CheckService` and
-/// `LowerService`.
+/// Ordered projection headings over the caller’s shared checker and lowering service.
 ///
 /// Pre-computes named declarations once at construction, judges with an empty kind vocabulary so
 /// unknown kinds take the run's direct refusal path, and formats check/refused errors through
 /// `RefusedQuery::from(err).to_string()`.
-pub(crate) struct SdkHeadings<K: Instruments> {
+#[derive(Clone)]
+pub(crate) struct SdkHeadings<C, L> {
     /// Shared front query checker.
-    check: SharedCheck<CheckService<SdkCheckEnv<K>>>,
+    check: C,
     /// Shared plan lowering and typing judge.
-    lower: SharedLower<LowerService<SdkLowerEnv<K>>>,
+    lower: L,
     /// Pre-computed named relation schemas across all linked languages.
     named: Vec<NamedRelationSchema>,
 }
 
-impl<K: Instruments> Clone for SdkHeadings<K> {
-    fn clone(&self) -> Self {
-        Self {
-            check: self.check.clone(),
-            lower: self.lower.clone(),
-            named: self.named.clone(),
-        }
-    }
-}
-
-impl<K: Instruments> fmt::Debug for SdkHeadings<K> {
+impl<C, L> fmt::Debug for SdkHeadings<C, L> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(SdkHeadings))
             .finish_non_exhaustive()
     }
 }
 
-impl<K: Instruments> SdkHeadings<K> {
+impl<C, L> SdkHeadings<C, L> {
     /// Builds a headings resolver over `check`, `lower`, and pre-computed `named` schemas.
     #[must_use = "pass SdkHeadings into RowsPorts"]
-    pub(crate) const fn new(
-        check: SharedCheck<CheckService<SdkCheckEnv<K>>>,
-        lower: SharedLower<LowerService<SdkLowerEnv<K>>>,
-        named: Vec<NamedRelationSchema>,
-    ) -> Self {
+    pub(crate) const fn new(check: C, lower: L, named: Vec<NamedRelationSchema>) -> Self {
         Self {
             check,
             lower,
@@ -202,7 +186,7 @@ impl<K: Instruments> SdkHeadings<K> {
     }
 }
 
-impl<K: Instruments> QueryHeadingsPort for SdkHeadings<K> {
+impl<C: Check, L: Lower> QueryHeadingsPort for SdkHeadings<C, L> {
     fn headings(&self, query: &RyoQlQuery) -> Result<Vec<Heading>, QueryHeadingsError> {
         let root_text: &str = query_root(query).into();
         if root_text.trim().is_empty() {

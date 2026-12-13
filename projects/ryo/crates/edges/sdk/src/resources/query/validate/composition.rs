@@ -3,25 +3,62 @@
 
 use super::types::{MeasuredValidation, Validator};
 use crate::domain::language::types::LanguageRegistrations;
-use crate::domain::wiring::types::{SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedSyntax};
+use crate::domain::wiring::types::{SdkSyntaxEnv, SharedSyntax};
+use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_language::{LanguagePortService, Languages};
 use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
 use ryo_plan::LowerService;
-use ryo_plan::lower::service::LowerParts;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{CatalogService, DescriptionService};
+use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::{CheckService, SyntaxService};
 use ryo_validate::domain::validation_languages::interface::ValidationLanguages;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use ryo_validate::{CheckPort, JudgePort};
 use std::sync::Arc;
+
+/// Checker dependencies selected for this entry.
+#[derive(Debug)]
+struct SdkCheckEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
+    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Instruments = K;
+    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+}
+
+/// Plan lowering dependencies selected for this entry.
+#[derive(Debug)]
+struct SdkLowerEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
+    type Typing = ryo_plan::TypingService<
+        CatalogReader<CatalogService, K>,
+        DescriptionReader<DescriptionService, K>,
+        VocabularyReader<K>,
+        K,
+    >;
+    type Passes = PassesService<K>;
+    type Partition = PartitionService<K>;
+    type Instruments = K;
+}
 
 /// Supplied collaborator parts wired by [`compose`].
 pub(crate) struct QueryValidateParts<C, J, L, K> {

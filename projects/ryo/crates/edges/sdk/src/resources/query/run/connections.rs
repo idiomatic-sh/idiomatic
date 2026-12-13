@@ -1,12 +1,17 @@
 //! The connections of `query run`: opens host parallelism, canonical root paths, and Rayon
 //! thread-pool handles once for the edge.
 
+use super::pool::PoolScheduler;
 use crate::domain::cache::types::normalize_path_with;
+use crate::domain::capacity::types::Workers;
+use core::fmt;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_language::RootPath;
 use ryo_query::outbound::scheduler::factory::SharedPoolConnection;
 use ryo_query::outbound::scheduler::types::WorkersAsked;
+use ryo_query::{SchedulerError, SchedulerPort, WorkerCount};
 use std::path::Path;
+use std::sync::Arc;
 
 /// Opaque shareable handle to a constructed Rayon thread-pool connection.
 #[derive(Clone, Debug)]
@@ -126,5 +131,148 @@ impl<I: Instruments> SequentialScheduler<I> {
     #[must_use = "wrap SequentialScheduler in WorkerPool"]
     pub(super) const fn new(kit: I) -> Self {
         Self { kit }
+    }
+}
+
+/// Worker pool and concurrency count chosen by the caller for query execution.
+///
+/// The SDK never creates a global pool; callers construct a pool once via [`From<Workers>`],
+/// [`WorkerPool::default_with`], [`WorkerPool::with_workers`], [`WorkerPool::current_thread`], or
+/// [`WorkerPool::over`], and may call [`WorkerPool::verify`] to eagerly validate thread-pool
+/// creation.
+pub struct WorkerPool<S = DefaultScheduler> {
+    /// Shareable handle to the underlying scheduler.
+    scheduler: Arc<S>,
+    /// Worker concurrency count advertised to closed cross-file spreads.
+    workers: WorkerCount,
+    /// Owned Rayon pool connection retained for re-binding into `Linter::instrumented` or
+    /// `Runner::instrumented` when constructed via the uninstrumented `From<Workers>` path.
+    rebindable_connection: Option<PoolHandle>,
+}
+
+impl<S> WorkerPool<S> {
+    /// Reuse the caller's scheduler or bind the original uninstrumented pool to the session kit.
+    pub(super) fn bind<I>(self, kit: I) -> PoolScheduler<S, DefaultScheduler<I>>
+    where
+        I: Instruments,
+    {
+        match self.rebindable_connection {
+            Some(connection) => {
+                PoolScheduler::Rebound(DefaultScheduler::with_connection(connection, kit))
+            }
+            None => PoolScheduler::Direct {
+                scheduler: self.scheduler,
+                workers: self.workers,
+            },
+        }
+    }
+
+    /// Returns the resolved worker concurrency count of this pool.
+    #[must_use = "inspect the pool's effective worker count"]
+    pub const fn workers(&self) -> WorkerCount {
+        self.workers
+    }
+}
+
+impl<S> Clone for WorkerPool<S> {
+    fn clone(&self) -> Self {
+        Self {
+            scheduler: Arc::clone(&self.scheduler),
+            workers: self.workers,
+            rebindable_connection: self.rebindable_connection.clone(),
+        }
+    }
+}
+
+impl<S> fmt::Debug for WorkerPool<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(WorkerPool))
+            .field(stringify!(workers), &self.workers)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Clamps `asked` to the host's logical CPU count so oversized requests never spawn excessive OS
+/// threads.
+#[must_use = "size worker pool from clamped count"]
+fn clamp_to_host(asked: Workers, host: WorkersAsked) -> WorkerCount {
+    let cap = u32::from(host).max(1_u32);
+    let requested = u32::try_from(asked.0.get()).unwrap_or(cap);
+    WorkerCount::from(requested.min(cap).max(1_u32))
+}
+
+impl From<Workers> for WorkerPool {
+    fn from(workers: Workers) -> Self {
+        let clamped = clamp_to_host(workers, host_parallelism());
+        let scheduler = DefaultScheduler::uninstrumented(WorkersAsked::from(u32::from(clamped)));
+        let rebindable = scheduler.connection.clone();
+        Self {
+            scheduler: Arc::new(scheduler),
+            workers: clamped,
+            rebindable_connection: Some(rebindable),
+        }
+    }
+}
+
+impl<S: SchedulerPort> WorkerPool<S> {
+    /// Eagerly validates that the underlying thread pool can spawn and run a task on its owner
+    /// thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SchedulerError`] if the underlying Rayon pool cannot be created or initialized.
+    pub fn verify(&self) -> Result<(), SchedulerError> {
+        self.scheduler.on_owner(|| ())
+    }
+}
+
+impl WorkerPool {
+    /// Wraps a caller-supplied [`SchedulerPort`] and worker count without building a new pool.
+    /// Clone the returned [`WorkerPool`] to share one scheduler across multiple `Linter` or
+    /// `Runner` instances.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn over<S>(scheduler: S, workers: WorkerCount) -> WorkerPool<S>
+    where
+        S: SchedulerPort + 'static,
+    {
+        WorkerPool {
+            scheduler: Arc::new(scheduler),
+            workers,
+            rebindable_connection: None,
+        }
+    }
+
+    /// Builds a Rayon worker pool sized to the host's available parallelism and instrumenting
+    /// every dispatch with `kit`.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn default_with<I>(kit: I) -> WorkerPool<DefaultScheduler<I>>
+    where
+        I: Instruments,
+    {
+        let host = host_parallelism();
+        let scheduler = DefaultScheduler::for_workers(host, kit);
+        Self::over(scheduler, WorkerCount::from(u32::from(host)))
+    }
+
+    /// Builds a Rayon worker pool clamped to host parallelism and instrumenting every dispatch
+    /// with `kit`.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn with_workers<I>(workers: Workers, kit: I) -> WorkerPool<DefaultScheduler<I>>
+    where
+        I: Instruments,
+    {
+        let clamped = clamp_to_host(workers, host_parallelism());
+        let scheduler = DefaultScheduler::for_workers(WorkersAsked::from(u32::from(clamped)), kit);
+        Self::over(scheduler, clamped)
+    }
+
+    /// Builds a single-worker pool that runs every job inline on the calling thread while
+    /// instrumenting every dispatch with `kit`.
+    #[must_use = "pass the WorkerPool into Linter or Runner"]
+    pub fn current_thread<I>(kit: I) -> WorkerPool<SequentialScheduler<I>>
+    where
+        I: Instruments,
+    {
+        Self::over(SequentialScheduler::new(kit), WorkerCount::from(1_u32))
     }
 }

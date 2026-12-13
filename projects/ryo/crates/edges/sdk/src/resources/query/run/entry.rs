@@ -2,9 +2,9 @@
 
 use super::composition::{LintLeaveGuard, Measured, SdkRunPoint};
 use super::composition::{build_linter, build_runner, build_silent_linter, build_silent_runner};
-use super::connections::connect;
+use super::connections::{WorkerPool, connect};
 use super::schemas::read as read_run_request;
-use super::types::{Linter, Runner, WorkerPool};
+use super::types::{Linter, Runner};
 use crate::domain::cache::types::KeptRun;
 use crate::domain::language::types::LanguageRegistrations;
 use instrumentation::{CountAmount, PointName};

@@ -5,7 +5,7 @@
 //! static wiring.
 
 use super::connections::{
-    DefaultScheduler, QueryRunConnections, SequentialScheduler, canonical_root_key,
+    DefaultScheduler, QueryRunConnections, SequentialScheduler, WorkerPool, canonical_root_key,
 };
 use super::constants::{COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_LINTER_LINT, POINT_LINTER_NEW};
 use super::corpus::{
@@ -16,14 +16,11 @@ use super::headings::{
     FixedBudgetMemory, SdkHeadings, SdkRefusal, SharedMemory, collect_named_declarations,
 };
 use super::openers::{RegisteredOpeners, SharedScan};
-use super::pool::PoolScheduler;
-use super::types::{Linter, RunExecutor, Runner, WorkerPool};
+use super::types::{Linter, RunExecutor, Runner};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
-use crate::domain::wiring::types::{
-    SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
-};
+use crate::domain::wiring::types::{SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax};
 use core::marker::PhantomData;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, Off as InstrumentsOff, PointName,
@@ -46,7 +43,7 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
     RunService, StopsService,
 };
-use ryo_plan::lower::service::LowerParts;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{BindingNumber, LowerService};
@@ -60,10 +57,10 @@ use ryo_query::outbound::path_globs::types::{Glob, GlobPathOrdinal, SortedPaths}
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
 use ryo_query::{
     CachePort, CorpusPort, LoadPort, MemoryBudget, MemoryPort, Message, PathGlobsError,
-    PathGlobsPort, Port, QueryEnv, QueryError, QueryPorts, QueryReport, QueryRequest, ReadFailure,
-    Refusal, RefusalPort, RequestHosts, ResidentBudget, RoundTally, RowsEnv, RowsError, RowsPorts,
-    RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError, SchedulerPort,
-    SessionReportPort, SkippedDirectories, WorkerCount,
+    PathGlobsPort, Port, QueryEnv, QueryError, QueryHeadingsPort, QueryPorts, QueryReport,
+    QueryRequest, ReadFailure, Refusal, RefusalPort, RequestHosts, ResidentBudget, RoundTally,
+    RowsEnv, RowsError, RowsPorts, RunReport, RunRequest, SchedulerCrossFileSpread, SchedulerError,
+    SchedulerPort, SessionReportPort, SkippedDirectories, WorkerCount,
 };
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
@@ -71,12 +68,48 @@ use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
 };
+use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::{CheckService, ParseService, RyoQlQuery, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::PackTables;
 use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
 use std::sync::Arc;
+
+/// Checker dependencies selected for this entry.
+#[derive(Debug)]
+pub(super) struct SdkCheckEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
+    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Instruments = K;
+    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+}
+
+/// Plan lowering dependencies selected for this entry.
+#[derive(Debug)]
+pub(super) struct SdkLowerEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
+    type Typing = ryo_plan::TypingService<
+        CatalogReader<CatalogService, K>,
+        DescriptionReader<DescriptionService, K>,
+        VocabularyReader<K>,
+        K,
+    >;
+    type Passes = PassesService<K>;
+    type Partition = PartitionService<K>;
+    type Instruments = K;
+}
 
 impl<I: Instruments> SchedulerPort for DefaultScheduler<I> {
     fn spread<J, T, F>(&self, jobs: Vec<J>, work: F) -> Result<Spread<T>, SchedulerError>
@@ -673,7 +706,7 @@ where
 
 /// Static `RowsEnv` extending the shared services with a concrete [`MemoryPort`] and
 /// [`SdkHeadings`].
-struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
+struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem, H> {
     /// Measuring kit type marker.
     kit: PhantomData<K>,
     /// Rule budget type marker.
@@ -698,10 +731,12 @@ struct SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> {
     refusal: PhantomData<Rf>,
     /// Host memory probe port type marker.
     memory: PhantomData<Mem>,
+    /// Projection headings selected by this runner.
+    headings: PhantomData<H>,
 }
 
-impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem> RowsEnv
-    for SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem>
+impl<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem, H> RowsEnv
+    for SdkRowsEnv<K, B, S, CS, Co, M, Ld, Pg, C, R, Rf, Mem, H>
 where
     K: Instruments,
     B: RuleBudget,
@@ -715,6 +750,7 @@ where
     R: SessionReportPort,
     Rf: RefusalPort,
     Mem: MemoryPort,
+    H: QueryHeadingsPort,
 {
     type CrossFile = SharedCrossFile<SdkCrossFileService<K, B, CS, M>>;
     type Scan = SharedScan<ScanService<SdkScanEnv<K>>>;
@@ -727,7 +763,7 @@ where
     type Refusal = SharedRefusal<Rf>;
     type Scheduler = S;
     type Memory = Mem;
-    type Headings = SdkHeadings<K>;
+    type Headings = H;
     type Instruments = K;
 }
 
@@ -1169,8 +1205,8 @@ impl<K: Instruments> RunComposer<K> {
             corpus: PhantomData,
         };
         let missing = SdkMissingContribution::new(disk_factory.clone());
-        let closed_workers = shared_cache.closed_workers(pool.workers);
-        let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
+        let closed_workers = shared_cache.closed_workers(pool.workers());
+        let scheduler = pool.bind(self.kit.clone());
         let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
         let kernels = self.build_kernel_services();
         let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
@@ -1263,8 +1299,8 @@ impl<K: Instruments> RunComposer<K> {
             refusal,
             path_globs,
         } = self.build_shared_ports(&kernels, &language, PackCachePolicy::Disabled, &workers);
-        let closed_workers = pool.workers;
-        let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
+        let closed_workers = pool.workers();
+        let scheduler = pool.bind(self.kit.clone());
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
         let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
 
@@ -1342,7 +1378,7 @@ impl<K: Instruments> RunComposer<K> {
 
 /// Composed tabular query executor held inside [`Runner`], reusing all once-built services across
 /// repeated `run` invocations while probing the injected memory port once per call.
-struct ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
+struct ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf, H>
 where
     K: Instruments,
     S: SchedulerPort + Clone,
@@ -1381,7 +1417,7 @@ where
     /// Missing-contribution resolver for cross-file collection.
     missing: F,
     /// Pre-built headings resolver or named-declaration conflict message.
-    headings: Result<SdkHeadings<K>, Message>,
+    headings: Result<H, Message>,
     /// Shared memory port probed once per `run` call.
     memory_port: SharedMemory<M>,
     /// Registration factories retained for per-run cross-file execution.
@@ -1390,8 +1426,8 @@ where
     kit: K,
 }
 
-impl<K, S, M, D, F, Ld, Pg, C, R, Rf> RunExecutor
-    for ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf>
+impl<K, S, M, D, F, Ld, Pg, C, R, Rf, H> RunExecutor
+    for ComposedRunner<K, S, M, D, F, Ld, Pg, C, R, Rf, H>
 where
     K: Instruments,
     S: SchedulerPort + Clone + 'static,
@@ -1403,6 +1439,7 @@ where
     C: CachePort + Clone + 'static,
     R: SessionReportPort + 'static,
     Rf: RefusalPort + 'static,
+    H: QueryHeadingsPort + Clone + 'static,
 {
     fn run(&self, request: RunRequest) -> Result<RunReport, RowsError> {
         if request.root.to_str().is_none() {
@@ -1450,7 +1487,7 @@ where
         })));
 
         let rows = ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::<
-            SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _>,
+            SdkRowsEnv<_, _, _, _, _, _, _, _, _, _, _, _, _>,
         >::new(
             RowsPorts {
                 scan: self.scan.clone(),

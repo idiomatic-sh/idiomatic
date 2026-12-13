@@ -1,17 +1,17 @@
 //! Unit tests for `query::run`, `Linter`, `WorkerPool`, `Measured`, `SdkRefusal`, `SdkHeadings`,
 //! `LanguageRegistrations`, and single-probe memory enforcement.
 
-use super::composition::{Measured, build_runner_with_memory};
-use super::connections::{connect, host_parallelism};
+use super::composition::{Measured, SdkCheckEnv, SdkLowerEnv, build_runner_with_memory};
+use super::connections::{WorkerPool, connect, host_parallelism};
+use super::corpus::{RootEntry, RootedQuery, RoundCorpus};
 use super::headings::{SdkHeadings, SdkRefusal, collect_named_declarations};
-use super::types::{Linter, Runner, WorkerPool};
+use super::types::{Linter, Runner};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::cache::types::CacheIdentity;
 use crate::domain::capacity::types::Workers;
 use crate::domain::language::errors::RegistrationError;
 use crate::domain::language::types::LanguageRegistrations;
-use crate::domain::wiring::types::{
-    SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
-};
+use crate::domain::wiring::types::{SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax};
 use core::num::NonZeroUsize;
 use instrumentation::{
     Instruments, MeasurementCount, Off as InstrumentsOff, OutcomeName, PointName,
@@ -249,6 +249,8 @@ impl MemoryPort for ScriptedMemoryPort {
 /// Scenario exercised by one `CASES` row.
 #[derive(Clone, Copy, Debug)]
 enum RunCase {
+    /// The same retained root must refresh its corpus and consult cache identity on each dispatch.
+    RetainedRoot,
     /// `Linter` and `WorkerPool` are `Send + Sync`, `try_default` uses host parallelism,
     /// `From<Workers>` clamps to host CPU count, and empty `lint` returns empty without entering
     /// `sdk.linter.lint`.
@@ -285,6 +287,15 @@ enum RunCase {
 /// Structured observation returned by each succeeding scenario (never a bare `bool`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RunVerdict {
+    /// Retained root construction, refresh, and query counts.
+    RetainedRoot {
+        /// Times the root was built.
+        builds: usize,
+        /// Times the retained corpus was refreshed.
+        rounds: usize,
+        /// Times the retained query ran.
+        queries: usize,
+    },
     /// Pool sizing, clamping, and empty-batch measurement check.
     PoolAndEmpty {
         /// `try_default` worker count matches `host_parallelism()`.
@@ -400,6 +411,16 @@ type Failure = RunCaseError;
 /// Rows proving `query::run`, `Linter`, `WorkerPool`, `Measured`, `SdkRefusal`, `SdkHeadings`,
 /// single memory probe, and `LanguageRegistrations`.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a retained root refreshes and checks the selected cache on both rounds"),
+        word: Word::Succeeds,
+        input: || RunCase::RetainedRoot,
+        expect: Expect::Value(RunVerdict::RetainedRoot {
+            builds: 1_usize,
+            rounds: 2_usize,
+            queries: 2_usize,
+        }),
+    },
     Case {
         name: CaseName(
             "Linter/WorkerPool Send+Sync, try_default host sizing, From<Workers> clamp, empty lint",
@@ -543,6 +564,54 @@ fn empty_request(root: PathBuf, corpus: Corpus) -> QueryRequest {
         hosted: Vec::new(),
         corpus,
         beside: Vec::new(),
+    }
+}
+
+/// A cache that loses its identity after the first corpus refresh.
+#[derive(Clone, Default)]
+struct RoundProbe(Arc<AtomicUsize>);
+
+impl RoundCorpus for RoundProbe {
+    fn begin_round(&self) {
+        let _previous = self.0.fetch_add(1_usize, Ordering::Relaxed);
+    }
+}
+
+impl CacheIdentity for RoundProbe {
+    fn unidentified_reason(&self) -> Option<ryo_query::Message> {
+        (self.0.load(Ordering::Relaxed) == 2_usize)
+            .then(|| ryo_query::Message::from("identity lost"))
+    }
+}
+
+/// A custom corpus and cache share one probe while the router reuses its original entry.
+fn check_retained_root() -> RunVerdict {
+    let probe = RoundProbe::default();
+    let builds = AtomicUsize::default();
+    let calls = Arc::new(AtomicUsize::default());
+    let router = RootedQuery::new(
+        PanickingQueryUseCase,
+        |_| {
+            let _previous = builds.fetch_add(1_usize, Ordering::Relaxed);
+            RootEntry {
+                use_case: ScriptedQueryUseCase {
+                    calls: Arc::clone(&calls),
+                },
+                corpus: probe.clone(),
+            }
+        },
+        probe.clone(),
+    );
+    let request = || empty_request(PathBuf::from("."), Corpus::Disk(CorpusListing::Walked));
+    assert!(matches!(router.query(vec![request()]).as_slice(), [Ok(_)]));
+    assert!(matches!(
+        router.query(vec![request()]).as_slice(),
+        [Err(QueryError::Execution { reason })] if reason.as_ref() == "identity lost"
+    ));
+    RunVerdict::RetainedRoot {
+        builds: builds.load(Ordering::Relaxed),
+        rounds: probe.0.load(Ordering::Relaxed),
+        queries: calls.load(Ordering::Relaxed),
     }
 }
 
@@ -1595,6 +1664,7 @@ fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
 /// Runs one test scenario.
 fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
     match case {
+        RunCase::RetainedRoot => Ok(check_retained_root()),
         RunCase::SendSyncPoolSizingAndEmptyLint => Ok(check_send_sync_pool_sizing_and_empty_lint()),
         RunCase::InstrumentedRebindsWorkersPool => Ok(check_instrumented_rebinds_workers_pool()),
         RunCase::MeasuredForwardingAndPanicGuard => Ok(check_measured_forwarding_and_panic_guard()),

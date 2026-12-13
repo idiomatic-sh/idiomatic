@@ -144,11 +144,19 @@ impl<C> SharedKeptRun<C> {
             unidentified: Arc::new(Mutex::new(None)),
         }
     }
+}
 
+/// Reports a failed store identity check across the shared handles of one linter.
+pub(crate) trait CacheIdentity: Send + Sync {
+    /// The error message recorded when opening the store, if any.
+    #[must_use = "check whether cache build identification failed"]
+    fn unidentified_reason(&self) -> Option<Message>;
+}
+
+impl<C: Send + Sync> CacheIdentity for SharedKeptRun<C> {
     /// Returns the formatted [`CacheError::Unidentified`] message if the store failed build
     /// identification during lookup.
-    #[must_use = "check whether cache build identification failed"]
-    pub(crate) fn unidentified_reason(&self) -> Option<Message> {
+    fn unidentified_reason(&self) -> Option<Message> {
         self.unidentified
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

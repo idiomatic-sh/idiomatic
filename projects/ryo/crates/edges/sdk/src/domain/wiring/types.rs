@@ -1,18 +1,9 @@
-//! Shared static environments (`SdkSyntaxEnv`, `SdkCheckEnv`, `SdkLowerEnv`) and zero-erasure
-//! shared wrappers for SDK query composition.
+//! Shared syntax kit binding and typed handles to query collaborators.
 
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
 use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
-use ryo_relations::catalog::service::CatalogReader;
-use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::terms::service::VocabularyReader;
-use ryo_relations::{CatalogService, DescriptionService, KindVocabularies};
-use ryo_ryoql::check::service::CheckEnv;
+use ryo_relations::KindVocabularies;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
 use ryo_ryoql::syntax::service::SyntaxEnv;
@@ -21,7 +12,7 @@ use ryo_ryoql::syntax::types::{
 };
 use ryo_ryoql::{
     Attribution, Check, CheckError, CheckedQuery, ParsedModules, QueryRequest as RyoQlCheckRequest,
-    QuerySummary, SyntaxService,
+    QuerySummary,
 };
 use std::sync::Arc;
 
@@ -130,40 +121,5 @@ impl<T: Lower> Lower for SharedLower<T> {
 pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
 
 impl<K: Instruments> SyntaxEnv for SdkSyntaxEnv<K> {
-    type Instruments = K;
-}
-
-/// Static [`CheckEnv`] binding shared syntax, relation catalog, operator catalog, and kit `K`.
-#[derive(Debug)]
-pub(crate) struct SdkCheckEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
-    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<K>;
-    type Instruments = K;
-    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
-#[derive(Debug)]
-pub(crate) struct SdkLowerEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<K>;
-    type Expand = ryo_plan::ExpansionService<CatalogService, OperatorCatalogService<K>, K>;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
-    type Typing = ryo_plan::TypingService<
-        CatalogReader<CatalogService, K>,
-        DescriptionReader<DescriptionService, K>,
-        VocabularyReader<K>,
-        K,
-    >;
-    type Passes = PassesService<K>;
-    type Partition = PartitionService<K>;
     type Instruments = K;
 }
