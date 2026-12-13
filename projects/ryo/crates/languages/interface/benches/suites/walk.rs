@@ -528,12 +528,14 @@ impl ReplayCase<RecordingKit> for TokenWordsReplay {
             .iter()
             .map(|&symbol| SymbolTableService.text_of(&file.symbols, source, symbol));
         let mut rebuilt = Vec::new();
-        TokenWordsService::new(Off, SymbolTableService).collect_words(
-            &mut Symbols::default(),
-            source,
-            spellings,
-            &mut rebuilt,
-        );
+        TokenWordsService::new(
+            Off,
+            ryo_language::author::concepts::symbol_table::service::DerivedSymbolService::new(
+                SymbolTableService,
+                Off,
+            ),
+        )
+        .collect_words(&mut Symbols::default(), source, spellings, &mut rebuilt);
         checks.check(
             "stable-word-ids",
             (rebuilt == file.observed.words)

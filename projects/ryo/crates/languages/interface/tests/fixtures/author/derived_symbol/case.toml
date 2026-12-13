@@ -1,0 +1,59 @@
+format = 1
+corpus = "Intern a UTF-8 spelling after a distinct derived name."
+corpus_revision = "e7203cddeda9a176429bf58c3b16ef8a59176a83"
+engine_revision = "e7203cddeda9a176429bf58c3b16ef8a59176a83"
+workload = "Intern a UTF-8 spelling after a distinct derived name."
+producer = "Handwritten author request with independent expected answers."
+
+[components]
+"language.symbol_table.intern_derived" = "src/author/concepts/symbol_table/service.rs"
+
+[entry_clocks]
+"language.symbol_table.intern_derived" = "ryo_language::author::concepts::symbol_table::service::DerivedSymbolService.intern_derived"
+
+[operations]
+"language.symbol_table.intern_derived" = 1
+
+[expected_outputs]
+"language.symbol_table.intern_derived" = ["symbol-and-count", "spelling", "retained-bytes"]
+
+[[points]]
+operation = "language.symbol_table.intern_derived"
+point = "ryo_language::author::concepts::symbol_table::service::DerivedSymbolService.intern_derived"
+calls = 1
+counts = {}
+
+[[files]]
+path = "source.txt.capture"
+literal_path = "source.txt"
+roles = ["input"]
+sha256 = "a761106f59932eabe94e75b7cf5d0e2a8cb2c997c32984ed59d280a5d0f21a69"
+
+[[files]]
+path = "seed.txt.capture"
+literal_path = "seed.txt"
+roles = ["input"]
+sha256 = "f6a214f7a5fcda0c2cee9660b7fc29f5649e3c68aad48e20e950137c98913a68"
+
+[[files]]
+path = "word.txt.capture"
+literal_path = "word.txt"
+roles = ["input"]
+sha256 = "251ffb9f9117249dac95dce1bed6bcc495e2e6781ce1d77275f893e7b5e980b8"
+
+[[files]]
+path = "result.bin"
+roles = ["expected"]
+sha256 = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"
+
+[[files]]
+path = "spelling.txt.capture"
+literal_path = "spelling.txt"
+roles = ["expected"]
+sha256 = "251ffb9f9117249dac95dce1bed6bcc495e2e6781ce1d77275f893e7b5e980b8"
+
+[[files]]
+path = "arena.txt.capture"
+literal_path = "arena.txt"
+roles = ["expected"]
+sha256 = "46e4ef2f133b9ca48ee41522c443568de1b29b1dcb150947cd8ec9311fcb4287"

@@ -1,0 +1,36 @@
+format = 1
+corpus = "Copy stable path order with conflicting observations for the same entry."
+corpus_revision = "e7203cddeda9a176429bf58c3b16ef8a59176a83"
+engine_revision = "e7203cddeda9a176429bf58c3b16ef8a59176a83"
+workload = "Copy stable path order with conflicting observations for the same entry."
+producer = "Handwritten author request with independent expected answers."
+
+[components]
+"language.project_context.receipt" = "src/author/concepts/project_context/service.rs"
+
+[entry_clocks]
+"language.project_context.receipt" = "ryo_language::author::concepts::project_context::service::ProjectReceiptService.receipt"
+
+[operations]
+"language.project_context.receipt" = 1
+
+[expected_outputs]
+"language.project_context.receipt" = ["ordered-observations"]
+
+[[points]]
+operation = "language.project_context.receipt"
+point = "ryo_language::author::concepts::project_context::service::ProjectReceiptService.receipt"
+calls = 1
+counts = {}
+
+[[files]]
+path = "entries.txt.capture"
+literal_path = "entries.txt"
+roles = ["input"]
+sha256 = "5b4a506dfdd70db4b8ced0e5b51d8de0eb115146fbb69dbb2ce22ed7a21cf99f"
+
+[[files]]
+path = "receipt.txt.capture"
+literal_path = "receipt.txt"
+roles = ["expected"]
+sha256 = "079106e90e12a71289b5801451026ffeed4c3e485cce96dc96cfa2615ca70d0a"

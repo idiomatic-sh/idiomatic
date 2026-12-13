@@ -460,7 +460,10 @@ fn configured_port_uses_its_inventory_and_delivery_for_the_registered_project() 
     let kit = Recorder::default();
     let port = super::service::BoundLanguagePortService::new(
         Languages(vec![connection]),
-        crate::author::concepts::project_context::service::ProjectContextService,
+        crate::author::concepts::project_context::service::ProjectReceiptService::new(
+            crate::ProjectContextService,
+            kit.clone(),
+        ),
         SelectedInventory,
         MarkedDelivery,
         LanguagesService::new(VocabularyService::new(kit.clone()), kit.clone()),

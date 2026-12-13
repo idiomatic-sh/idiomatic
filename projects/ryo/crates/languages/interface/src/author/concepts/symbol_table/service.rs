@@ -334,3 +334,40 @@ fn derive(engine: &mut SymbolsEngine, source: ByteSlice<'_>, text: NameText<'_>)
         },
     )
 }
+
+/// Intern token spellings on a numbered walk's worker.
+#[derive(Debug)]
+pub struct DerivedSymbolService<S, I> {
+    /// Symbol storage operations selected at registration.
+    table: S,
+    /// Recorder shared with the numbered walk.
+    instruments: I,
+}
+
+impl<S: SymbolTable, I: instrumentation::Instruments> DerivedSymbolService<S, I> {
+    /// Bind the selected symbol table and walk recorder.
+    #[must_use = "use the bound service to intern token words"]
+    pub const fn new(table: S, instruments: I) -> Self {
+        Self { table, instruments }
+    }
+}
+
+impl<S: SymbolTable, I: instrumentation::Instruments> super::interface::DerivedSymbolServicePort
+    for DerivedSymbolService<S, I>
+{
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DerivedSymbolService.intern_derived)
+            )),
+            || self.table.intern_derived(symbols, source, text),
+        )
+    }
+}

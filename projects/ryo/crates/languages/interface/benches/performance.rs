@@ -76,6 +76,12 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
+    let author_cases =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author");
+    suite.run::<author_requests::ReceiptReplay>(author_cases.join("ordered_receipt/case.toml"))?;
+    suite.run::<author_requests::DerivedSymbolReplay>(
+        author_cases.join("derived_symbol/case.toml"),
+    )?;
     suite.run::<author_requests::TargetReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/relative_target/case.toml"),

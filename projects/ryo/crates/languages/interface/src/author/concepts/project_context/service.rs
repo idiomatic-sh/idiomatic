@@ -36,3 +36,42 @@ impl ProjectContext for ProjectContextService {
             .map_or(ObservedEntryState::Unknown, |entry| entry.state)
     }
 }
+
+/// Receipt operations for a registered language port.
+#[derive(Debug)]
+pub struct ProjectReceiptService<C, I> {
+    /// Observation policy selected by the language root.
+    context: C,
+    /// Recorder shared with the port.
+    instruments: I,
+}
+
+impl<C: ProjectContext, I: instrumentation::Instruments> ProjectReceiptService<C, I> {
+    /// Bind the project's observation reader to its worker.
+    #[must_use = "use the bound reader to return observation receipts"]
+    pub const fn new(context: C, instruments: I) -> Self {
+        Self {
+            context,
+            instruments,
+        }
+    }
+}
+
+impl<C: ProjectContext, I: instrumentation::Instruments> super::interface::ProjectReceiptServicePort
+    for ProjectReceiptService<C, I>
+{
+    fn entries<'o>(&self, entries: &'o ObservedEntries) -> &'o [EntryObservation] {
+        self.context.entries(entries)
+    }
+
+    fn receipt(&self, entries: &ObservedEntries) -> Vec<EntryObservation> {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectReceiptService.receipt)
+            )),
+            || self.context.receipt(entries),
+        )
+    }
+}

@@ -1,6 +1,6 @@
 //! Intern ordered spellings with the symbol table selected at registration.
 use super::interface::TokenWords;
-use crate::author::concepts::symbol_table::interface::SymbolTable;
+use crate::author::concepts::symbol_table::interface::DerivedSymbolServicePort;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -26,7 +26,9 @@ impl<I: Instruments, S> TokenWordsService<I, S> {
     }
 }
 
-impl<I: Instruments, S: SymbolTable + Send + Sync> TokenWords for TokenWordsService<I, S> {
+impl<I: Instruments, S: DerivedSymbolServicePort + Send + Sync> TokenWords
+    for TokenWordsService<I, S>
+{
     /// Reuses the worker buffer and preserves an output slot for each omitted spelling.
     fn collect_words<'s>(
         &self,

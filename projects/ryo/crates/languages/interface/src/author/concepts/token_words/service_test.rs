@@ -21,7 +21,13 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
         SymbolText::Text(NameText::from("first")),
         SymbolText::Text(NameText::from("second")),
     ];
-    let worker = TokenWordsService::new(instrumentation::Off, SymbolTableService);
+    let worker = TokenWordsService::new(
+        instrumentation::Off,
+        crate::author::concepts::symbol_table::service::DerivedSymbolService::new(
+            SymbolTableService,
+            instrumentation::Off,
+        ),
+    );
     worker.collect_words(&mut symbols, source, spellings.into_iter(), &mut words);
     let [second, omitted, invalid, original, again] = words.as_slice() else {
         panic!("expected five slots")

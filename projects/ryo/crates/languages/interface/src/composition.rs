@@ -1,7 +1,9 @@
 //! Standard language graph for edge registration and direct file readers.
 
-use crate::author::concepts::project_context::service::ProjectContextService;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::project_context::service::{
+    ProjectContextService, ProjectReceiptService,
+};
+use crate::author::concepts::symbol_table::service::{DerivedSymbolService, SymbolTableService};
 use crate::author::errors::FixedNamesError;
 use crate::connection::concepts::language_port::service::BoundLanguagePortService;
 use crate::connection::concepts::languages::types::Languages;
@@ -22,7 +24,10 @@ pub type NumberedWalk<W, I, D> = walk::concepts::numbered::service::NumberedWalk
     D,
     CatalogService,
     ryo_relations::DescriptionService,
-    author::concepts::token_words::service::TokenWordsService<I, SymbolTableService>,
+    author::concepts::token_words::service::TokenWordsService<
+        I,
+        DerivedSymbolService<SymbolTableService, I>,
+    >,
     connection::concepts::filler_writer::service::ColumnFillService<I>,
     connection::concepts::language_connection::service::LanguageConnectionService<I>,
 >;
@@ -30,7 +35,7 @@ pub type NumberedWalk<W, I, D> = walk::concepts::numbered::service::NumberedWalk
 /// Standard composition of the registered provider port.
 pub type LanguagePortService<I> = BoundLanguagePortService<
     I,
-    ProjectContextService,
+    ProjectReceiptService<ProjectContextService, I>,
     author::concepts::candidate_inventory::service::CandidateInventoryService<I>,
     connection::concepts::project_rows::service::ProjectDeliveryService<I>,
     connection::concepts::languages::service::LanguagesService<
@@ -85,7 +90,7 @@ where
             description: ryo_relations::DescriptionService,
             tokens: author::concepts::token_words::service::TokenWordsService::new(
                 instruments.clone(),
-                SymbolTableService,
+                DerivedSymbolService::new(SymbolTableService, instruments.clone()),
             ),
             columns: connection::concepts::filler_writer::service::ColumnFillService::new(
                 instruments.clone(),
@@ -112,7 +117,7 @@ where
 
     LanguagePortService::new(
         languages,
-        ProjectContextService,
+        ProjectReceiptService::new(ProjectContextService, instruments.clone()),
         CandidateInventoryService::new(instruments.clone()),
         ProjectDeliveryService::new(instruments.clone()),
         LanguagesService::new(

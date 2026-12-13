@@ -7,7 +7,7 @@ use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
 use crate::author::concepts::candidate_inventory::interface::CandidateInventory;
-use crate::author::concepts::project_context::interface::ProjectContext;
+use crate::author::concepts::project_context::interface::ProjectReceiptServicePort;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
@@ -57,7 +57,7 @@ pub struct BoundLanguagePortService<I, C, A, D, V> {
 impl<I, C, A, D, V> BoundLanguagePortService<I, C, A, D, V>
 where
     I: Instruments,
-    C: ProjectContext + Send + Sync,
+    C: ProjectReceiptServicePort + Send + Sync,
     A: CandidateInventory,
     D: ProjectDelivery,
     V: LinkedVocabularies<I>,
@@ -220,7 +220,7 @@ fn language_wants_project(
 impl<I, C, A, D, V> LanguagePort for BoundLanguagePortService<I, C, A, D, V>
 where
     I: Instruments,
-    C: ProjectContext + Send + Sync,
+    C: ProjectReceiptServicePort + Send + Sync,
     A: CandidateInventory,
     D: ProjectDelivery,
     V: LinkedVocabularies<I>,

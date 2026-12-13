@@ -361,35 +361,41 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
         let symbol = worker.end_name(symbols, ByteSlice::from(source.as_slice()), *from);
         (symbol, symbols, source.as_slice())
     }
-    fn verify<'a>(
-        (state, expected, retained): &Self::Expected,
-        (symbol, symbols, source): Self::Output<'a>,
-        checks: &mut OracleChecks,
-    ) where
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
         Self::Prepared: 'a,
     {
-        let [slot, count] = *state;
-        checks.check(
-            "symbol-and-count",
-            (symbol == Symbol::from(u32::from(slot))
-                && usize::from(NamesService.name_count(symbols)) == usize::from(count))
-            .then_some(())
-            .ok_or_else(|| ReplayError::new("duplicate spelling must reuse the second symbol")),
-        );
-        let spelling = SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol);
-        checks.check(
-            "spelling",
-            matches!(spelling,SymbolText::Text(text) if <&str>::from(text).as_bytes()==expected)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("wrong spelling after completion")),
-        );
-        checks.check(
-            "retained-bytes",
-            (<&[u8]>::from(NamesService.derived_of(symbols).as_slice()) == retained)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("staging bytes not restored")),
-        );
+        verify_symbol(expected, actual, checks);
     }
+}
+
+/// Compare both the returned handle and the contents of the derived arena.
+fn verify_symbol(
+    (state, expected, retained): &([u8; 2], Vec<u8>, Vec<u8>),
+    (symbol, symbols, source): (Symbol, &Symbols, &[u8]),
+    checks: &mut OracleChecks,
+) {
+    let [slot, count] = *state;
+    checks.check(
+        "symbol-and-count",
+        (symbol == Symbol::from(u32::from(slot))
+            && usize::from(NamesService.name_count(symbols)) == usize::from(count))
+        .then_some(())
+        .ok_or_else(|| ReplayError::new("wrong symbol handle or table size")),
+    );
+    let spelling = SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol);
+    checks.check(
+        "spelling",
+        matches!(spelling,SymbolText::Text(text) if <&str>::from(text).as_bytes()==expected)
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("wrong symbol spelling")),
+    );
+    checks.check(
+        "retained-bytes",
+        (<&[u8]>::from(NamesService.derived_of(symbols).as_slice()) == retained)
+            .then_some(())
+            .ok_or_else(|| ReplayError::new("wrong derived arena bytes")),
+    );
 }
 
 /// Only adoption is timed. The subsequent write exposes the parent and next child ordinal.
@@ -642,5 +648,161 @@ impl ReplayCase<RecordingKit> for Binary64Replay {
                 .then_some(())
                 .ok_or_else(|| ReplayError::new(format!("wrong binary64 spelling {actual:?}"))),
         );
+    }
+}
+
+use ryo_language::author::concepts::project_context::{
+    interface::ProjectReceiptServicePort as _, service::ProjectReceiptService,
+};
+use ryo_language::author::concepts::symbol_table::{
+    interface::DerivedSymbolServicePort as _, service::DerivedSymbolService,
+};
+use ryo_language::{
+    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextService,
+};
+
+/// Copy a stably sorted observation receipt, preserving contradictory observations.
+pub(crate) struct ReceiptReplay;
+
+/// Decode both the unsorted input and the independently ordered answer without sorting either.
+fn observations(bytes: &[u8]) -> Result<Vec<EntryObservation>, ReplayError> {
+    std::str::from_utf8(bytes)
+        .map_err(|error| ReplayError::new(error.to_string()))?
+        .lines()
+        .map(|line| {
+            let (state, path) = line
+                .split_once(' ')
+                .ok_or_else(|| ReplayError::new("missing path"))?;
+            let state = match state {
+                "file" => ObservedEntryState::File,
+                "directory" => ObservedEntryState::Directory,
+                "missing" => ObservedEntryState::Missing,
+                _ => return Err(ReplayError::new(format!("unknown observation {state}"))),
+            };
+            Ok(EntryObservation {
+                path: FilePath::from(path.to_owned()),
+                state,
+            })
+        })
+        .collect()
+}
+
+impl ryo_replay::Counterexample<ReceiptReplay> for EntryObservation {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        self.state = match self.state {
+            ObservedEntryState::File => ObservedEntryState::Missing,
+            ObservedEntryState::Directory
+            | ObservedEntryState::Other
+            | ObservedEntryState::Missing
+            | ObservedEntryState::Unknown => ObservedEntryState::File,
+        };
+        Ok(())
+    }
+}
+
+impl ReplayCase<RecordingKit> for ReceiptReplay {
+    const OPERATION: OperationId = OperationId::new("language.project_context.receipt");
+    type Prepared = (
+        ObservedEntries,
+        ProjectReceiptService<ProjectContextService, ComponentKit>,
+    );
+    type Expected = Vec<EntryObservation>;
+    type Output<'a> = Vec<EntryObservation>;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let kit = kit.at_point("ryo_language::author::concepts::project_context::service::ProjectReceiptService.receipt");
+        Ok(Preparation {
+            prepared: (
+                ObservedEntries::new(observations(capture.file("entries.txt.capture")?)?),
+                ProjectReceiptService::new(ProjectContextService, kit),
+            ),
+            expected: observations(capture.file("receipt.txt.capture")?)?,
+        })
+    }
+
+    fn run((entries, reader): &mut Self::Prepared) -> Self::Output<'_> {
+        reader.receipt(entries)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "ordered-observations",
+            (actual == *expected)
+                .then_some(())
+                .ok_or_else(|| ReplayError::new(format!("wrong project receipt {actual:?}"))),
+        );
+    }
+}
+
+/// Intern a fresh spelling after one existing derived name.
+pub(crate) struct DerivedSymbolReplay;
+
+impl ReplayCase<RecordingKit> for DerivedSymbolReplay {
+    const OPERATION: OperationId = OperationId::new("language.symbol_table.intern_derived");
+    type Prepared = (
+        Symbols,
+        Vec<u8>,
+        String,
+        DerivedSymbolService<SymbolTableService, ComponentKit>,
+    );
+    type Expected = ([u8; 2], Vec<u8>, Vec<u8>);
+    type Output<'a> = (Symbol, &'a Symbols, &'a [u8]);
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let source = capture.file("source.txt.capture")?.to_vec();
+        let seed = std::str::from_utf8(capture.file("seed.txt.capture")?)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let mut symbols = Symbols::default();
+        let _seed = SymbolTableService.intern_derived(
+            &mut symbols,
+            ByteSlice::from(source.as_slice()),
+            NameText::from(seed),
+        );
+        let spelling = String::from_utf8(capture.file("word.txt.capture")?.to_vec())
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        let kit = kit.at_point("ryo_language::author::concepts::symbol_table::service::DerivedSymbolService.intern_derived");
+        Ok(Preparation {
+            prepared: (
+                symbols,
+                source,
+                spelling,
+                DerivedSymbolService::new(SymbolTableService, kit),
+            ),
+            expected: (
+                capture
+                    .file("result.bin")?
+                    .try_into()
+                    .map_err(|error| ReplayError::new(format!("symbol and count {error}")))?,
+                capture.file("spelling.txt.capture")?.to_vec(),
+                capture.file("arena.txt.capture")?.to_vec(),
+            ),
+        })
+    }
+
+    fn run((symbols, source, spelling, worker): &mut Self::Prepared) -> Self::Output<'_> {
+        let symbol = worker.intern_derived(
+            symbols,
+            ByteSlice::from(source.as_slice()),
+            NameText::from(spelling.as_str()),
+        );
+        (symbol, symbols, source.as_slice())
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        verify_symbol(expected, actual, checks);
     }
 }

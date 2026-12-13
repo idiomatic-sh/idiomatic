@@ -39,3 +39,14 @@ pub trait SymbolTable {
         text: NameText<'_>,
     ) -> Symbol;
 }
+
+/// Intern the derived spellings collected by a numbered walk.
+pub trait DerivedSymbolServicePort {
+    /// Return the existing or newly allocated symbol for this spelling.
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol;
+}
