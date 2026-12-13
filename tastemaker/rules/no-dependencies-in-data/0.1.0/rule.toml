@@ -1,5 +1,5 @@
 description = "Operation inputs cannot carry collaborators or callbacks in data records."
-why = "Construct the owner with its collaborators. Inspect the records passed to operations, following written fields, enum payloads, aliases and transparent containers within a source root. Track generic positions that carry values, leaving markers and opaque containers alone. Resolve direct imports by leaf name. This syntax check does not expand macros or perform compiler name resolution."
+why = "Construct the owner with its collaborators. Inspect the records passed to operations, following written fields, enum payloads, aliases and transparent containers within a source root. Track generic positions that carry values, leaving markers and opaque containers alone. Infer trait roles at bounds and implementation sites. Use file module paths, direct imports and module aliases to select among namesakes. Keep all matching declarations if a path remains ambiguous. This syntax check does not expand macros or perform compiler name resolution."
 
 query = '''
 param dependencies: set<string>;
@@ -75,7 +75,41 @@ let identifiers = select l.id as owner, l.file as file, r.id as ident from decla
 let tokens = select l.owner as owner, l.file as file, r.child as token from identifiers as l join "syntax-child" as r on l.ident = r.parent;
 let labels = select l.owner as owner, l.file as file, r.text as name from tokens as l join "syntax-tree" as r on l.token = r.id;
 let catalog = replace(from=labels, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
-let holders = select l.ty as ty, r.owner as owner from refs as l join catalog as r on l.root = r.root and l.leaf = r.name;
+let implements = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos < l.pos and r.kind = "path-type";
+let implementation-paths = select ty from implements;
+let bound-paths = select ty from constraints;
+let trait-paths = union(left=implementation-paths, right=bound-paths);
+let value-refs = antijoin(left=refs, right=trait-paths, left-on=["ty"], right-on=["ty"]);
+let trait-refs = select l.ty as ty, l.file as file, l.target as target, l.leaf as leaf, l.root as root from refs as l join trait-paths as r on l.ty = r.ty;
+let traits = select id as owner, file, name from "defines" where kind = "trait";
+let traits-by-root = replace(from=traits, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
+let record-candidates = select l.ty as ty, l.file as site, l.target as target, r.owner as owner, r.file as file, r.name as name from value-refs as l join catalog as r on l.root = r.root and l.leaf = r.name;
+let trait-candidates = select l.ty as ty, l.file as site, l.target as target, r.owner as owner, r.file as file, r.name as name from trait-refs as l join traits-by-root as r on l.root = r.root and l.leaf = r.name;
+let options = union(left=record-candidates, right=trait-candidates);
+let counts = group-count(from=options, keys=["ty"], count="n", distinct="owner");
+let candidates = select l.ty as ty, l.site as site, l.target as target, l.owner as owner, l.file as file, l.name as name from options as l join counts as r on l.ty = r.ty where r.n > 1;
+let files = replace(from=candidates, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="stem");
+let modules = replace(from=files, text="stem", pattern="^lib$|^main$|/mod$", replacement="", output="path");
+let namespaced = replace(from=modules, text="path", pattern="/", replacement="::", output="module");
+let locations = replace(from=namespaced, text="site", pattern="^(.*/)?src/|[.]rs$", replacement="", output="source");
+let origins = replace(from=locations, text="source", pattern="^lib$|^main$|/mod$", replacement="", output="base");
+let sites-by-module = replace(from=origins, text="base", pattern="/", replacement="::", output="scope");
+let parents = replace(from=sites-by-module, text="scope", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let paths-in-crate = replace(from=parents, text="target", pattern="^crate::", replacement="", output="local");
+let siblings = replace(from=paths-in-crate, text="target", pattern="^super::", replacement="", output="sibling");
+let qualified = select * from siblings where glob_any(target,"*::*");
+let suffixes = replace(from=qualified, text="target", pattern="^[^:]+::", replacement="", output="suffix");
+let prefixes = select l.ty as ty, l.owner as owner, l.module as module, l.name as name, l.suffix as suffix, l.parent as parent, r.target as prefix from suffixes as l join "static-import" as r on l.site = r.file where l.target = concat(r.binding,"::",l.suffix);
+let absolute = replace(from=prefixes, text="prefix", pattern="^crate::", replacement="", output="abs");
+let relative = replace(from=absolute, text="prefix", pattern="^super::", replacement="", output="rel");
+let aliased = select ty, owner from relative where concat(abs,"::",suffix) = concat(module,"::",name) or (starts_with(prefix,"super::") and concat(parent,"::",rel,"::",suffix) = concat(module,"::",name));
+let direct-matches = select ty, owner from siblings where (site = file and (target = name or target = concat("self::",name))) or local = concat(module,"::",name) or (module = "" and target = concat("crate::",name)) or (starts_with(target,"super::") and (concat(parent,"::",sibling) = concat(module,"::",name) or (parent = "" and sibling = concat(module,"::",name)) or (parent = module and sibling = name)));
+let exact = union(left=direct-matches, right=aliased);
+let unknown = antijoin(left=options, right=exact, left-on=["ty"], right-on=["ty"]);
+let missing = select ty, owner from unknown;
+let selected = union(left=exact, right=missing);
+let holders = select l.ty as ty, l.owner as owner from selected as l join declarations as r on l.owner = r.id;
+let trait-uses = select l.ty as ty, l.owner as id from selected as l join traits as r on l.owner = r.owner;
 let variants = select l.parent as owner, r.id as part from children as l join live as r on l.id = r.parent where l.kind = "variant-list" and r.kind = "variant";
 let bodies = select id as owner, id as part from declarations;
 let parts = union(left=bodies, right=variants);
@@ -134,9 +168,6 @@ let member-bounds = select l.owner as owner, l.name as name, r.ty as ty from mem
 let member-values = select l.owner as owner, l.name as name, r.ty as ty from member-names as l join type-children as r on l.id = r.parent;
 let member-types = union(left=member-bounds, right=member-values);
 let self-edges = select l.ty as src, r.ty as dst from references as l join member-types as r on l.owner = r.owner where l.name = concat("Self::",r.name);
-let traits = select id, file, name from "defines" where kind = "trait";
-let traits-by-root = replace(from=traits, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
-let trait-uses = select l.ty as ty, r.id as id from refs as l join traits-by-root as r on l.root = r.root and l.leaf = r.name;
 let carriers = select l.owner as owner, l.name as name, r.id as id from bounded as l join trait-uses as r on l.ty = r.ty;
 let projections = select l.owner as owner, l.name as prefix, r.name as member, r.ty as ty from carriers as l join member-types as r on l.id = r.owner;
 let projected-edges = select l.ty as src, r.ty as dst from references as l join projections as r on l.owner = r.owner where l.name = concat(r.prefix,"::",r.member);
@@ -154,7 +185,6 @@ let roles = select ty from refs where glob_any(leaf, $dependencies) or glob_any(
 let callbacks = select id as ty from nodes where kind = "fn-ptr-type";
 let explicit = union(left=roles, right=callbacks);
 let owners = select impl from implemented-types where glob_any(target, "{*Service,*Adapter,*UseCase}");
-let implements = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos < l.pos and r.kind = "path-type";
 let contracts = select l.ty as ty from implements as l join owners as r on l.impl = r.impl;
 let service-uses = select l.ty as ty from references as l join catalog as r on l.owner = r.owner where glob_any(r.name, "{*Service,*Adapter,*UseCase}");
 let stored-bounds = select r.dst as ty from service-uses as l join generic-edges as r on l.ty = r.src;
@@ -163,7 +193,12 @@ let behavior = select l.ty as ty from trait-uses as l join receiver-traits as r 
 let stored-contracts = select l.ty as ty from stored-bounds as l join behavior as r on l.ty = r.ty;
 let inferred = union(left=contracts, right=stored-contracts);
 let discovered = select l.leaf as leaf, l.root as root from refs as l join inferred as r on l.ty = r.ty where not glob_any(l.leaf, "{Clone,Debug,Default,Drop,Copy,PartialEq,Eq,Display,From,TryFrom}");
-let structural = select l.ty as ty from refs as l join discovered as r on l.root = r.root and l.leaf = r.leaf;
+let inferred-uses = select l.ty as ty from trait-refs as l join discovered as r on l.root = r.root and l.leaf = r.leaf;
+let inferred-traits = select l.id as id from trait-uses as l join inferred as r on l.ty = r.ty;
+let selected-traits = select l.ty as ty from trait-uses as l join inferred-traits as r on l.id = r.id;
+let declared-roles = select l.ty as ty from inferred-uses as l join selected-traits as r on l.ty = r.ty;
+let unresolved-roles = antijoin(left=inferred-uses, right=trait-uses, left-on=["ty"], right-on=["ty"]);
+let structural = union(left=declared-roles, right=unresolved-roles);
 let dependencies-in-code = union(left=explicit, right=structural);
 let contaminated = select l.src as ty from reach as l join dependencies-in-code as r on l.dst = r.ty;
 let requests = select l.slot as slot, l.ty as ty from exposed as l join holders as r on l.ty = r.ty;
@@ -341,3 +376,119 @@ struct Config<T>(T) where T: SourceExt;
 fn read<T>(x: Config<T>) {}
 '''
 then.findings = [{ path = "src/lib.rs", line = 5 }]
+
+[[scenarios]]
+id = "trait-and-value"
+scenario = "A local record with the same name as an inferred trait is data. A renamed trait bound or trait object still supplies the collaborator."
+given.files.'src/dispatch.rs' = '''
+pub trait Chord { fn strike(&self); }
+impl Chord for CopperService { fn strike(&self) {} }
+'''
+given.files.'src/storage.rs' = '''
+struct Chord(Vec<u8>);
+struct Cache { entries: Vec<Chord> }
+pub struct Batch(Cache);
+'''
+given.files.'src/consumer.rs' = '''
+use crate::dispatch::Chord as Play;
+use crate::storage::Batch;
+struct Task<P: Play>(P);
+struct Cue(Box<dyn Play>);
+fn read(input: &Batch) {}
+fn write(input: &mut Batch) {}
+fn task<P>(input: Task<P>) {}
+fn cue(input: Cue) {}
+'''
+then.findings = [
+  { path = "src/consumer.rs", line = 7 },
+  { path = "src/consumer.rs", line = 8 },
+]
+
+[[scenarios]]
+id = "scoped-records"
+scenario = "Resolve the local, imported or qualified type before following records or aliases with a shared name."
+given.files.'src/east/types.rs' = '''
+pub struct Parcel(pub u8);
+pub type Letter = Parcel;
+fn read(x: &Parcel) {}
+'''
+given.files.'src/west/types.rs' = '''
+pub struct Parcel(pub KeyFactory);
+pub type Letter = Parcel;
+fn read(x: &Parcel) {}
+'''
+given.files.'src/use_case.rs' = '''
+use crate::east::types::Letter as East;
+use crate::west::types::Letter as West;
+fn a(x: East) {}
+fn b(x: West) {}
+fn c(x: crate::east::types::Parcel) {}
+fn d(x: crate::west::types::Parcel) {}
+'''
+given.files.'src/east/service.rs' = '''
+use super::types::Letter;
+fn a(x: Letter) {}
+fn b(x: super::types::Parcel) {}
+'''
+then.findings = [
+  { path = "src/west/types.rs", line = 3 },
+  { path = "src/use_case.rs", line = 4 },
+  { path = "src/use_case.rs", line = 6 },
+]
+
+[[scenarios]]
+id = "same-named-traits"
+scenario = "A service implementation identifies its own trait. A distinct trait of the same name in another module does not acquire that role."
+given.files.'src/wire.rs' = '''
+pub trait Source { fn find(&self); }
+impl Source for NetworkService { fn find(&self) {} }
+'''
+given.files.'src/value.rs' = '''
+pub trait Source { fn index(&self) -> usize; }
+'''
+given.files.'src/route.rs' = '''
+use crate::wire::Source as Fetch;
+use crate::value::Source as Row;
+struct Lookup<R: Row>(R);
+struct Read<F: Fetch>(F);
+fn a<R>(x: Lookup<R>) {}
+fn b<F>(x: Read<F>) {}
+'''
+then.findings = [{ path = "src/route.rs", line = 6 }]
+
+[[scenarios]]
+id = "module-aliases"
+scenario = "Module aliases and self paths choose the right data declaration even when the leaf name is repeated."
+given.files.'src/quiet.rs' = '''
+pub struct Body(Vec<u8>);
+fn local(x: self::Body) {}
+'''
+given.files.'src/active.rs' = '''
+pub struct Body(Box<dyn ReaderServicePort>);
+'''
+given.files.'src/route.rs' = '''
+use crate::quiet as cold;
+use crate::active as hot;
+fn a(x: cold::Body) {}
+fn b(x: hot::Body) {}
+'''
+then.findings = [{ path = "src/route.rs", line = 4 }]
+
+[[scenarios]]
+id = "callback-through-alias"
+scenario = "Imported aliases keep generic callback fields visible through both a record bound and an operation bound."
+given.files.'src/envelope.rs' = '''
+pub struct Event<T> { payload: Option<Box<T>> }
+pub struct Pending<F>(Event<F>) where F: FnMut(u32);
+pub type Alias<F> = Pending<F>;
+'''
+given.files.'src/route.rs' = '''
+use crate::envelope::{Alias as Message, Event as Frame};
+fn record<F>(input: Message<F>) {}
+fn method<F>(input: Frame<F>) where F: FnOnce() {}
+fn passive(input: Frame<u64>) {}
+'''
+then.findings = [
+  { path = "src/route.rs", line = 2 },
+  { path = "src/route.rs", line = 3 },
+]
