@@ -126,19 +126,14 @@ impl<I: instrumentation::Instruments> CliRunner<I> {
         );
         let shown = render.progress_shown();
         crate::output::progress::with_progress(shown, || {
-            let registered = match crate::languages::LanguageRegistry::new(
-                kit.clone(),
-                ryo_language::DictionaryFactory::new(kit.clone()),
-            )
-            .connect()
-            {
+            let registered = match crate::languages::LanguageRegistry::new(kit).connect() {
                 Ok(set) => set,
                 Err(error) => {
                     return render.fail(&error, crate::outcome::Outcome::Error);
                 }
             };
             let start = cli.root.map_or(here, ryo_language::RootPath::from);
-            let edge = crate::edge::Edge::new(start, machine, registered, render, kit);
+            let edge = crate::edge::Edge::new(start, machine, registered, render);
             match cli.resource {
                 Resource::Query(subcommand) => query::QueryDispatcher::new(&edge).run(subcommand),
             }

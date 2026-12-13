@@ -393,7 +393,7 @@ impl<S: Scan> WholeFileWorker<S::Store, S::Locate, S::Host, S::Project> for CliW
 #[derive(Clone, Debug)]
 pub(crate) struct CliOpeners<I> {
     /// Registered connections in provider order, matching `LanguagePortService`.
-    pub(super) registered: Arc<[LanguageConnection<I>]>,
+    pub(super) registered: Arc<ryo_language::LanguagePortService<I>>,
 }
 
 impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S>
@@ -411,6 +411,7 @@ impl<S: Scan> WholeFileOpeners<S::Store, S::Locate, S::Host, S::Project, S>
         let reader = CliWorkerReader {
             inner: self
                 .registered
+                .connections()
                 .get(index)
                 .map(|connection| connection.walk().open()),
         };

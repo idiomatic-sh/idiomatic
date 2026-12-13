@@ -35,21 +35,19 @@ impl<I: instrumentation::Instruments> Edge<I> {
         registered: Registered<I>,
         // ignore: idiomatic.arch/no-dyn-trait - CLI Edge carries runtime-selected output Render adapter
         render: Box<dyn Render>,
-        kit: I,
     ) -> Self {
         let skipped: Vec<FilePath> = registered
-            .languages()
             .skipped()
-            .into_keys()
-            .map(|key| FilePath::from(String::from(<&'static str>::from(key))))
+            .into_iter()
+            .map(|key| FilePath::from(String::from(key)))
             .collect();
         Self {
             start,
             skipped: SkippedDirectories(skipped),
             render,
             machine,
+            kit: registered.kit.clone(),
             registered,
-            kit,
         }
     }
 }

@@ -163,11 +163,7 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
             self.edge,
             super::schemas::memory(arguments.memory_budget),
         );
-        let rows_use_case = match super::composition::build_rows(
-            &settings,
-            &self.edge.registered,
-            self.edge.kit.clone(),
-        ) {
+        let rows_use_case = match super::composition::build_rows(&settings, &self.edge.registered) {
             Ok(rows_use_case) => rows_use_case,
             Err(error) => {
                 return render.fail(&RunRefusal::Failed(error), Outcome::Error);
@@ -199,9 +195,8 @@ impl<I: instrumentation::Instruments> RunCommand<'_, I> {
             self.edge,
             super::schemas::memory(arguments.memory_budget),
         );
-        let rows_use_case =
-            super::composition::build_rows(&settings, &self.edge.registered, self.edge.kit.clone())
-                .map_err(RunRefusal::Failed)?;
+        let rows_use_case = super::composition::build_rows(&settings, &self.edge.registered)
+            .map_err(RunRefusal::Failed)?;
         let render = self.edge.render.as_ref();
         let writer = super::composition::report_writer(render.document(), self.edge.kit.clone());
         RunExecutor::new(rows_use_case, writer, render).answer(request, out)

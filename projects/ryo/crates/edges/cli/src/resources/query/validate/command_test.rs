@@ -86,18 +86,14 @@ fn subject(line: Input) -> Result<Value, Failure> {
         crate::output::render::types::Destination::Console,
         kit.clone(),
     );
-    let registered = LanguageRegistry::new(
-        kit.clone(),
-        ryo_language::DictionaryFactory::new(kit.clone()),
-    )
-    .connect()
-    .expect("all nine languages link");
+    let registered = LanguageRegistry::new(kit.clone())
+        .connect()
+        .expect("all nine languages link");
     let edge = Edge::new(
         RootPath::from(".".to_owned()),
         WorkerCount::from(1_u32),
         registered,
         quiet,
-        kit.clone(),
     );
     let command = build(&edge);
     let expected = u64::from(!parsed.arguments.text.trim().is_empty());

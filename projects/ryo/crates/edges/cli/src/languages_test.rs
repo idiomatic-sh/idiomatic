@@ -2,7 +2,7 @@
 //! declarations, not a list a test hands in.
 
 use instrumentation::Off;
-use ryo_language::RootPath;
+use ryo_language::{LanguagePort as _, RootPath};
 use ryo_query::inbound::use_cases::rows::interface::RowsUseCase as _;
 use ryo_query::{MemoryBudget, RowLimit, RunRequest, WorkerCount};
 use ryo_ryoql::{QueryView, RyoQlQuery};
@@ -34,7 +34,8 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
         std::fs::create_dir_all(path.parent().expect("a parent directory")).expect("create dir");
         std::fs::write(path, "fn item() {}\n").expect("write source file");
     }
-    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
+    let kit = instrumentation::recording::Recorder::default();
+    let registered = LanguageRegistry::new(kit.clone())
         .connect()
         .expect("all nine languages link");
     let root = RootPath::from(directory.path().to_string_lossy().into_owned());
@@ -46,14 +47,13 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
             Format::Quiet,
             ProgressSlot::default(),
             crate::output::render::types::Destination::Console,
-            Off,
+            kit.clone(),
         ),
-        Off,
     );
     let settings = RunSettings::from_edge(&edge, MemoryBudget::Machine);
-    let worker_pool = build_pool(settings.machine, Off);
+    let worker_pool = build_pool(settings.machine, kit.clone());
     let rows_use_case =
-        build(&settings, &edge.registered, worker_pool, Off).expect("query run composition builds");
+        build(&settings, &edge.registered, worker_pool).expect("query run composition builds");
     let query = RyoQlQuery::try_from(QueryView::from(
         "let f = select file from \"function\"; emit f subject \"file\" key(\"file\");",
     ))
@@ -65,6 +65,21 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
             limit: RowLimit::default(),
         })
         .expect("rows run succeeds");
+    let snapshot = kit.snapshot().expect("balanced worker measurements");
+    for point in [
+        "language.connection.register",
+        "language.walk",
+        "symbols.intern",
+        "tree.numbering.postings",
+    ] {
+        assert!(
+            snapshot
+                .threads
+                .values()
+                .any(|thread| thread.points.contains_key(point)),
+            "missing {point}"
+        );
+    }
     let mut found: Vec<String> = report
         .rows
         .iter()
@@ -86,20 +101,15 @@ fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
 /// The linked set declares the directories of the nine languages it links.
 #[test]
 fn the_linked_languages_declare_their_directories() {
-    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
+    let registered = LanguageRegistry::new(Off)
         .connect()
         .expect("all nine languages link");
-    let languages = registered.languages();
     assert_eq!(
-        languages.0.len(),
+        registered.port.connections().len(),
         9_usize,
         "all nine v2 languages are linked"
     );
-    let declared: Vec<&'static str> = languages
-        .skipped()
-        .into_keys()
-        .map(<&'static str>::from)
-        .collect();
+    let declared = registered.skipped();
     for name in ["node_modules", ".venv", "target"] {
         assert!(
             declared.contains(&name),
@@ -137,22 +147,20 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
 #[test]
 fn all_registered_languages_report_complete_fills_on_clean_syntax() {
     use ryo_language::{
-        ByteSlice, FieldRequest, FileId, FileTreeFactory, FileTrees as _, FillCompleteness,
-        LanguageNaming, NoteRequest, SourcePath, Symbols, SyntaxCompleteness, VisitRequest,
-        WalkRequest, WordRequest,
+        ByteSlice, FieldRequest, FileId, FileTrees as _, FillCompleteness, LanguageNaming,
+        NoteRequest, SourcePath, Symbols, SyntaxCompleteness, VisitRequest, WalkRequest,
+        WordRequest,
     };
 
-    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
+    let registered = LanguageRegistry::new(Off)
         .connect()
         .expect("all registered languages link");
-    let languages = registered.languages();
 
-    let trees = FileTreeFactory::new(Off);
-    for connection in &languages.0 {
+    for connection in registered.port.connections() {
         let lang_name: &str = connection.name().as_ref();
         let (path, source) = clean_sample_for(lang_name);
         let mut reader = connection.walk().open();
-        let mut tree = trees.empty();
+        let mut tree = registered.trees.empty();
         let mut symbols = Symbols::default();
         let mut saw_visit = false;
         let visit_req = VisitRequest {

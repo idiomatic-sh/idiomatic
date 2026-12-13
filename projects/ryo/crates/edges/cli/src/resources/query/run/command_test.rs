@@ -353,12 +353,9 @@ fn edge_of<I>(root: String, format: Format, kit: I) -> Edge<I>
 where
     I: instrumentation::Instruments,
 {
-    let registered = LanguageRegistry::new(
-        kit.clone(),
-        ryo_language::DictionaryFactory::new(kit.clone()),
-    )
-    .connect()
-    .expect("all nine languages link");
+    let registered = LanguageRegistry::new(kit.clone())
+        .connect()
+        .expect("all nine languages link");
     Edge::new(
         RootPath::from(root),
         WorkerCount::from(1_u32),
@@ -367,9 +364,8 @@ where
             format,
             ProgressSlot::default(),
             crate::output::render::types::Destination::Console,
-            kit.clone(),
+            kit,
         ),
-        kit,
     )
 }
 
@@ -668,7 +664,6 @@ fn query_run_records_refusal_declarations() {
         Pool {
             scheduler: Arc::new(RecordingScheduler),
         },
-        kit.clone(),
     )
     .expect("compose the CLI run ports");
     let query = RyoQlQuery::try_from(QueryView::from("let = ;")).expect("nonempty query");
@@ -692,7 +687,6 @@ fn query_run_composes_one_scheduler() {
         Pool {
             scheduler: Arc::clone(&recording),
         },
-        Off,
     )
     .expect("build_ports succeeds");
     assert!(
@@ -936,7 +930,7 @@ impl crate::output::render::interface::Render for CountingRender {
 /// Proves `query run` executes `rows()` before opening the output stream/pager and never opens
 /// the stream/pager when `rows()` refuses or fails.
 fn query_run_opens_output_stream_only_after_rows_succeeds() {
-    let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
+    let registered = LanguageRegistry::new(Off)
         .connect()
         .expect("linked languages register");
     let sample_root = RootPath::from(
@@ -956,7 +950,6 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
             streams_opened: Arc::clone(&fail_streams),
             bytes: Arc::clone(&fail_bytes),
         }),
-        Off,
     );
     let bad_args = RunArguments {
         text: vec!["not valid ryoql".to_owned()],
@@ -981,7 +974,6 @@ fn query_run_opens_output_stream_only_after_rows_succeeds() {
             streams_opened: Arc::clone(&ok_streams),
             bytes: Arc::clone(&ok_bytes),
         }),
-        Off,
     );
     let ok_args = RunArguments {
         text: vec![FUNCTIONS.to_owned()],

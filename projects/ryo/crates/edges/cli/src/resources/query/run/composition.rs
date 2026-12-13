@@ -15,7 +15,7 @@ use ryo_engine::{
     ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
 use ryo_language::{
-    LanguageConnection, LanguagePortService, Languages, RootPath, SymbolTableService,
+    LanguageConnection, LanguagePort as _, LanguagePortService, RootPath, SymbolTableService,
 };
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
@@ -44,7 +44,6 @@ use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::{ColumnName, ShapeColumn};
 use ryo_tree::LocateService;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 
 use super::connections::{
     CliHeadings, CliMissingContribution, CliOpeners, CliRefusal, FixedBudgetMemory, SharedCheck,
@@ -382,8 +381,6 @@ struct ScanBuildInputs<I>
 where
     I: Instruments,
 {
-    /// Registered linked language connections.
-    linked: Arc<[LanguageConnection<I>]>,
     /// Shared plan lowerer.
     lower: SharedLower<LowerService<CliLower<I>>>,
     /// Prepared operator builder.
@@ -401,15 +398,19 @@ where
 }
 
 /// Composes the per-file [`ScanService`] from shared lower, prepare, compare, and operator tools.
-fn build_scan<I>(inputs: ScanBuildInputs<I>, kit: &I) -> ScanService<CliScanEnv<I>>
+fn build_scan<I>(
+    inputs: ScanBuildInputs<I>,
+    registered: &crate::languages::Registered<I>,
+) -> ScanService<CliScanEnv<I>>
 where
     I: Instruments,
 {
+    let kit = &registered.kit;
     let bind = BindService::<CliBind<I>>::new(
         inputs.lower,
         inputs.prepare,
         CatalogService,
-        ryo_language::DictionaryFactory::new(kit.clone()),
+        registered.dictionaries.clone(),
         kit.clone(),
     );
     let screen = SharedScreen(Arc::new(ScreenService::<CliScreenEnv<I>>::new(
@@ -438,10 +439,10 @@ where
         operators: inputs.operators,
         symbols: SymbolTableService,
         openers: CliOpeners {
-            registered: inputs.linked,
+            registered: Arc::clone(&registered.port),
         },
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
-        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        dictionaries: registered.dictionaries.clone(),
+        trees: registered.trees.clone(),
         instruments: kit.clone(),
     })
 }
@@ -523,7 +524,6 @@ pub(crate) fn build_ports<I, S>(
     settings: &RunSettings,
     registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
-    kit: I,
 ) -> Result<
     RowsPorts<
         CliRowsEnv<
@@ -545,9 +545,9 @@ where
     I: Instruments,
     S: SchedulerPort + 'static,
 {
-    let linked = registered.shared();
-    let named =
-        collect_named_declarations(&linked).map_err(|reason| RowsError::Query { reason })?;
+    let kit = registered.kit.clone();
+    let named = collect_named_declarations(registered.port.connections())
+        .map_err(|reason| RowsError::Query { reason })?;
     let ProbedMemory {
         shared: shared_memory,
         budget: captured_budget,
@@ -558,10 +558,7 @@ where
         captured: captured_budget,
     };
 
-    let language = SharedLanguage(Arc::new(LanguagePortService::new(
-        Languages(linked.to_vec()),
-        kit.clone(),
-    )));
+    let language = SharedLanguage(Arc::clone(&registered.port));
     let tools = build_query_tools(&kit);
 
     let loader = LoadService::<CliLoad<I>>::new(
@@ -569,11 +566,13 @@ where
         tools.lower.clone(),
         tools.prepare.clone(),
         TermsService,
-        ryo_language::DictionaryFactory::new(kit.clone()),
+        registered.dictionaries.clone(),
         kit.clone(),
     );
     let load = ryo_query::outbound::load::factory::programs(loader, kit.clone());
-    let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, I>>::new(
+    let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
+        ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
+    >::new(
         ryo_validate::outbound::check::factory::ryoql(tools.check.clone(), kit.clone()),
         ryo_validate::outbound::judge::factory::plan(tools.lower.clone(), kit.clone()),
         ValidationLanguagesService::new(language.clone(), kit.clone()),
@@ -589,7 +588,6 @@ where
     let locate = LocateService::new(kit.clone());
     let scan = build_scan(
         ScanBuildInputs {
-            linked,
             lower: tools.lower,
             prepare: tools.prepare,
             run: tools.run.clone(),
@@ -598,7 +596,7 @@ where
             operators: tools.operators.clone(),
             locate: locate.clone(),
         },
-        &kit,
+        registered,
     );
 
     let shared_scheduler = SharedScheduler(pool.scheduler);
@@ -625,8 +623,8 @@ where
             ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
             kit.clone(),
         ),
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
-        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        dictionaries: registered.dictionaries.clone(),
+        trees: registered.trees.clone(),
         instruments: kit.clone(),
     });
 
@@ -661,14 +659,18 @@ pub(crate) fn build<I, S>(
     settings: &RunSettings,
     registered: &crate::languages::Registered<I>,
     pool: Pool<S>,
-    kit: I,
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
     S: SchedulerPort + 'static,
 {
-    let ports = build_ports(settings, registered, pool, kit.clone())?;
-    Ok(ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ports, kit))
+    let ports = build_ports(settings, registered, pool)?;
+    Ok(
+        ryo_query::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(
+            ports,
+            registered.kit.clone(),
+        ),
+    )
 }
 
 /// Builds a fresh Rayon worker pool and wires one [`RowsUseCase`] for `query run`.
@@ -680,13 +682,12 @@ where
 pub(crate) fn build_rows<I>(
     settings: &RunSettings,
     registered: &crate::languages::Registered<I>,
-    kit: I,
 ) -> Result<impl RowsUseCase, RowsError>
 where
     I: Instruments,
 {
-    let worker_pool = build_pool(settings.machine, kit.clone());
-    build(settings, registered, worker_pool, kit)
+    let worker_pool = build_pool(settings.machine, registered.kit.clone());
+    build(settings, registered, worker_pool)
 }
 
 /// Bind query serialization to this invocation's framing, cell codec and instruments.
