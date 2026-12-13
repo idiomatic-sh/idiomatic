@@ -131,6 +131,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn carriage() -> String {
+    let syntax = SyntaxService::new(crate::fixtures::contract::QuietKit);
+    let carries =
+        |kind: Kind| syntax.spells(kind_bits(kind)) == ryo_language::TextCarriage::Carries;
+    let tokens = kinds()
+        .filter(|kind| matches!(kind, Kind::Token(_)))
+        .all(carries);
+    let nodes = kinds()
+        .filter(|kind| matches!(kind, Kind::Node(_)))
+        .any(carries);
+    let extras = kinds()
+        .filter(|kind| matches!(kind, Kind::Extra(_)) && carries(*kind))
+        .map(|kind| <&str>::from(kind_name(kind)))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("tokens={tokens} nodes={nodes} extras={extras}")
+}
+
 fn subject(question: Input) -> Value {
     let answer = match question {
         Question::Every => {
@@ -172,19 +190,7 @@ fn subject(question: Input) -> Value {
             .all(|expected| names.contains(expected))
             .to_string()
         }
-        Question::Carriage => {
-            let syntax = SyntaxService::new(crate::fixtures::contract::QuietKit);
-            let carries =
-                |kind: Kind| syntax.spells(kind_bits(kind)) == ryo_language::TextCarriage::Carries;
-            let tokens = kinds().filter(|k| matches!(k, Kind::Token(_))).all(carries);
-            let nodes = kinds().filter(|k| matches!(k, Kind::Node(_))).any(carries);
-            let extras = kinds()
-                .filter(|k| matches!(k, Kind::Extra(_)) && carries(*k))
-                .map(|k| <&str>::from(kind_name(k)))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!("tokens={tokens} nodes={nodes} extras={extras}")
-        }
+        Question::Carriage => carriage(),
         Question::WrittenTree | Question::DiagnosedTree => {
             let mut table = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
                 crate::fixtures::contract::QuietKit,
