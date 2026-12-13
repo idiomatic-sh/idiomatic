@@ -5,13 +5,6 @@ use ryo_language::{Flag, NameText, Position, SourcePath};
 
 /// Operations identifying CSS target tokens and their owning rules or declarations.
 pub(crate) trait WalkedTargets {
-    /// A batch writer sharing the enclosing relation's worker kit.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteTargets;
-    /// Borrow instruments for a file request, leaving individual token reads stateless.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Returns the token carrying what the `@import` at `at` imports, if decoded.
     fn import_token(
         &self,
@@ -43,10 +36,7 @@ pub(crate) trait WalkedTargets {
         joined: &mut TextBuffer,
         parts: &mut Vec<TextRange>,
     );
-}
 
-/// Stream the targets of one requested CSS relation.
-pub(crate) trait WriteTargets {
     /// Emit decoded URL rows for both token forms in one file batch.
     fn urls<'a>(
         &self,

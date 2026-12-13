@@ -7,42 +7,112 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
-use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::CssWalk;
+use crate::domain::relations::interface::ReadFile;
+use crate::domain::walked_targets::{interface::WalkedTargets, service::WalkedTargetsService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
-/// File worker and its reader for diagnostics from the parser.
-type ProviderFills<I> = ryo_language::FillService<
+/// Readers shared by all relation fills for a linked provider.
+#[derive(Debug)]
+struct FileReaders<V, W, D> {
+    /// Operations on syntax elements.
+    view: V,
+    /// Writers of file relations.
+    targets: W,
+    /// Reader for recovered parse errors.
+    diagnostics: D,
+}
+
+impl<V: FileView, W: WalkedTargets, D: ryo_language::DiagnosticRows> ReadFile
+    for FileReaders<V, W, D>
+{
+    type View = V;
+    type Targets = W;
+    type Diagnostics = D;
+
+    fn view(&self) -> &V {
+        &self.view
+    }
+    fn targets(&self) -> &W {
+        &self.targets
+    }
+    fn diagnostics(&self) -> &D {
+        &self.diagnostics
+    }
+}
+
+/// File access selected at the provider root.
+type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
+/// Bound walk used by registration, linking and contract tests.
+type ProviderWalk<S, I, V, T = ryo_language::TargetsService> = CssWalk<
+    WalkPorts<S, domain::language::service::LanguageService<I>, V>,
     I,
-    ryo_language::CatalogService,
-    ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+    ryo_language::FillService<
+        I,
+        ryo_language::CatalogService,
+        FileReaders<
+            V,
+            WalkedTargetsService<V, T, ryo_language::TermsService, I>,
+            ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+        >,
+    >,
 >;
 
-/// Builds the concrete CSS walk wired with its `cssparser` adapter and measuring kit.
-fn build_walk<I>(instruments: I) -> CssWalk<WalkPorts<impl SyntaxPort<I>, I>, I, ProviderFills<I>>
+/// Wire the walk once for each provider, including parser and relation readers.
+fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>>
 where
     I: Instruments,
 {
+    walk_with(instruments, ryo_language::TargetsService)
+}
+
+/// Share the selected URL policy between parser callbacks and relation readers.
+fn walk_with<I, T>(
+    instruments: I,
+    policy: T,
+) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>, T>
+where
+    I: Instruments,
+    T: ryo_language::Targets + Clone + Send + Sync + 'static,
+{
+    let view = FileViewService::new(ryo_language::CellsService, instruments.clone());
+    let targets = WalkedTargetsService::new(
+        view.clone(),
+        policy,
+        ryo_language::TermsService,
+        instruments.clone(),
+    );
+    let readers = FileReaders {
+        view: view.clone(),
+        targets: targets.clone(),
+        diagnostics: ryo_language::DiagnosticRowsService::new(
+            ryo_language::CellsService,
+            instruments.clone(),
+        ),
+    };
     CssWalk {
         fills: ryo_language::FillService::with_readers(
             ryo_language::CatalogService,
             instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(
-                ryo_language::CellsService,
-                instruments.clone(),
-            ),
+            readers,
         ),
-        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: cssparser(instruments.clone()),
-            instruments,
+            syntax: cssparser(
+                instruments.clone(),
+                view.clone(),
+                targets,
+                ryo_language::SourceTextService::owned(instruments.clone()),
+            ),
+            opener: view,
         },
+        instruments,
     }
 }
 

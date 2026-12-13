@@ -37,7 +37,11 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
             end,
             comment,
         );
-        FileViewService.record(&mut scratch.decodings, start, end, comment);
+        FileViewService::new(
+            ryo_language::CellsService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .record(&mut scratch.decodings, start, end, comment);
         builder.leave_node(end);
         builder.set_syntax_acceptance(SyntaxAcceptance::Accepted);
     }

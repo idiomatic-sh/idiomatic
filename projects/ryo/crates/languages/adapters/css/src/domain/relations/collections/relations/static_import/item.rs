@@ -3,15 +3,15 @@
 //! it could list: its binding is the unknown value of that.
 
 use crate::domain::file_view::types::CssFile;
-use crate::domain::walked_targets::interface::{WalkedTargets as _, WriteTargets as _};
-use crate::domain::walked_targets::service::WalkedTargetsService;
+use crate::domain::relations::interface::ReadFile;
+use crate::domain::walked_targets::interface::WalkedTargets as _;
 use ryo_language::StaticImport;
 
 /// The item the engine's fill of the relation is registered on.
 pub(crate) struct StaticImportItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StaticImportItem<I> => StaticImport, file('f, CssFile<'f, I>) |file, words, rows, kit| {
-        WalkedTargetsService.writer(kit).static_import_rows(file.syntax, words, rows);
+    StaticImportItem<I> => StaticImport, file('f, CssFile<'f, I>) readers(readers: ReadFile) |file, words, rows| {
+        readers.targets().static_import_rows(file.syntax, words, rows);
     }
 }

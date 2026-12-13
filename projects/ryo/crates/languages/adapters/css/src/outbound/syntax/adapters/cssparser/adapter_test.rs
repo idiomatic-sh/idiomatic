@@ -3,7 +3,6 @@
 use super::fixtures::projection::{differences, dumped, projected};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::kind_name;
-use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use std::path::{Path, PathBuf};
 
@@ -189,7 +188,7 @@ fn agrees(text: &str, print: &str) -> bool {
 fn subject(given: Input) -> Result<Value, Failure> {
     match given {
         Given::Tree(text) => {
-            let shown = elements_of(&cssparser(crate::fixtures::contract::QuietKit), text)
+            let shown = elements_of(&crate::fixtures::contracts::walk().ports.syntax, text)
                 .iter()
                 .map(|(kind, _)| <&str>::from(kind_name(*kind)))
                 .collect::<Vec<_>>()
@@ -238,6 +237,6 @@ fn subject(given: Input) -> Result<Value, Failure> {
 
 #[test]
 fn succeeds() {
-    check(&cssparser(crate::fixtures::contract::QuietKit));
+    check(&crate::fixtures::contracts::walk().ports.syntax);
     run(CASES, Word::Succeeds, subject);
 }

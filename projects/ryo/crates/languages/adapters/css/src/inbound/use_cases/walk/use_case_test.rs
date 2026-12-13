@@ -2,9 +2,7 @@
 //! path recognition, refusal of non-CSS files, and whole-relation fills under `Demand`.
 
 use super::fixtures::{all_columns, fill_with};
-use super::use_case::WalkPorts;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::types::CssWalk;
 use crate::domain::syntax::service::{
     field_bits, field_name, fields, kind_bits, kind_name, kind_of, kinds,
 };
@@ -81,11 +79,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Given::KindCount => {
             let count =
                 usize::from(
-                    <CssWalk<
-                        WalkPorts<SyntaxFake, QuietKit>,
-                        QuietKit,
-                        crate::ProviderFills<QuietKit>,
-                    > as WalkUseCase>::KIND_COUNT,
+                    <crate::ProviderWalk<SyntaxFake,QuietKit,crate::ProviderView<QuietKit>> as WalkUseCase>::KIND_COUNT,
                 );
             Ok(count == kinds().count())
         }

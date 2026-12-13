@@ -2,16 +2,12 @@
 
 pub(super) mod service;
 
-use super::constants::{IMPORT, RULE_BODIES, URL};
-use super::types::{
-    Body, ByteIndex, Contents, CssText, Recovered, RecoveryList, TargetMatch, TargetScratch,
-};
+use super::constants::RULE_BODIES;
+use super::types::{Body, ByteIndex, Contents, CssText, Recovered, RecoveryList};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::service::mirror;
-use crate::domain::walked_targets::interface::WalkedTargets as _;
-use crate::domain::walked_targets::service::WalkedTargetsService;
 use cssparser::{Delimiter, ParseError, Parser, Token};
-use ryo_language::{NameText, Offset, SourcePath};
+use ryo_language::{NameText, Offset};
 
 /// A tree the writer writes the library's callbacks and tokens into.
 pub(super) trait Out {
@@ -60,71 +56,6 @@ pub(super) fn body_of(name: NameText<'_>) -> Body {
     } else {
         Body::Components
     }
-}
-
-/// Resolves the target the token `parser` has just read against `location` into `scratch.resolved_text`,
-/// returning `TargetMatch::Found` when the token names a target. The parser is set back where it was.
-pub(super) fn target(
-    parser: &mut Parser<'_>,
-    token: &Token<'_>,
-    location: SourcePath<'_>,
-    scratch: &mut TargetScratch<'_>,
-) -> TargetMatch {
-    if let Token::UnquotedUrl(url) = token {
-        WalkedTargetsService.resolve_target_into(
-            location,
-            NameText::from(url.as_ref()),
-            scratch.resolved_text,
-            scratch.joined_text,
-            scratch.path_parts,
-        );
-        return TargetMatch::Found;
-    }
-    if let Token::Function(name) = token
-        && name.eq_ignore_ascii_case(URL)
-    {
-        let state = parser.state();
-        scratch.url_text.0.clear();
-        let found = parser.parse_nested_block(|inner| {
-            let text = inner.expect_string()?;
-            scratch.url_text.0.push_str(text.as_ref());
-            Ok::<_, ParseError<()>>(())
-        });
-        parser.reset(&state);
-        if found.is_err() {
-            return TargetMatch::None;
-        }
-        WalkedTargetsService.resolve_target_into(
-            location,
-            NameText::from(scratch.url_text.0.as_str()),
-            scratch.resolved_text,
-            scratch.joined_text,
-            scratch.path_parts,
-        );
-        return TargetMatch::Found;
-    }
-    if let Token::AtKeyword(name) = token
-        && name.eq_ignore_ascii_case(IMPORT)
-    {
-        let state = parser.state();
-        scratch.url_text.0.clear();
-        let found = parser.expect_url_or_string().map(|url| {
-            scratch.url_text.0.push_str(url.as_ref());
-        });
-        parser.reset(&state);
-        if found.is_err() {
-            return TargetMatch::None;
-        }
-        WalkedTargetsService.resolve_target_into(
-            location,
-            NameText::from(scratch.url_text.0.as_str()),
-            scratch.resolved_text,
-            scratch.joined_text,
-            scratch.path_parts,
-        );
-        return TargetMatch::Found;
-    }
-    TargetMatch::None
 }
 
 /// The kind of the token that closes the block `token` opens: its mirror; nothing for a token that opens none.

@@ -1,13 +1,12 @@
 //! Unit tests for `WalkedTargetsService`.
 
-use super::interface::{WalkedTargets as _, WriteTargets as _};
+use super::interface::WalkedTargets as _;
 use super::service::WalkedTargetsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{CssScratch, Syntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, Flag, SourcePath, TreeRead as _, finished, writer};
@@ -46,7 +45,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walked_targets` scenario through the cssparser adapter.
 fn subject(scenario: Input) -> Value {
-    let adapter = cssparser(crate::fixtures::contract::QuietKit);
+    let kit = crate::fixtures::contract::QuietKit;
+    let view =
+        crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
+    let targets = WalkedTargetsService::new(
+        view,
+        ryo_language::TargetsService,
+        ryo_language::TermsService,
+        kit,
+    );
+    let adapter = crate::fixtures::contracts::walk().ports.syntax;
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
@@ -71,14 +79,11 @@ fn subject(scenario: Input) -> Value {
             let has_import = built
                 .ids_of_kind(kind_bits(Kind::Node(Node::AtRule)))
                 .iter()
-                .any(|&at| WalkedTargetsService.import_token(&syntax, at).is_some());
+                .any(|&at| targets.import_token(&syntax, at).is_some());
             let mut has_specifier = false;
-            WalkedTargetsService
-                .writer(&crate::fixtures::contract::QuietKit)
-                .string_owners(&syntax, |at, rule, _| {
-                    has_specifier |=
-                        WalkedTargetsService.specifier(&syntax, at, rule) == Flag::Raised;
-                });
+            targets.string_owners(&syntax, |at, rule, _| {
+                has_specifier |= targets.specifier(&syntax, at, rule) == Flag::Raised;
+            });
             has_import && has_specifier
         }
         Scenario::NamespaceVsReference => {
@@ -98,13 +103,11 @@ fn subject(scenario: Input) -> Value {
                 decodings: &scratch.decodings,
             };
             let mut refs = Vec::new();
-            WalkedTargetsService
-                .writer(&crate::fixtures::contract::QuietKit)
-                .urls(&syntax, |at, target| {
-                    if WalkedTargetsService.reference(&syntax, at).is_some() {
-                        refs.push(<&str>::from(target));
-                    }
-                });
+            targets.urls(&syntax, |at, target| {
+                if targets.reference(&syntax, at).is_some() {
+                    refs.push(<&str>::from(target));
+                }
+            });
             refs == ["bg.png", "overlay.png"]
         }
     }

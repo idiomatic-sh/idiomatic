@@ -1,23 +1,25 @@
 //! The stateful `Writer` driving `cssparser`'s stylesheet and rule-body parsers into `Out`.
 
-use super::super::constants::{BYTE_ORDER_MARK, NOT_UTF8};
+use super::super::constants::{BYTE_ORDER_MARK, IMPORT, NOT_UTF8, URL};
 use super::super::schemas::{decoded_text, error_message, met, pieces, token_kind};
 use super::super::types::{
     ByteIndex, CssText, Met, Pieces, Recovered, RecoveryList, TargetMatch, TargetScratch,
 };
 use super::super::types::{SheetWriter, WriterBuffers};
-use super::{Out, closer, place, recovered_start, target};
+use super::{Out, closer, place, recovered_start};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::types::SyntaxSource;
-use cssparser::{ParseError, Parser, RuleBodyParser, StyleSheetParser};
-use ryo_language::{ByteSlice, SourceTextService, Trees as _};
+use cssparser::{ParseError, Parser, RuleBodyParser, StyleSheetParser, Token};
+use ryo_language::{ByteSlice, Trees};
 use ryo_language::{Count, NameText, Offset, ReportText, SourcePath};
 
 /// The writer of the tree: the library's callbacks, and the tokens between them.
-pub(in super::super) struct Writer<'t, 's, O: Out> {
+pub(in super::super) struct Writer<'t, 's, O: Out, R> {
+    /// URL resolution chosen by the language root.
+    resolver: &'s R,
     /// The tree, which every node and token is written through.
     pub(in super::super) out: O,
     /// The text the parser reads: the file after its byte order mark, up to its first byte that is not UTF-8.
@@ -38,7 +40,69 @@ pub(in super::super) struct Writer<'t, 's, O: Out> {
     pub(in super::super) targets: TargetScratch<'s>,
 }
 
-impl<O: Out> Writer<'_, '_, O> {
+impl<O: Out, R: crate::domain::walked_targets::interface::WalkedTargets> Writer<'_, '_, O, R> {
+    /// Resolves the target the token `parser` has just read against `location` into `scratch.resolved_text`,
+    /// returning `TargetMatch::Found` when the token names a target. The parser is set back where it was.
+    fn target(&mut self, parser: &mut Parser<'_>, token: &Token<'_>) -> TargetMatch {
+        let scratch = &mut self.targets;
+        let location = self.location;
+        if let Token::UnquotedUrl(url) = token {
+            self.resolver.resolve_target_into(
+                location,
+                NameText::from(url.as_ref()),
+                scratch.resolved_text,
+                scratch.joined_text,
+                scratch.path_parts,
+            );
+            return TargetMatch::Found;
+        }
+        if let Token::Function(name) = token
+            && name.eq_ignore_ascii_case(URL)
+        {
+            let state = parser.state();
+            scratch.url_text.0.clear();
+            let found = parser.parse_nested_block(|inner| {
+                let text = inner.expect_string()?;
+                scratch.url_text.0.push_str(text.as_ref());
+                Ok::<_, ParseError<()>>(())
+            });
+            parser.reset(&state);
+            if found.is_err() {
+                return TargetMatch::None;
+            }
+            self.resolver.resolve_target_into(
+                location,
+                NameText::from(scratch.url_text.0.as_str()),
+                scratch.resolved_text,
+                scratch.joined_text,
+                scratch.path_parts,
+            );
+            return TargetMatch::Found;
+        }
+        if let Token::AtKeyword(name) = token
+            && name.eq_ignore_ascii_case(IMPORT)
+        {
+            let state = parser.state();
+            scratch.url_text.0.clear();
+            let found = parser.expect_url_or_string().map(|url| {
+                scratch.url_text.0.push_str(url.as_ref());
+            });
+            parser.reset(&state);
+            if found.is_err() {
+                return TargetMatch::None;
+            }
+            self.resolver.resolve_target_into(
+                location,
+                NameText::from(scratch.url_text.0.as_str()),
+                scratch.resolved_text,
+                scratch.joined_text,
+                scratch.path_parts,
+            );
+            return TargetMatch::Found;
+        }
+        TargetMatch::None
+    }
+
     /// The offset in the file of a place of `text`.
     pub(in super::super) fn offset(&self, at: ByteIndex) -> Offset {
         Offset::from(u32::try_from(self.base.0 + at.0).unwrap_or(u32::MAX))
@@ -75,7 +139,7 @@ impl<O: Out> Writer<'_, '_, O> {
             };
             let end = ByteIndex(shift.0 + place(parser).0);
             let kind = token_kind(&token);
-            let pointed = target(parser, &token, self.location, &mut self.targets);
+            let pointed = self.target(parser, &token);
             match (pieces(&token), pointed) {
                 (Pieces::TwoDelims, _) => {
                     let middle = ByteIndex(start.0 + 1);
@@ -297,7 +361,12 @@ impl<O: Out> Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments> SheetWriter<I> {
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::walked_targets::interface::WalkedTargets,
+    T: Trees,
+> SheetWriter<I, R, T>
+{
     /// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
     pub(in super::super) fn sheet_into<O>(
         &self,
@@ -316,10 +385,7 @@ impl<I: ryo_language::Instruments> SheetWriter<I> {
                 stringify!(::),
                 stringify!(SheetWriter.sheet_into)
             )));
-        let readable: &str = SourceTextService::new(&self.instruments)
-            .readable_text(ByteSlice::from(text.0))
-            .0
-            .into();
+        let readable: &str = self.trees.readable_text(ByteSlice::from(text.0)).0.into();
         let (base, sheet) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (BYTE_ORDER_MARK.len_utf8(), rest),
             None => (0, readable),
@@ -336,6 +402,7 @@ impl<I: ryo_language::Instruments> SheetWriter<I> {
         buffers.targets.joined_text.0.clear();
         buffers.targets.path_parts.clear();
         let mut writer = Writer {
+            resolver: &self.resolver,
             out,
             text: CssText(sheet),
             location: at,

@@ -2,10 +2,10 @@
 //! are CSS, drives the syntax port into `FileTreeWriter`, and lends the walked file to `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{CssScratch, CssWalk};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::interface::Language;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -23,16 +23,13 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the CSS walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, L, O> {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
+    /// Opens the finished file for relation reads.
+    pub(crate) opener: O,
 }
 
 /// Maximum line-start offset capacity retained in `CssScratch` across files.
@@ -103,7 +100,8 @@ impl WalkScratch for CssScratch {
     }
 }
 
-impl<S, I, D> WalkUseCase for CssWalk<WalkPorts<S, I>, I, D>
+impl<S, L: Language, O: FileView<Instruments = I>, I, D> WalkUseCase
+    for CssWalk<WalkPorts<S, L, O>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
@@ -248,15 +246,14 @@ where
         scratch.decodings.text.0.clear();
         {
             let start = self
-                .ports
                 .instruments
                 .enter(PointName::from(CssPoint::WalkSyntax));
             self.ports
                 .syntax
                 .read(SyntaxSource(bytes), request.path, scratch, tree);
-            self.ports.instruments.leave(start, &[]);
+            self.instruments.leave(start, &[]);
         }
-        let mut file = self.views.open(tree, &request, scratch);
+        let mut file = self.ports.opener.open(tree, &request, scratch);
         let finished_tree = file.syntax.table;
         visit.visit(ParsedFile {
             tree: finished_tree,

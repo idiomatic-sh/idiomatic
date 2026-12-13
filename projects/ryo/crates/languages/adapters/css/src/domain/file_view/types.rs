@@ -34,8 +34,8 @@ pub(crate) struct CssWalk<P, I, D> {
     pub(crate) fills: D,
     /// The ports the walk calls.
     pub(crate) ports: P,
-    /// Opens files with the instruments selected at link time.
-    pub(crate) views: FileViews<I>,
+    /// Timer for relation dispatch and syntax visits.
+    pub(crate) instruments: I,
 }
 
 /// A walked file's syntax: its finished file tree, raw bytes, file identifier, and decoded tokens.
@@ -153,11 +153,4 @@ pub(crate) struct CssScratch {
     pub(crate) line_starts: Vec<Offset>,
     /// Parser traversal and declaration-buffering scratch reused across walks.
     pub(crate) buffers: ParseBuffers,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }

@@ -7,7 +7,6 @@ use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::service::mirror;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::factory::cssparser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{Count, FileTree, Position, SourcePath, TreeRead as _, finished, writer};
@@ -269,7 +268,7 @@ pub(in super::super) fn projected(text: &str) -> Option<Shape> {
     ));
     let mut scratch = CssScratch::default();
     let mut builder = writer(&mut table, Count::from(64_usize));
-    cssparser(crate::fixtures::contract::QuietKit).read(
+    crate::fixtures::contracts::walk().ports.syntax.read(
         SyntaxSource(text.as_bytes()),
         SourcePath::from("a.css"),
         &mut scratch,

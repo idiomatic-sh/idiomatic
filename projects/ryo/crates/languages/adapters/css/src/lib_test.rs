@@ -155,3 +155,49 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
+
+/// Records the tokens handed to the root's URL policy by the parser.
+#[derive(Clone)]
+struct RecordingTargets(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ryo_language::Targets for RecordingTargets {
+    fn reach_of(&self, written: ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach {
+        self.0
+            .lock()
+            .expect("recorded URL tokens")
+            .push(<&str>::from(written.0).to_owned());
+        ryo_language::TargetsService.reach_of(written)
+    }
+
+    fn resolve_target(
+        &self,
+        located: ryo_language::SourcePath<'_>,
+        written: ryo_language::WrittenTarget<'_>,
+    ) -> ryo_language::ResolvedTarget {
+        ryo_language::TargetsService.resolve_target(located, written)
+    }
+}
+
+#[test]
+fn selected_policy_reads_import_and_both_url_forms() {
+    let policy = RecordingTargets(std::sync::Arc::default());
+    let walk = crate::walk_with(QuietKit, policy.clone());
+    let relation = ryo_language::Relation::Reference;
+    let summary = crate::inbound::use_cases::walk::fixtures::fill_with(
+        &walk,
+        ryo_language::SourcePath::from("assets/main.css"),
+        crate::outbound::syntax::types::SyntaxSource(
+            br#"@import "base.css"; a { background: url(img.svg), url("bg.png"); }"#,
+        ),
+        relation,
+        crate::inbound::use_cases::walk::fixtures::all_columns(ryo_language::Count::from(
+            CatalogService.kinds(relation).len(),
+        )),
+    )
+    .expect("fill CSS references");
+    assert_eq!(summary.row_count, 2);
+    assert_eq!(
+        policy.0.lock().expect("recorded URL tokens").as_slice(),
+        ["base.css", "img.svg", "bg.png"]
+    );
+}

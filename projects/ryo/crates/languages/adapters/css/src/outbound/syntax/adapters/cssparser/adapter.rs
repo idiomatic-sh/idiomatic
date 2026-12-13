@@ -21,12 +21,16 @@ use ryo_language::{
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxCssparserAdapter<I> {
+pub(crate) struct SyntaxCssparserAdapter<I, V, R, T> {
+    /// Records decoded tokens as the parser visits them.
+    pub(crate) view: V,
     /// The instrument kit supplied by the language composition root.
-    pub(crate) writer: SheetWriter<I>,
+    pub(crate) writer: SheetWriter<I, R, T>,
 }
 
-impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
+impl<'i, O: Out, R: crate::domain::walked_targets::interface::WalkedTargets> QualifiedRuleParser<'i>
+    for Writer<'_, '_, O, R>
+{
     type Prelude = ();
     type QualifiedRule = ();
     type Error = ();
@@ -51,7 +55,9 @@ impl<'i, O: Out> QualifiedRuleParser<'i> for Writer<'_, '_, O> {
     }
 }
 
-impl<'i, O: Out> AtRuleParser<'i> for Writer<'_, '_, O> {
+impl<'i, O: Out, R: crate::domain::walked_targets::interface::WalkedTargets> AtRuleParser<'i>
+    for Writer<'_, '_, O, R>
+{
     type Prelude = Body;
     type AtRule = ();
     type Error = ();
@@ -93,7 +99,9 @@ impl<'i, O: Out> AtRuleParser<'i> for Writer<'_, '_, O> {
     }
 }
 
-impl<'i, O: Out> DeclarationParser<'i> for Writer<'_, '_, O> {
+impl<'i, O: Out, R: crate::domain::walked_targets::interface::WalkedTargets> DeclarationParser<'i>
+    for Writer<'_, '_, O, R>
+{
     type Declaration = ();
     type Error = ();
 
@@ -118,7 +126,9 @@ impl<'i, O: Out> DeclarationParser<'i> for Writer<'_, '_, O> {
     }
 }
 
-impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
+impl<O: Out, R: crate::domain::walked_targets::interface::WalkedTargets>
+    RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O, R>
+{
     fn parse_declarations(&self) -> bool {
         true
     }
@@ -128,7 +138,13 @@ impl<O: Out> RuleBodyItemParser<'_, (), ()> for Writer<'_, '_, O> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxCssparserAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    V: crate::domain::file_view::interface::FileView + Send + Sync,
+    R: crate::domain::walked_targets::interface::WalkedTargets + Send + Sync,
+    T: ryo_language::Trees + Send + Sync,
+> SyntaxPort<I> for SyntaxCssparserAdapter<I, V, R, T>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -167,6 +183,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxCssparserAdapter<I> {
         };
         let out = self.writer.sheet_into(
             Numbered::new(
+                &self.view,
                 builder,
                 ByteSlice::from(text.0),
                 &mut scratch.decodings,

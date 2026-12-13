@@ -50,6 +50,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` scenario.
 fn subject(scenario: Input) -> Value {
+    let view = FileViewService::new(
+        ryo_language::CellsService,
+        crate::fixtures::contract::QuietKit,
+    );
     match scenario {
         Scenario::ReadTreeAndDecodings => {
             let text = b"/* hi */";
@@ -71,7 +75,7 @@ fn subject(scenario: Input) -> Value {
                 Offset::from(8_u32),
             );
             sink.leave_node(Offset::from(8_u32));
-            FileViewService.record(
+            view.record(
                 &mut decodings,
                 Offset::from(0_u32),
                 Offset::from(8_u32),
@@ -86,12 +90,12 @@ fn subject(scenario: Input) -> Value {
             };
             let root = Position::from(0_u32);
             let child = Position::from(1_u32);
-            let ok = FileViewService.kind(&syntax, root) == Kind::Node(Node::Stylesheet)
-                && FileViewService.children(&syntax, root).collect::<Vec<_>>() == vec![child]
-                && FileViewService.parent(&syntax, child) == root
-                && FileViewService.written(&syntax, child) == NameText::from("/* hi */")
-                && FileViewService.decoded(&syntax, child) == Some(NameText::from(" hi "))
-                && FileViewService.span_at(&syntax, child).end == Offset::from(8_u32);
+            let ok = view.kind(&syntax, root) == Kind::Node(Node::Stylesheet)
+                && view.children(&syntax, root).collect::<Vec<_>>() == vec![child]
+                && view.parent(&syntax, child) == root
+                && view.written(&syntax, child) == NameText::from("/* hi */")
+                && view.decoded(&syntax, child) == Some(NameText::from(" hi "))
+                && view.span_at(&syntax, child).end == Offset::from(8_u32);
             let answer = reading::<CommentItem<crate::fixtures::contract::QuietKit>>("/* hi */");
             check::<CommentItem<crate::fixtures::contract::QuietKit>>(&answer);
             if ok { "ok" } else { "mismatch" }
@@ -101,7 +105,7 @@ fn subject(scenario: Input) -> Value {
                 &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
                 &FrozenDictionary::default(),
             );
-            let sym = FileViewService.word(&mut words, NameText::from("hello"));
+            let sym = view.word(&mut words, NameText::from("hello"));
             let frozen = ryo_language::share(&words);
             let bytes: &[u8] = frozen.text(TextId::from(u32::from(sym))).into();
             if bytes == b"hello" {

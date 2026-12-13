@@ -3,15 +3,15 @@
 //! an `@import` names its stylesheet by is an import specifier.
 
 use crate::domain::file_view::types::CssFile;
-use crate::domain::walked_targets::interface::{WalkedTargets as _, WriteTargets as _};
-use crate::domain::walked_targets::service::WalkedTargetsService;
+use crate::domain::relations::interface::ReadFile;
+use crate::domain::walked_targets::interface::WalkedTargets as _;
 use ryo_language::StringLiteral;
 
 /// The item the engine's fill of the relation is registered on.
 pub(crate) struct StringLiteralItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    StringLiteralItem<I> => StringLiteral, file('f, CssFile<'f, I>) |file, words, rows, kit| {
-        WalkedTargetsService.writer(kit).string_literal_rows(file.syntax, words, rows);
+    StringLiteralItem<I> => StringLiteral, file('f, CssFile<'f, I>) readers(readers: ReadFile) |file, words, rows| {
+        readers.targets().string_literal_rows(file.syntax, words, rows);
     }
 }
