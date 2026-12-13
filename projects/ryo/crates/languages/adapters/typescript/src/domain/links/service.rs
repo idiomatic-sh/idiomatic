@@ -4,7 +4,7 @@ use super::constants::{
     CONFIGURATION, CURRENT, EXTENDS_DEPTH, EXTENSIONS, INDEX, PACKAGE_IMPORT, PARENT, REWRITES,
     ROOT, SEPARATOR, UNRESOLVED_CAUSE, WILDCARD,
 };
-use super::interface::{Links, ResolveLinks};
+use super::interface::{Links, ResolveLinks, SourceProjection};
 use super::types::LinkResolver;
 use super::types::{
     Candidate, Cause, FilePlace, ImportOutcome, Linked, Matched, Options, TypeScriptImportLink,
@@ -124,17 +124,6 @@ impl<I: ryo_language::Instruments, P: PackageLocations + Clone> Links for LinksS
 
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
-    }
-
-    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
-        ByteSpan {
-            start: link.start,
-            end: link.end,
-        }
-    }
-
-    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
-        Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.specifier.0).into())
     }
 
     fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
@@ -296,5 +285,19 @@ impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
         found.packages = packages;
         self.instruments.leave(start, &[]);
         found
+    }
+}
+
+impl<I: ryo_language::Instruments, P: PackageLocations + Clone> SourceProjection
+    for LinksService<I, P>
+{
+    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
+        ByteSpan {
+            start: link.start,
+            end: link.end,
+        }
+    }
+    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
+        Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.specifier.0).into())
     }
 }

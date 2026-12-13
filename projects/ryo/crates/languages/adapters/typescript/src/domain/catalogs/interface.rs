@@ -7,7 +7,7 @@ use ryo_language::{DependencyKind, DependencyOrigin, Flag, Optionality, Refused}
 use std::collections::BTreeMap;
 
 /// Operations over npm/pnpm/Bun dependency specs and workspace catalogs.
-pub(crate) trait Catalogs {
+pub(crate) trait Catalogs: CatalogProjection {
     /// A direct dependency and its catalog entry share the same parsing rules.
     type Requirements: ReadRequirements;
     /// Borrow the policy used for both direct entries and catalog expansion.
@@ -18,14 +18,8 @@ pub(crate) trait Catalogs {
     /// Take the resolver bound at composition.
     fn into_resolver(self) -> Self::Resolver;
 
-    /// Extracts the git revision fragment from `spec` when `origin == Git`.
-    fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a>;
-
     /// Extracts an unqualified package name from an override key, if applicable.
     fn overridden(&self, key: Binding<'_>) -> Option<PackageName>;
-
-    /// Whether `spec` pins an exact semver triple.
-    fn exactness(&self, spec: &Version) -> Flag;
 
     /// Constructs a `Catalog` from raw string pairs.
     fn catalog<Name, Range>(&self, entries: BTreeMap<Name, Range>) -> Catalog
@@ -51,4 +45,12 @@ pub(crate) trait ReadRequirements {
 pub(crate) trait ResolveCatalogs {
     /// Resolves `catalog:` requirements across `packages`, returning any unresolved refusals.
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused>;
+}
+
+/// Project dependency fields from resolved facts.
+pub(crate) trait CatalogProjection {
+    /// Whether `spec` pins an exact semver triple.
+    fn exactness(&self, spec: &Version) -> Flag;
+    /// Extracts the git revision fragment from `spec` when `origin == Git`.
+    fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a>;
 }

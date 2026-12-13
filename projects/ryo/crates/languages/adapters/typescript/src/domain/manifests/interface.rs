@@ -15,19 +15,11 @@ pub(crate) enum LinksDemand {
 pub(crate) trait Manifests {
     /// Manifest projections selected for the project.
     type Readers: RowReaders;
-    /// Bind the linked facts to this project's readers for the requested rows.
-    fn rows(&self, linked: crate::domain::links::types::Linked) -> ProjectRows<Self::Readers>;
+    /// Borrow the projection workers selected for this provider.
+    fn readers(&self) -> &Self::Readers;
 
     /// Answers whether `wanted` requires decoding and linking per-file import notes.
     fn links_demand(&self, wanted: &[Relation]) -> LinksDemand;
-}
-
-/// Project facts and the provider's row readers for this dispatch.
-pub(crate) struct ProjectRows<R> {
-    /// Pure results of linking the project.
-    pub(crate) linked: crate::domain::links::types::Linked,
-    /// The operations used to turn these results into requested rows.
-    pub(crate) readers: R,
 }
 
 /// Manifest projection operations selected by the provider.
@@ -37,9 +29,9 @@ pub(crate) trait RowReaders: Send + Sync + 'static {
     /// Repository package projections.
     fn packages(&self) -> &impl crate::domain::packages::interface::Packages;
     /// Dependency spec interpretation.
-    fn catalogs(&self) -> &impl crate::domain::catalogs::interface::Catalogs;
+    fn catalogs(&self) -> &impl crate::domain::catalogs::interface::CatalogProjection;
     /// Source import spans and partial reports.
-    fn links(&self) -> &impl crate::domain::links::interface::Links;
+    fn links(&self) -> &impl crate::domain::links::interface::SourceProjection;
 }
 
 /// Typed reader parts bound once at project composition.
@@ -55,8 +47,8 @@ pub(crate) struct RowParts<P, C, L> {
 impl<P, C, L> RowReaders for RowParts<P, C, L>
 where
     P: crate::domain::packages::interface::Packages + Send + Sync + 'static,
-    C: crate::domain::catalogs::interface::Catalogs + Send + Sync + 'static,
-    L: crate::domain::links::interface::Links + Send + Sync + 'static,
+    C: crate::domain::catalogs::interface::CatalogProjection + Send + Sync + 'static,
+    L: crate::domain::links::interface::SourceProjection + Send + Sync + 'static,
 {
     fn symbols(&self) -> &impl crate::domain::packages::interface::ManifestSymbols {
         self.packages.symbols()
@@ -64,10 +56,10 @@ where
     fn packages(&self) -> &impl crate::domain::packages::interface::Packages {
         &self.packages
     }
-    fn catalogs(&self) -> &impl crate::domain::catalogs::interface::Catalogs {
+    fn catalogs(&self) -> &impl crate::domain::catalogs::interface::CatalogProjection {
         &self.catalogs
     }
-    fn links(&self) -> &impl crate::domain::links::interface::Links {
+    fn links(&self) -> &impl crate::domain::links::interface::SourceProjection {
         &self.links
     }
 }

@@ -10,7 +10,7 @@ use crate::domain::manifests::collections::manifests::{
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::{LinksDemand, Manifests, ProjectRows};
+use crate::domain::manifests::interface::{LinksDemand, Manifests};
 use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
@@ -87,7 +87,8 @@ where
     X: ProjectContext + Send + Sync,
     F: Files + Send + Sync,
 {
-    type Derived = ProjectRows<M::Readers>;
+    type Worker<Kit: ryo_language::Instruments> = M::Readers;
+    type Derived = Linked;
     type PerFile = NoPerFileProject;
 
     fn per_file(&self) -> ryo_language::PerFileHandle<'_, Self::PerFile> {
@@ -165,13 +166,13 @@ where
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            derived: self.ports.manifests.rows(derived),
+            derived,
         })
     }
 
     fn package_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::PackageDependency, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ryo_language::PackageDependency, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -183,7 +184,7 @@ where
 
     fn workspace_member<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ryo_language::WorkspaceMember, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -195,7 +196,9 @@ where
 
     fn manifest_diagnostic<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived, Worker>>
+    ) -> Support<
+        ManifestReader<ryo_language::ManifestDiagnostic, Self::Derived, Self::Worker<Worker>>,
+    >
     where
         Worker: ryo_language::Instruments,
     {
@@ -207,7 +210,7 @@ where
 
     fn module_identity<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ryo_language::ModuleIdentity, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -216,7 +219,13 @@ where
 
     fn project_namespace_membership<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::ProjectNamespaceMembership, Self::Derived, Worker>>
+    ) -> Support<
+        ManifestReader<
+            ryo_language::ProjectNamespaceMembership,
+            Self::Derived,
+            Self::Worker<Worker>,
+        >,
+    >
     where
         Worker: ryo_language::Instruments,
     {
@@ -225,7 +234,7 @@ where
 
     fn file_package<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ryo_language::FilePackage, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -235,7 +244,7 @@ where
 
     fn source_dependency<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ryo_language::SourceDependency, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -247,7 +256,7 @@ where
 
     fn analyzed_source<Worker>(
         &self,
-    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived, Worker>>
+    ) -> Support<ManifestReader<ryo_language::AnalyzedSource, Self::Derived, Self::Worker<Worker>>>
     where
         Worker: ryo_language::Instruments,
     {
@@ -261,16 +270,20 @@ where
 /// Compile each manifest dispatch against the TypeScript project model.
 pub(crate) struct TypeScriptManifests;
 
-impl<I, Ports, A> ryo_language::ManifestPlan<ProjectContract<I, Ports>> for TypeScriptManifests
+impl<I, R, N, M, P, C, L, X, F>
+    ryo_language::ManifestPlan<ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>>
+    for TypeScriptManifests
 where
-    ProjectContract<I, Ports>: ProjectUseCase<Derived = ProjectRows<A>, PerFile = NoPerFileProject>,
+    M: Manifests,
+    ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X, F>>:
+        ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
 {
-    type AnalyzedSource = AnalyzedSourceItem<A>;
-    type FilePackage = FilePackageItem<A>;
-    type ManifestDiagnostic = ManifestDiagnosticItem<A>;
+    type AnalyzedSource = AnalyzedSourceItem<M::Readers>;
+    type FilePackage = FilePackageItem<M::Readers>;
+    type ManifestDiagnostic = ManifestDiagnosticItem<M::Readers>;
     type ModuleIdentity = ryo_language::RegisteredManifest;
-    type PackageDependency = PackageDependencyItem<A>;
+    type PackageDependency = PackageDependencyItem<M::Readers>;
     type ProjectNamespaceMembership = ryo_language::RegisteredManifest;
-    type SourceDependency = SourceDependencyItem<A>;
-    type WorkspaceMember = WorkspaceMemberItem<A>;
+    type SourceDependency = SourceDependencyItem<M::Readers>;
+    type WorkspaceMember = WorkspaceMemberItem<M::Readers>;
 }

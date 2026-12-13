@@ -1,7 +1,7 @@
 //! Workspace members and catalogs, through the project contract: pnpm members, default and named catalogs, Bun catalogs, a missing entry
 //! and npm and Yarn workspaces unchanged, each with the control that shows what the case rests on.
 
-use super::interface::Catalogs as _;
+use super::interface::CatalogProjection as _;
 use crate::QuietReaders;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;

@@ -17,19 +17,24 @@ use ryo_language::{
 
 /// Worker-bound operations implementing `Packages`.
 #[derive(Clone, Debug)]
-pub(crate) struct PackagesService<I, T> {
+pub(crate) struct PackagesService<I, T, D> {
     /// Recorder selected for this worker.
     instruments: I,
     /// Intern manifest spellings in the project's dictionary.
     symbols: T,
+    /// Merge policy selected by the root.
+    declarations: D,
 }
 
-impl<I: ryo_language::Instruments, T: ManifestSymbols> PackagesService<I, T> {
+impl<I: ryo_language::Instruments, T: ManifestSymbols, D: CombineDeclarations>
+    PackagesService<I, T, D>
+{
     /// Bind the worker and its collaborators once at provider composition.
-    pub(crate) const fn new(instruments: I, symbols: T) -> Self {
+    pub(crate) const fn new(instruments: I, symbols: T, declarations: D) -> Self {
         Self {
             instruments,
             symbols,
+            declarations,
         }
     }
 }
@@ -52,7 +57,9 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
         .unwrap_or_else(|| Version(Box::default()))
 }
 
-impl<I: ryo_language::Instruments, T: ManifestSymbols> PackageLocations for PackagesService<I, T> {
+impl<I: ryo_language::Instruments, T: ManifestSymbols, D: CombineDeclarations> PackageLocations
+    for PackagesService<I, T, D>
+{
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
         Directory(
             path.0
@@ -75,16 +82,18 @@ impl<I: ryo_language::Instruments, T: ManifestSymbols> PackageLocations for Pack
     }
 }
 
-impl<I: ryo_language::Instruments, T: ManifestSymbols + Clone> Packages for PackagesService<I, T> {
+impl<I: ryo_language::Instruments, T: ManifestSymbols, D: CombineDeclarations + Clone> Packages
+    for PackagesService<I, T, D>
+{
     fn symbols(&self) -> &impl ManifestSymbols {
         &self.symbols
     }
 
-    type Assembler = PackageAssembler<I, Self>;
+    type Assembler = PackageAssembler<I, D>;
     fn assembler(&self) -> Self::Assembler {
         PackageAssembler {
             instruments: self.instruments.clone(),
-            declarations: self.clone(),
+            declarations: self.declarations.clone(),
         }
     }
 
@@ -311,9 +320,11 @@ impl<I: ryo_language::Instruments, T: ManifestSymbols + Clone> Packages for Pack
     }
 }
 
-impl<I: ryo_language::Instruments, T: ManifestSymbols> CombineDeclarations
-    for PackagesService<I, T>
-{
+/// Combine entries from a primary manifest and its supplemental configuration.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MergeDeclarations;
+
+impl CombineDeclarations for MergeDeclarations {
     fn combined(&self, mut left: Declared, right: Declared) -> Declared {
         left.name = left.name.or(right.name);
         left.members.extend(right.members);
@@ -334,6 +345,7 @@ impl<I: ryo_language::Instruments, T: ManifestSymbols> CombineDeclarations
 impl<I: ryo_language::Instruments, P: CombineDeclarations> AssemblePackages
     for PackageAssembler<I, P>
 {
+    type Declarations = P;
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
         let start = self
             .instruments

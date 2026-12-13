@@ -13,7 +13,7 @@ pub(crate) trait ManifestSymbols {
 }
 
 /// Pure operations over TypeScript package manifests and repository files.
-pub(crate) trait Packages: PackageLocations + CombineDeclarations {
+pub(crate) trait Packages: PackageLocations {
     /// Use the same project dictionary for package names and other manifest spellings.
     fn symbols(&self) -> &impl ManifestSymbols;
 
@@ -56,6 +56,8 @@ pub(crate) trait CombineDeclarations {
 
 /// Assemble the package facts of a project.
 pub(crate) trait AssemblePackages {
+    /// Merge rule bound to the assembler.
+    type Declarations: CombineDeclarations;
     /// Assembles per-adapter facts into deduplicated `Package` entries.
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package>;
 }

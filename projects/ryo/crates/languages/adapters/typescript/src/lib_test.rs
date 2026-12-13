@@ -599,10 +599,12 @@ fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
     use ryo_language::{LinkedProject, ProjectFileRows, Relation, Symbols};
     let names = RecordedNames::default();
     let kit = RootQuietInstruments;
-    let project = LinkedProject::<_, _, TypeScriptManifests>::with_manifests(
-        crate::build_project(kit, names.clone()),
+    let (project, readers) = crate::build_project(
         kit,
+        crate::PackagesService::new(kit, names.clone(), crate::MergeDeclarations),
+        core::convert::identity,
     );
+    let project = LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, kit, readers);
     let files = &[
         ("package.json", r#"{"dependencies":{"alias":"npm:core@1"}}"#),
         ("bad/package.json", "{"),

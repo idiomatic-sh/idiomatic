@@ -3,7 +3,7 @@
 use super::contract::QuietKit;
 use super::contracts;
 use crate::QuietReaders;
-use crate::domain::manifests::interface::ProjectRows;
+use crate::domain::links::types::Linked;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, FieldRequest, FileId, FilePath, GivenProjectInventory, LanguageNaming,
@@ -59,7 +59,7 @@ pub(crate) const IMPORTS: &[(&str, &str)] = &[
 
 /// The project contract over the real adapters and notes, for the tests of the contract.
 #[must_use = "constructs the real TypeScript project use case for unit tests"]
-pub(crate) fn project() -> impl ProjectUseCase<Derived = ProjectRows<QuietReaders>> {
+pub(crate) fn project() -> impl ProjectUseCase<Derived = Linked> {
     contracts::project()
 }
 
@@ -207,7 +207,7 @@ pub(crate) fn read<Item>(
     files: &[(&str, &str)],
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<QuietKit, Derived = ProjectRows<QuietReaders>>,
+    Item: ManifestItem<QuietReaders, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     read_requested::<Item>(
@@ -222,12 +222,17 @@ pub(crate) fn read_requested<Item>(
     wanted: Vec<Relation>,
 ) -> (Written<<Item::Relation as RelationsItem>::Row>, Symbols)
 where
-    Item: ManifestItem<QuietKit, Derived = ProjectRows<QuietReaders>>,
+    Item: ManifestItem<QuietReaders, Derived = Linked>,
     ryo_language::CatalogMembership: From<[Item::Relation; 0]>,
 {
     let owned = request(files, wanted);
     owned.with_request(|request| {
-        let resolved = match project().resolve(request) {
+        let (project, readers) = crate::build_project(
+            QuietKit,
+            crate::fixtures::packages(),
+            core::convert::identity,
+        );
+        let resolved = match project.resolve(request) {
             Ok(resolved) => resolved,
             Err(error) => panic!("project resolved: {error}"),
         };
@@ -238,7 +243,7 @@ where
         };
         let mut symbols = Symbols::default();
         (Item::READER.read)(
-            &QuietKit,
+            &readers,
             &ManifestInput {
                 request,
                 derived: &resolved.derived,

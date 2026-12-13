@@ -59,9 +59,9 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
     let resolved = owned.with_request(|req| language.resolve(req))?;
     Ok((
         language.manifests().len(),
-        resolved.derived.linked.packages.entries.len(),
+        resolved.derived.packages.entries.len(),
         resolved.refused.len(),
-        resolved.derived.linked.analyzed.len(),
+        resolved.derived.analyzed.len(),
     ))
 }
 

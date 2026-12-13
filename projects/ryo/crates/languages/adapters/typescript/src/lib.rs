@@ -28,11 +28,14 @@ use crate::domain::file_view::interface::{FileView, WriteDiagnostics as _};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
-use crate::domain::manifests::interface::RowParts;
+use crate::domain::manifests::interface::{Manifests as _, RowParts, RowReaders};
 use crate::domain::model::{interface::Model, service::ModelService};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath};
-use crate::domain::packages::{interface::Packages as _, service::PackagesService};
+use crate::domain::packages::{
+    interface::Packages,
+    service::{MergeDeclarations, PackagesService},
+};
 use crate::domain::patterns::interface::{DetectCarriers as _, Patterns};
 use crate::domain::patterns::service::PatternsService;
 use crate::domain::relations::interface::RelationReaders;
@@ -413,55 +416,66 @@ where
 }
 
 /// Reader choices shared by the resolver and manifest items.
-type ProjectReaders<I, T> = RowParts<
-    PackagesService<I, T>,
-    CatalogsService<I, PackagesService<I, T>, RequirementReader<PackagesService<I, T>>>,
-    LinksService<I, PackagesService<I, T>>,
->;
+type ProjectReaders<I, P> =
+    RowParts<P, CatalogsService<I, P, RequirementReader<P>>, LinksService<I, P>>;
 
 /// Reader choices for the provider's test worker.
 #[cfg(test)]
-type QuietReaders = ProjectReaders<fixtures::contract::QuietKit, ryo_language::SymbolTableService>;
-
-/// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
-fn build_project<I, T>(
-    instruments: I,
-    symbols: T,
-) -> ProjectContract<
-    I,
-    ProjectPorts<
-        impl ManifestReaders,
-        impl outbound::notes::interface::NotesPort,
-        impl domain::manifests::interface::Manifests<Readers = ProjectReaders<I, T>>,
-        impl domain::packages::interface::AssemblePackages,
-        impl domain::catalogs::interface::ResolveCatalogs,
-        impl domain::links::interface::ResolveLinks,
-        impl ryo_language::ProjectContext,
-        impl ryo_language::Files,
+type QuietReaders = ProjectReaders<
+    fixtures::contract::QuietKit,
+    PackagesService<
+        fixtures::contract::QuietKit,
+        ryo_language::SymbolTableService,
+        MergeDeclarations,
     >,
->
+>;
+
+/// Bind the TypeScript manifest adapters and row policy to a single worker.
+fn build_project<I, P, R>(
+    instruments: I,
+    packages: P,
+    select: impl FnOnce(ProjectReaders<I, P>) -> R,
+) -> (
+    ProjectContract<
+        I,
+        ProjectPorts<
+            impl ManifestReaders,
+            impl outbound::notes::interface::NotesPort,
+            impl domain::manifests::interface::Manifests<Readers = R>,
+            impl domain::packages::interface::AssemblePackages,
+            impl domain::catalogs::interface::ResolveCatalogs,
+            impl domain::links::interface::ResolveLinks,
+            impl ryo_language::ProjectContext,
+            impl ryo_language::Files,
+        >,
+    >,
+    R,
+)
 where
     I: Instruments,
-    T: domain::packages::interface::ManifestSymbols + Clone + Send + Sync + 'static,
+    P: Packages + Clone + Send + Sync + 'static,
+    P::Assembler: Send + Sync,
+    R: RowReaders + Clone,
 {
-    let packages = PackagesService::new(instruments.clone(), symbols);
     let requirements = RequirementReader {
         packages: packages.clone(),
     };
     let catalogs = CatalogsService::new(instruments.clone(), packages.clone(), requirements);
     let links = LinksService::new(instruments.clone(), packages.clone());
-    ProjectContract::new(
+    let manifests = domain::manifests::service::ManifestsService::new(
+        instruments.clone(),
+        select(RowParts {
+            packages: packages.clone(),
+            catalogs: catalogs.clone(),
+            links: links.clone(),
+        }),
+    );
+    let readers = manifests.readers().clone();
+    let project = ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
             files: ryo_language::FilesService::new(instruments.clone()),
-            manifests: domain::manifests::service::ManifestsService::new(
-                instruments.clone(),
-                RowParts {
-                    packages: packages.clone(),
-                    catalogs: catalogs.clone(),
-                    links: links.clone(),
-                },
-            ),
+            manifests,
             packages: packages.assembler(),
             catalogs: catalogs.clone().into_resolver(),
             links: links.into_resolver(),
@@ -479,7 +493,8 @@ where
             },
             notes: postcard(instruments),
         },
-    )
+    );
+    (project, readers)
 }
 
 /// The TypeScript language, composed over its ports: what an edge links to read TypeScript and JavaScript.
@@ -492,12 +507,21 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone(), ryo_language::KeysService);
-    let project = build_project(instruments.clone(), ryo_language::SymbolTableService);
+    let (project, readers) = build_project(
+        instruments.clone(),
+        PackagesService::new(
+            instruments.clone(),
+            ryo_language::SymbolTableService,
+            MergeDeclarations,
+        ),
+        core::convert::identity,
+    );
     ryo_language::link!(
         NAME,
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
+        readers:readers,
         dictionaries: ryo_language::DictionaryFactory::new(instruments.clone()),
         instruments: instruments,
     )
@@ -518,12 +542,21 @@ where
     R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone(), ryo_language::KeysService);
-    let project = build_project(instruments.clone(), ryo_language::SymbolTableService);
+    let (project, readers) = build_project(
+        instruments.clone(),
+        PackagesService::new(
+            instruments.clone(),
+            ryo_language::SymbolTableService,
+            MergeDeclarations,
+        ),
+        core::convert::identity,
+    );
     ryo_language::link!(
         NAME,
         walk: walk,
         project: project,
         manifests: inbound::use_cases::project::use_case::TypeScriptManifests,
+        readers:readers,
         dictionaries: dictionaries,
         instruments: instruments,
         register: registrar,

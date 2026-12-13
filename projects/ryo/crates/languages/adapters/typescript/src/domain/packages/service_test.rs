@@ -61,7 +61,7 @@ fn succeeds() {
     // Secondary configuration can precede its package. A configuration alone
     // must never create a package for a missing manifest.
     let assembler = super::types::PackageAssembler {
-        declarations: crate::fixtures::packages(),
+        declarations: super::service::MergeDeclarations,
         instruments: crate::fixtures::contract::QuietKit,
     };
     let manifest = ManifestPath("app/package.json".into());

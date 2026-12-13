@@ -4,7 +4,7 @@ use super::constants::{
     ALIAS_PREFIX, ANYWHERE, CATALOG_PREFIX, DEFAULT, FILE_MANIFEST, FILE_PREFIX, GIT_PREFIXES,
     GIT_SUFFIX, LINK_PREFIX, PATH_STARTS, SEMVER_PREFIX, URL_PREFIXES, WORKSPACE_PREFIX,
 };
-use super::interface::{Catalogs, ReadRequirements, ResolveCatalogs};
+use super::interface::{CatalogProjection, Catalogs, ReadRequirements, ResolveCatalogs};
 use super::types::{CatalogResolver, RequirementReader};
 use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
 use crate::domain::packages::interface::{PackageLocations, Packages};
@@ -111,19 +111,6 @@ impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> Cat
         self.resolver
     }
 
-    fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
-        if origin != DependencyOrigin::Git {
-            return Spec(<&str>::default());
-        }
-        Spec(
-            spec.0
-                .split_once('#')
-                .map(|(_, fragment)| fragment.trim())
-                .filter(|fragment| !fragment.starts_with(SEMVER_PREFIX))
-                .unwrap_or_default(),
-        )
-    }
-
     fn overridden(&self, key: Binding<'_>) -> Option<PackageName> {
         let name = key.0.strip_prefix(ANYWHERE).unwrap_or(key.0);
         let rest = match name.strip_prefix('@') {
@@ -135,33 +122,6 @@ impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> Cat
         };
         let plain = !rest.is_empty() && !rest.contains(['@', '/', '>', '*', ' ']);
         plain.then(|| PackageName(name.into()))
-    }
-
-    fn exactness(&self, spec: &Version) -> Flag {
-        let text = spec.0.trim();
-        let version = text
-            .strip_prefix(WORKSPACE_PREFIX)
-            .or_else(|| {
-                text.strip_prefix(ALIAS_PREFIX).map(|alias| {
-                    alias
-                        .rsplit_once('@')
-                        .filter(|(name, _)| !name.is_empty())
-                        .map_or(<&str>::default(), |(_, version)| version)
-                })
-            })
-            .unwrap_or(text)
-            .trim();
-        let version = version.strip_prefix('=').unwrap_or(version).trim_start();
-        let version = version.strip_prefix('v').unwrap_or(version);
-        let core = version.split_once('+').map_or(version, |(core, _)| core);
-        let core = core.split_once('-').map_or(core, |(core, _)| core);
-        let parts: Vec<&str> = core.split('.').collect();
-        let whole = parts.len() == 3
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
-            && !version.contains(char::is_whitespace);
-        if whole { Flag::Raised } else { Flag::Lowered }
     }
 
     fn catalog<Name, Range>(&self, entries: BTreeMap<Name, Range>) -> Catalog
@@ -290,5 +250,48 @@ impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> Res
         }
         self.instruments.leave(start, &[]);
         refused
+    }
+}
+
+impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> CatalogProjection
+    for CatalogsService<I, P, R>
+{
+    fn exactness(&self, spec: &Version) -> Flag {
+        let text = spec.0.trim();
+        let version = text
+            .strip_prefix(WORKSPACE_PREFIX)
+            .or_else(|| {
+                text.strip_prefix(ALIAS_PREFIX).map(|alias| {
+                    alias
+                        .rsplit_once('@')
+                        .filter(|(name, _)| !name.is_empty())
+                        .map_or(<&str>::default(), |(_, version)| version)
+                })
+            })
+            .unwrap_or(text)
+            .trim();
+        let version = version.strip_prefix('=').unwrap_or(version).trim_start();
+        let version = version.strip_prefix('v').unwrap_or(version);
+        let core = version.split_once('+').map_or(version, |(core, _)| core);
+        let core = core.split_once('-').map_or(core, |(core, _)| core);
+        let parts: Vec<&str> = core.split('.').collect();
+        let whole = parts.len() == 3
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+            && !version.contains(char::is_whitespace);
+        if whole { Flag::Raised } else { Flag::Lowered }
+    }
+    fn revision_of<'a>(&self, spec: &'a Version, origin: DependencyOrigin) -> Spec<'a> {
+        if origin != DependencyOrigin::Git {
+            return Spec(<&str>::default());
+        }
+        Spec(
+            spec.0
+                .split_once('#')
+                .map(|(_, fragment)| fragment.trim())
+                .filter(|fragment| !fragment.starts_with(SEMVER_PREFIX))
+                .unwrap_or_default(),
+        )
     }
 }

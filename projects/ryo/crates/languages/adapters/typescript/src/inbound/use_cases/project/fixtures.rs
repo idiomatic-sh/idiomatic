@@ -66,7 +66,7 @@ pub(crate) fn fake_project(
     reader: ManifestReadingFake,
     files: impl ryo_language::Files + Send + Sync + 'static,
 ) -> impl ryo_language::project::interface::ProjectUseCase<
-    Derived = crate::domain::manifests::interface::ProjectRows<crate::QuietReaders>,
+    Derived = crate::domain::links::types::Linked,
     PerFile = ryo_language::NoPerFileProject,
 > {
     ProjectContract::new(
@@ -75,7 +75,7 @@ pub(crate) fn fake_project(
             files,
             manifests: crate::fixtures::manifests(),
             packages: PackageAssembler {
-                declarations: packages(),
+                declarations: crate::domain::packages::service::MergeDeclarations,
                 instruments: crate::fixtures::contract::QuietKit,
             },
             catalogs: CatalogResolver {
@@ -109,7 +109,7 @@ pub(crate) fn fake_resolve_counts(
     );
     let resolved = ryo_language::project::interface::ProjectUseCase::resolve(&contract, request)?;
     Ok((
-        resolved.derived.linked.packages.entries.len(),
+        resolved.derived.packages.entries.len(),
         resolved.refused.len(),
     ))
 }

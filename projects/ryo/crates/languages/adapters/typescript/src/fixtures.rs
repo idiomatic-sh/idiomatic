@@ -110,10 +110,12 @@ where
 pub(crate) fn packages() -> crate::domain::packages::service::PackagesService<
     contract::QuietKit,
     ryo_language::SymbolTableService,
+    crate::domain::packages::service::MergeDeclarations,
 > {
     crate::domain::packages::service::PackagesService::new(
         contract::QuietKit,
         ryo_language::SymbolTableService,
+        crate::domain::packages::service::MergeDeclarations,
     )
 }
 
@@ -129,19 +131,12 @@ pub(crate) fn catalogs() -> impl crate::domain::catalogs::interface::Catalogs + 
 }
 
 /// The manifest projections and demand policy of the quiet provider.
-pub(crate) fn manifests()
--> crate::domain::manifests::service::ManifestsService<contract::QuietKit, crate::QuietReaders> {
+pub(crate) fn manifests() -> impl crate::domain::manifests::interface::Manifests {
     crate::domain::manifests::service::ManifestsService::new(
         contract::QuietKit,
         crate::domain::manifests::interface::RowParts {
             packages: packages(),
-            catalogs: crate::domain::catalogs::service::CatalogsService::new(
-                contract::QuietKit,
-                packages(),
-                crate::domain::catalogs::types::RequirementReader {
-                    packages: packages(),
-                },
-            ),
+            catalogs: catalogs(),
             links: crate::domain::links::service::LinksService::new(contract::QuietKit, packages()),
         },
     )
