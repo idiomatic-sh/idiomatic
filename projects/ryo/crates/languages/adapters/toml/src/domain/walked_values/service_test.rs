@@ -15,12 +15,14 @@ use ryo_language::{ByteSlice, Count, FileId, Flag, Offset, Position, TreeWrite a
 
 /// A scalar token or a parsed key-value with a substituted classifier.
 #[derive(Clone, Copy)]
-enum Input {
+enum ValueSource {
     /// Token kind, source and corresponding decoded text.
     Scalar(Token, &'static str, &'static str),
     /// A valid, decoded integer excluded by the selected grammar.
     ExcludedInteger,
 }
+/// Source supplied to the value reader.
+type Input = ValueSource;
 /// Case value: `(integer_value, radix_value, boolean_flag)`.
 type Value = (i64, i64, Flag);
 /// Infallible unit test.
