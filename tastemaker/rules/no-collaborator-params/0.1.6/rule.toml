@@ -2108,7 +2108,7 @@ fn unresolved<I: Instruments>(_: &impl Unknown<Meter = I>) {}
 fn payload<I: Instruments>(_: &Payload<I>) {}
 trait Wrapped { type Meter; fn peek(&self) -> Result<Option<&Self::Meter>, ()>; }
 fn trait_only<I: Instruments>(_: &impl Wrapped<Meter = I>) {}
-trait Qualified { type Meter; fn peek(&self) -> &<Self as Qualified>::Meter; }
+use crate::Qualified as Alias; trait Qualified { type Meter; fn peek(&self) -> &<Self as Alias>::Meter; }
 fn use_qualified<I: Instruments>(_: &impl Qualified<Meter = I>) {}
 trait Visit { type Meter; fn peek(&self, f: impl FnOnce(&<Self as Visit>::Meter)); }
 fn use_visit<I: Instruments>(_: &impl Visit<Meter = I>) {}
