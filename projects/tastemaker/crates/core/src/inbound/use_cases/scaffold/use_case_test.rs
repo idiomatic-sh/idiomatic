@@ -108,6 +108,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(String::new()),
     },
     Case {
+        name: CaseName("a_sibling_match_cannot_replace_the_captures_of_competing_placements"),
+        word: Word::Refuses,
+        input: || ("competing", "sibling"),
+        expect: Expect::Refusal(repeated_template),
+    },
+    Case {
         name: CaseName("a_target_outside_the_repository_is_refused"),
         word: Word::Refuses,
         input: || ("part", "../outside"),
@@ -632,13 +638,15 @@ fn competing(mode: &str) -> Result<Value, Failure> {
     let bound = format!(
         "{NESTED_SPEC}params = {{ label = {{ type = \"text\", description = \"A label.\" }} }}\n"
     );
+    let sibling = bound.replace("templates = [", r#"templates = [{ template = "inner", alias = "sibling", file = "{label}.other", count = { min = 0 }, description = "A named sibling." }, "#);
     let child = match mode {
+        "sibling" => &sibling,
         "bindings" | "bindings-dry" | "unused" => &bound,
         "inactive" => INACTIVE_SPEC,
         "active" => &active,
         _ => NESTED_SPEC,
     };
-    let parent = if ["bindings", "bindings-dry", "unused"].contains(&mode) {
+    let parent = if ["bindings", "bindings-dry", "unused", "sibling"].contains(&mode) {
         REPEATED_SPEC.to_owned()
     } else if mode == "overlap" {
         COMPETING_SPEC.replace(
@@ -663,7 +671,9 @@ content = "contents"
         "{% if present.inner | default(false) %}child{% endif %}",
     );
     let with_label = template.replace("contents", "{{ label }}");
+    let captured = template.replace("contents", "{{ captures.label | first }}");
     let inner = match mode {
+        "sibling" => &captured,
         "bindings" | "bindings-dry" => &with_label,
         "empty-last" => &empty,
         "cycle" => &dependent,
@@ -690,6 +700,12 @@ specs = [{ spec = "p/named", include = ["src/{domain}"] }]"#,
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
     let path = RepoPath("src/b/nested/content.txt".into());
+    if mode == "sibling" {
+        drop(files().insert(
+            RepoPath("src/b/nested/third.other".into()),
+            tastemaker_values::domain::files::types::FileText("user".into()),
+        ));
+    }
     if mode == "authored" {
         drop(files().insert(
             path.clone(),
@@ -715,6 +731,7 @@ specs = [{ spec = "p/named", include = ["src/{domain}"] }]"#,
         "cycle",
         "bindings",
         "bindings-dry",
+        "sibling",
     ]
     .contains(&mode)
     {

@@ -679,7 +679,18 @@ impl ScaffoldUseCaseImpl {
         for (path, candidates) in &staged.drafts {
             let mut active: Option<&Draft> = None;
             for draft in candidates {
-                let Some(text) = self.render_candidate(loaded, placement, holds, path, draft)?
+                // The placement map picks one entry per path. Its captures are only
+                // authoritative when there is a single candidate.
+                let captures = if candidates.len() == 1 {
+                    placement
+                        .placed
+                        .get(path)
+                        .map_or(&draft.values, |placed| &placed.captures)
+                } else {
+                    &draft.values
+                };
+                let Some(text) =
+                    self.render_candidate(loaded, placement, holds, path, draft, captures)?
                 else {
                     continue;
                 };
@@ -723,6 +734,7 @@ impl ScaffoldUseCaseImpl {
         holds: &BTreeSet<ConditionAt>,
         path: &RepoPath,
         draft: &Draft,
+        captures: &Captures,
     ) -> Result<Option<FileText>, ScaffoldError> {
         let template = loaded
             .templates
@@ -772,10 +784,6 @@ impl ScaffoldUseCaseImpl {
             param,
         })?;
         if let Some((index, _)) = owner {
-            let captures = placement
-                .placed
-                .get(path)
-                .map_or(&draft.values, |placed| &placed.captures);
             tastemaker_values::domain::contexts::service::surroundings(
                 tastemaker_values::domain::contexts::types::Surroundings {
                     workspace: loaded,
