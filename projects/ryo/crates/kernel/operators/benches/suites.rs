@@ -1,7 +1,7 @@
 //! Restore original ordered cells and execute the actual public evaluation services.
 use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
-use ryo_operators::{self as op, NodeTable};
+use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _};
@@ -589,16 +589,15 @@ pub(crate) fn partition_work(
     for symbol in input.symbols {
         let _word = dictionary.intern(symbol.as_bytes().into());
     }
-    let kernels = builder::kernels(kit.clone());
+    let operators = op::OperatorCatalogService::new(op::OperatorItems::all(), kit.clone());
+    let compare = op::CompareService::new(op::FunctionItems::all(), kit.clone());
+    let stop_policy = op::StopsService::new(compare.selected_functions().clone(), kit.clone());
+    let kernels = op::KernelsService::new(&operators, compare, kit.clone());
     let plan = op::PrepareService::new(kernels.clone(), kit.clone())
         .prepare(&graph, &[], &mut dictionary)
         .map_err(err)?;
     Ok(builder::Work {
-        driver: op::RunService::new(
-            kernels,
-            op::StopsService::new(ryo_operators::FunctionItems::all(), kit.clone()),
-            kit,
-        ),
+        driver: op::RunService::new(kernels, stop_policy, kit),
         plan,
         worker: op::run::service::open(
             &crate::tables::Store::<false>::default(),

@@ -1,7 +1,7 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
 use crate::compare::collections::functions::interface::{
-    FunctionOperation, KernelBinding, PredicateMode, ScalarFamily, ScalarSelection,
+    FunctionOperation, KernelBinding, PredicateMode, ScalarBindings, ScalarFamily, ScalarSelection,
 };
 use crate::compare::concepts::binding::interface::ScalarWords;
 use crate::compare::interface::Compare;
@@ -437,7 +437,7 @@ impl<
         instruments: I,
     ) -> Self
     where
-        C: crate::ScalarBindings<Selection = Fns>,
+        C: ScalarBindings<Selection = Fns>,
     {
         let items = compare.selected_functions().clone();
         Self {

@@ -114,8 +114,9 @@ pub struct ScalarFunction<Owner> {
 /// configured selection to the binder and stop policy. The kernels inherit the binder’s mapping. Cloning must preserve its
 /// mapping for the worker lifetime, including any shared dependencies. Query spelling,
 /// identity and result kind are fixed by the protocol. Instrumentation names the implementation
-/// that actually ran, even when its name differs from the query spelling. Selecting an incompatible callback
-/// fails binding.
+/// that actually ran, even when its name differs from the query spelling. A glob list
+/// requires a callback that accepts several alternatives. A single pattern can also
+/// use that callback.
 pub trait ScalarSelection<Owner> {
     /// Borrow the selected item to obtain its registered operation.
     fn select(&self, function: Function) -> ScalarFunction<Owner>;
