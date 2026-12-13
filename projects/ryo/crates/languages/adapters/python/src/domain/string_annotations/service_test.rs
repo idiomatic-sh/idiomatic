@@ -121,14 +121,14 @@ fn succeeds() {
     run(CASES, Word::Succeeds, |input| {
         Ok(subject(
             input,
-            crate::lexical_facts(ModelNamesService, QuietKit),
+            crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
         ))
     });
     let source = "from typing import cast\ncast('A', value)\n";
     assert_eq!(
         subject(
             (source, AnnotationSeed::Candidate),
-            crate::lexical_facts(ModelNamesService, QuietKit)
+            crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit)
         ),
         "'A'|model built: true"
     );

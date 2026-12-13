@@ -132,13 +132,15 @@ where
 
 /// Share the lexical policies across whole fills, keyed lookups and annotations.
 fn lexical_facts<I>(
+    builder: impl domain::model_view::interface::BuildModel<Instruments = I> + Clone + Send + Sync,
     names: impl ModelNames + Clone + Send + Sync,
     instruments: I,
 ) -> impl LexicalFacts + Clone + Send + Sync
 where
     I: Instruments,
 {
-    let symbols = domain::lexical_facts::types::LexicalSymbols {
+    let ports = domain::lexical_facts::types::LexicalPorts {
+        view: domain::model_view::service::ModelViewService::new(builder),
         labels: names.batch(instruments.clone()),
         builtins: domain::qualification::types::BuiltinWriter {
             qualification: domain::qualification::service::QualificationService,
@@ -154,7 +156,7 @@ where
         ModelResolutionService,
         domain::node::service::NodeService,
         ryo_language::CellsService,
-        symbols,
+        ports,
         instruments,
     )
 }
@@ -212,9 +214,7 @@ where
         lexical,
         bindings,
         names,
-        ModelResolutionService,
         domain::node::service::NodeService,
-        domain::model_view::service::ModelViewService,
         instruments,
     )
 }
@@ -253,7 +253,7 @@ where
     I: Instruments,
 {
     let builder = model_builder(instruments.clone());
-    let lexical = lexical_facts(names.clone(), instruments.clone());
+    let lexical = lexical_facts(builder.clone(), names.clone(), instruments.clone());
     let readers = semantic_rows(lexical.clone(), names, instruments.clone());
     PythonWalk {
         ports: WalkPorts {

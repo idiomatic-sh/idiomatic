@@ -9,9 +9,9 @@ pub(crate) struct BindingReadItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     BindingReadItem<I> => ryo_language::BindingRead, file('f, PythonFile<'f, I>) readers(readers: KeyedRows) |file, words, rows| {
-        readers.binding_read_rows(|part| file.semantics(part), words, rows);
+        readers.binding_read_rows(file.input(), words, rows);
     }
     key(ryo_language::Column::BindingRead(ryo_language::BindingReadColumn::Name)) |file, words, key, rows| {
-        readers.binding_read_rows_of(file, words, key, rows);
+        readers.binding_read_rows_of(file.input(), words, key, rows);
     }
 }

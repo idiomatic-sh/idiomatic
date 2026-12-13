@@ -55,7 +55,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(ask: Input) -> &'static str {
     let kit = crate::fixtures::contract::QuietKit;
     let names = crate::domain::model_names::service::ModelNamesService;
-    let facts = crate::lexical_facts(names, kit);
+    let facts = crate::lexical_facts(crate::model_builder(kit), names, kit);
     let paths = crate::lookup_paths(facts.clone(), names, kit);
     let text = match ask {
         Ask::Event(kind) => crate::binding_facts(facts, paths, names, kit).event_word(kind),

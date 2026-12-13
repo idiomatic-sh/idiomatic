@@ -235,11 +235,11 @@ fn subject(source: Input) -> usize {
         ));
         let mut sink = KeyedSink::<ScopeRow>(Vec::new());
         crate::semantic_rows(
-            crate::lexical_facts(ModelNamesService, QuietKit),
+            crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
             ModelNamesService,
             QuietKit,
         )
-        .scope_rows_of(view, key, &mut sink);
+        .scope_rows_of(view.input(), key, &mut sink);
         count = sink.0.len();
     });
     count
@@ -263,13 +263,13 @@ fn succeeds() {
             let valid = key(words.intern(TextBytes::from(b"x".as_slice())));
             let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
             let reader = crate::semantic_rows(
-                crate::lexical_facts(ModelNamesService, QuietKit),
+                crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
                 ModelNamesService,
                 QuietKit,
             );
             for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
                 let mut rows = KeyedSink::<BindingReadRow>(Vec::new());
-                reader.binding_read_rows_of(view, &mut words, text, &mut rows);
+                reader.binding_read_rows_of(view.input(), &mut words, text, &mut rows);
                 assert_eq!(rows.0.len(), expected);
             }
         },

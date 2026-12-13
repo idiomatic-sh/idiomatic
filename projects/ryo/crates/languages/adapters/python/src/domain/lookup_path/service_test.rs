@@ -7,7 +7,6 @@ use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::{
     model_flow::types::FlowContext,
     model_lexical::constants::MODULE,
-    model_view::interface::SemanticsAccess as _,
     model_view::types::{ModelPart, ModelRead},
 };
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
@@ -150,7 +149,11 @@ fn modelled_node(
 fn subject((source, line, text): Input) -> &'static str {
     let kit = crate::fixtures::contract::QuietKit;
     let paths = crate::lookup_paths(
-        crate::lexical_facts(crate::domain::model_names::service::ModelNamesService, kit),
+        crate::lexical_facts(
+            crate::model_builder(kit),
+            crate::domain::model_names::service::ModelNamesService,
+            kit,
+        ),
         crate::domain::model_names::service::ModelNamesService,
         kit,
     );

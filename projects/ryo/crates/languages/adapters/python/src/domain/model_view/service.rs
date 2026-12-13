@@ -1,8 +1,7 @@
 //! Lazily build and read the provider's selected semantic stages.
 
-use super::interface::SemanticsAccess;
 use super::interface::{BuildModel, ModelView};
-use super::types::{Built, ModelPart, ModelRead, PartState, SemanticModel};
+use super::types::{Built, ModelInput, ModelPart, ModelRead, PartState, SemanticModel};
 use crate::domain::model_declarations::interface::BuildDeclarations;
 use crate::domain::model_definitions::interface::BuildDefinitions;
 use crate::domain::model_definitions::interface::ModelDefinitions;
@@ -23,20 +22,35 @@ use crate::domain::model_schedule::constants::LAZY_ANNOTATIONS_FROM;
 use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_schedule::types::ScheduleSource;
 
-/// The `model_view` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelViewService;
+/// The semantic passes selected for the worker's relation reads.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelViewService<M> {
+    /// The provider's lazy model builder.
+    builder: M,
+}
 
-impl ModelView for ModelViewService {
-    fn read<'a, V>(
+impl<M: BuildModel> ModelViewService<M> {
+    /// Bind the model builder once at the provider root.
+    pub(crate) const fn new(builder: M) -> Self {
+        Self { builder }
+    }
+}
+
+impl<M: BuildModel> ModelView for ModelViewService<M> {
+    fn read<'v, I: ryo_language::Instruments>(
         &self,
-        view: &'a mut V,
+        input: ModelInput<'v, I>,
         part: ModelPart,
-    ) -> ModelRead<'a, <V::Builder as BuildModel>::Instruments>
-    where
-        V: SemanticsAccess,
-    {
-        view.semantics(part)
+    ) -> ModelRead<'v, I> {
+        self.builder
+            .built(input.model, input.built, part, input.tree);
+        ModelRead {
+            model: input.model,
+            table: input.table,
+            tree: input.tree,
+            file: input.file,
+            syntax: input.syntax,
+        }
     }
 }
 

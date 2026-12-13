@@ -8,7 +8,7 @@ use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
-use crate::domain::model_view::types::{ModelPart, ModelRead, PythonWalk};
+use crate::domain::model_view::types::{ModelInput, PythonWalk};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
@@ -41,15 +41,14 @@ use ryo_language::{
     RenderRequest, Rows, SyntaxCompleteness, TextCarriage, WalkError, WalkVocabulary,
 };
 
-impl<I: Instruments, M: BuildModel<Instruments = I>> SemanticsAccess for PythonFile<'_, I, M> {
-    type Builder = M;
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, I> {
-        let tree = self.syntax.tree;
-        Self::Builder::built(self.builder, self.model, &mut self.built, part, tree);
-        ModelRead {
+impl<I: Instruments, M> SemanticsAccess for PythonFile<'_, I, M> {
+    type Instruments = I;
+    fn input(&mut self) -> ModelInput<'_, I> {
+        ModelInput {
             model: self.model,
+            built: &mut self.built,
             table: self.syntax.table,
-            tree,
+            tree: self.syntax.tree,
             file: self.syntax.file,
             syntax: self.syntax.completeness.syntax,
         }

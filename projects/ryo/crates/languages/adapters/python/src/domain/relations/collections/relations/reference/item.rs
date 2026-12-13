@@ -9,9 +9,9 @@ pub(crate) struct ReferenceItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     ReferenceItem<I> => ryo_language::Reference, file('f, PythonFile<'f, I>) readers(readers: KeyedRows) |file, words, rows| {
-        readers.reference_rows(|part| file.semantics(part), words, rows);
+        readers.reference_rows(file.input(), words, rows);
     }
     key(ryo_language::Column::Reference(ryo_language::ReferenceColumn::Occurrence)) |file, words, key, rows| {
-        readers.reference_rows_of(file, words, key, rows);
+        readers.reference_rows_of(file.input(), words, key, rows);
     }
 }

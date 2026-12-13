@@ -9,6 +9,6 @@ pub(crate) struct BindingUseItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     BindingUseItem<I> => ryo_language::BindingUse, file('f, PythonFile<'f, I>) readers(readers: WriteBindingFacts) |file, words, rows| {
-        readers.binding_use_rows(|part| file.semantics(part), words, rows);
+        readers.binding_use_rows(file.input(), words, rows);
     }
 }

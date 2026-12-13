@@ -6,12 +6,13 @@
 //! Replay captures identify these operations by their original `LexicalWriter.*` point names.
 
 use super::interface::{LexicalFacts, QualifyName};
-use super::types::LexicalSymbols;
+use super::types::LexicalPorts;
 use super::types::{NameProvenance, ProvenanceWords};
 use crate::domain::model_definitions::types::{DefinitionWord, NameDefinition};
 use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_names::interface::{BatchNames, ModelNames};
 use crate::domain::model_resolution::interface::ModelResolution;
+use crate::domain::model_view::interface::ModelView;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeIdentity;
@@ -27,7 +28,7 @@ use crate::domain::model_lexical::types::{
 };
 
 use crate::domain::model_names::types::{FactWords, NameCode, NameTable};
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
+use crate::domain::model_view::types::{ModelInput, ModelPart, ModelRead, SemanticModel};
 
 use crate::domain::qualification::constants::{
     AMBIGUOUS, BUILTIN, BUILTIN_MODULE, LOCAL, NOT_APPLICABLE, UNRESOLVED,
@@ -74,7 +75,7 @@ fn refinement(word: DefinitionWord) -> NameText<'static> {
 
 /// `LexicalFacts` operations selected for the linked worker.
 #[derive(Clone, Debug)]
-pub(crate) struct LexicalFactsService<L, N, R, T, C, B, Q, U, I> {
+pub(crate) struct LexicalFactsService<L, N, R, T, C, B, Q, U, M, I> {
     /// Lexical model operations.
     lexical: L,
     /// Name dictionary operations.
@@ -85,10 +86,22 @@ pub(crate) struct LexicalFactsService<L, N, R, T, C, B, Q, U, I> {
     nodes: T,
     /// Node encoding.
     cells: C,
-    /// Provenance labels and builtin catalog.
-    symbols: LexicalSymbols<B, Q, U>,
+    /// Model reader, provenance labels and builtin catalog.
+    ports: LexicalPorts<B, Q, U, M>,
     /// Measuring kit supplied by the provider.
     instruments: I,
+}
+
+impl<L, N, R, T, C, B, Q, U, M: ModelView, I> ModelView
+    for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
+{
+    fn read<'v, K: ryo_language::Instruments>(
+        &self,
+        input: ModelInput<'v, K>,
+        part: ModelPart,
+    ) -> ModelRead<'v, K> {
+        self.ports.view.read(input, part)
+    }
 }
 
 impl<
@@ -100,8 +113,9 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
+    M: ModelView,
     I: ryo_language::Instruments,
-> LexicalFactsService<L, N, R, T, C, B, Q, U, I>
+> LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
     /// Bind the worker's readers and recording kit at link time.
     #[must_use = "returns the worker selected for this provider"]
@@ -111,7 +125,7 @@ impl<
         resolution: R,
         nodes: T,
         cells: C,
-        symbols: LexicalSymbols<B, Q, U>,
+        ports: LexicalPorts<B, Q, U, M>,
         instruments: I,
     ) -> Self {
         Self {
@@ -120,9 +134,40 @@ impl<
             resolution,
             nodes,
             cells,
-            symbols,
+            ports,
             instruments,
         }
+    }
+
+    /// Look up a definition only for a read of a name, using its direct or cached resolution.
+    fn resolved_row(
+        &self,
+        read: ModelRead<'_, impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        known: &mut FactWords,
+        at: Position,
+        resolved: impl FnOnce(NameCode) -> Option<Position>,
+    ) -> Option<ResolvesRow> {
+        let lexical = &read.model.lexical;
+        if self.lexical.entry(&lexical.class, at) != NodeClass::Name
+            || self.lexical.entry(&lexical.usage, at) != NameUse::Load
+        {
+            return None;
+        }
+        let definition = resolved(self.lexical.name_of(lexical, at))?;
+        Some(ResolvesRow {
+            occurrence: self.node(read, at),
+            owner: self.node(read, self.lexical.scope_at(lexical, at)),
+            name: self.names.name_word(
+                &read.model.names,
+                words,
+                &mut known.names,
+                self.lexical.name_of(lexical, at),
+            ),
+            definition: self.node(read, definition),
+            file: read.file,
+            span: self.span_at(read, at),
+        })
     }
 
     /// The row of the name or attribute expression `at`, when it is read: where it comes from, and its qualified name when it has
@@ -160,7 +205,7 @@ impl<
             path: if has_path {
                 self.names.word(words, NameText::from(path.0.as_ref()))
             } else {
-                self.symbols.origins.unknown_path()
+                self.ports.origins.unknown_path()
             },
             provenance: label,
             since_major: since.major,
@@ -254,8 +299,9 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
+    M: ModelView,
     I: ryo_language::Instruments,
-> LexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
+> LexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
     fn span_at(
         &self,
@@ -354,27 +400,15 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         at: Position,
-        resolved: impl FnOnce(NameCode) -> Option<Position>,
     ) -> Option<ResolvesRow> {
-        let lexical = &read.model.lexical;
-        if self.lexical.entry(&lexical.class, at) != NodeClass::Name
-            || self.lexical.entry(&lexical.usage, at) != NameUse::Load
-        {
-            return None;
-        }
-        let definition = resolved(self.lexical.name_of(lexical, at))?;
-        Some(ResolvesRow {
-            occurrence: self.node(read, at),
-            owner: self.node(read, self.lexical.scope_at(lexical, at)),
-            name: self.names.name_word(
-                &read.model.names,
-                words,
-                &mut known.names,
-                self.lexical.name_of(lexical, at),
-            ),
-            definition: self.node(read, definition),
-            file: read.file,
-            span: self.span_at(read, at),
+        self.resolved_row(read, words, known, at, |name| {
+            self.resolution.resolve(
+                &read.model.definitions,
+                &read.model.lexical,
+                read.tree,
+                at,
+                name,
+            )
         })
     }
 }
@@ -388,8 +422,9 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
+    M: ModelView,
     I: ryo_language::Instruments,
-> QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
+> QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
     fn qualify(
         &self,
@@ -451,14 +486,12 @@ impl<
     B: BatchNames,
     Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
+    M: ModelView,
     I: ryo_language::Instruments,
-> super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
+> super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
-    fn scope_rows<'v, K>(
-        &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
-        rows: &mut impl Rows<ScopeRow>,
-    ) where
+    fn scope_rows<K>(&self, input: ModelInput<'_, K>, rows: &mut impl Rows<ScopeRow>)
+    where
         K: ryo_language::Instruments,
     {
         let mark = self
@@ -468,7 +501,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.scope_rows)
             )));
-        let read = read(ModelPart::Lexical);
+        let read = self.read(input, ModelPart::Lexical);
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.scope_row(read, at) {
                 rows.write(row);
@@ -476,9 +509,9 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn defines_rows<'v, K>(
+    fn defines_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
@@ -491,16 +524,16 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.defines_rows)
             )));
-        let read = read(ModelPart::Lexical);
+        let read = self.read(input, ModelPart::Lexical);
         let mut known = read.model.words.borrow_mut();
         for definition in &read.model.definitions.all {
             rows.write(self.defines_row(read, words, &mut known, definition));
         }
         self.instruments.leave(mark, &[]);
     }
-    fn reference_rows<'v, K>(
+    fn reference_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
@@ -513,7 +546,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.reference_rows)
             )));
-        let read = read(ModelPart::Lexical);
+        let read = self.read(input, ModelPart::Lexical);
         let mut path = read.model.qualified_path.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.reference_row(read, words, &mut path, at) {
@@ -522,9 +555,9 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn resolves_rows<'v, K>(
+    fn resolves_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
@@ -537,20 +570,20 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.resolves_rows)
             )));
-        let read = read(ModelPart::Resolution);
+        let read = self.read(input, ModelPart::Resolution);
         let mut known = read.model.words.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             let resolution = &self.resolution;
             let resolved = |_name| resolution.resolved_at(&read.model.resolution, at);
-            if let Some(row) = self.resolves_row(read, words, &mut known, at, resolved) {
+            if let Some(row) = self.resolved_row(read, words, &mut known, at, resolved) {
                 rows.write(row);
             }
         }
         self.instruments.leave(mark, &[]);
     }
-    fn qualified_name_rows<'v, K>(
+    fn qualified_name_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
@@ -563,7 +596,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.qualified_name_rows)
             )));
-        let read = read(ModelPart::Resolution);
+        let read = self.read(input, ModelPart::Resolution);
         if read.syntax == ryo_language::SyntaxCompleteness::Incomplete {
             rows.partial(
                 ryo_language::ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
@@ -574,7 +607,7 @@ impl<
             let labels = {
                 let held = &mut read.model.words.borrow_mut().fixed;
                 let [import, builtin, local, unresolved, ambiguous] =
-                    self.symbols.labels.fixed_words(
+                    self.ports.labels.fixed_words(
                         words,
                         held,
                         [
@@ -601,9 +634,9 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn implicit_symbol_rows<'v, K>(
+    fn implicit_symbol_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
@@ -616,13 +649,13 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.implicit_symbol_rows)
             )));
-        let read = read(ModelPart::Nothing);
+        let read = self.read(input, ModelPart::Nothing);
         let scope = self.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;
         let builtin = self
             .names
             .fixed_word(words, held, NameText::from(implicit::BUILTIN));
-        self.symbols
+        self.ports
             .builtins
             .builtin_rows(words, held, |name, since| {
                 rows.write(ImplicitSymbolRow {

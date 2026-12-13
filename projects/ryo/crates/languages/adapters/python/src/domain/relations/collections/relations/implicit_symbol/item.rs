@@ -9,6 +9,6 @@ pub(crate) struct ImplicitSymbolItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     ImplicitSymbolItem<I> => ryo_language::ImplicitSymbol, file('f, PythonFile<'f, I>) readers(readers: WriteLexicalFacts) |file, words, rows| {
-        readers.implicit_symbol_rows(|part| file.semantics(part), words, rows);
+        readers.implicit_symbol_rows(file.input(), words, rows);
     }
 }

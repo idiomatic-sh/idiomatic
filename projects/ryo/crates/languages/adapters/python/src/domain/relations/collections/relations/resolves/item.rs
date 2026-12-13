@@ -9,9 +9,9 @@ pub(crate) struct ResolvesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     ResolvesItem<I> => ryo_language::Resolves, file('f, PythonFile<'f, I>) readers(readers: KeyedRows) |file, words, rows| {
-        readers.resolves_rows(|part| file.semantics(part), words, rows);
+        readers.resolves_rows(file.input(), words, rows);
     }
     key(ryo_language::Column::Resolves(ryo_language::ResolvesColumn::Occurrence)) |file, words, key, rows| {
-        readers.resolves_rows_of(file, words, key, rows);
+        readers.resolves_rows_of(file.input(), words, key, rows);
     }
 }

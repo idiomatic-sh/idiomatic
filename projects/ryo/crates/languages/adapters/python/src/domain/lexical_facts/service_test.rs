@@ -49,10 +49,11 @@ fn subject(source: Input) -> usize {
     viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
         let mut sink = ScopeSink::default();
         crate::lexical_facts(
+            crate::model_builder(crate::fixtures::contract::QuietKit),
             crate::domain::model_names::service::ModelNamesService,
             crate::fixtures::contract::QuietKit,
         )
-        .scope_rows(|part| view.semantics(part), &mut sink);
+        .scope_rows(view.input(), &mut sink);
         count = sink.0.len();
     });
     count

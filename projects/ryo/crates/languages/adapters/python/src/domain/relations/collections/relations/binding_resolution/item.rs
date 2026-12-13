@@ -9,6 +9,6 @@ pub(crate) struct BindingResolutionItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     BindingResolutionItem<I> => ryo_language::BindingResolution, file('f, PythonFile<'f, I>) readers(readers: WriteBindingFacts) |file, words, rows| {
-        readers.binding_resolution_rows(|part| file.semantics(part), words, rows);
+        readers.binding_resolution_rows(file.input(), words, rows);
     }
 }

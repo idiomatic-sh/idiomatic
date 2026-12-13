@@ -8,7 +8,7 @@ use crate::domain::model_view::interface::BuildModel as _;
 use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::interface::SemanticsAccess;
-use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticModel};
+use crate::domain::model_view::types::{Built, ModelInput, ModelPart, ModelRead, SemanticModel};
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
@@ -56,11 +56,27 @@ pub(crate) struct FixtureView<'f> {
 }
 
 impl SemanticsAccess for FixtureView<'_> {
-    type Builder =
-        <PythonSemantics as SemanticProvider<crate::fixtures::contract::QuietKit>>::Builder;
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
+    type Instruments = crate::fixtures::contract::QuietKit;
+    fn input(&mut self) -> ModelInput<'_, crate::fixtures::contract::QuietKit> {
+        ModelInput {
+            model: self.model,
+            built: &mut self.built,
+            table: self.table,
+            tree: self.tree,
+            file: self.file,
+            syntax: ryo_language::SyntaxCompleteness::Complete,
+        }
+    }
+}
+
+impl FixtureView<'_> {
+    /// Materialize a test model for direct model assertions.
+    pub(crate) fn semantics(
+        &mut self,
+        part: ModelPart,
+    ) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
-        Self::Builder::built(
+        <PythonSemantics as SemanticProvider<crate::fixtures::contract::QuietKit>>::Builder::built(
             &crate::model_builder(crate::fixtures::contract::QuietKit),
             self.model,
             &mut self.built,

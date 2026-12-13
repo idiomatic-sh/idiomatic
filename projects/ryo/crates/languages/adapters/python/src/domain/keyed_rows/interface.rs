@@ -1,6 +1,6 @@
 //! The `keyed_rows` concept's interface.
 
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::types::ModelInput;
 
 use ryo_language::{
     BindingReadRow, BindingShadowRow, CellWord, Dictionary, LookupScopeRow, ReferenceRow,
@@ -13,62 +13,60 @@ pub(crate) trait KeyedRows:
     + crate::domain::lexical_facts::interface::WriteLexicalFacts
 {
     /// Writes the row of the scope `key` names: one read of the scope's column.
-    fn scope_rows_of<V>(&self, file: &mut V, key: CellWord, rows: &mut impl Rows<ScopeRow>)
-    where
-        V: SemanticsAccess;
+    fn scope_rows_of<K: ryo_language::Instruments>(
+        &self,
+        input: ModelInput<'_, K>,
+        key: CellWord,
+        rows: &mut impl Rows<ScopeRow>,
+    );
 
     /// Writes the row of the name or attribute expression `key` names, when it is read or deleted and is not the object of an
     /// attribute that is read: the chain of attributes under that one node.
-    fn reference_rows_of<V>(
+    fn reference_rows_of<K: ryo_language::Instruments>(
         &self,
-        file: &mut V,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ReferenceRow>,
-    ) where
-        V: SemanticsAccess;
+    );
 
     /// Writes the row of the name expression `key` names, when it is read and resolves to a definition of the file: the static
     /// rule asked of that one name, over the lexical part alone.
-    fn resolves_rows_of<V>(
+    fn resolves_rows_of<K: ryo_language::Instruments>(
         &self,
-        file: &mut V,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ResolvesRow>,
-    ) where
-        V: SemanticsAccess;
+    );
 
     /// Writes the rows of the reads of the name whose word is `key`, in evaluation order: the name is looked up among the file's
     /// names by its text, and its reads in the list of the reads by name.
-    fn binding_read_rows_of<V>(
+    fn binding_read_rows_of<K: ryo_language::Instruments>(
         &self,
-        file: &mut V,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingReadRow>,
-    ) where
-        V: SemanticsAccess;
+    );
 
     /// Writes the rows of the shadows of the binding `key` names, in evaluation order: the binding is looked up in the list of the
     /// shadows by binding.
-    fn binding_shadow_rows_of<V>(
+    fn binding_shadow_rows_of<K: ryo_language::Instruments>(
         &self,
-        file: &mut V,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingShadowRow>,
-    ) where
-        V: SemanticsAccess;
+    );
 
     /// Writes the rows of the lookup path of the read or deletion `key` names, nearest first: the read is looked up in the list
     /// of the reads by name expression, and its path walked from the scope it is evaluated in.
-    fn lookup_scope_rows_of<V>(
+    fn lookup_scope_rows_of<K: ryo_language::Instruments>(
         &self,
-        file: &mut V,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<LookupScopeRow>,
-    ) where
-        V: SemanticsAccess;
+    );
 }

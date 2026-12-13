@@ -44,9 +44,11 @@ pub(crate) struct CatalogName {
     pub minor: ryo_language::Integer,
 }
 
-/// Operations bound to the worker for the lexical symbol catalog.
+/// The worker's model reader and lexical symbol catalog.
 #[derive(Clone, Debug)]
-pub(crate) struct LexicalSymbols<B, Q, U> {
+pub(crate) struct LexicalPorts<B, Q, U, M> {
+    /// Worker-owned semantic model reader.
+    pub(crate) view: M,
     /// Interning of fixed provenance labels.
     pub(crate) labels: B,
     /// Catalog of versioned Python builtins.

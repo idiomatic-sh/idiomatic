@@ -9,6 +9,6 @@ pub(crate) struct QualifiedNameItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     QualifiedNameItem<I> => ryo_language::QualifiedName, file('f, PythonFile<'f, I>) readers(readers: WriteLexicalFacts) |file, words, rows| {
-        readers.qualified_name_rows(|part| file.semantics(part), words, rows);
+        readers.qualified_name_rows(file.input(), words, rows);
     }
 }

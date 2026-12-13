@@ -31,6 +31,23 @@ pub(crate) enum ModelPart {
     ReadsByNode,
 }
 
+/// Borrowed file data for a lazy request. The linked worker owns the builder.
+#[derive(Debug)]
+pub(crate) struct ModelInput<'v, I> {
+    /// Reusable semantic buffers of this file.
+    pub(crate) model: &'v mut SemanticModel,
+    /// Parts already materialized for this file.
+    pub(crate) built: &'v mut Built,
+    /// The file's node table.
+    pub(crate) table: &'v FileTree<I>,
+    /// The parser's nodes.
+    pub(crate) tree: TypedTree<'v, 'v>,
+    /// File identifier for row provenance.
+    pub(crate) file: FileId,
+    /// Whether the syntax is complete.
+    pub(crate) syntax: ryo_language::SyntaxCompleteness,
+}
+
 /// What a filler reads once the model is built.
 #[derive(Debug)]
 pub(crate) struct ModelRead<'v, I> {

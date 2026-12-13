@@ -3,7 +3,6 @@
 use super::interface::ListMutations as _;
 use super::types::{FlowSource, ReachModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ryo_language::Count;

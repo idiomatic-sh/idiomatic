@@ -19,7 +19,7 @@ use crate::domain::model_lexical::types::{NamespaceKey, NodeClass};
 
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::types::{ModelPart, ModelRead};
+use crate::domain::model_view::types::{ModelInput, ModelPart, ModelRead};
 use crate::domain::qualification::constants::NOT_APPLICABLE;
 use ryo_language::{
     BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow, Count,
@@ -466,9 +466,9 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
 impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_language::Instruments>
     super::interface::WriteBindingFacts for BindingFactsService<F, N, L, P, I>
 {
-    fn binding_event_rows<'v, K>(
+    fn binding_event_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingEventRow>,
     ) where
@@ -481,7 +481,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_event_rows)
             )));
-        if let Some(read) = self.flow_read(read(ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for event in &read.model.flow.events {
                 rows.write(self.event_row(read, words, &mut known, event));
@@ -489,9 +489,9 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_read_rows<'v, K>(
+    fn binding_read_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingReadRow>,
     ) where
@@ -504,7 +504,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_read_rows)
             )));
-        if let Some(read) = self.flow_read(read(ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.reads {
                 rows.write(self.read_row(read, words, &mut known, each));
@@ -512,9 +512,9 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_use_rows<'v, K>(
+    fn binding_use_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingUseRow>,
     ) where
@@ -527,7 +527,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_use_rows)
             )));
-        if let Some(read) = self.flow_read(read(ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.uses {
                 rows.write(self.use_row(read, words, &mut known, each));
@@ -535,9 +535,9 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_shadow_rows<'v, K>(
+    fn binding_shadow_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingShadowRow>,
     ) where
@@ -550,7 +550,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_shadow_rows)
             )));
-        if let Some(read) = self.flow_read(read(ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
             let mut known = read.model.words.borrow_mut();
             for each in &read.model.flow.shadows {
                 rows.write(self.shadow_row(read, words, &mut known, each));
@@ -558,9 +558,9 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
         }
         self.instruments.leave(mark, &[]);
     }
-    fn lookup_scope_rows<'v, K>(
+    fn lookup_scope_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
@@ -573,14 +573,14 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.lookup_scope_rows)
             )));
-        if let Some(read) = self.flow_read(read(ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
             self.paths.paths(read, words, rows);
         }
         self.instruments.leave(mark, &[]);
     }
-    fn binding_resolution_rows<'v, K>(
+    fn binding_resolution_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<BindingResolutionRow>,
     ) where
@@ -593,7 +593,7 @@ impl<F: LexicalFacts, N: ModelNames, L: ModelLexical, P: LookupPath, I: ryo_lang
                 stringify!(::),
                 stringify!(BindingWriter.binding_resolution_rows)
             )));
-        if let Some(read) = self.flow_read(read(ModelPart::Flow), rows) {
+        if let Some(read) = self.flow_read(self.facts.read(input, ModelPart::Flow), rows) {
             self.write_resolutions(read, words, rows);
         }
         self.instruments.leave(mark, &[]);

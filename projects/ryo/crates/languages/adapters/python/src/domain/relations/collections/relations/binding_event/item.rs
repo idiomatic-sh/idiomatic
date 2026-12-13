@@ -9,6 +9,6 @@ pub(crate) struct BindingEventItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     BindingEventItem<I> => ryo_language::BindingEvent, file('f, PythonFile<'f, I>) readers(readers: WriteBindingFacts) |file, words, rows| {
-        readers.binding_event_rows(|part| file.semantics(part), words, rows);
+        readers.binding_event_rows(file.input(), words, rows);
     }
 }

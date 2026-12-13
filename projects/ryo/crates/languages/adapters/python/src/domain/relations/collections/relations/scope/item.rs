@@ -10,9 +10,9 @@ pub(crate) struct ScopeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     ScopeItem<I> => ryo_language::Scope, file('f, PythonFile<'f, I>) readers(readers: KeyedRows) |file, _words, rows| {
-        readers.scope_rows(|part| file.semantics(part), rows);
+        readers.scope_rows(file.input(), rows);
     }
     key(ryo_language::Column::Scope(ryo_language::ScopeColumn::Child)) |file, _words, key, rows| {
-        readers.scope_rows_of(file, key, rows);
+        readers.scope_rows_of(file.input(), key, rows);
     }
 }

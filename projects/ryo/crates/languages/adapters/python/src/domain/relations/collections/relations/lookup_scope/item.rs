@@ -9,9 +9,9 @@ pub(crate) struct LookupScopeItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     LookupScopeItem<I> => ryo_language::LookupScope, file('f, PythonFile<'f, I>) readers(readers: KeyedRows) |file, words, rows| {
-        readers.lookup_scope_rows(|part| file.semantics(part), words, rows);
+        readers.lookup_scope_rows(file.input(), words, rows);
     }
     key(ryo_language::Column::LookupScope(ryo_language::LookupScopeColumn::Reference)) |file, words, key, rows| {
-        readers.lookup_scope_rows_of(file, words, key, rows);
+        readers.lookup_scope_rows_of(file.input(), words, key, rows);
     }
 }

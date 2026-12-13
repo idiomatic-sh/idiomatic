@@ -9,6 +9,6 @@ pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
     DefinesItem<I> => ryo_language::Defines, file('f, PythonFile<'f, I>) readers(readers: WriteLexicalFacts) |file, words, rows| {
-        readers.defines_rows(|part| file.semantics(part), words, rows);
+        readers.defines_rows(file.input(), words, rows);
     }
 }

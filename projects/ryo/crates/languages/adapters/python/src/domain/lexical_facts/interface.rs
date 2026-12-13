@@ -1,9 +1,9 @@
 //! The `lexical_facts` concept's interface.
 
 use super::types::NameProvenance;
-use crate::domain::model_names::types::{FactWords, NameCode};
+use crate::domain::model_names::types::FactWords;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
+use crate::domain::model_view::types::{ModelInput, ModelRead, SemanticModel};
 
 use ryo_language::{
     ByteSpan, DefinesRow, Dictionary, ImplicitSymbolRow, NodeId, Position, QualifiedNameRow,
@@ -11,7 +11,9 @@ use ryo_language::{
 };
 
 /// The `lexical_facts` concept interface.
-pub(crate) trait LexicalFacts: WriteLexicalFacts + QualifyName {
+pub(crate) trait LexicalFacts:
+    WriteLexicalFacts + QualifyName + crate::domain::model_view::interface::ModelView
+{
     /// The bytes of the node `at`.
     fn span_at(
         &self,
@@ -44,15 +46,13 @@ pub(crate) trait LexicalFacts: WriteLexicalFacts + QualifyName {
         at: Position,
     ) -> Option<ReferenceRow>;
 
-    /// The row of the name expression `at`, when it is read and `resolved` gives its name a definition of the file: the model's
-    /// resolution part for every name, or the static rule asked of this name alone.
+    /// Resolve a single keyed name without building the whole-file resolution index.
     fn resolves_row(
         &self,
         read: ModelRead<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         known: &mut FactWords,
         at: Position,
-        resolved: impl FnOnce(NameCode) -> Option<Position>,
     ) -> Option<ResolvesRow>;
 }
 
@@ -71,53 +71,50 @@ pub(crate) trait QualifyName {
 /// Whole-file lexical relation writers.
 pub(crate) trait WriteLexicalFacts {
     /// Writes one row per scope.
-    fn scope_rows<'v, K>(
-        &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
-        rows: &mut impl Rows<ScopeRow>,
-    ) where
+    fn scope_rows<K>(&self, input: ModelInput<'_, K>, rows: &mut impl Rows<ScopeRow>)
+    where
         K: ryo_language::Instruments;
 
     /// Writes one row per definition, in source order.
-    fn defines_rows<'v, K>(
+    fn defines_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
         K: ryo_language::Instruments;
 
     /// Writes one row per name or attribute expression that is read or deleted and is not the object of an attribute that is read.
-    fn reference_rows<'v, K>(
+    fn reference_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
         K: ryo_language::Instruments;
 
     /// Writes one row per name expression that is read and resolves to a definition of the file.
-    fn resolves_rows<'v, K>(
+    fn resolves_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         K: ryo_language::Instruments;
 
     /// Writes one row per name or attribute expression that is read.
-    fn qualified_name_rows<'v, K>(
+    fn qualified_name_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
         K: ryo_language::Instruments;
 
     /// Writes the catalog of names the language supplies to every module: the same rows for every file, owned by its module.
-    fn implicit_symbol_rows<'v, K>(
+    fn implicit_symbol_rows<K>(
         &self,
-        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where

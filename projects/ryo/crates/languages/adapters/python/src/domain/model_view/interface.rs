@@ -1,29 +1,24 @@
 //! The `model_view` concept's interface.
 
-use super::types::{Built, ModelPart, ModelRead, SemanticModel};
+use super::types::{Built, ModelInput, ModelPart, ModelRead, SemanticModel};
 use crate::domain::model_lexical::types::TypedTree;
 
 /// The per-file view as the semantic fillers read it.
 pub(crate) trait SemanticsAccess {
-    /// Whole-file builder shared by the linked worker.
-    type Builder: BuildModel;
-    /// The file's model with at least `part` built: built by the first fill that asks, inside the walk's visit frame.
-    fn semantics(
-        &mut self,
-        part: ModelPart,
-    ) -> ModelRead<'_, <Self::Builder as BuildModel>::Instruments>;
+    /// Instrumentation of the borrowed file table.
+    type Instruments: ryo_language::Instruments;
+    /// Borrow the file data for a lazy request.
+    fn input(&mut self) -> ModelInput<'_, Self::Instruments>;
 }
 
 /// The `model_view` concept interface.
 pub(crate) trait ModelView {
-    /// Reads the semantic model view for `part` through a per-file `SemanticsAccess` handle.
-    fn read<'a, V>(
+    /// Build only the requested passes, then lend the resulting data to the writer.
+    fn read<'v, I: ryo_language::Instruments>(
         &self,
-        view: &'a mut V,
+        input: ModelInput<'v, I>,
         part: ModelPart,
-    ) -> ModelRead<'a, <V::Builder as BuildModel>::Instruments>
-    where
-        V: SemanticsAccess;
+    ) -> ModelRead<'v, I>;
 }
 
 /// Lazily materializes a whole-file model.

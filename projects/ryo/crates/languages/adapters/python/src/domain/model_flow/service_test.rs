@@ -6,7 +6,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_frames::types::{FrameCode, FrameModel, Reaching};
 use crate::domain::model_lexical::types::NamespaceKey;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
-use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
