@@ -14,27 +14,39 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-At [`4f53d6337`](https://github.com/idiomatic-sh/idiomatic/commit/4f53d6337), the full workspace check found **4,846 violations across 22 crates**. Compared with the receiver baseline at `cbb067df0`, 107 findings cleared across 15 crates with zero additions. The comparison counts each rule, source path and message with multiplicity. No architecture check was disabled. Profiling remains paused.
+At [`aa688c975`](https://github.com/idiomatic-sh/idiomatic/commit/aa688c975), the full local Tastemaker scan found **4,541 findings across 22 crates**. This batch removed 305 findings from the 4,846 at `7fba90019` and added none. The comparison counts each rule, source path and message with multiplicity. Since the [receiver baseline](https://github.com/idiomatic-sh/idiomatic/commit/cbb067df0), the net reduction is 412. Profiling remains paused.
 
-| Rule | Removed | Remaining |
-|---|---:|---:|
-| service-operations-on-traits | 16 | 1,957 |
-| component-construction-at-root | 0 | 1,835 |
-| concrete-service-implementation | 3 | 251 |
-| no-collaborator-params | 14 | 211 |
-| service-constructor-kit | 0 | 174 |
-| no-operation-dependency-params | 19 | 172 |
-| role-construction-at-root | 45 | 141 |
-| no-ignored-port-params | 0 | 63 |
-| provider-fill-receivers | 0 | 25 |
-| no-unwrap-or-default | 0 | 9 |
-| contract-operation-receiver | 10 | 8 |
+| Rule | Removed this batch | Removed since baseline | Remaining |
+|---|---:|---:|---:|
+| service-operations-on-traits | 52 | 68 | 1,905 |
+| component-construction-at-root | 189 | 189 | 1,646 |
+| concrete-service-implementation | 5 | 8 | 246 |
+| no-collaborator-params | 24 | 38 | 187 |
+| service-constructor-kit | 6 | 6 | 168 |
+| no-operation-dependency-params | 24 | 43 | 148 |
+| role-construction-at-root | 1 | 46 | 140 |
+| no-ignored-port-params | 0 | 0 | 63 |
+| provider-fill-receivers | 0 | 0 | 25 |
+| no-unwrap-or-default | 0 | 0 | 9 |
+| contract-operation-receiver | 4 | 14 | 4 |
 
-The 107 removals include 42 SDK findings, one CLI finding, 16 in RyoQL, nine in operators, one in the engine, five in the language interface and 33 in the nine providers. The CLI has no remaining findings. All 11 remaining SDK findings concern concrete public return types in cache and report entries. Keep the existing public contract and the checks on consumers while resolving them.
+### What changed in this batch
 
-**Local verification.** All 1,774 saved replays passed with wrong-answer controls on this revision, including four new RyoQL validation cases. Formatting, strict workspace Clippy, 2,475 library tests, 24 engine contracts and 22 SDK contracts passed. The engine contract checks two files through one retained reader, with exactly one reader open, one layer open, two walks and independently checked rows. The historical benchmark still opens per file and retains its original measurement scope. The registry regression checks every registered walk without a list of provider names. The TypeScript test separately checks field enumeration at direct link and registration. The SDK checks both cache rounds and agreement between the validation and query roots. Opus passed the latest integrated checker and SDK changes.
+| Work | Evidence and remaining checks |
+|---|---|
+| Shared walk | All nine providers lend their parse. The numbered reader receives the registered file source. The same provider now answers completeness, fill completeness, named relations and notes. The standalone scan at `1dfb848f0` removed 14 with no additions. |
+| Contracts and generators | Contract 0.8.5, language 0.5.16 and language-crate 0.3.5 generate the same handoff. The reader tests compare two different walk configurations, direct and registered metadata, and recorder counts. Both missing-method compile failures still fire. The connection replay now renders through the bound visitor. |
+| Rust | [#791](https://github.com/idiomatic-sh/idiomatic/pull/791) removed 230 against #790 with no additions, including 26 beyond earlier integration work. Combined Cargo requests share one ownership index and one manifest numbering pass. The local Rust branch passed 101 unit tests, eight point tests, six contracts and 83 replays. |
+| Python | Composition selects the schedule, frames, reaching definitions, lexical and resolution passes. An incomplete schedule test checks frame closure. The first integrated scan identified three new parameter findings for an associated `Index`. The implementation now uses the shared `FlowModel` data type for both creation and lookup. |
+| RyoQL | The parser receives the document reader at composition. Replacement tests cover statement and token readers. A separate module replay checks the fragment path, and the original syntax point still surrounds alternate readers. Moving validation benchmark bindings removed four import cycles caught only by a full scan. |
 
-**Published evidence.** At 05:38 UTC on December 13, the PR checks for [#789](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069359016) and [#790](https://github.com/idiomatic-sh/idiomatic/actions/runs/49070287076) and manual checks [#787](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069370718) and [#788](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069373063) were running. The latest integration is pushed to `checkpoint/ryo-workers` separately from these PRs.
+**Local checks.** At [`931fd51fd`](https://github.com/idiomatic-sh/idiomatic/commit/931fd51fd), formatting, strict all-target workspace Clippy, 2,481 library tests, 17 language contracts and the compile-fail suite passed. The replay audit verified 1,778 captures with wrong-answer controls. All 347 Tastemaker definitions validated. The subsequent [Python changes](https://github.com/idiomatic-sh/idiomatic/compare/931fd51fd...aa688c975) passed strict Python Clippy, 105 library tests and 2,640 conformance checks including 192 rejected wrong answers. The full suite count belongs to the earlier revision.
+
+**Published checks.** At 06:14 UTC on December 13, stack #781 held 58 PRs through [#792](https://github.com/idiomatic-sh/idiomatic/pull/792). Head-matched runs show 33 successful, 23 failed and 2 pending. This includes manual checks for [#782](https://github.com/idiomatic-sh/idiomatic/actions/runs/49061567693), [#787](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069370718) and [#788](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069373063). All three failed. #787 through #790 failed architecture. Timing also failed on #788 for scheduler ownership, [#789](https://github.com/idiomatic-sh/idiomatic/actions/runs/49069359016) for the Python PEP 621 reader and [#790](https://github.com/idiomatic-sh/idiomatic/actions/runs/49070287076) for 166 comparisons including Python literal properties and query pack keys. Leave all gates in place.
+
+**Review follow-ups.** Opus identified the reader's initial concrete binding, duplicated benchmark setup and missing route checks. The generic reader now accepts `FileSources`, the screen benchmark owns its actual corpus, and the public borrowed binding remains available for direct use. The parity test covers metadata and named status. Row output, rendering and keyed fallback need their own substitution tests in the generated fill work. Shared borrowed shape, table, file and expansion services remain to migrate. The Python builder still has a type equality constraint from the portless fill macro.
+
+**Next actions.** Convert six language interface macro sites and 19 adapter macro sites to receiver dispatch, along with the four static trait operations for rendering, whole fills, keyed fills and Rust file-view fills. Preserve the keyed fallback, typed row constraints, duplicate-key compile failures and existing replay point identities. Continue the other workspace rules until the full scan is clean.
 
 ### Operator review and integration
 
@@ -43,8 +55,6 @@ The 107 removals include 42 SDK findings, one CLI finding, 16 in RyoQL, nine in 
 Opus questioned whether dynamic patterns should be cached by their selected name. Replacing the requested name with the selected name broke the chained remapping test, so retain the original key. A separate test exposed an actual inconsistency. The list binder rejected substitution of a scalar pattern for `GlobAny`, while execution accepted it. [The fix](https://github.com/idiomatic-sh/idiomatic/commit/b4919c78e) validates the calling convention at shared selection. The stop policy falls through so execution can report the binding error. The CLI and SDK use the existing default scalar mapping.
 
 At `b4919c78e`, formatting, strict workspace Clippy, 2,476 library tests and all 1,774 saved replays with wrong-answer controls passed. The full TM check still reports 4,846 findings in 22 crates with zero additions or removals from `4f53d6337`. The [following test-only change](https://github.com/idiomatic-sh/idiomatic/commit/9dac334a1) makes the shape-routing comparison explicit and proves the stop policy consulted the selection. Its operator run passed strict Clippy, 659 unit tests, seven allocation tests, 16 contracts, 23 doctests and 152 replay checks with negative controls.
-
-**Next actions.** The language interface still needs the file-dependent receiver conversion and the provider macros still have 25 violations. Check integrated scans for name collisions, import cycles, rule coverage and replay changes. The gate for profiling is a clean full scan.
 
 ### Language and worker integration history
 
