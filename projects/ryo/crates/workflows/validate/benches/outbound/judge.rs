@@ -3,7 +3,7 @@
 use crate::inbound::use_cases::validate::{
     RuleAnswers, check_service, expected_lines, load_inputs, matches_rows,
 };
-use crate::{BenchLowerEnv, lower_service};
+use crate::lowering::{BenchLowerEnv, lower_service};
 use instrumentation::Instruments;
 use ryo_plan::{JudgedQuery, LowerService, PlanError};
 use ryo_relations::KindVocabularies;

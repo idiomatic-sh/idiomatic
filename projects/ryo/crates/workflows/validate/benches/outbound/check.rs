@@ -3,7 +3,7 @@
 use crate::inbound::use_cases::validate::{
     BenchCheckEnv, RuleAnswers, check_service, expected_lines, load_inputs, matches_rows,
 };
-use crate::lower_service;
+use crate::lowering::lower_service;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::{Attribution, CheckError, CheckService, QueryRequest, QuerySummary, QueryView};

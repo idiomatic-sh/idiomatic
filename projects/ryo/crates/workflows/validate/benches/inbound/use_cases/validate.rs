@@ -1,6 +1,6 @@
 //! Replay the `validate` inbound use case across all four corpora and measure paired N/4N growth.
 
-use crate::{BenchLowerEnv, lower_service};
+use crate::lowering::{BenchLowerEnv, lower_service};
 use instrumentation::{Instruments, Off};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FilePath, FileRelation,
