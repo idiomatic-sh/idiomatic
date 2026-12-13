@@ -2288,7 +2288,7 @@ calls = 116
 counts = {}
 
 [expected_outputs]
-"ryoql.module-program" = ["written-module-signature"]
+"ryoql.module-program" = ["written-module-signature", "written-module-output-columns"]
 "ryoql.validate-linked" = ["linked-admission-and-parameters"]
 "ryoql.call-tokens" = ["written-call-expression"]
 "ryoql.expression" = ["written-call-expression"]

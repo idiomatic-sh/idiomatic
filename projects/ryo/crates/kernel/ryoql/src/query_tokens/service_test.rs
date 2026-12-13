@@ -75,7 +75,7 @@ use winnow::{
     error::{ContextError, ErrMode},
 };
 
-/// Replace words and calls while keeping the ordinary keyword grammar.
+/// Use markers for names, calls and the select and where keywords.
 struct MarkerTokens(crate::QueryTokensService<Off>);
 impl<'i> super::interface::QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
     for MarkerTokens
@@ -92,7 +92,16 @@ impl<'i> super::interface::QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Conte
         &self,
         expected: Keyword,
     ) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<BareWord<'i>> {
-        self.0.keyword(expected)
+        let mut ordinary = self.0.keyword(expected);
+        move |input| {
+            if expected == Keyword::Select {
+                "choose".map(BareWord).parse_next(input)
+            } else if expected == Keyword::Where {
+                "when".map(BareWord).parse_next(input)
+            } else {
+                ordinary(input)
+            }
+        }
     }
     fn mark(
         &self,
@@ -142,4 +151,19 @@ fn statement_and_expression_readers_use_the_selected_tokens() {
         panic!("expected selected call");
     };
     assert_eq!(crate::program::service::spelling(&call.name), "selected");
+}
+
+#[test]
+fn select_and_filters_use_the_selected_keywords() {
+    use crate::query_syntax::interface::QueryExpressions as _;
+    let reader =
+        crate::QuerySyntaxService::new(MarkerTokens(crate::QueryTokensService::new(Off)), Off);
+    let mut input = LocatingSlice::new(r#"choose * from "function" when kind="node""#);
+    let crate::Expression::Select(select) =
+        reader.expression(&mut input).expect("selected keywords")
+    else {
+        panic!("expected a select expression");
+    };
+    assert_eq!(select.filters.len(), 1);
+    assert_eq!(*input, "");
 }

@@ -339,7 +339,7 @@ pub(crate) struct RootInput {
     reader: <Environment<ryo_replay::ComponentKit> as DocumentSyntaxEnv>::Documents,
 }
 
-/// Read the primary catalog's first named module at the production fragment boundary.
+/// Read the first named module before the syntax layer attaches its source ID.
 pub(crate) struct ModuleReplay;
 /// Restored module and its dedicated recorder.
 pub(crate) struct ModuleInput {
@@ -353,7 +353,7 @@ pub(crate) struct ModuleInput {
 impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.module-program");
     type Prepared = ModuleInput;
-    type Expected = String;
+    type Expected = (String, String);
     type Output<'a> = (&'a QuerySourceId, Result<FragmentProgram, SyntaxError>);
     fn prepare(
         capture: &Capture,
@@ -379,13 +379,26 @@ impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
                 "conflicting captured signatures for the same module",
             ));
         }
+        let column_prefix = format!("checking\t{}\t{}\t", root_id(&request.text), source.name);
+        let mut outputs = text(capture, "front.capture")?
+            .lines()
+            .filter_map(|line| line.strip_prefix(&column_prefix));
+        let columns = outputs
+            .next()
+            .ok_or_else(|| ReplayError::new("missing captured module output columns"))?
+            .to_owned();
+        if outputs.any(|row| row != columns) {
+            return Err(ReplayError::new(
+                "conflicting captured output columns for the same module",
+            ));
+        }
         Ok(Preparation {
             prepared: ModuleInput {
                 id: source.name.clone(),
                 source: <&str>::from(source.text).to_owned(),
                 reader: grammar(kit.at_point("ryo_ryoql::program_text::service::fragment_program")),
             },
-            expected,
+            expected: (expected, columns),
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -401,24 +414,44 @@ impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
     ) where
         Self::Prepared: 'a,
     {
-        let row = actual.map_or_else(
-            |error| error.to_string(),
+        let (row, columns) = actual.map_or_else(
+            |error| (error.to_string(), error.to_string()),
             |module| {
-                format!(
+                let row = format!(
                     "FRAGMENT\t{id}\t{}\t{}\t{}\t{}\t{}",
                     module.imports.len(),
                     module.inputs.len(),
                     module.parameters.len(),
                     module.steps.len(),
                     module.result.step.0
-                )
+                );
+                let columns = module
+                    .output
+                    .columns
+                    .iter()
+                    .map(|column| {
+                        format!(
+                            "{}={}",
+                            column.name.as_ref(),
+                            <&str>::from(type_name_text(&column.kind))
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
+                (row, columns)
             },
         );
         super::check::matches_rows(
             checks,
             "written-module-signature",
-            std::slice::from_ref(expected),
+            std::slice::from_ref(&expected.0),
             &[row],
+        );
+        super::check::matches_rows(
+            checks,
+            "written-module-output-columns",
+            std::slice::from_ref(&expected.1),
+            &[columns],
         );
     }
 }
