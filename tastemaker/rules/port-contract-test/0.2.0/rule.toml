@@ -1,16 +1,23 @@
-description = "Every outbound adapter has its own active test calling its port's shared behavior checker."
-why = "Starting from the adapter catches a deleted test. A sibling adapter, a different port, an ignored test or an unused helper cannot cover this implementation."
+description = "Every outbound adapter and port fake has its own active test calling its port's shared behavior checker."
+why = "Starting from the implementation catches a deleted test. A sibling adapter, a different port, an ignored test or an unused helper cannot cover this implementation."
 
 query = '''
 let files = project(from="filesystem.file", columns=["path"]);
 let adapters = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter.rs", captures=["base","port","member"]);
 let tests = capture(from=files, path="path", pattern="{*base}/outbound/{port}/adapters/{member}/adapter_test.rs", captures=["base","port","member"]);
-let pairs = select a.path as path, t.path as file, a.port as port from adapters as a join tests as t on a.base = t.base and a.port = t.port and a.member = t.member;
+let adapter-tests = select a.path as path, t.path as file, a.port as port from adapters as a join tests as t on a.base = t.base and a.port = t.port and a.member = t.member;
+let fakes = capture(from=files, path="path", pattern="{*base}/outbound/{port}/fixtures/fake.rs", captures=["base","port"]);
+let fake-files = capture(from=files, path="path", pattern="{*base}/outbound/{port}/fixtures/fake_test.rs", captures=["base","port"]);
+let fake-tests = select a.path as path, t.path as file, a.port as port from fakes as a join fake-files as t on a.base = t.base and a.port = t.port;
+let pairs = union(left=adapter-tests, right=fake-tests);
 let imports = select file, target, binding from "static-import";
 let calls = select file, target, owner, occurrence from "static-call";
 let imported = select c.file as file, c.owner as owner, c.occurrence as occurrence, i.target as target from calls as c join imports as i on c.file = i.file and c.target = i.binding;
 let candidates = union(left=calls, right=imported);
-let checks = capture(from=candidates, path="target", pattern="crate::outbound::{port}::fixtures::contract::check", captures=["port"]);
+let absolute = capture(from=candidates, path="target", pattern="crate::outbound::{port}::fixtures::contract::check", captures=["port"]);
+let qualified = select file, owner, occurrence, port from absolute;
+let relative = select c.file as file, c.owner as owner, c.occurrence as occurrence, t.port as port from candidates as c join fake-tests as t on c.file = t.file where c.target = "super::super::contract::check";
+let checks = union(left=qualified, right=relative);
 let marked = select declaration from "decorates" where target = "test";
 let ignored = select declaration from "decorates" where target = "ignore";
 let active = antijoin(left=marked, right=ignored, left-on=["declaration"], right-on=["declaration"]);
@@ -18,14 +25,17 @@ let invoked = select c.file as file, c.port as port, c.occurrence as occurrence 
 let subjects = select call from "call-argument" where position = 0;
 let exercising = select i.file as file, i.port as port from invoked as i join subjects as s on i.occurrence = s.call;
 let covered = select p.path as path from pairs as p join exercising as e on p.file = e.file and p.port = e.port;
-let missing = antijoin(left=adapters, right=covered, left-on=["path"], right-on=["path"]);
+let production = select path, port from adapters;
+let doubles = select path, port from fakes;
+let implementations = union(left=production, right=doubles);
+let missing = antijoin(left=implementations, right=covered, left-on=["path"], right-on=["path"]);
 emit missing subject "path" key("path");
 '''
 
 [diagnostic]
 primary = "path"
-message = "adapter {path} has no active test calling the shared {port} contract"
-help = "In this adapter's adapter_test.rs, call crate::outbound::{port}::fixtures::contract::check on the adapter or its constructor from a #[test]."
+message = "implementation {path} has no active test calling the shared {port} contract"
+help = "In the adjacent adapter_test.rs or fake_test.rs, call crate::outbound::{port}::fixtures::contract::check on this implementation or its constructor from a #[test]."
 
 [given]
 include = ["**/*.rs"]
@@ -104,3 +114,23 @@ scenario = "Adding a new adapter discovers it without a spec edit."
 given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "use crate::outbound::cache::fixtures::contract::check;\n#[test] fn shared() { check(&Memory); }"
 given.files.'demo/src/outbound/cache/adapters/new/adapter.rs' = "struct New;"
 then.findings = [{ path = "demo/src/outbound/cache/adapters/new/adapter.rs" }]
+
+[[scenarios]]
+id = "both-implementations"
+scenario = "The port's fake and adapter independently call the shared checker."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }"
+given.files.'demo/src/outbound/cache/fixtures/fake.rs' = "struct CacheFake;"
+given.files.'demo/src/outbound/cache/fixtures/fake_test.rs' = "use super::super::contract::{Sample, check}; #[test] fn shared() { check(|_| CacheFake, Sample); }"
+
+[[scenarios]]
+id = "unexercised-fake"
+scenario = "An adapter, helper, ignored check and another port's checker cannot cover the fake."
+given.files.'demo/src/outbound/cache/adapters/memory/adapter_test.rs' = "#[test] fn shared() { crate::outbound::cache::fixtures::contract::check(&Memory); }"
+given.files.'demo/src/outbound/cache/fixtures/fake.rs' = "struct CacheFake;"
+given.files.'demo/src/outbound/cache/fixtures/fake_test.rs' = '''
+use super::super::contract::check;
+fn unused() { check(&CacheFake); }
+#[test] #[ignore] fn disabled() { check(&CacheFake); }
+#[test] fn wrong() { crate::outbound::other::fixtures::contract::check(&CacheFake); }
+'''
+then.findings = [{ path = "demo/src/outbound/cache/fixtures/fake.rs" }]

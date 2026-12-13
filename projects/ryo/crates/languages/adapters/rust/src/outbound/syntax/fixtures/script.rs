@@ -15,8 +15,8 @@ use ryo_language::{
 pub(crate) enum Piece {
     /// A node, with the pieces under it.
     Node(Kind, Vec<Piece>),
-    /// A token with its text.
-    Token(Kind, &'static str),
+    /// A token with its spelling and optional explicit decoded value.
+    Token(Kind, &'static str, Option<&'static str>),
     /// Something the parser said it could not read, at this point of the text.
     Error(&'static str),
 }
@@ -30,13 +30,13 @@ pub(crate) fn node(kind: Kind, children: Vec<Piece>) -> Piece {
 /// A token of this kind spelling this text.
 #[must_use = "constructs a scripted syntax token"]
 pub(crate) const fn token(kind: Kind, text: &'static str) -> Piece {
-    Piece::Token(kind, text)
+    Piece::Token(kind, text, None)
 }
 
 /// A whitespace token spelling `text`.
 #[must_use = "constructs a scripted whitespace token"]
 pub(crate) const fn space(text: &'static str) -> Piece {
-    Piece::Token(Kind::Token(Token::Whitespace), text)
+    Piece::Token(Kind::Token(Token::Whitespace), text, None)
 }
 
 /// `piece`, a node, with the parser's complaint added after what it holds.
@@ -56,9 +56,25 @@ pub(crate) fn with_error(piece: Piece, message: &'static str) -> Piece {
 pub(crate) fn text_of(piece: &Piece) -> String {
     match piece {
         Piece::Node(_, children) => children.iter().map(text_of).collect(),
-        Piece::Token(_, text) => (*text).to_owned(),
+        Piece::Token(_, text, _) => (*text).to_owned(),
         Piece::Error(_) => String::new(),
     }
+}
+
+/// Read a scripted value for escapes, otherwise decode a plain quoted string.
+fn decoded_string(
+    kind: Kind,
+    text: &'static str,
+    scripted: Option<&'static str>,
+) -> Option<&'static str> {
+    if kind != Kind::Token(Token::String) {
+        return None;
+    }
+    scripted.or_else(|| {
+        text.strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .filter(|between| !between.contains('\\'))
+    })
 }
 
 /// Writes the whole tree `piece` into an `Output`, from the start of the file.
@@ -76,15 +92,11 @@ fn replayed_output(piece: &Piece, at: &mut Offset, out: &mut impl Output) {
             }
             out.leave(*at);
         }
-        Piece::Token(kind, text) => {
+        Piece::Token(kind, text, value) => {
             let start = *at;
             let end =
                 Offset::from(u32::from(start) + u32::try_from(text.len()).unwrap_or(u32::MAX));
-            let decoded = text
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-                .filter(|between| !between.contains('\\') && *kind == Kind::Token(Token::String))
-                .map(NameText::from);
+            let decoded = decoded_string(*kind, text, *value).map(NameText::from);
             out.token(kind_bits(*kind), start, end, decoded);
             *at = end;
         }
@@ -109,16 +121,12 @@ fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
             }
             BuildersService.leave_node(builder, *at);
         }
-        Piece::Token(kind, text) => {
+        Piece::Token(kind, text, value) => {
             let start = *at;
             let end =
                 Offset::from(u32::from(start) + u32::try_from(text.len()).unwrap_or(u32::MAX));
-            let plain = text
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-                .filter(|between| !between.contains('\\'));
-            match plain {
-                Some(value) if *kind == Kind::Token(Token::String) => {
+            match decoded_string(*kind, text, *value) {
+                Some(value) => {
                     BuildersService.decoded_token(
                         builder,
                         kind_bits(*kind),
@@ -127,7 +135,7 @@ fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
                         NameText::from(value),
                     );
                 }
-                _ => {
+                None => {
                     BuildersService.token(builder, kind_bits(*kind), start, end);
                 }
             }
@@ -143,6 +151,13 @@ fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! scripted_tree {
+    (String($text:expr, $value:expr)) => {
+        $crate::outbound::syntax::fixtures::script::Piece::Token(
+            $crate::domain::syntax::types::Kind::Token($crate::domain::tokens::types::Token::String),
+            $text,
+            Some($value),
+        )
+    };
     ($kind:ident ( $text:expr )) => {
         $crate::outbound::syntax::fixtures::script::token(
             $crate::domain::syntax::types::Kind::Token($crate::domain::tokens::types::Token::$kind),

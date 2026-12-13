@@ -4,6 +4,12 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Shared outbound behavior
+
+[Replay verification](https://github.com/idiomatic-sh/idiomatic/pull/816) is published and remote CI restarted after the PR title failed Commitizen. This batch extends discovery from 51 production adapters to all 29 port fakes. TM checks the owning test. CI requires a passing Rust test, the port's own shared checker and the exact implementation type.
+
+The new compiled check first failed for the Rust syntax fake. The fake now uses independent scripts for the unchanged shared test. All 80 implementations passed across 11 crates. All 102 Rust adapter library tests passed. The PR Clippy tool reported zero new findings. Opus requested a distinct rule version. Version 0.2.0 replaces the unreferenced 0.1.0. Collection subjects and domain-service coverage still need independent verification.
+
 ### Measured replay verification
 
 | Evidence | Result |

@@ -9,6 +9,7 @@ templates = [
   { template = "replay-case", file = "tests/fixtures/{*case}/case.toml", count = { min = 0 }, description = "Capture the crate-owned input, independently recorded output and selectors for each replayed component." },
 ]
 rules = [
+  { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["src/outbound/*/fixtures/fake.rs", "src/outbound/*/fixtures/fake_test.rs"], description = "Every port fake must exercise the same checker as the production adapters." },
   { rule = "replay-case-slots", include = [{ placed-by = "replay-case" }], description = "Fill each capture slot from the real workload and its independent reference." },
   { rule = "idiomatic.arch/constructor-uses-inputs@0.1.2", include = ["src/**/service.rs", "src/**/adapter.rs", "src/**/use_case.rs", "src/**/collections/**/item.rs", "src/**/factory.rs"], exclude = ["src/**/fixtures/**"], description = "Each constructed component uses the inputs its constructor requires." },
   { rule = "idiomatic.arch/component-construction-at-root@0.2.1", include = ["src/**/*.rs"], exclude = ["src/lib.rs", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"] }, description = "Only the component factory constructs its own implementation. Public factories and edge composition call factories. The workspace checks library roots separately." },
@@ -233,3 +234,9 @@ then.findings = [
   { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 28 },
   { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 28 },
 ]
+
+[[scenarios]]
+id = "port-fake"
+scenario = "A new fake owes an independent shared test even when no adapter changes."
+given.files.'src/outbound/files/fixtures/fake.rs' = 'struct FilesFake;'
+then.findings = [{ rule = "idiomatic.arch/port-contract-test", path = "src/outbound/files/fixtures/fake.rs" }]

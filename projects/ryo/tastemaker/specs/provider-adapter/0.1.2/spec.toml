@@ -4,7 +4,7 @@ closed = false
 rules = [
   { rule = "idiomatic.arch/component-factory-shape@0.1.1", include = ["factory.rs"], params = { contracts = ["*OutboundPort"] }, description = "Expose one crate-visible constructor returning the port." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["factory.rs"], description = "Supply the adapter's inputs and implementation." },
-  { rule = "idiomatic.arch/port-contract-test@0.1.0", include = ["adapter.rs", "adapter_test.rs"], description = "An active test on this adapter calls its own port's shared checker." },
+  { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["adapter.rs", "adapter_test.rs"], description = "An active test on this adapter calls its own port's shared checker." },
 ]
 
 [given]

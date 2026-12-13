@@ -1,22 +1,27 @@
-//! The fake of the `syntax` port: replays a tree written by hand (`script.rs`) into any `Output`.
+//! The fake of the `syntax` port: replays trees written by hand (`script.rs`) into any `Output`.
 
-use super::script::{Piece, replay_output};
+use super::script::{Piece, replay_output, text_of};
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{SourceWords, WalkError};
 
-/// Fake syntax adapter that replays its scripted `Piece` tree.
+/// Fake syntax adapter that replays the scripted tree spelling the input.
 #[derive(Clone, Debug)]
-pub(crate) struct SyntaxFake(pub(crate) Piece);
+pub(crate) struct SyntaxFake(pub(crate) Vec<Piece>);
 
 impl SyntaxPort for SyntaxFake {
     fn source_words(&self) -> SourceWords {
         SourceWords::Undeclared
     }
 
-    fn read(&self, _text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
-        replay_output(&self.0, out);
+    fn read(&self, text: SyntaxSource<'_>, out: &mut impl Output) -> Result<(), WalkError> {
+        let tree = self
+            .0
+            .iter()
+            .find(|piece| text_of(piece).as_bytes() == text.0)
+            .expect("syntax fake needs a script spelling the requested source");
+        replay_output(tree, out);
         Ok(())
     }
 }

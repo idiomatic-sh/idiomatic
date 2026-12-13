@@ -4,7 +4,9 @@ use super::SyntaxFake;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::fixtures::contract::{Decoding, ElementSource, Made, Want, made_by};
+use crate::outbound::syntax::fixtures::contract::{
+    Decoding, ElementSource, Made, Want, check, made_by,
+};
 use crate::outbound::syntax::fixtures::script::{node, space, text_of, token};
 
 #[test]
@@ -23,7 +25,7 @@ fn succeeds() {
             ],
         )],
     );
-    let made = made_by(&SyntaxFake(tree.clone()), &text_of(&tree));
+    let made = made_by(&SyntaxFake(vec![tree.clone()]), &text_of(&tree));
     let want = |kind, text| Made {
         origin: ElementSource::File,
         element: Want { kind, text },
@@ -40,4 +42,37 @@ fn succeeds() {
             want(Kind::Token(Token::Ident), "main"),
         ]
     );
+}
+
+#[test]
+fn passes_contract() {
+    check(|opaque| {
+        let function = crate::scripted_tree!(SourceFile {
+            Fn {
+                FnKw("fn"), Whitespace(" "), Name { Ident("main") },
+                ParamList { LParen("("), RParen(")") }, Whitespace(" "),
+                BlockExpr { StmtList { LCurly("{"), RCurly("}") } },
+            }
+        });
+        let constant = crate::scripted_tree!(SourceFile {
+            Const {
+                ConstKw("const"), Whitespace(" "), Name { Ident("S") },
+                Colon(":"), Whitespace(" "),
+                RefType { Amp("&"), PathType { Path { PathSegment { NameRef { Ident("str") } } } } },
+                Whitespace(" "), Eq("="), Whitespace(" "),
+                Literal { String("\"a\\nb\"", "a\nb") }, Semicolon(";"),
+            }
+        });
+        let mut scripts = vec![function, constant];
+        if opaque.0.contains(&"println") {
+            scripts.push(crate::scripted_tree!(SourceFile {
+                MacroCall {
+                    Path { PathSegment { NameRef { Ident("println") } } },
+                    Bang("!"), TokenTree { LParen("("), String("\"hi\""), RParen(")") },
+                    Semicolon(";"),
+                }
+            }));
+        }
+        SyntaxFake(scripts)
+    });
 }

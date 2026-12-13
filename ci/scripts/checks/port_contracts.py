@@ -1,4 +1,4 @@
-"""Verify shared port contracts run on each production outbound adapter."""
+"""Verify shared port contracts run on each outbound adapter and port fake."""
 
 import json
 import os
@@ -14,15 +14,18 @@ else:
 
 
 def placements(directory):
-    """Derive subjects from production files even when a test module is missing."""
+    """Discover implementations independently of their tests. A fake has no adapter member."""
+    outbound = directory / "src/outbound"
     return {
         (source.parents[2].name, source.parent.name)
-        for source in (directory / "src/outbound").glob("*/adapters/*/adapter.rs")
+        for source in outbound.glob("*/adapters/*/adapter.rs")
+    } | {
+        (source.parents[1].name, None) for source in outbound.glob("*/fixtures/fake.rs")
     }
 
 
 def verify(library, expected, stdout, stderr):
-    """Only accept evidence from the matching adapter's own passing test."""
+    """Only accept evidence from the matching implementation's own passing test."""
     missing = set(expected)
     passed = set(re.findall(r"(?m)^test (\S+) \.\.\. ok$", stdout))
     for line in stderr.splitlines():
@@ -30,33 +33,37 @@ def verify(library, expected, stdout, stderr):
             continue
         _, test, checker, subject = line.split("\t")
         owner = re.fullmatch(
-            r"outbound::(\w+)::adapters::(\w+)::adapter_test::\w+", test
+            r"outbound::(\w+)::(?:adapters::(\w+)::adapter_test|fixtures::fake::tests)::\w+",
+            test,
         )
-        if owner:
-            port, member = owner.groups()
-            if test not in passed:
-                raise ValueError(f"{test} did not report a passing test")
-            base = f"{library}::outbound::{port}"
-            # The architecture spec requires <Port><Member>Adapter. Ignore only
-            # generic parameters (e.g. the concrete kit provided by this test).
+        if not owner:
+            continue
+        port, member = owner.groups()
+        if test not in passed:
+            raise ValueError(f"{test} did not report a passing test")
+        base = f"{library}::outbound::{port}"
+        if member is None:
+            name = "".join(word.capitalize() for word in port.split("_"))
+            concrete = f"{base}::fixtures::fake::{name}Fake"
+        else:
             name = "".join(word.capitalize() for word in f"{port}_{member}".split("_"))
             concrete = f"{base}::adapters::{member}::adapter::{name}Adapter"
-            if (
-                checker != f"{base}::fixtures::contract"
-                or subject.partition("<")[0] != concrete
-            ):
-                raise ValueError(
-                    f"{library}/{port}/{member}: unexpected {checker} on {subject}"
-                )
-            missing.discard((port, member))
+        if (
+            checker != f"{base}::fixtures::contract"
+            or subject.partition("<")[0] != concrete
+        ):
+            raise ValueError(f"{test}: unexpected {checker} on {subject}")
+        missing.discard((port, member))
     if missing:
-        raise ValueError(
-            f"{library}: missing shared contract execution for {sorted(missing)}"
+        paths = sorted(
+            f"{port}/adapters/{member}" if member else f"{port}/fixtures/fake"
+            for port, member in missing
         )
+        raise ValueError(f"{library}: missing shared contract execution for {paths}")
 
 
 def binaries(root, selected):
-    """Build exactly the library test harnesses that own discovered adapters."""
+    """Build exactly the library test harnesses that own these implementations."""
     command = [
         "cargo",
         "test",
@@ -91,7 +98,7 @@ def main():
         if (expected := placements(directory))
     ]
     if not selected:
-        parser.error("no outbound adapters discovered")
+        parser.error("no outbound implementations discovered")
     builds = {}
     for package_id, binary in binaries(root, selected):
         if package_id in builds:
@@ -111,7 +118,7 @@ def main():
             print(completed.stdout, completed.stderr)
             completed.check_returncode()
         verify(library, expected, completed.stdout, completed.stderr)
-        print(f"{library}: verified {len(expected)} outbound adapter contracts")
+        print(f"{library}: verified {len(expected)} outbound implementation contracts")
 
 
 if __name__ == "__main__":

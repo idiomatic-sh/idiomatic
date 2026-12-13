@@ -62,3 +62,33 @@ def test_rejects_missing_disabled_misrouted_or_incomplete_evidence(text):
 def test_receipt_requires_passing_test(status):
     with pytest.raises(ValueError, match="passing test"):
         verify("demo", EXPECTED, f"test {OWNER} ... {status}", output())
+
+
+def test_fake_and_adapter_require_independent_subjects(tmp_path):
+    port = tmp_path / "src/outbound/cache"
+    adapter = port / "adapters/memory"
+    adapter.mkdir(parents=True)
+    (adapter / "adapter.rs").touch()
+    (port / "fixtures").mkdir()
+    (port / "fixtures/fake.rs").touch()
+    expected = placements(tmp_path)
+    assert expected == EXPECTED | {("cache", None)}
+    fake = "outbound::cache::fixtures::fake::tests::succeeds"
+    subject = "demo::outbound::cache::fixtures::fake::CacheFake"
+    passed = f"{PASSED}\ntest {fake} ... ok"
+    evidence = output(owner=fake, subject=subject)
+    verify("demo", expected, passed, output() + evidence)
+    with pytest.raises(ValueError, match="fixtures/fake"):
+        verify("demo", expected, passed, output())
+    with pytest.raises(ValueError, match="adapters/memory"):
+        verify("demo", expected, passed, evidence)
+    with pytest.raises(ValueError, match="passing test"):
+        verify("demo", expected, PASSED, output() + evidence)
+    for wrong in (
+        output(owner=fake),
+        output(owner=fake, subject=subject.replace("CacheFake", "StandIn")),
+        output(owner=fake, subject=subject, checker=CHECKER.replace("cache", "load")),
+        output(subject=subject),
+    ):
+        with pytest.raises(ValueError, match="unexpected"):
+            verify("demo", expected, passed, output() + evidence + wrong)
