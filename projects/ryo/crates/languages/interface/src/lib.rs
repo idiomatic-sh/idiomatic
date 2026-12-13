@@ -122,6 +122,7 @@ pub use walk::concepts::parse_memory::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
+pub use walk::concepts::parse_memory::interface::ParseMemory;
 pub use walk::concepts::parse_memory::service::{
     ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
     check_project_wanted_gate, check_render_capability,

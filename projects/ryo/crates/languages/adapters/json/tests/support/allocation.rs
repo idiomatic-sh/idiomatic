@@ -13,6 +13,7 @@ use jsonc_parser::ast::Value;
 use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, ParseOptions, Scanner, ScannerOptions, parse_to_ast,
 };
+use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,

@@ -14,6 +14,7 @@ use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
 };
+use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Count, Coverage, FactAnswer, FieldCode,
     FieldRequest, FileId, FileTree, FileTreeWriter, HeapBytes, KindBits, LanguageConnection,

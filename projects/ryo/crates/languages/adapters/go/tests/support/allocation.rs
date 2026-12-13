@@ -11,6 +11,7 @@
 use super::contract::{QuietKit, all_columns};
 use super::growth::{generated_go_mod, generated_module};
 use super::tables_fake::ColumnSink;
+use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileTree, FileTreeWriter, HeapBytes, KindBits, LanguageConnection, LanguageNaming, NO_FIELD,

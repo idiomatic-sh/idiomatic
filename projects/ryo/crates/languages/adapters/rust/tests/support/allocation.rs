@@ -10,6 +10,7 @@ use super::contract::{QuietKit, all_columns};
 use super::growth::generated_module;
 use super::tables_fake::ColumnSink;
 use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
+use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileRows, FileTree, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,

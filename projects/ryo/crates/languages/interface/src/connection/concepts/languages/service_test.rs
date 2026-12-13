@@ -243,3 +243,9 @@ fn reads_and_skipped_over_linked_languages() {
         "reference adapter forwards LanguagePort"
     );
 }
+
+#[test]
+fn default_languages_have_no_providers() {
+    let languages = Languages::<instrumentation::Off>::default();
+    assert!(languages.0.is_empty());
+}

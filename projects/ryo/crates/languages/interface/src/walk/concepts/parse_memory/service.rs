@@ -5,6 +5,7 @@ use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
+use super::interface::ParseMemory;
 use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
     ScratchShrinkSample,
@@ -48,29 +49,6 @@ impl<'i, I: Instruments, T: FileTrees<Instruments = I>> ParseMemoryService<'i, I
     #[must_use = "use the bound checker to verify a parse budget"]
     pub const fn new(trees: T, instruments: &'i I) -> Self {
         Self { trees, instruments }
-    }
-
-    /// Check the larger of the in-visit and post-visit heap peaks against the source size.
-    ///
-    /// # Errors
-    /// Returns the sample, walk, completeness or budget error from [`check_parse_memory_multiplier`].
-    pub fn check_multiplier<P>(
-        &self,
-        linked: &LanguageConnection<I>,
-        sample: ParseMemorySample<'_>,
-        peak_heap_bytes: P,
-    ) -> Result<ParseMemoryReport, ParseMemoryError>
-    where
-        P: FnMut() -> HeapBytes,
-    {
-        self.instruments.measure_leaf(
-            instrumentation::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ParseMemoryService.check_multiplier)
-            )),
-            || check_parse_memory_multiplier(linked, self.trees.empty(), sample, peak_heap_bytes),
-        )
     }
 }
 
@@ -224,20 +202,29 @@ where
     Ok(elements)
 }
 
-impl<I: Instruments, T: FileTrees<Instruments = I>> ParseMemoryService<'_, I, T> {
-    /// Runs a large file (`>= MIN_PARSE_MEMORY_SAMPLE_BYTES`) followed by a tiny file through a single
-    /// reused worker reader (`notes = Wanted`, `words = Wanted`, `fields = Wanted`) and verifies that
-    /// retained reader scratch heap bytes (`live_heap_bytes`) shrink back below `sample.max_retained_bytes`.
-    ///
-    /// An initial warm-up walk of `sample.tiny_source` establishes the baseline so one-time lazy parser
-    /// initialization is excluded. Per-visit `FileTree` and `Symbols` are dropped before sampling so the
-    /// delta isolates retained reader/adapter scratch.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ScratchShrinkError`] if the samples are invalid, any walk fails or produces an empty
-    /// tree, or retained reader heap bytes exceed `sample.max_retained_bytes`.
-    pub fn check_scratch_high_water_shrink<L>(
+impl<I: Instruments, T: FileTrees<Instruments = I>> ParseMemory<I>
+    for ParseMemoryService<'_, I, T>
+{
+    fn check_multiplier<P>(
+        &self,
+        linked: &LanguageConnection<I>,
+        sample: ParseMemorySample<'_>,
+        peak_heap_bytes: P,
+    ) -> Result<ParseMemoryReport, ParseMemoryError>
+    where
+        P: FnMut() -> HeapBytes,
+    {
+        self.instruments.measure_leaf(
+            instrumentation::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ParseMemoryService.check_multiplier)
+            )),
+            || check_parse_memory_multiplier(linked, self.trees.empty(), sample, peak_heap_bytes),
+        )
+    }
+
+    fn check_scratch_high_water_shrink<L>(
         &self,
         linked: &LanguageConnection<I>,
         sample: ScratchShrinkSample<'_>,

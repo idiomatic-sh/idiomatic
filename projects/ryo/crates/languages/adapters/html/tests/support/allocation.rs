@@ -10,6 +10,7 @@
 use super::contract::{QuietKit, all_columns};
 use super::growth::generated_document;
 use super::tables_fake::ColumnSink;
+use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,

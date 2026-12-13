@@ -6,6 +6,7 @@ use super::errors::{
     NamingContractError, ParseMemoryError, ProjectContractError, RenderContractError,
     ScratchShrinkError,
 };
+use super::interface::ParseMemory as _;
 use super::service::{
     ParseMemoryService, check_naming_routing, check_parse_memory_multiplier,
     check_project_wanted_gate, check_render_capability,
