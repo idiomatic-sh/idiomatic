@@ -2,7 +2,6 @@
 use crate::tables::concepts::worker_table::interface::FillColumns;
 use std::rc::Rc;
 /// Bound worker-local operations.
-#[derive(Debug)]
 pub struct StoreParts<C: FillColumns, D, W, B, S, A, R> {
     /// Shared worker context holding pool, instruments, room, index, column, and population services once.
     pub context: Rc<C>,
@@ -18,4 +17,13 @@ pub struct StoreParts<C: FillColumns, D, W, B, S, A, R> {
     pub answers: A,
     /// Apply file and word maps while receiving a packed block.
     pub receiver: R,
+}
+
+impl<C: FillColumns, D, W, B, S, A, R> core::fmt::Debug for StoreParts<C, D, W, B, S, A, R> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use crate::tables::constants::{DEBUG_FIELD_CONTEXT, DEBUG_STORE_PARTS};
+        f.debug_struct(DEBUG_STORE_PARTS)
+            .field(DEBUG_FIELD_CONTEXT, &Rc::as_ptr(&self.context))
+            .finish_non_exhaustive()
+    }
 }

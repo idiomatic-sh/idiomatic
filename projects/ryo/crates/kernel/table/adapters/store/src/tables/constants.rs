@@ -155,3 +155,14 @@ pub(crate) const POINT_PACK_SLICE: &[u8] = b"store.pack.slice";
 
 /// Collect matching row ordinals for a keyed probe.
 pub(crate) const POINT_READER_MATCHING: &[u8] = b"store.reader.matching";
+
+/// Name of the worker dependency bundle in debug output.
+pub(crate) const DEBUG_STORE_PARTS: &str = "StoreParts";
+/// Name of the active budget share in worker diagnostics.
+pub(crate) const DEBUG_FIELD_SHARE: &str = "share";
+/// Pool share diagnostic name.
+pub(crate) const DEBUG_POOL_SHARE: &str = "PoolShare";
+/// Identity of the thread owning the share.
+pub(crate) const DEBUG_FIELD_THREAD: &str = "thread_id";
+/// Identity of the share within its thread.
+pub(crate) const DEBUG_FIELD_SHARE_ID: &str = "share_id";

@@ -19,6 +19,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLockReadGuard, RwLockWrit
 use std::thread::ThreadId;
 
 impl PoolColumns {
+    /// Move owned worker buffers into a pool batch without copying them.
+    pub(crate) fn from_vec(columns: Vec<Vec<CellWord>>) -> Self {
+        Self { columns }
+    }
     /// Reserves only outer capacity for `width` columns.
     #[must_use = "discarding the allocated batch loses its reserved outer capacity"]
     pub fn with_capacity(width: Count) -> Self {
@@ -185,7 +189,6 @@ impl<I: Instruments> ColumnPoolService<I> {
 ///     });
 /// });
 /// ```
-#[derive(Debug)]
 pub struct PoolShare {
     /// Shared pool registry holding per-thread slots.
     registry: PoolRegistry,
@@ -197,6 +200,18 @@ pub struct PoolShare {
     share_id: ShareId,
     /// Marker preventing `PoolShare` from crossing threads.
     _not_send: PhantomData<Rc<()>>,
+}
+
+impl core::fmt::Debug for PoolShare {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use crate::tables::constants::{
+            DEBUG_FIELD_SHARE_ID, DEBUG_FIELD_THREAD, DEBUG_POOL_SHARE,
+        };
+        f.debug_struct(DEBUG_POOL_SHARE)
+            .field(DEBUG_FIELD_THREAD, &self.thread_id)
+            .field(DEBUG_FIELD_SHARE_ID, &self.share_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for PoolShare {
@@ -331,14 +346,14 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
                 },
             ],
         );
-        PoolColumns::from(list)
+        PoolColumns::from_vec(list)
     }
 
     fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns) {
         let requested_rows = usize::from(room);
         let count = usize::from(columns);
         let start = self.kit.enter(StorePoint::PoolTake.into());
-        let target = into.as_mut();
+        let target = &mut into.columns;
         target.reserve(count);
         let start_len = target.len();
         if count > 0 {
@@ -398,7 +413,7 @@ impl<I: Instruments> ColumnPool for ColumnPoolService<I> {
         let requested_rows = usize::from(room);
         let count = usize::from(columns);
         let start = self.kit.enter(StorePoint::PoolTake.into());
-        let target = into.as_mut();
+        let target = &mut into.columns;
         target.reserve(count);
         let mut capacity_sum = 0_usize;
         for _ in 0..count {

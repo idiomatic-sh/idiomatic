@@ -13,7 +13,7 @@ use ryo_table::{
 };
 
 /// Run one request including a provider fill and a carried population.
-fn request(worker: &mut FileBuffers<Store<false>>) -> Result<[u64; 6], ryo_table::TableError> {
+fn request(worker: &mut FileBuffers<Store<false>>) -> Result<[u64; 11], ryo_table::TableError> {
     let shape = |names: &[(&str, CellKind)]| {
         Shape::from(
             names
@@ -60,7 +60,11 @@ fn request(worker: &mut FileBuffers<Store<false>>) -> Result<[u64; 6], ryo_table
     prefix.append(&reader);
     TableWrite::column(&mut prefix, vec![11.into(), 13.into()]);
     let extended = TableWrite::finish(prefix);
-    let first = worker.read(&extended).cell(0.into(), 0.into());
+    let ranked_rows = worker.read(&extended);
+    let first = ranked_rows.cell(0.into(), 0.into());
+    let rank = ranked_rows.cell(0.into(), 1.into());
+    let second = ranked_rows.cell(1.into(), 0.into());
+    let next_rank = ranked_rows.cell(1.into(), 1.into());
     let answers = worker.prepare(&shape(&[
         ("rule", CellKind::Number),
         ("line", CellKind::Number),
@@ -75,7 +79,10 @@ fn request(worker: &mut FileBuffers<Store<false>>) -> Result<[u64; 6], ryo_table
         },
     );
     let answer = AnswerWrite::finish(writer);
-    let column = worker.read(&answer).cell(0.into(), 2.into());
+    let response = worker.read(&answer);
+    let rule = response.cell(0.into(), 0.into());
+    let line = response.cell(0.into(), 1.into());
+    let column = response.cell(0.into(), 2.into());
     for table in [mapped, extended, answer] {
         worker.release(table);
     }
@@ -88,6 +95,11 @@ fn request(worker: &mut FileBuffers<Store<false>>) -> Result<[u64; 6], ryo_table
         u64::from(different),
         carried,
         first.into(),
+        rank.into(),
+        second.into(),
+        next_rank.into(),
+        rule.into(),
+        line.into(),
         column.into(),
         u64::from(fresh),
     ])
@@ -100,7 +112,7 @@ pub(crate) fn verify() {
     for turn in 0_u32..2 {
         assert_eq!(
             checked(request(&mut worker), "worker request"),
-            [1, 1, 47, 31, 23, 1],
+            [1, 1, 47, 31, 11, 47, 13, 19, 21, 23, 1],
             "unexpected worker output on request {turn}"
         );
     }

@@ -5,6 +5,7 @@ use super::types::{
     FillerParts, RetentionMode, ValidatedFill, WorkerFiller, WorkerWriter, WriteState,
 };
 use crate::column_pool::interface::ColumnPool as _;
+use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::interface::Indexes as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::ColumnCache;
@@ -95,8 +96,8 @@ impl<C: FillColumns> WorkerWriter<C> {
             }
             RetentionMode::Pooled => {
                 if displaced.capacity() > 0 {
-                    let mut returned = self.context.pool().list(Count::from(1));
-                    returned.as_mut().push(displaced);
+                    let mut returned = self.context.pool().list(Count::from(1)).into();
+                    returned.columns.push(displaced);
                     self.context.pool().give(returned);
                 }
             }
@@ -194,13 +195,13 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
         let width = Count::from(columns(prepared.as_ref()).len());
-        let mut cols = self.context.pool().list(width);
+        let mut cols = self.context.pool().list(width).into();
         if usize::from(width) > 0 {
             self.context.pool().take(room, width, &mut cols);
         }
         WorkerWriter::from_parts(
             prepared.as_ref().clone(),
-            cols.into(),
+            cols.columns,
             room,
             Rc::clone(&self.context),
         )
@@ -214,7 +215,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         source_rows: RowCount,
     ) -> WorkerWriter<C> {
         let total_width = Count::from(columns(prepared.as_ref()).len());
-        let mut cols = self.context.pool().list(total_width);
+        let mut cols = self.context.pool().list(total_width).into();
         if usize::from(prefix_width) > 0 {
             self.context
                 .pool()
@@ -222,7 +223,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         }
         WorkerWriter::from_parts(
             prepared.as_ref().clone(),
-            cols.into(),
+            cols.columns,
             source_rows,
             Rc::clone(&self.context),
         )
@@ -232,7 +233,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
     /// accounting so retained tables cannot bypass the thread's pool budget.
     fn open_retained(&self, prepared: &PreparedShape, room: RowCount) -> WorkerWriter<C> {
         let width = Count::from(columns(prepared.as_ref()).len());
-        let mut cols = self.context.pool().list(width);
+        let mut cols = self.context.pool().list(width).into();
         let charged = if usize::from(width) > 0 {
             self.context.pool().take_retained(room, width, &mut cols)
         } else {
@@ -240,7 +241,7 @@ impl<C: TableHandles<Table = WorkerTable<C>, Filled = FilledInner>, I: Instrumen
         };
         WorkerWriter::from_parts_with_retained(
             prepared.as_ref().clone(),
-            cols.into(),
+            cols.columns,
             room,
             Rc::clone(&self.context),
             RetentionMode::Retained,
@@ -473,13 +474,11 @@ impl<C: TableHandles> TableFill for WorkerWriter<C> {
             } else {
                 self.room_hint
             };
-            let mut single = Vec::with_capacity(1).into();
+            let mut single = PoolColumns::with_capacity(Count::from(1));
             self.context
                 .pool()
                 .take(effective_room, Count::from(1), &mut single);
-            Into::<Vec<Vec<CellWord>>>::into(single)
-                .pop()
-                .unwrap_or_default()
+            single.columns.pop().unwrap_or_default()
         };
         self.next_take = Count::from(idx.saturating_add(1));
         self.context.instruments().leave(start, &[]);

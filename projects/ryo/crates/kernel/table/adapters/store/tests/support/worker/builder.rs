@@ -1,23 +1,23 @@
 //! Test and replay wiring for worker stores with a selectable pool.
-use super::subject::column_pool::interface::ColumnPool;
-use super::subject::tables::concepts::answer_rows::service::AnswerService;
-use super::subject::tables::concepts::distinct::service::DistinctService;
-use super::subject::tables::concepts::kept_indexes::service::IndexService;
-use super::subject::tables::concepts::packed_table::service::ReceiveService;
-use super::subject::tables::concepts::packed_words::service::WordEncoder;
-use super::subject::tables::concepts::population::service::PopulationService;
-use super::subject::tables::concepts::prepared_shape::service::ShapeService;
-use super::subject::tables::concepts::store::service::PackService;
-use super::subject::tables::concepts::store::types::StoreParts;
-use super::subject::tables::concepts::stores::interface::WorkerBuilder;
-use super::subject::tables::concepts::stores::types::WorkerLease;
-use super::subject::tables::concepts::worker_column::service::ColumnService;
-use super::subject::tables::concepts::worker_room::service::RoomService;
-use super::subject::tables::concepts::worker_room::types::WorkerRoom;
-use super::subject::tables::concepts::worker_table::service::TableService;
-use super::subject::tables::concepts::worker_writer::service::WriterService;
-use super::subject::tables::service::StoreService;
 use instrumentation::Instruments;
+use ryo_store::column_pool::interface::ColumnPool;
+use ryo_store::tables::concepts::answer_rows::service::AnswerService;
+use ryo_store::tables::concepts::distinct::service::DistinctService;
+use ryo_store::tables::concepts::kept_indexes::service::IndexService;
+use ryo_store::tables::concepts::packed_table::service::ReceiveService;
+use ryo_store::tables::concepts::packed_words::service::WordEncoder;
+use ryo_store::tables::concepts::population::service::PopulationService;
+use ryo_store::tables::concepts::prepared_shape::service::ShapeService;
+use ryo_store::tables::concepts::store::service::PackService;
+use ryo_store::tables::concepts::store::types::StoreParts;
+use ryo_store::tables::concepts::stores::interface::WorkerBuilder;
+use ryo_store::tables::concepts::stores::types::WorkerLease;
+use ryo_store::tables::concepts::worker_column::service::ColumnService;
+use ryo_store::tables::concepts::worker_room::service::RoomService;
+use ryo_store::tables::concepts::worker_room::types::WorkerRoom;
+use ryo_store::tables::concepts::worker_table::service::TableService;
+use ryo_store::tables::concepts::worker_writer::service::WriterService;
+use ryo_store::tables::service::StoreService;
 use std::rc::Rc;
 /// Population implementation used by this adapter.
 type Pieces<I> = PopulationService<I, RoomService<I>, IndexService<I>>;
@@ -87,7 +87,7 @@ impl<P: ColumnPool, I: Instruments> WorkerBuilder<P> for TableWorker<I> {
 }
 
 /// Factory used in test and replay workloads.
-type Stores<P, I> = super::subject::tables::concepts::stores::types::Stores<P, I, TableWorker<I>>;
+type Stores<P, I> = ryo_store::tables::concepts::stores::types::Stores<P, I, TableWorker<I>>;
 
 /// Open a test factory with the requested pool and instrumentation.
 pub(crate) fn stores<P, I>(pool: P, kit: I) -> Stores<P, I>

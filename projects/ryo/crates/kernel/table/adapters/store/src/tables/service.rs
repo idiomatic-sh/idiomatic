@@ -40,7 +40,7 @@ pub struct StoreService<C: FillColumns, I, D, W, B, S, A, R> {
     /// Recorder for store-level measurements.
     pub(in crate::tables) instruments: I,
     /// Release the active budget after all worker operations have dropped.
-    _share: <C::Pool as ColumnPool>::Share,
+    share: <C::Pool as ColumnPool>::Share,
 }
 impl<C: FillColumns, I: Instruments, D, W, B, S, A, R> StoreService<C, I, D, W, B, S, A, R> {
     /// Retain all worker-local operations and the share guard.
@@ -53,7 +53,7 @@ impl<C: FillColumns, I: Instruments, D, W, B, S, A, R> StoreService<C, I, D, W, 
         Self {
             parts: bind(worker.pool),
             instruments,
-            _share: worker.share,
+            share: worker.share,
         }
     }
 }
@@ -67,17 +67,20 @@ impl<
     A,
     R,
 > core::fmt::Debug for StoreService<C, I, D, W, B, S, A, R>
+where
+    <C::Pool as ColumnPool>::Share: core::fmt::Debug,
 {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         use super::constants::{
-            DEBUG_FIELD_CONTEXT, DEBUG_FIELD_DISTINCT, DEBUG_FIELD_PACKS, DEBUG_FIELD_WRITERS,
-            DEBUG_STORE,
+            DEBUG_FIELD_CONTEXT, DEBUG_FIELD_DISTINCT, DEBUG_FIELD_PACKS, DEBUG_FIELD_SHARE,
+            DEBUG_FIELD_WRITERS, DEBUG_STORE,
         };
         f.debug_struct(DEBUG_STORE)
             .field(DEBUG_FIELD_CONTEXT, &self.parts.context)
             .field(DEBUG_FIELD_DISTINCT, &self.parts.distinct)
             .field(DEBUG_FIELD_WRITERS, &self.parts.writers)
             .field(DEBUG_FIELD_PACKS, &self.parts.packs)
+            .field(DEBUG_FIELD_SHARE, &self.share)
             .finish_non_exhaustive()
     }
 }

@@ -5,7 +5,6 @@ mod builder;
 /// Replay cases and growth workloads for `column_pool` and `tables`.
 mod suites;
 use builder::file_word_shape;
-use ryo_store as subject;
 #[path = "../tests/support/worker/builder.rs"]
 mod worker_builder;
 use ryo_store::ColumnPoolService;
@@ -300,5 +299,19 @@ fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: u32) {
             column.push(CellWord::from(1_u64));
         }
         context.return_fill_columns(black_box(columns));
+    });
+}
+
+/// Measure steady reuse of a distinct-key vector after a result iterator is released.
+#[divan::bench(name = "tables/recycle_keys", args = [SIZE, 4 * SIZE])]
+fn bench_recycle_keys(bencher: Bencher<'_, '_>, count: u32) {
+    use ryo_store::tables::concepts::worker_room::{interface::KeyScratch as _, types::WorkerRoom};
+    let room = WorkerRoom::default();
+    let size = usize::try_from(count).unwrap_or(usize::MAX);
+    room.return_key_scratch(Vec::with_capacity(size));
+    bencher.bench_local(|| {
+        let mut keys = room.take_key_scratch();
+        keys.extend((0..count).map(|key| CellWord::from(u64::from(key))));
+        room.return_key_scratch(black_box(keys));
     });
 }

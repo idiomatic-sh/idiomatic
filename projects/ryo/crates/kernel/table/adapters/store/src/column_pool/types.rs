@@ -87,21 +87,5 @@ impl Clone for PoolRegistry {
 #[derive(Debug, Default)]
 pub struct PoolColumns {
     /// Pooled column buffers.
-    pub(super) columns: Vec<Vec<CellWord>>,
-}
-
-impl From<Vec<Vec<CellWord>>> for PoolColumns {
-    fn from(columns: Vec<Vec<CellWord>>) -> Self {
-        Self { columns }
-    }
-}
-impl From<PoolColumns> for Vec<Vec<CellWord>> {
-    fn from(batch: PoolColumns) -> Self {
-        batch.columns
-    }
-}
-impl AsMut<Vec<Vec<CellWord>>> for PoolColumns {
-    fn as_mut(&mut self) -> &mut Vec<Vec<CellWord>> {
-        &mut self.columns
-    }
+    pub(crate) columns: Vec<Vec<CellWord>>,
 }

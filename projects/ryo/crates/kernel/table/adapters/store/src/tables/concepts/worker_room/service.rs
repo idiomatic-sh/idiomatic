@@ -183,13 +183,6 @@ impl<I: Instruments> WorkerRooms<I> for RoomService<I> {
         packed
     }
 
-    /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
-    fn take_key_scratch(&self) -> Vec<CellWord> {
-        let mut vector = self.room.key_scratch.borrow_mut().pop().unwrap_or_default();
-        vector.clear();
-        vector
-    }
-
     /// Enters a store instrumentation point on this worker's measuring adapter.
     #[inline]
     #[track_caller]
@@ -309,6 +302,12 @@ impl<I: Instruments> WorkerRooms<I> for RoomService<I> {
 }
 
 impl KeyScratch for WorkerRoom {
+    /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
+    fn take_key_scratch(&self) -> Vec<CellWord> {
+        let mut vector = self.key_scratch.borrow_mut().pop().unwrap_or_default();
+        vector.clear();
+        vector
+    }
     /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
     /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
     fn return_key_scratch(&self, mut vector: Vec<CellWord>) {

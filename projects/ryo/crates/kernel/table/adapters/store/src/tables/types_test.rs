@@ -1,7 +1,6 @@
 //! Unit tests for `StorePoint` conversions and shared test shape helper.
 
 use super::types::StorePoint;
-use crate as subject;
 #[path = "../../tests/support/worker/builder.rs"]
 pub(crate) mod worker_builder;
 use instrumentation::{PointName, point_literal};

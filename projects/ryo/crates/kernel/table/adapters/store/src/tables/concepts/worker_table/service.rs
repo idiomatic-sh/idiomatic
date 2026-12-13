@@ -3,6 +3,7 @@
 use super::interface::{FillColumns, TableHandles};
 use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTable, WorkerTableInner};
 use crate::column_pool::interface::ColumnPool;
+use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::interface::IndexRows as _;
 use crate::tables::concepts::kept_indexes::interface::Indexes;
 use crate::tables::concepts::packed_words::service as words_service;
@@ -71,11 +72,11 @@ impl<P: ColumnPool, I, R, X, L, M> FillColumns for TableService<P, I, R, X, L, M
     }
     /// Acquires up to `width` reusable columns from this worker's bounded `ColumnPool` for a fill.
     fn take_fill_columns(&self, width: Count) -> Vec<Vec<CellWord>> {
-        let mut columns = self.pool.list(width);
+        let mut columns = self.pool.list(width).into();
         if usize::from(width) > 0 {
             self.pool.take(RowCount::from(0), width, &mut columns);
         }
-        columns.into()
+        columns.columns
     }
 
     /// Returns released fill columns through this worker's bounded `ColumnPool`, dropping
@@ -88,7 +89,7 @@ impl<P: ColumnPool, I, R, X, L, M> FillColumns for TableService<P, I, R, X, L, M
         if columns.is_empty() {
             return;
         }
-        self.pool.give(columns.into());
+        self.pool.give(PoolColumns::from_vec(columns));
     }
 }
 

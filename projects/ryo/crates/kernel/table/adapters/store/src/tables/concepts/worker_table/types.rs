@@ -3,6 +3,7 @@
 use super::interface::FillColumns;
 
 use crate::column_pool::interface::ColumnPool as _;
+use crate::column_pool::types::PoolColumns;
 use crate::tables::concepts::kept_indexes::types::KeptIndexes;
 use crate::tables::concepts::population::types::Population;
 use crate::tables::concepts::worker_column::types::ColumnCache;
@@ -117,9 +118,11 @@ impl<C: FillColumns> Drop for WorkerTable<C> {
                     let columns = core::mem::take(&mut owned.columns);
                     let retained = owned.retained_cells;
                     if usize::from(retained) > 0 {
-                        context.pool().give_retained(retained, columns.into());
+                        context
+                            .pool()
+                            .give_retained(retained, PoolColumns::from_vec(columns));
                     } else if !columns.is_empty() || columns.capacity() > 0 {
-                        context.pool().give(columns.into());
+                        context.pool().give(PoolColumns::from_vec(columns));
                     } else {
                         // Empty unretained column vector needs no pool return.
                     }

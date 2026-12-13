@@ -1,6 +1,10 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
+// The same worker fixture is compiled by the unit tests and the external suites.
+#[cfg(test)]
+extern crate self as ryo_store;
+
 pub mod column_pool;
 pub mod tables;
 

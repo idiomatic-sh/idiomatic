@@ -102,7 +102,7 @@ fn a_store_takes_its_share_of_the_pool() {
         prewarm.push(Vec::with_capacity(chunk));
         total += chunk;
     }
-    pool.give(PoolColumns::from(prewarm));
+    pool.give(PoolColumns::from_vec(prewarm));
     let stocked = inner.current_pooled_cells().0;
     assert!(stocked > half);
 
@@ -114,7 +114,7 @@ fn a_store_takes_its_share_of_the_pool() {
         assert_eq!(inner.current_pooled_cells().0, stocked);
 
         // Returning another column while already above half must discard it.
-        pool.give(PoolColumns::from(vec![Vec::with_capacity(1024)]));
+        pool.give(PoolColumns::from_vec(vec![Vec::with_capacity(1024)]));
         assert_eq!(inner.current_pooled_cells().0, stocked);
 
         // LIFO drop restores the previous limit only when the outer nested guard drops.

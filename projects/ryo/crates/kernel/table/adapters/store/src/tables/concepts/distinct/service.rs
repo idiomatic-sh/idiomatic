@@ -194,11 +194,11 @@ impl<C, I: Instruments> DistinctService<C, I> {
     {
         let width = Count::from(columns(shape).len());
         let out_rows = RowCount::from(kept.len());
-        let mut out_cols = self.context.pool().list(width);
+        let mut out_cols = self.context.pool().list(width).into();
         if usize::from(width) > 0 {
             self.context.pool().take(out_rows, width, &mut out_cols);
         }
-        let mut dst_cols: Vec<Vec<CellWord>> = out_cols.into();
+        let mut dst_cols = out_cols.columns;
         for (col_idx, dst) in dst_cols
             .iter_mut()
             .enumerate()
@@ -233,7 +233,7 @@ impl<C, I: Instruments> DistinctService<C, I> {
                 len: Count::from(row_len),
             }),
             Words::Byte(_, _) | Words::Short(_, _) | Words::Int(_, _) | Words::Full(_) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().share_room().take_key_scratch();
                 buf.reserve(row_len);
                 words_service::append(words, rows, &mut buf);
                 self.finalize_sorted_keys(buf)
@@ -381,7 +381,7 @@ impl<C: TableHandles<Table = WorkerTable<C>>, I: Instruments> Distinct<C>
                     self.keys_from_packed_words(words, rows)
                 }),
             TableStorage::Owned(owned) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().share_room().take_key_scratch();
                 let row_len = usize::from(owned.rows);
                 if let Some(col) = owned.columns.get(col_idx) {
                     buf.extend_from_slice(col.get(..row_len).unwrap_or(col));
@@ -389,7 +389,7 @@ impl<C: TableHandles<Table = WorkerTable<C>>, I: Instruments> Distinct<C>
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Filled(filled) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().share_room().take_key_scratch();
                 let row_len = usize::from(filled.rows);
                 buf.reserve(row_len);
                 for row in 0..row_len {
@@ -402,7 +402,7 @@ impl<C: TableHandles<Table = WorkerTable<C>>, I: Instruments> Distinct<C>
                 self.finalize_sorted_keys(buf)
             }
             TableStorage::Population(pop) => {
-                let mut buf = self.context.rooms().take_key_scratch();
+                let mut buf = self.context.rooms().share_room().take_key_scratch();
                 buf.reserve(usize::from(pop.rows));
                 for piece in &pop.pieces {
                     if let Some(stored) = piece.columns.get(col_idx) {

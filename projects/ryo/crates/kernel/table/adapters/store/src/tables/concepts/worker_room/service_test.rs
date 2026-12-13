@@ -53,7 +53,7 @@ fn empty_packed_and_piece_block_share_canonical_allocations() {
     scratch.push(CellWord::from(1_u64));
     let ptr = scratch.as_ptr();
     room.return_key_scratch(scratch);
-    let reused = rooms.take_key_scratch();
+    let reused = room.take_key_scratch();
     assert_eq!(reused.as_ptr(), ptr);
     assert_eq!(reused.len(), 0);
 

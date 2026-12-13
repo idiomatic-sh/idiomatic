@@ -30,8 +30,6 @@ pub(crate) trait WorkerRooms<I: RowMeasurement> {
     fn piece_block(&self, packed: &PackedTable) -> Rc<PieceBlock>;
     /// Returns a canonical empty `PackedTable` for `shape`, sharing its backing across repeated empty packs.
     fn empty_packed(&self, shape: &Shape) -> PackedTable;
-    /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
-    fn take_key_scratch(&self) -> Vec<CellWord>;
     /// Enters a store instrumentation point on this worker's measuring adapter.
     fn enter(&self, point: StorePoint) -> I::Start;
     /// Report matched row count without charging a full input scan for an indexed lookup.
@@ -56,6 +54,9 @@ pub(crate) trait WorkerRooms<I: RowMeasurement> {
 
 /// Reuse distinct-key buffers on final release.
 pub trait KeyScratch: core::fmt::Debug + 'static {
+    /// Borrows a cleared key scratch vector from this worker's room for `DistinctKeys`.
+    fn take_key_scratch(&self) -> Vec<CellWord>;
+
     /// Returns a key scratch vector to this room when the final `DistinctKeys` handle drops,
     /// discarding oversized outlier buffers so heavy queries do not pin multi-megabyte scratch.
     fn return_key_scratch(&self, vector: Vec<CellWord>);
