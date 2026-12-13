@@ -212,6 +212,7 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
     FrameCodecService::new(
+        crate::outbound::load::adapters::programs::schemas::FrameSchema,
         PackFormat::new(CatalogService, Off).program_codec(),
         ryo_programs::restore_programs,
         Off,
@@ -371,6 +372,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     let SchemaCaseInput { bytes, build, key } = input;
     let programs = FrameCodecService::new(
+        crate::outbound::load::adapters::programs::schemas::FrameSchema,
         PackFormat::new(CatalogService, Off).program_codec(),
         ryo_programs::restore_programs,
         Off,

@@ -2,3 +2,6 @@
 
 pub(crate) mod service;
 mod types;
+
+#[cfg(test)]
+mod types_test;

@@ -8,7 +8,7 @@ use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdent
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};
 use ryo_plan::{RuleId, RuleRole, WrittenText};
 use ryo_programs::{LinkedLanguage, Parameter, RelationSupply, Supply};
-use ryo_relations::Catalog as _;
+
 use ryo_relations::{
     HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabulary,
     KindWord, LanguageName, Relation,
@@ -99,11 +99,7 @@ fn group_key_is_deterministic_and_sensitive_to_build_and_pack_inputs() {
     };
 
     let kit = instrumentation::recording::Recorder::default();
-    let keys = PackKeyService::new(
-        ryo_relations::CatalogService,
-        ryo_relations::CatalogService.all(),
-        kit.clone(),
-    );
+    let keys = PackKeyService::new(ryo_relations::CatalogService, kit.clone());
     let key = |group: &LoadGroup<'_>| keys.compute_group_key(V1, &build_a, group);
     let k_base = key(&base_group);
     let snapshot = kit.snapshot().expect("closed key computation");
@@ -187,11 +183,7 @@ fn group_key_is_sensitive_to_hosted_and_language_inputs() {
         hosted: &hosted_a,
         languages: &lang_a,
     };
-    let keys = PackKeyService::new(
-        ryo_relations::CatalogService,
-        ryo_relations::CatalogService.all(),
-        instrumentation::Off,
-    );
+    let keys = PackKeyService::new(ryo_relations::CatalogService, instrumentation::Off);
     let k_base = keys.compute_group_key(V1, &build, &base_group);
     assert_ne!(
         k_base,

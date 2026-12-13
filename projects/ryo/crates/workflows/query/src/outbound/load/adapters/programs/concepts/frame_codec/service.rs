@@ -1,5 +1,24 @@
 //! Bound program payload codec and checksummed frame conversion.
-use super::super::super::schemas::{checked_payload, frame_payload};
+use super::super::pack_wire::types::{WireBytes, WireOwnedBytes};
+/// Envelope validation is paired with its cache identity.
+pub(in crate::outbound::load) trait FrameEnvelope: Send + Sync {
+    /// Marker used by both the on-disk header and the cache key.
+    const HEADER: [u8; super::super::super::constants::VERSION_BYTES];
+    /// Add the header and checksum.
+    fn frame_payload(
+        &self,
+        build: &PackBuildIdentity,
+        group_key: PackGroupKey,
+        encoded_payload: WireOwnedBytes,
+    ) -> Result<EncodedPack, PackFrameFault>;
+    /// Validate the complete envelope before borrowing its payload.
+    fn checked_payload<'a>(
+        &self,
+        frame: &'a [u8],
+        expected_build: &PackBuildIdentity,
+        expected_key: PackGroupKey,
+    ) -> Result<WireBytes<'a>, PackFrameFault>;
+}
 use super::super::super::types::{
     EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey, PackVersion, VersionLabel,
 };
@@ -61,7 +80,9 @@ pub(in crate::outbound::load) trait FrameCodec: Send + Sync {
 
 /// The checksummed postcard envelope around the selected binary payload format.
 #[derive(Debug)]
-pub(in crate::outbound::load) struct FrameCodecService<P, R, I> {
+pub(in crate::outbound::load) struct FrameCodecService<E, P, R, I> {
+    /// Framing selected by the cache root.
+    envelope: E,
     /// Payload format for both cache hits and misses.
     payload: P,
     /// Validates and restores a decoded snapshot.
@@ -70,12 +91,22 @@ pub(in crate::outbound::load) struct FrameCodecService<P, R, I> {
     instruments: I,
 }
 
-impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::Instruments>
-    FrameCodecService<P, R, I>
+impl<
+    E: FrameEnvelope,
+    P: ProgramCodec<Instruments = I>,
+    R: RestorePrograms,
+    I: instrumentation::Instruments,
+> FrameCodecService<E, P, R, I>
 {
     /// Bind the payload format once for the cache lifetime.
-    pub(in crate::outbound::load) const fn new(payload: P, restore: R, instruments: I) -> Self {
+    pub(in crate::outbound::load) const fn new(
+        envelope: E,
+        payload: P,
+        restore: R,
+        instruments: I,
+    ) -> Self {
         Self {
+            envelope,
             payload,
             restore,
             instruments,
@@ -83,12 +114,16 @@ impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::I
     }
 }
 
-impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::Instruments>
-    FrameCodec for FrameCodecService<P, R, I>
+impl<
+    E: FrameEnvelope,
+    P: ProgramCodec<Instruments = I>,
+    R: RestorePrograms,
+    I: instrumentation::Instruments,
+> FrameCodec for FrameCodecService<E, P, R, I>
 {
     type Instruments = I;
     const VERSION: PackVersion = PackVersion {
-        frame: VersionLabel(super::super::super::constants::PACK_FILE_HEADER),
+        frame: VersionLabel(E::HEADER),
         payload: VersionLabel(P::PAYLOAD_VERSION),
     };
 
@@ -102,7 +137,8 @@ impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::I
             concat!(module_path!(), stringify!(::encode_pack)).into(),
             || {
                 let encoded_payload = self.payload.encode_programs_payload(programs)?;
-                frame_payload(build, group_key, encoded_payload)
+                self.envelope
+                    .frame_payload(build, group_key, encoded_payload)
             },
         )
     }
@@ -116,7 +152,11 @@ impl<P: ProgramCodec<Instruments = I>, R: RestorePrograms, I: instrumentation::I
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::decode_pack)).into(),
             || {
-                let payload = checked_payload(frame.0.as_slice(), expected_build, expected_key)?;
+                let payload = self.envelope.checked_payload(
+                    frame.0.as_slice(),
+                    expected_build,
+                    expected_key,
+                )?;
                 let snapshot = self
                     .payload
                     .decode_programs_payload(payload)

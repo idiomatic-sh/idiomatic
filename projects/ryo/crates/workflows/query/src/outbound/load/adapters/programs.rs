@@ -3,7 +3,7 @@
 pub(crate) mod adapter;
 pub(in crate::outbound::load) mod concepts;
 mod constants;
-mod schemas;
+pub(in crate::outbound::load) mod schemas;
 pub(crate) mod types;
 mod writer;
 
