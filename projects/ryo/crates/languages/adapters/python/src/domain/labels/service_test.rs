@@ -50,9 +50,11 @@ fn subject(given: Input) -> (u16, &'static str) {
             <&str>::from(LabelsService.field_name(field)),
         ),
         Given::Vocabulary => {
-            let names = LabelsService
-                .vocabulary(&crate::fixtures::contract::QuietKit)
-                .names();
+            let names = super::types::OrderedFields {
+                labels: LabelsService,
+                instruments: crate::fixtures::contract::QuietKit,
+            }
+            .names();
             let count = u16::try_from(names.0.len()).unwrap_or(u16::MAX);
             let numbered = names.0.len() == LabelsService.fields().count()
                 && LabelsService.fields().enumerate().all(|(at, field)| {

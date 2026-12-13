@@ -295,30 +295,115 @@ where
     ExpressionTypesService::new(NodeService, model_names(&instruments), instruments)
 }
 
+use inbound::use_cases::walk::readers::{
+    FormatReaders, brace_format::composition::BraceFormatReader, format::composition::FormatReader,
+    format_specification::composition::FormatSpecificationReader,
+    literal_expression::composition::LiteralExpressionReader,
+    raw_format::composition::RawFormatReader,
+};
+use inbound::use_cases::walk::service::WalkMetadataService;
+use std::sync::Arc;
+
+/// Literal decoding shared by every string reader.
+type Literals<I> = <PythonSemantics as SemanticProvider<I>>::LiteralFacts;
+/// The selected percent-format projection.
+type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
+/// Token grammar shared by literal and raw-format readers.
+type RawGrammar<I, W> =
+    domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>;
+/// Decoded brace strings shared with the format specification writer.
+type Braces<I, B, W> = BraceFormatReader<B, Literals<I>, NodeService, W>;
+
+/// Annotation grammar answers projected into literal rows.
+type LiteralWriter<I, W> =
+    domain::literal_expression_parsing::service::LiteralExpressionParsingService<I, NodeService, W>;
+/// Ordered field vocabulary exposed at registration.
+type FieldVocabulary<I> =
+    <domain::labels::service::LabelsService as domain::labels::interface::Labels>::Vocabulary<I>;
+/// Complete set of bound string readers.
+type Formats<I, W, B, F, L> = FormatReaders<
+    Braces<I, B, W>,
+    FormatReader<F, Percent<I, W>, Literals<I>, NodeService>,
+    LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, NodeService, RawGrammar<I, W>>,
+    RawFormatReader<F, Literals<I>, NodeService, W, RawGrammar<I, W>>,
+    FormatSpecificationReader<Braces<I, B, W>, FormatSpec<I, W>>,
+>;
+
+/// Bind each grammar once and share it with all consumers.
+fn format_readers<I, W, B>(
+    names: W,
+    instruments: I,
+    literals: Arc<Literals<I>>,
+    brace: B,
+) -> Formats<
+    I,
+    W,
+    B,
+    impl outbound::format_syntax::interface::FormatSyntaxPort,
+    impl outbound::literal_expression::interface::LiteralExpressionPort,
+>
+where
+    I: Instruments,
+    W: ModelNames + Clone + Send + Sync + 'static,
+    B: outbound::brace_format::interface::BraceFormatPort,
+{
+    let percent = format_syntax(names.clone(), instruments.clone());
+    let braces = Arc::new(BraceFormatReader::new(
+        NodeService,
+        names.clone(),
+        Arc::clone(&literals),
+        brace,
+    ));
+    let grammar = Arc::new(domain::raw_format::service::RawFormatService::new(
+        NodeService,
+        names.clone(),
+        percent.clone(),
+        instruments.clone(),
+    ));
+    let syntax = Arc::new(ruff_literal_cformat(percent.clone(), instruments.clone()));
+    FormatReaders {
+        format_spec: FormatSpecificationReader::new(
+            format_spec(names.clone(), instruments.clone()),
+            Arc::clone(&braces),
+        ),
+        brace_format: braces,
+        raw_format: RawFormatReader::new(
+            Arc::clone(&grammar),
+            NodeService,
+            names.clone(),
+            Arc::clone(&literals),
+            Arc::clone(&syntax),
+        ),
+        percent: FormatReader::new(NodeService, Arc::clone(&literals), syntax, percent),
+        literal_expression: LiteralExpressionReader::new(
+            NodeService,
+            literals,
+            ruff_string_annotation(instruments.clone()),
+            literal_expression_parsing(names, instruments),
+            grammar,
+        ),
+    }
+}
+
 /// Concrete worker graph selected for Python at the provider root.
 type ProviderWalk<I, S, N, B, F, L, R, A, W, J> = PythonWalk<
     WalkPorts<
         S,
-        N,
+        WalkNotes<N, FactNotesService<I, NodeService>>,
         I,
-        B,
-        F,
-        L,
+        Braces<I, B, W>,
+        FormatReader<F, Percent<I, W>, Literals<I>, NodeService>,
+        LiteralExpressionReader<L, LiteralWriter<I, W>, Literals<I>, NodeService, RawGrammar<I, W>>,
         ryo_language::FillService<I, ryo_language::CatalogService, R>,
         A,
-        domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>,
-        Percent<I, W>,
-        domain::literal_expression_parsing::service::LiteralExpressionParsingService<
-            I,
-            NodeService,
-            W,
-        >,
-        FormatSpec<I, W>,
+        RawFormatReader<F, Literals<I>, NodeService, W, RawGrammar<I, W>>,
+        domain::rendering::service::RenderingService<I>,
+        WalkMetadataService<I, FieldVocabulary<I>>,
+        ModelService,
+        FormatSpecificationReader<Braces<I, B, W>, FormatSpec<I, W>>,
         J,
     >,
 >;
-/// The selected percent-format projection.
-type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
 
 /// Bind the syntax worker and its semantic passes for both entry points.
 fn build_walk<I, W>(
@@ -351,7 +436,7 @@ where
         diagnostics,
         instruments.clone(),
     );
-    let percent = format_syntax(names.clone(), instruments.clone());
+    let literals = Arc::new(literal_facts(instruments.clone()));
     PythonWalk {
         ports: WalkPorts {
             fills: ryo_language::FillService::with_readers(
@@ -373,9 +458,8 @@ where
                 nodes: NodeService,
                 instruments: instruments.clone(),
             },
-            format_spec: format_spec(names.clone(), instruments.clone()),
             numbers: numeric_literals(instruments.clone()),
-            literals: literal_facts(instruments.clone()),
+            literals: Arc::clone(&literals),
             evaluations: AnnotationEvaluationService::new(NodeService, instruments.clone()),
             terminals: domain::terminal_facts::service::TerminalFactsService::new(
                 NodeService,
@@ -409,21 +493,24 @@ where
                 NodeService,
             ),
             notes: WalkNotes {
-                facts: FactNotesService::new(instruments.clone()),
+                facts: FactNotesService::new(NodeService, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments: instruments.clone(),
-            brace_format: ruff_literal_braceformat(instruments.clone()),
-            raw_format: domain::raw_format::service::RawFormatService::new(
-                NodeService,
-                names.clone(),
-                percent.clone(),
+            metadata: WalkMetadataService::new(
+                domain::labels::types::OrderedFields {
+                    labels: domain::labels::service::LabelsService,
+                    instruments: instruments.clone(),
+                },
                 instruments.clone(),
             ),
-            percent: percent.clone(),
-            literal_writer: literal_expression_parsing(names, instruments.clone()),
-            format_syntax: ruff_literal_cformat(percent, instruments.clone()),
-            literal_expression: ruff_string_annotation(instruments),
+            model: ModelService,
+            formats: format_readers(
+                names,
+                instruments.clone(),
+                literals,
+                ruff_literal_braceformat(instruments),
+            ),
         },
     }
 }

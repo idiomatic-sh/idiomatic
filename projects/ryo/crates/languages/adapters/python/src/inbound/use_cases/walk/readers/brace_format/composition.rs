@@ -1,4 +1,5 @@
 //! Static binding from the Python composition to the independent brace-format parser.
+use super::super::BraceRows;
 use super::constants::{
     AUTOMATIC, BRACE_MALFORMED, BRACE_PARSED, BRACE_UNAVAILABLE, DECODED_STRING, EMPTY_ATTRIBUTE,
     FORMAT_SPEC, INDEX, INVALID_CHARACTER_AFTER_RIGHT_BRACKET, KEYWORD, LITERAL,
@@ -27,16 +28,28 @@ use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 
+/// Parse each decoded string using the same grammar as the brace relations.
+pub(crate) trait BraceStrings {
+    /// Hands `each` every string occurrence of a walked file with its brace-format parse.
+    fn parsed_strings<F>(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        joined: &mut TextBuffer,
+        each: &mut F,
+    ) where
+        F: FnMut(ryo_language::Position, Option<&BraceFormatResult>, DynamicInput);
+}
+
 /// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatPort`.
-pub(crate) struct BraceFormatReader<'p, B, T, R, W> {
+pub(crate) struct BraceFormatReader<B, T, R, W> {
     /// Syntax projections for the provider.
-    pub(crate) nodes: &'p R,
+    nodes: R,
     /// Fixed relation names.
-    pub(crate) names: &'p W,
+    names: W,
     /// Selected string decoder.
-    pub(crate) literals: &'p T,
+    literals: std::sync::Arc<T>,
     /// Injected brace-format parser port.
-    pub(crate) port: &'p B,
+    port: B,
 }
 
 /// Converts a selector range to the relation's typed flag.
@@ -164,12 +177,27 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
 }
 
 impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames>
-    BraceFormatReader<'_, B, T, R, W>
+    BraceFormatReader<B, T, R, W>
+where
+    B: BraceFormatPort,
+{
+    /// Bind the brace parser to its projections.
+    pub(crate) const fn new(nodes: R, names: W, literals: std::sync::Arc<T>, port: B) -> Self {
+        Self {
+            nodes,
+            names,
+            literals,
+            port,
+        }
+    }
+}
+impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames> BraceStrings
+    for BraceFormatReader<B, T, R, W>
 where
     B: BraceFormatPort,
 {
     /// Hands `each` every string occurrence of a walked file with its brace-format parse.
-    pub(crate) fn parsed_strings<F>(
+    fn parsed_strings<F>(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         joined: &mut TextBuffer,
@@ -194,9 +222,15 @@ where
             }
         }
     }
+}
 
+impl<B, T: LiteralValues, R: SemanticNodes + NodeWords + NodeRows, W: ModelNames> BraceRows
+    for BraceFormatReader<B, T, R, W>
+where
+    B: BraceFormatPort,
+{
     /// Writes `brace-format-parse` rows for `file` into `rows`.
-    pub(crate) fn fill_parse(
+    fn fill_parse(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
@@ -238,7 +272,7 @@ where
     }
 
     /// Writes `brace-format-field` rows for `file` into `rows`.
-    pub(crate) fn fill_field(
+    fn fill_field(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,

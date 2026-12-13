@@ -166,7 +166,9 @@ pub(crate) enum Field {
 
 /// Field vocabulary on the walk's worker.
 #[derive(Debug)]
-pub(crate) struct OrderedFields<'i, I> {
+pub(crate) struct OrderedFields<I, L> {
+    /// Field names and numbering selected at registration.
+    pub(crate) labels: L,
     /// Kit supplied by the linked provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

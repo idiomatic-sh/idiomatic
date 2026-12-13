@@ -3,8 +3,7 @@
 
 use super::interface::FactNotes;
 use super::types::{DottedPath, ImportForm, ImportNote, ImportSpelling, Level, Note};
-use crate::domain::node::interface::{IndexNodes as _, NodeRows as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{IndexNodes, NodeRows};
 
 use crate::domain::node::types::{Numbered, SyntaxFile};
 use crate::domain::nodes::types::Node;
@@ -37,19 +36,21 @@ fn ident_spelling<'a>(
 
 /// Extracts file import facts with the provider's measuring kit.
 #[derive(Debug)]
-pub(crate) struct FactNotesService<I> {
+pub(crate) struct FactNotesService<I, N> {
+    /// Resolve imports and alias positions in the same traversal.
+    nodes: N,
     /// Instruments chosen when linking the provider.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> FactNotesService<I> {
+impl<I: ryo_language::Instruments, N: IndexNodes + NodeRows> FactNotesService<I, N> {
     /// Bind extraction to the provider's instruments.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: N, instruments: I) -> Self {
+        Self { nodes, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
+impl<I: ryo_language::Instruments, N: IndexNodes + NodeRows> FactNotes for FactNotesService<I, N> {
     fn noted_walk(
         &self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -67,7 +68,7 @@ impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
         let mut imports = Vec::new();
         let mut written_module = String::new();
         for kind in [Node::Import, Node::ImportFrom] {
-            for Numbered { node, .. } in NodeService.nodes_of_kind(syntax, Kind::Node(kind)) {
+            for Numbered { node, .. } in self.nodes.nodes_of_kind(syntax, Kind::Node(kind)) {
                 let (is_import, level, module, aliases) = if let AnyNodeRef::StmtImport(stmt) = node
                 {
                     (true, 0_u32, None, &stmt.names)
@@ -82,7 +83,7 @@ impl<I: ryo_language::Instruments> FactNotes for FactNotesService<I> {
                 }
                 let module_clean = written_module.trim_start_matches('.');
                 for alias in aliases {
-                    let Some(id) = NodeService.id_of(alias) else {
+                    let Some(id) = self.nodes.id_of(alias) else {
                         continue;
                     };
                     let span = table.span_of(id);

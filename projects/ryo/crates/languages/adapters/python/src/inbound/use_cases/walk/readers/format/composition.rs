@@ -1,4 +1,5 @@
 //! Static binding from the Python composition to its percent-format grammar adapter.
+use super::super::PercentRows;
 use crate::domain::format_syntax::interface::WriteFormats;
 use crate::domain::format_syntax::types::{FormatDialect, FormatInput, PercentOutcome};
 use crate::domain::literal_facts::interface::LiteralValues;
@@ -12,23 +13,28 @@ use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// Fills decoded percent-format rows through an injected grammar and writer.
-pub(crate) struct FormatReader<'p, F, W, T, R> {
+pub(crate) struct FormatReader<F, W, T, R> {
     /// Syntax projections for the provider.
-    nodes: &'p R,
+    nodes: R,
     /// Selected string decoder.
-    literals: &'p T,
+    literals: std::sync::Arc<T>,
     /// Grammar selected at provider construction.
-    port: &'p F,
+    port: std::sync::Arc<F>,
     /// Projection bound to the requested worker.
-    writer: &'p W,
+    writer: W,
 }
 
-impl<'p, R: SemanticNodes, P, W: WriteFormats, T: LiteralValues> FormatReader<'p, P, W, T, R>
+impl<R: SemanticNodes, P, W: WriteFormats, T: LiteralValues> FormatReader<P, W, T, R>
 where
     P: FormatSyntaxPort,
 {
-    /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(nodes: &'p R, literals: &'p T, port: &'p P, writer: &'p W) -> Self {
+    /// Bind the injected grammar and worker at provider construction.
+    pub(crate) fn new(
+        nodes: R,
+        literals: std::sync::Arc<T>,
+        port: std::sync::Arc<P>,
+        writer: W,
+    ) -> Self {
         Self {
             nodes,
             literals,
@@ -63,9 +69,15 @@ where
                 Some(self.outcome(id, value))
             })
     }
+}
 
+impl<R: SemanticNodes, P, W: WriteFormats, T: LiteralValues> PercentRows
+    for FormatReader<P, W, T, R>
+where
+    P: FormatSyntaxPort,
+{
     /// Writes `format-parse` rows for `file` into `rows`.
-    pub(crate) fn fill_parse(
+    fn fill_parse(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
@@ -78,7 +90,7 @@ where
     }
 
     /// Writes `format-field` rows for `file` into `rows`.
-    pub(crate) fn fill_field(
+    fn fill_field(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,

@@ -1,4 +1,5 @@
 //! Inject the brace grammar into a language fact reader, independently of lint call policy.
+use super::super::SpecificationRows;
 use super::constants::PARTIAL_CAUSE;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
@@ -16,26 +17,35 @@ use crate::domain::{
     nodes::types::Node, raw_format::types::BraceFormatResult, syntax::types::Kind,
 };
 use crate::inbound::use_cases::walk::readers::brace_format::composition::{
-    BraceFormatReader, parent_ordinal,
+    BraceStrings, parent_ordinal,
 };
-use crate::outbound::brace_format::interface::BraceFormatPort;
 
 use ryo_language::TreeRead as _;
 
 /// Reads the standard format specifications of whole string carriers through an injected brace port.
-pub(crate) struct FormatSpecificationReader<'p, B, S> {
+pub(crate) struct FormatSpecificationReader<B, S> {
     /// File-level interpolation analysis linked to this worker.
-    pub(crate) writer: &'p S,
-    /// Injected brace-format parser port.
-    pub(crate) port: &'p B,
+    writer: S,
+    /// Decoded carriers shared by the brace relations.
+    brace: std::sync::Arc<B>,
 }
 
-impl<B, S: StandardFormatSpec> FormatSpecificationReader<'_, B, S>
+impl<B, S: StandardFormatSpec> FormatSpecificationReader<B, S>
 where
-    B: BraceFormatPort,
+    B: BraceStrings,
+{
+    /// Bind the shared carriers and specification policy.
+    pub(crate) const fn new(writer: S, brace: std::sync::Arc<B>) -> Self {
+        Self { writer, brace }
+    }
+}
+
+impl<B, S: StandardFormatSpec> SpecificationRows for FormatSpecificationReader<B, S>
+where
+    B: BraceStrings,
 {
     /// Writes `format-specification` rows for `file` into `rows`.
-    pub(crate) fn fill_spec(
+    fn fill_spec(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
@@ -45,13 +55,7 @@ where
         let syntax = file.syntax;
         let target = StandardFormatTarget::from(file.target);
         let whole = ryo_language::SyntaxCompleteness::Complete;
-        let brace = BraceFormatReader {
-            port: self.port,
-            literals: file.literals,
-            nodes: file.nodes,
-            names: self.writer.names(),
-        };
-        brace.parsed_strings(&syntax, &mut file.buffers.text, &mut |id, parsed, _unknown| {
+        self.brace.parsed_strings(&syntax, &mut file.buffers.text, &mut |id, parsed, _unknown| {
             if kind_of((syntax.table).kind_of(id)) != Kind::Node(Node::Constant) {
                 return;
             }

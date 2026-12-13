@@ -3,7 +3,7 @@
 //! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
 
 use super::fixtures::{absent, fixed, flow_incomplete, growth, keys, render_named};
-use super::use_case::{PythonWalkScratch, is_identifier, source_kind};
+use super::use_case::PythonWalkScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
@@ -681,17 +681,19 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 "a\u{203f}b",
             ];
             let invalid = ["", "1x", "a\u{00b2}", "x\u{2460}", "\u{24b6}", "\u{0345}a"];
-            for sample in valid {
-                if is_identifier(ryo_language::NameText::from(sample)) != ryo_language::Flag::Raised
-                {
-                    mismatches.push(format!("expected valid identifier: {sample:?}"));
-                }
-            }
-            for sample in invalid {
-                if is_identifier(ryo_language::NameText::from(sample))
-                    != ryo_language::Flag::Lowered
-                {
-                    mismatches.push(format!("expected invalid identifier: {sample:?}"));
+            let ryo_language::SourceWords::Declared { identifier, .. } = walk.source_words() else {
+                return Ok("missing identifier classifier".to_owned());
+            };
+            for (samples, expected) in [
+                (valid, ryo_language::WordForm::Identifier),
+                (invalid, ryo_language::WordForm::NotIdentifier),
+            ] {
+                let mut forms = [ryo_language::WordForm::NotIdentifier; 6];
+                identifier.classify(&samples.map(ryo_language::NameText::from), &mut forms);
+                for (sample, actual) in samples.into_iter().zip(forms) {
+                    if actual != expected {
+                        mismatches.push(format!("wrong identifier classification: {sample:?}"));
+                    }
                 }
             }
             Ok(mismatches.join("\n"))
@@ -707,7 +709,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 ("pkg/mod.py", PythonSourceKind::Python),
             ];
             for (path, want) in cases {
-                let got = source_kind(SourcePath::from(path));
+                let got = PythonSourceKind::from(SourcePath::from(path));
                 if got != want {
                     mismatches.push(format!("{path}: got {got:?}, want {want:?}"));
                 }

@@ -88,13 +88,7 @@ const fn field_index(field: Field) -> ryo_language::FieldCode {
 pub(crate) struct LabelsService;
 
 impl Labels for LabelsService {
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedFields<'i, I>;
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OrderedFields { instruments }
-    }
+    type Vocabulary<I: ryo_language::Instruments> = super::types::OrderedFields<I, Self>;
 
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
         field_index(field)
@@ -110,8 +104,8 @@ impl Labels for LabelsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
-    for super::types::OrderedFields<'_, I>
+impl<I: ryo_language::Instruments, L: Labels> super::interface::OrderedFieldNames
+    for super::types::OrderedFields<I, L>
 {
     fn names(&self) -> ryo_language::FieldNames {
         let mark = self
@@ -122,9 +116,9 @@ impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
                 stringify!(OrderedFields.names)
             )));
         let names = ryo_language::FieldNames(
-            LabelsService
+            self.labels
                 .fields()
-                .map(|field| LabelsService.field_name(field))
+                .map(|field| self.labels.field_name(field))
                 .collect(),
         );
         self.instruments.leave(mark, &[]);

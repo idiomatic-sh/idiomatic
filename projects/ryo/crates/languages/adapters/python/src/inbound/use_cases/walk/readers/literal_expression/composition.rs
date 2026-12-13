@@ -1,5 +1,6 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
 
+use super::super::LiteralRows;
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
 use crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing;
 use crate::domain::literal_expression_parsing::types::{
@@ -23,37 +24,36 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
-pub(crate) struct LiteralExpressionReader<'p, L, W, T, R, P> {
+pub(crate) struct LiteralExpressionReader<L, W, T, R, P> {
     /// Syntax projections for the provider.
-    nodes: &'p R,
+    nodes: R,
     /// Selected literal token reader.
-    literals: &'p T,
+    literals: std::sync::Arc<T>,
     /// Whole-file writer for the streamed parse outcomes.
-    writer: &'p W,
+    writer: W,
     /// Shared string-token grammar.
-    policy: &'p P,
+    policy: std::sync::Arc<P>,
     /// Injected string-annotation parser port.
-    port: &'p L,
+    port: L,
 }
 
 impl<
-    'p,
     R: SemanticNodes + NodeWords,
     L,
     T: LiteralFacts,
     W: WriteLiteralExpressionParsing,
     P: RawFormat,
-> LiteralExpressionReader<'p, L, W, T, R, P>
+> LiteralExpressionReader<L, W, T, R, P>
 where
     L: LiteralExpressionPort,
 {
-    /// Bind the injected grammar and worker for one requested relation.
+    /// Bind the injected grammar and worker at provider construction.
     pub(crate) fn new(
-        nodes: &'p R,
-        literals: &'p T,
-        port: &'p L,
-        writer: &'p W,
-        policy: &'p P,
+        nodes: R,
+        literals: std::sync::Arc<T>,
+        port: L,
+        writer: W,
+        policy: std::sync::Arc<P>,
     ) -> Self {
         Self {
             nodes,
@@ -111,9 +111,20 @@ where
             LiteralDialect::PythonStringAnnotation,
         )
     }
+}
 
+impl<
+    R: SemanticNodes + NodeWords,
+    L,
+    T: LiteralFacts,
+    W: WriteLiteralExpressionParsing,
+    P: RawFormat,
+> LiteralRows for LiteralExpressionReader<L, W, T, R, P>
+where
+    L: LiteralExpressionPort,
+{
     /// Writes `literal-expression-parse` rows for `file` into `rows`.
-    pub(crate) fn fill_parse(
+    fn fill_parse(
         &self,
         file: &mut PythonFile<'_, impl ryo_language::Instruments>,
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,

@@ -5,12 +5,7 @@ use super::types::Field;
 /// The `labels` concept interface.
 pub(crate) trait Labels {
     /// Collect the complete field vocabulary for the registering walk.
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i>: OrderedFieldNames;
-    /// Borrow the walk kit once for all field names.
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+    type Vocabulary<I: ryo_language::Instruments>: OrderedFieldNames;
     /// The number the element table holds for a role.
     #[must_use = "caller writes this field code into the file tree"]
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode;
