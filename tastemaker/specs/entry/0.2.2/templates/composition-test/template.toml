@@ -1,0 +1,66 @@
+description = "Prove replacement through the production compose path."
+why = "Each row checks the entire observable outcome."
+content = '''
+//! Prove replacement through the production compose path.
+
+compile_error!("TM: import Case, CaseName, Expect, Word and run for the case table");
+
+type Input = compile_error!("TM: supply the input type");
+type Value = compile_error!("TM: supply the expected value type");
+type Failure = compile_error!("TM: supply the failure type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName(compile_error!("TM: name the successful case")),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct a valid input"),
+        expect: Expect::Value(compile_error!("TM: specify the exact expected value")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    compile_error!("TM: inject the replacement through compose and observe the changed answer")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/composition_test.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/composition_test.rs" = '''
+type Input = MapsLocateParts<Replacement>;
+type Value = LocateReport;
+type Failure = LocateError;
+const CASES: &[Case<Input, Value, Failure>] = &[VALID];
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::compose(input).locate(request()) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/composition_test.rs" = '''
+type Input = MapsLocateParts<Replacement>;
+type Value = LocateReport;
+type Failure = LocateError;
+
+fn subject(input: Input) -> Result<Value, Failure> { super::composition::compose(input).locate(request()) }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [
+  { rule = "composition-test#template", path = "src/resources/maps/locate/composition_test.rs" },
+]

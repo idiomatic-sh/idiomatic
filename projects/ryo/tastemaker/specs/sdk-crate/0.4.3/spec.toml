@@ -1,0 +1,78 @@
+description = "Composite spec for the Ryo SDK crate: combines zero-mirror `rust-crate`, structural `sdk`, and `the-sdk-picks-nothing-below`."
+why = "Bundles the crate, SDK public-boundary, and non-selection invariants into a single spec entry for `crates/edges/sdk`."
+specs = [
+  { spec = "idiomatic.ryo/injected-components@0.2.0", include = ["."], description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
+  { spec = "idiomatic.arch/rust-crate@0.2.0", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/sdk@0.3.4", include = ["."], description = "SDK resource structure and structural re-export boundary." },
+]
+rules = [
+  { rule = "idiomatic.arch/component-replay@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "resources/**/entry.rs"] }, description = "Each executable placement has an independently runnable captured operation." },
+  { rule = "idiomatic.ryo/the-sdk-picks-nothing-below@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs"], description = "The SDK passes caller choices down without silently picking defaults from below." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/sdk-crate", include = ["sdk"] },
+]
+'''
+files.'sdk/Cargo.toml' = '''
+[package]
+name = "demo-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lints]
+workspace = true
+'''
+files.'sdk/README.md' = '''
+# demo-sdk
+
+SDK crate.
+'''
+files.'sdk/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+mod resources;
+pub use resources::query;
+'''
+files.'sdk/src/resources.rs' = '''
+pub mod query;
+'''
+files.'sdk/src/resources/query.rs' = '''
+mod run;
+pub use run::entry::Run;
+'''
+
+[[scenarios]]
+id = 'clean-sdk-reexport-passes'
+scenario = 'The SDK exposes a resource with its own entry.'
+then.only = ['idiomatic.arch/crate-public-surface', 'idiomatic.arch/rust-crate/cargo-manifest-shape', 'idiomatic.arch/sdk/reexport-boundary']
+
+[[scenarios]]
+id = 'sdk-reexporting-adapter-fails'
+scenario = 'An SDK resource re-exporting an adapter type fails sdk/reexport-boundary.'
+given.files.'sdk/src/resources/query.rs' = '''
+pub use ryo_query::outbound::store::adapters::memory::MemoryAdapter;
+'''
+then.only = ['idiomatic.arch/sdk/reexport-boundary']
+then.findings = [
+  { rule = 'idiomatic.arch/sdk/reexport-boundary', path = 'sdk/src/resources/query.rs', line = 1 },
+]
+
+[[scenarios]]
+id = "nested-service-ownership"
+scenario = "Adding a nested service immediately requires a concrete implementation and trait operations."
+given.files.'sdk/src/example/concepts/child/service.rs' = 'pub fn run() {}'
+then.only = ["idiomatic.arch/concrete-service-implementation", "idiomatic.arch/service-operations-on-traits"]
+then.findings = [
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "sdk/src/example/concepts/child/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "sdk/src/example/concepts/child/service.rs", line = 1 },
+]

@@ -1,0 +1,43 @@
+description = "The service contract used by callers."
+why = "Reuse the caller’s existing contract when available. A new interface declares only what callers require and imports no implementation."
+content = '''
+//! The `{{ concept }}` contract.
+{% if scaffold | default(false) %}
+pub trait {{ concept | pascal }}ServicePort {
+    fn {{ concept }}(
+        &self,
+        request: compile_error!("TM: choose the {{ concept }} request type"),
+    ) -> Result<
+        compile_error!("TM: choose the {{ concept }} report type"),
+        compile_error!("TM: choose the {{ concept }} error type"),
+    >;
+}
+{% endif %}
+'''
+
+[params]
+concept = { type = "identifier", from = "directory-name", description = "The contract owner." }
+
+[given]
+file = "interface.rs"
+params = { concept = "short" }
+
+[[scenarios]]
+id = "contract"
+scenario = "The consumer names its contract."
+given.files.'interface.rs' = 'pub trait ShortServicePort { fn scale(&self, value: u8) -> u8; }'
+
+[[scenarios]]
+id = "missing"
+scenario = "A required contract cannot disappear."
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]
+
+[[scenarios]]
+id = "associated-data"
+scenario = "A declaration with only associated data may use a plain name."
+given.files.'interface.rs' = 'pub trait Short { type Row; }'
+
+[[scenarios]]
+id = "crate-visible-trait"
+scenario = "A private concept can restrict its contract to its crate."
+given.files.'interface.rs' = 'pub(crate) trait ShortServicePort { fn scale(&self, value: u8) -> u8; }'

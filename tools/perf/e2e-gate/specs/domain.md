@@ -1,0 +1,64 @@
+# Domain proposal
+
+A concept owns the service contract, input, result and public failure vocabulary. Keep borrowed data borrowed across the operation. The consumer never chooses storage through a method parameter.
+
+## Scaffold a service
+
+The example uses an existing crate named `engine` with `idiomatic.arch/domain` assigned once at the crate directory. Its Ryo integration is `idiomatic.ryo/domain-crate`. The example uses no external Rust dependencies.
+
+```sh
+tm scaffold interface --at engine/src/ledger
+tm scaffold service --at engine/src/ledger
+tm scaffold service-test --at engine/src/ledger
+tm scaffold concept-module --at engine --set concept=ledger
+```
+
+```text
+engine/src/
+├── lib.rs                  existing crate root
+├── composition.rs          public construction
+├── ledger.rs               declares interface, service and test
+└── ledger/
+    ├── interface.rs        LedgerServicePort
+    ├── service.rs          LedgerService<D>
+    └── service_test.rs     compiled under cfg(test)
+```
+
+These four commands add the concept and its three roles. The library root and composition file already exist in the fixture. Declare `pub mod ledger;` in the root and expose the constructor through `composition`. Repeat for a second name without adding a manifest entry.
+
+## Filled example
+
+```rust
+// ledger/interface.rs
+pub trait LedgerServicePort {
+    fn ledger(&self, request: usize) -> Result<usize, ()>;
+}
+
+// ledger/service.rs
+use super::interface::LedgerServicePort;
+pub(crate) struct LedgerService<D> { dependencies: D }
+
+impl<D> LedgerService<D> {
+    pub(crate) fn new(dependencies: D) -> Self { Self { dependencies } }
+}
+
+impl LedgerServicePort for LedgerService<usize> {
+    fn ledger(&self, request: usize) -> Result<usize, ()> {
+        request.checked_sub(self.dependencies).ok_or(())
+    }
+}
+
+// composition.rs
+pub fn ledger(amount: usize) -> impl crate::ledger::interface::LedgerServicePort {
+    crate::ledger::service::LedgerService::new(amount)
+}
+```
+
+This example uses a single configured amount and one failure case. For an operation with distinct failures, define the public error at the concept boundary. Only the runtime request varies per call. The constructor retains dependencies selected at the composition root.
+
+## What was verified
+
+- TM and Rust rejected each of the six open inputs individually. They cover request, report, error, contract binding, behavior and test. Use a Rust test build to include the last one.
+- The filled `ledger` and `quota` examples passed `tm check` with zero suppressions. Their tests check both successful subtraction and underflow. Repeating the scaffold preserved every file.
+- An external crate called each constructor through its public contract. Direct imports of both private service modules failed with Rust error E0603.
+- These results cover the reusable service design. Production crate migration and remote CI remain open.

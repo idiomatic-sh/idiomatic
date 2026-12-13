@@ -1,0 +1,92 @@
+description = "Exercise checked argument conversion."
+why = "Check accepted values and specific refusal variants."
+content = '''
+//! Exercise checked argument conversion.
+{% if scaffold | default(false) %}
+compile_error!("TM: import the case table types and runner");
+
+type Input = compile_error!("TM: supply the case input type");
+type Value = compile_error!("TM: supply the expected value type");
+type Failure = compile_error!("TM: supply the schema error type");
+
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: compile_error!("TM: name the succeeds case"),
+        word: Word::Succeeds,
+        input: compile_error!("TM: construct the succeeds input"),
+        expect: Expect::Value(compile_error!("TM: specify the expected value")),
+    },
+    Case {
+        name: compile_error!("TM: name the refuses case"),
+        word: Word::Refuses,
+        input: compile_error!("TM: construct the refuses input"),
+        expect: Expect::Error(compile_error!("TM: specify the refusal")),
+    },
+];
+
+fn subject(input: Input) -> Result<Value, Failure> {
+    compile_error!("TM: convert the input through the command schema")
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
+}
+{% else %}
+use crate::cases::{Case, Word, run};
+type Input = ();
+type Value = ();
+type Failure = ();
+const CASES: &[Case<Input, Value, Failure>] = &[];
+fn subject(input: Input) -> Result<Value, Failure> {}
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+{% endif %}
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource name." }
+part = { type = "identifier", from = "directory-name", description = "The command name." }
+
+[given]
+file = 'src/ledger/post/schemas_test.rs'
+params = { resource = 'ledger', part = 'post' }
+
+[[scenarios]]
+id = 'filled-schemas-test'
+scenario = 'A command provides the required declarations.'
+given.files.'src/ledger/post/schemas_test.rs' = '''
+use crate::cases::{Case, Word, run};
+type Input = String;
+type Value = u32;
+type Failure = std::num::ParseIntError;
+const CASES: &[Case<Input, Value, Failure>] = &[];
+fn subject(input: Input) -> Result<Value, Failure> { input.parse() }
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'missing-schemas-test-shape'
+scenario = 'The cases table is required.'
+given.files.'src/ledger/post/schemas_test.rs' = '''
+use crate::cases::{Case, Word, run};
+type Input = String;
+type Value = u32;
+type Failure = std::num::ParseIntError;
+fn subject(input: Input) -> Result<Value, Failure> { input.parse() }
+#[test]
+fn succeeds() { run(CASES, Word::Succeeds, subject); }
+'''
+then.findings = [
+  { rule = 'schemas-test#template', path = 'src/ledger/post/schemas_test.rs' },
+]

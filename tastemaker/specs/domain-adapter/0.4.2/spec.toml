@@ -1,0 +1,300 @@
+description = "An in-memory domain adapter implements contracts behind private services and opaque handles."
+why = "Expose construction through contracts. Keep storage and implementation details private. Inject collaborators through constructors and keep I/O outside the adapter."
+specs = [
+  { spec = "idiomatic.arch/domain-collection@0.1.1", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
+  { spec = "idiomatic.arch/concept@0.3.5", include = ["src/{concept}"], description = "Each concept contributes pure role files and optional single-level private sub-concepts under `concepts/`." },
+]
+templates = [
+  { alias = "boundary-construction", template = "idiomatic.arch/contract-composition@0.1.1", file = "src/composition.rs", count = { min = 0 }, description = "Construct private implementations for callers through their public contracts." },
+  { template = "concept-module", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+]
+rules = [
+  { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["src/composition.rs"], description = "Fill each required Rust slot in this role." },
+  { rule = "idiomatic.arch/crate-public-surface@0.1.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "domain-adapter" }, description = "Expose construction through a contract and keep concrete implementations private." },
+  { rule = "idiomatic.arch/contract-type-ownership@0.1.0", include = ["src/composition.rs", "src/*/interface.rs", "src/*/types.rs", "src/*/errors.rs", "src/*/schema.rs"], description = "Public concept contracts and their failures use caller-facing types." },
+  { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and private imports. The surface rule governs exports." },
+  { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a concept, never a hex layer folder." },
+  { rule = "role-filenames", include = ["src/**"], description = "Recognize collection entries by their location under a concept and require domain role filenames." },
+  { rule = "idiomatic.arch/collection-members@0.3.0", include = ["src/**/collections.rs", "src/**/collections/**"], params = { item-trait = [], generators = [] }, description = "Keep each collection list, module, local interface and member together." },
+  { rule = "idiomatic.arch/executable-implements-role@0.1.1", include = ["src/*/collections/*/*/item.rs"], params = { contracts = [] }, description = "Each member implements its own collection’s item trait." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations only." },
+  { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/concepts/*/*.rs", "src/*/collections/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
+  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = ["src/*/interface.rs", "src/*/concepts/*/interface.rs"], description = "An interface leaves implementation to its implementers." },
+  { rule = "idiomatic.arch/types-shape@0.1.1", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
+  { rule = "idiomatic.arch/schema-shape@0.1.0", include = ["src/*/schema.rs", "src/*/concepts/*/schema.rs"], description = "A schema.rs defines at least one type (`struct`, `enum`, or `type` alias) and holds no free functions or inherent impl blocks." },
+  { rule = "idiomatic.arch/no-process-globals@0.2.1", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain-adapter source declares no `static` items and invokes no `thread_local!` macros." },
+  { rule = "idiomatic.arch/no-adapter-dependencies@0.1.0", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain-adapter crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.0", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any domain-adapter crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
+  { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain adapter code has no external I/O." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
+]
+
+[params]
+adapter-packages = { type = "set<string>", description = "Exact internal package identities whose own role is a concrete adapter implementation; [] declares none." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/domain-adapter", include = ["store"], params = { adapter-packages = ["other-adapter"] } }]
+templates = [
+  { template = "idiomatic.arch/unchecked", file = "store/Cargo.toml" },
+  { template = "idiomatic.arch/unchecked", file = "store/src/lib.rs" },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["store"]
+resolver = "3"
+'''
+files.'store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'store/src/composition.rs' = '''
+//! Bind the pool service.
+use crate::pool::{interface::PoolServicePort, service::PoolService};
+
+pub fn pool() -> impl PoolServicePort { PoolService }
+'''
+files.'store/src/lib.rs' = '''
+pub mod composition;
+pub mod pool;
+pub mod tables;
+'''
+files.'store/src/pool.rs' = '''
+pub mod interface;
+pub mod types;
+pub(crate) mod service;
+#[cfg(test)]
+mod types_test;
+#[cfg(test)]
+mod service_test;
+'''
+files.'store/src/pool/interface.rs' = '''
+//! Column pool port.
+pub trait PoolServicePort { fn take(&self) -> usize; }
+'''
+files.'store/src/pool/types.rs' = '''
+//! Opaque pooled batch.
+pub struct Batch { pub count: usize }
+impl From<usize> for Batch { fn from(count: usize) -> Self { Self { count } } }
+'''
+files.'store/src/pool/types_test.rs' = '''
+//! Batch proof.
+use super::types::Batch;
+#[test]
+fn constructs_batch() { let _ = Batch::from(1); }
+'''
+files.'store/src/pool/service.rs' = '''
+//! PoolServicePort service.
+use super::interface::PoolServicePort;
+pub struct PoolService;
+impl PoolServicePort for PoolService { fn take(&self) -> usize { 1 } }
+'''
+files.'store/src/pool/service_test.rs' = '''
+//! PoolServicePort proof.
+use super::{interface::PoolServicePort, service::PoolService};
+#[test]
+fn takes_one() { assert_eq!(PoolService.take(), 1); }
+'''
+files.'store/src/tables/interface.rs' = '''
+pub trait TablesServicePort { fn count(&self, rows: &[usize]) -> usize; }
+'''
+files.'store/src/tables.rs' = '''
+pub mod interface;
+pub(crate) mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'store/src/tables/service.rs' = '''
+//! Tables adapter.
+pub struct TablesService;
+impl super::interface::TablesServicePort for TablesService {
+    fn count(&self, rows: &[usize]) -> usize { rows.len() }
+}
+'''
+files.'store/src/tables/service_test.rs' = '''
+//! Tables proof.
+#[test]
+fn empty_is_zero() {
+    use super::{interface::TablesServicePort, service::TablesService};
+    assert_eq!(TablesService.count(&[]), 0);
+}
+'''
+
+[[scenarios]]
+id = "opaque-domain-adapter"
+scenario = "An opaque domain adapter with an interface, data-only types, and behavior proofs passes cleanly."
+
+[[scenarios]]
+id = "rejects-hex-layer-and-unknown-roles"
+scenario = "Hex layer folders and domain-named helper files are rejected."
+given.files.'store/src/domain/tables.rs' = 'pub(crate) mod service;'
+given.files.'store/src/tables/helper.rs' = 'pub fn bad() {}'
+then.only = ["idiomatic.arch/domain-adapter/no-hex-folders", "idiomatic.arch/domain-adapter/role-filenames"]
+then.findings = [
+  { rule = "idiomatic.arch/domain-adapter/no-hex-folders", path = "store/src/domain/tables.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/domain/tables.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/tables/helper.rs" },
+]
+
+[[scenarios]]
+id = "rejects-types-behavior-schema-behavior-globals-and-adapter-deps"
+scenario = "Inherent impls/free fns in types.rs and schema.rs, process globals in service.rs, and concrete adapter deps are reported."
+given.files.'store/Cargo.toml' = '''
+[package]
+name = "store"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+other-adapter = "0.1"
+'''
+given.files.'store/src/pool.rs' = '''
+pub mod interface;
+pub mod types;
+pub mod schema;
+pub(crate) mod service;
+#[cfg(test)]
+mod types_test;
+#[cfg(test)]
+mod service_test;
+'''
+given.files.'store/src/pool/types.rs' = '''
+pub struct Batch { count: usize }
+impl Batch { pub const fn new(count: usize) -> Self { Self { count } } }
+'''
+given.files.'store/src/pool/schema.rs' = '''
+pub struct Layout { pub cols: usize }
+pub fn cols(l: &Layout) -> usize { l.cols }
+'''
+given.files.'store/src/tables/service.rs' = '''
+static COUNT: usize = 0;
+pub fn empty() -> usize { COUNT }
+'''
+then.only = [
+  "idiomatic.arch/types-shape",
+  "idiomatic.arch/schema-shape",
+  "idiomatic.arch/no-process-globals",
+  "idiomatic.arch/no-adapter-dependencies",
+]
+then.findings = [
+  { rule = "idiomatic.arch/types-shape", path = "store/src/pool/types.rs", line = 2 },
+  { rule = "idiomatic.arch/schema-shape", path = "store/src/pool/schema.rs", line = 2 },
+  { rule = "idiomatic.arch/no-process-globals", path = "store/src/tables/service.rs", line = 1 },
+  { rule = "idiomatic.arch/no-adapter-dependencies", path = "store/Cargo.toml", line = 1 },
+]
+
+[[scenarios]]
+id = "benched-domain-adapter-must-cover-implemented-service-methods"
+scenario = "A domain-adapter crate with benches/ that omits a method of its implemented service trait is reported."
+given.files.'store/benches/performance.rs' = '''
+fn main() {}
+'''
+then.only = ["idiomatic.arch/replay-covers-interface-methods"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-covers-interface-methods", path = "store/src/pool/interface.rs", line = 2 },
+  { rule = "idiomatic.arch/replay-covers-interface-methods", path = "store/src/tables/interface.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "internal-error-payload"
+scenario = "A public failure cannot carry private service data."
+given.files.'store/src/pool/errors.rs' = 'pub enum Failure { Retry(super::service::PoolService) }'
+then.only = ["idiomatic.arch/contract-type-ownership"]
+then.findings = [
+  { rule = "idiomatic.arch/contract-type-ownership", path = "store/src/pool/errors.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "implementation-exposure"
+scenario = "A concept cannot publish its service module or forward an implementation under another name."
+given.files.'store/src/pool.rs' = '''
+pub mod interface;
+pub mod service;
+pub use service::PoolService as Facade;
+'''
+then.only = ["idiomatic.arch/crate-public-surface"]
+then.findings = [
+  { rule = "idiomatic.arch/crate-public-surface", path = "store/src/pool.rs", line = 2 },
+  { rule = "idiomatic.arch/crate-public-surface", path = "store/src/pool.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "unfilled-slot"
+scenario = "An unfinished role reports its own missing implementation."
+given.files.'store/src/composition.rs' = 'compile_error!("TM: supply the implementation");'
+then.only = ["idiomatic.arch/unfilled-scaffold"]
+then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "store/src/composition.rs", line = 1 }]
+
+[[scenarios]]
+id = "collection-members"
+scenario = "Two collections and their entries are discovered from an adapter concept alone."
+given.files.'store/src/lib.rs' = 'pub mod composition; pub mod pool; pub mod tables; mod palette;'
+given.files.'store/src/palette.rs' = 'mod collections;'
+given.files.'store/src/palette/collections.rs' = 'mod colors; mod textures;'
+given.files.'store/src/palette/collections/colors.rs' = 'mod interface; mod red; mod blue;'
+given.files.'store/src/palette/collections/colors/interface.rs' = 'pub trait ColorsItem { fn value(&self) -> u8; }'
+given.files.'store/src/palette/collections/colors/red.rs' = 'mod item; #[cfg(test)] mod item_test;'
+given.files.'store/src/palette/collections/colors/red/item.rs' = 'pub struct RedItem; impl super::super::interface::ColorsItem for RedItem { fn value(&self) -> u8 { 1 } }'
+given.files.'store/src/palette/collections/colors/red/item_test.rs' = '#[test] fn value() { use super::super::interface::ColorsItem; assert_eq!(super::item::RedItem.value(), 1); }'
+given.files.'store/src/palette/collections/colors/blue.rs' = 'mod item; #[cfg(test)] mod item_test;'
+given.files.'store/src/palette/collections/colors/blue/item.rs' = 'pub struct BlueItem; impl super::super::interface::ColorsItem for BlueItem { fn value(&self) -> u8 { 2 } }'
+given.files.'store/src/palette/collections/colors/blue/item_test.rs' = '#[test] fn value() { use super::super::interface::ColorsItem; assert_eq!(super::item::BlueItem.value(), 2); }'
+given.files.'store/src/palette/collections/textures.rs' = 'mod interface; mod matte;'
+given.files.'store/src/palette/collections/textures/interface.rs' = 'pub trait TexturesItem {}'
+given.files.'store/src/palette/collections/textures/matte.rs' = 'mod item;'
+given.files.'store/src/palette/collections/textures/matte/item.rs' = 'pub struct MatteItem; impl super::super::interface::TexturesItem for MatteItem {}'
+then.findings = []
+
+[[scenarios]]
+id = "collection-entry-contract"
+scenario = "A discovered member must implement its collection contract and prove written behavior."
+given.files.'store/src/lib.rs' = 'pub mod composition; pub mod pool; pub mod tables; mod palette;'
+given.files.'store/src/palette.rs' = 'mod collections;'
+given.files.'store/src/palette/collections.rs' = 'mod colors;'
+given.files.'store/src/palette/collections/colors.rs' = 'mod interface; mod red;'
+given.files.'store/src/palette/collections/colors/interface.rs' = 'pub trait ColorsItem {}'
+given.files.'store/src/palette/collections/colors/red.rs' = 'mod item;'
+given.files.'store/src/palette/collections/colors/red/item.rs' = 'pub struct RedItem; impl Default for RedItem { fn default() -> Self { RedItem } }'
+then.findings = [
+  { rule = "idiomatic.arch/executable-implements-role", path = "store/src/palette/collections/colors/red/item.rs" },
+  { rule = "idiomatic.arch/domain-adapter/behavior-proof", path = "store/src/palette/collections/colors/red/item.rs" },
+]
+
+[[scenarios]]
+id = "nested-collection"
+scenario = "A sub-concept cannot introduce a second collection tier."
+given.files.'store/src/lib.rs' = 'pub mod composition; pub mod pool; pub mod tables; mod palette;'
+given.files.'store/src/palette.rs' = 'mod concepts;'
+given.files.'store/src/palette/concepts.rs' = 'mod hues;'
+given.files.'store/src/palette/concepts/hues.rs' = 'mod collections;'
+given.files.'store/src/palette/concepts/hues/collections.rs' = 'mod colors;'
+given.files.'store/src/palette/concepts/hues/collections/colors.rs' = 'mod interface; mod red;'
+given.files.'store/src/palette/concepts/hues/collections/colors/interface.rs' = 'pub trait ColorsItem {}'
+given.files.'store/src/palette/concepts/hues/collections/colors/red.rs' = 'mod item;'
+given.files.'store/src/palette/concepts/hues/collections/colors/red/item.rs' = 'pub struct RedItem; impl super::super::interface::ColorsItem for RedItem {}'
+then.only = ["idiomatic.arch/domain-adapter/role-filenames"]
+then.findings = [
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/palette/concepts/hues/collections.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/palette/concepts/hues/collections/colors.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/palette/concepts/hues/collections/colors/interface.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/palette/concepts/hues/collections/colors/red.rs" },
+  { rule = "idiomatic.arch/domain-adapter/role-filenames", path = "store/src/palette/concepts/hues/collections/colors/red/item.rs" },
+]
+
+[[scenarios]]
+id = "missing-collection-interface"
+scenario = "A collection requires its own interface."
+given.files.'store/src/lib.rs' = 'pub mod composition; pub mod pool; pub mod tables; mod palette;'
+given.files.'store/src/palette.rs' = 'mod collections;'
+given.files.'store/src/palette/collections.rs' = 'mod colors;'
+given.files.'store/src/palette/collections/colors.rs' = 'mod red;'
+given.files.'store/src/palette/collections/colors/red.rs' = 'mod item;'
+given.files.'store/src/palette/collections/colors/red/item.rs' = 'pub struct RedItem; impl other::ColorsItem for RedItem {}'
+then.findings = [{ rule = "idiomatic.arch/collection-members", path = "store/src/palette/collections/colors.rs" }]

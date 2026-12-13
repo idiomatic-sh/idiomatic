@@ -1,0 +1,41 @@
+description = "Check the wire request before calling the workflow."
+why = "Keep validation and its refusal types local to the SDK boundary."
+content = '''
+//! Request conversion for {{ resource }} {{ part }}.
+
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;
+
+compile_error!("TM: define the incoming {{ part | pascal }}Schema fields");
+compile_error!("TM: define the {{ part | pascal }}SchemaError refusal variants");
+compile_error!("TM: implement TryFrom for the checked request");
+'''
+
+[params]
+resource = { type = "identifier", from = "directory-name", description = "The resource captured from the entry path." }
+part = { type = "identifier", from = "directory-name", description = "The operation name." }
+
+[given]
+file = "src/resources/maps/locate/schemas.rs"
+params = { resource = "maps", part = "locate" }
+
+[[scenarios]]
+id = "completed"
+scenario = "The entry supplies the required declarations."
+given.files."src/resources/maps/locate/schemas.rs" = '''
+#[cfg(test)]
+#[path = "schemas_test.rs"]
+mod tests;
+pub(super) struct LocateSchema { pub(super) point: String }
+'''
+
+[[scenarios]]
+id = "missing-declaration"
+scenario = "The entry omits required declarations."
+given.files."src/resources/maps/locate/schemas.rs" = '''
+mod tests;
+'''
+then.findings = [
+  { rule = "schemas#template", path = "src/resources/maps/locate/schemas.rs" },
+]

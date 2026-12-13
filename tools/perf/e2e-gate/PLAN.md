@@ -20,12 +20,12 @@ The six crate designs are the delivery list. Check shared components as part of 
 
 | Spec | Status | Evidence and next check |
 |---|---|---|
-| `domain-crate` | Active | Visibility and failure payload scenarios pass for the shared domain. Check concept and nested service scaffolds and the composition root for eight libraries. |
-| `domain-adapter-crate` | Active | Direct visibility scenarios pass. Verify collection discovery and the same service contract in three placements. |
+| [`domain-crate`](specs/domain.md) | Active | Two filled services passed TM and Rust. External imports of both concrete implementations failed. Check production integration. |
+| [`domain-adapter-crate`](specs/domain-adapter.md) | Active | Two filled services passed TM and Rust. Adapter collection discovery passed native TM scenarios. Check nested module linkage. |
 | `workflow-crate` | Queued | Layer tests pass. Check inbound use cases, application services, ports, adapters, construction and privacy. |
 | `language-crate` | Queued | Worker construction tests used stand-ins. Prove independent first output and real registration and linking separately. |
-| `cli-crate` | Active | Prove one CLI and command design across Ryo, Tastemaker and Asymptote. |
-| `sdk-crate` | Active | API checks moved to the SDK. Verify entries expose the public operation without accessing private workflow modules. |
+| [`cli-crate`](specs/cli.md) | Active | 68 CLI and 44 command blanks were rejected. Verify filled wiring across products. The existing Remedy contract mismatch remains. |
+| [`sdk-crate`](specs/sdk.md) | Active | 32 blanks were rejected by both TM and Rust. Verify the filled operation against its actual workflow. |
 
 ### Standalone spec ownership
 
