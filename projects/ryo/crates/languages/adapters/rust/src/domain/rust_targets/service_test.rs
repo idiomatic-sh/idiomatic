@@ -219,6 +219,7 @@ fn succeeds() {
 /// Omit missing files, absent manifests and paths that escape the repository.
 fn retained() -> Value {
     use super::interface::Batch as _;
+    use crate::fixtures::project::RestrictedPaths;
     let path = |name: &str| RepoPath(name.into());
     let files = [
         "app/Cargo.toml",
@@ -246,6 +247,36 @@ fn retained() -> Value {
             [path("other/src/main.rs")].into_iter().collect(),
         ),
     ]);
+    let mut visited = Vec::new();
+    super::types::TargetBatch::new(
+        RestrictedPaths(PathsService),
+        crate::fixtures::contract::QuietKit,
+    )
+    .visit_roots(&files, &roots, |directory, targets| {
+        assert_eq!(targets, Vec::<RepoPath>::new());
+        visited.push(directory);
+    });
+    assert_eq!(visited, [path("app"), path("empty")]);
+    let explicit = Manifest {
+        lib: library("explicit.rs"),
+        ..Manifest::default()
+    };
+    let app = path("app");
+    let package = package("app");
+    let mut entries = crate::domain::paths::types::Asked::default();
+    assert_eq!(
+        TargetDiscovery::new(PathsService).library_of(&app, &explicit, &package, &mut entries),
+        Some(path("app/explicit.rs"))
+    );
+    assert_eq!(
+        TargetDiscovery::new(RestrictedPaths(PathsService)).library_of(
+            &app,
+            &explicit,
+            &package,
+            &mut entries
+        ),
+        None
+    );
     let mut actual = Vec::new();
     crate::target_batch(crate::fixtures::contract::QuietKit).visit_roots(
         &files,

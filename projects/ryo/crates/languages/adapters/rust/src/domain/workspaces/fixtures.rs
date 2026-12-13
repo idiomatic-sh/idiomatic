@@ -82,3 +82,18 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
         );
     }
 }
+
+/// Workspace with a member that brings in a second member via a path dependency.
+pub(crate) const PATH_MEMBER: Files = &[
+    ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n"),
+    (
+        "app/Cargo.toml",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { path = \"../helper\", optional = true }\n[target.'cfg( all( unix, target_pointer_width = \"64\" ) )'.dev-dependencies]\nhelper = { path = \"../helper\" }\n",
+    ),
+    ("app/src/lib.rs", ""),
+    (
+        "helper/Cargo.toml",
+        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
+    ),
+    ("helper/src/lib.rs", ""),
+];

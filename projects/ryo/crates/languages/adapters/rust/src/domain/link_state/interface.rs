@@ -2,14 +2,15 @@
 
 use crate::domain::packages::types::{Located, Packages};
 use crate::domain::paths::types::RepoPath;
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Operations provided by the `link_state` domain concept.
-pub(crate) trait LinkState {
+pub(crate) trait LinkState: Send + Sync {
     /// What the manifests declared, with the number of the file of each manifest they name.
     fn located_of(
         &self,
-        listed: &BTreeMap<RepoPath, ryo_language::FileId>,
-        packages: &Packages,
+        files: &[ryo_language::FilePath],
+        names: BTreeSet<RepoPath>,
+        packages: Packages,
     ) -> Located;
 }

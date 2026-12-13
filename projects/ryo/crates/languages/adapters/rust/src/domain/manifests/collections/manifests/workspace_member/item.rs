@@ -1,7 +1,5 @@
 //! The `workspace_member` relation of the language: each package a workspace holds.
 
-use crate::domain::link_state::interface::LinkState as _;
-use crate::domain::link_state::service::LinkStateService;
 use crate::domain::links::types::Linked;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
@@ -15,8 +13,8 @@ pub(crate) struct WorkspaceMemberItem;
 // A manifest Cargo refused declares nothing, so what it would have said is missing, unless it was refused as in no workspace,
 // which is what this relation says of it: no row; a manifest the run does not list is numbered after the files it lists.
 ryo_language::reads! {
-    WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, symbols, kit|
-    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService::new(kit).located_of(&input.derived.placement.listed, packages))) {
+    WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, symbols|
+    model located: Located = (input.derived.located.as_ref()) {
         each (&located.packages.refused) as refused {
             when identity(PackagesService.refused_membership(refused)) {
                 Analysis::Unanalyzed => {

@@ -12,7 +12,6 @@ type Fixture = &'static str;
 type Value = &'static str;
 type Failure = ();
 
-/// The rows of this part's cases.
 /// The production worker and its substitution control.
 #[derive(Clone, Copy)]
 enum Scenario {

@@ -1,7 +1,6 @@
 //! Contract for the `packages` domain concept.
 
 use crate::domain::dependencies::types::Dependency;
-use std::collections::BTreeMap;
 
 use super::errors::PackagesError;
 use super::types::{Analysis, Cause, Diagnosed, PackageRefusal};
@@ -91,13 +90,6 @@ pub(crate) trait ReadPackages {
         files: &[ryo_language::FilePath],
         packages: &super::types::Packages,
     ) -> Vec<RepoPath>;
-
-    /// The number of each manifest the packages name.
-    fn numbered(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &super::types::Packages,
-    ) -> BTreeMap<RepoPath, ryo_language::FileId>;
 
     /// Select supplied Cargo manifests in the caller's order.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;

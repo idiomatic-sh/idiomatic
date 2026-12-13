@@ -3,8 +3,6 @@
 
 use crate::domain::dependencies::interface::Dependencies as _;
 use crate::domain::dependencies::service::DependenciesService;
-use crate::domain::link_state::interface::LinkState as _;
-use crate::domain::link_state::service::LinkStateService;
 use crate::domain::links::types::Linked;
 use crate::domain::packages::interface::Packages as _;
 use crate::domain::packages::service::PackagesService;
@@ -18,8 +16,8 @@ pub(crate) struct PackageDependencyItem;
 // A manifest Cargo refused declares nothing, so what it would have said is missing; a package depended on that no workspace holds was
 // not read, so what it declares is missing too: that is said of its own manifest, whose rows they are.
 ryo_language::reads! {
-    PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols, kit|
-    model located: Located = (input.derived.packages.as_ref().map(|packages| LinkStateService::new(kit).located_of(&input.derived.placement.listed, packages))) {
+    PackageDependencyItem => ryo_language::PackageDependency, manifests(Linked) |input, symbols|
+    model located: Located = (input.derived.located.as_ref()) {
         each (&located.packages.refused) as refused {
             partial PackagesService.refusal_cause(refused).to_string() => ryo_language::Missing::Any;
         }

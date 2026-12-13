@@ -10,7 +10,7 @@ use ryo_language::{ByteSlice, FileId, Tree};
 /// Scenarios exercising `RustShapesService`.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Compare the selected syntax reader with the production worker.
+    /// Substitute the token decoder used by the syntax reader.
     Injected,
     /// Prepares shape classes for a clean syntax tree.
     CleanTree,

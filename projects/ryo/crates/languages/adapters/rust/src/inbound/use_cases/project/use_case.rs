@@ -5,6 +5,7 @@
 
 use crate::domain::conditions::interface::Batch as _;
 use crate::domain::language::constants::COUNT_JOBS;
+use crate::domain::link_state::interface::LinkState;
 use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     source_dependency::item::SourceDependencyItem,
@@ -147,16 +148,18 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(crate) struct ProjectContract<E> {
+pub(crate) struct ProjectContract<E, L> {
     /// Injected collaborator environment.
     env: E,
+    /// Assign stable manifest numbers for this project.
+    listing: L,
 }
 
-impl<E: ProjectPorts> ProjectContract<E> {
+impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
     /// Constructs `project` over its injected environment `env`.
     #[must_use = "discarding the returned value drops computed data"]
-    pub(crate) const fn new(env: E) -> Self {
-        Self { env }
+    pub(crate) const fn new(env: E, listing: L) -> Self {
+        Self { env, listing }
     }
 
     /// Runs `each` over `items` on the scheduler's worker pool, recording `rust.project.spread`.
@@ -191,11 +194,8 @@ impl<E: ProjectPorts> ProjectContract<E> {
         &self,
         request: &ProjectRequest<'_>,
         packages: &Packages,
+        IndexedProject { kept, owners }: &IndexedProject,
     ) -> Result<Linked, NotesError> {
-        let IndexedProject { kept, owners } =
-            self.env
-                .indexer()
-                .build(request.files, &packages.outputs, &packages.roots);
         let declared = self
             .spread(request.notes, &|_, raw| {
                 if <&[u8]>::from(*raw).is_empty() {
@@ -231,7 +231,7 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .collect::<Result<Vec<_>, NotesError>>()?;
         drop(names);
         let run = LinkRun {
-            kept: &kept,
+            kept,
             files: request.files,
             facts: &facts,
         };
@@ -241,12 +241,11 @@ impl<E: ProjectPorts> ProjectContract<E> {
             .map(|each| (each.directory, each.trees))
             .collect();
         let examined = self.spread(request.files, &|place, file| {
-            merger.examine(run, &owners, &trees, &externs, place, file)
+            merger.examine(run, owners, &trees, &externs, place, file)
         });
         let gaps = self.env.links().gaps_in(&trees);
         drop(trees);
         drop(externs);
-        drop(owners);
         Ok(merger.merged(run, gaps, examined))
     }
 
@@ -487,7 +486,7 @@ fn dedup_consulted(reads: Vec<ConsultedRead>) -> Vec<ProjectDependency> {
         .collect()
 }
 
-impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
+impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
 
@@ -549,11 +548,25 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
                 reason: ToolMessage::from(each.reason.0.to_string()),
             })
             .collect();
-        let mut derived = if self.env.selector().linking_of(request.wanted) == PathLinking::Asked {
-            self.linked(request, &packages)?
-        } else {
-            Linked::default()
-        };
+        // Each resolved model belongs to this request. The linked project writes only
+        // its wanted relations before dropping the model.
+        let link = self.env.selector().linking_of(request.wanted) == PathLinking::Asked;
+        let place = request
+            .wanted
+            .contains(&ryo_language::Relation::FilePackage);
+        let mut derived = Linked::default();
+        if link || place {
+            let index = self
+                .env
+                .indexer()
+                .build(request.files, &packages.outputs, &packages.roots);
+            if link {
+                derived = self.linked(request, &packages, &index)?;
+            }
+            if place {
+                derived.placement = self.env.merger().packaged_in(request.files, index);
+            }
+        }
         let unlisted = self
             .env
             .package_reader()
@@ -561,32 +574,25 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
             .into_iter()
             .map(|manifest| FilePath::from(manifest.0.into_string()))
             .collect();
-        if request.wanted.iter().any(|relation| {
-            matches!(
-                relation,
-                ryo_language::Relation::FilePackage
-                    | ryo_language::Relation::WorkspaceMember
-                    | ryo_language::Relation::PackageDependency
-            )
-        }) {
-            let listed = self.env.package_reader().numbered(request.files, &packages);
-            if request
-                .wanted
-                .contains(&ryo_language::Relation::FilePackage)
+        derived.located = Some(
+            if place
+                || request.wanted.iter().any(|relation| {
+                    matches!(
+                        relation,
+                        ryo_language::Relation::WorkspaceMember
+                            | ryo_language::Relation::PackageDependency
+                    )
+                })
             {
-                let indexed =
-                    self.env
-                        .indexer()
-                        .build(request.files, &packages.outputs, &packages.roots);
-                derived.placement =
-                    self.env
-                        .merger()
-                        .packaged_in(request.files, &packages, listed, indexed);
+                let names = self.env.package_reader().named_manifests(&packages);
+                self.listing.located_of(request.files, names, packages)
             } else {
-                derived.placement.listed = listed;
-            }
-        }
-        derived.packages = Some(packages);
+                crate::domain::packages::types::Located {
+                    packages,
+                    listed: BTreeMap::new(),
+                }
+            },
+        );
         Ok(Resolved {
             observed_entries: receipt,
             refused,
@@ -665,7 +671,9 @@ impl<E: ProjectPorts> ProjectUseCase for ProjectContract<E> {
 /// Compile each manifest dispatch against the Rust project model.
 pub(crate) struct RustManifests;
 
-impl<E: ProjectPorts> ryo_language::ManifestPlan<ProjectContract<E>> for RustManifests {
+impl<E: ProjectPorts, L: LinkState> ryo_language::ManifestPlan<ProjectContract<E, L>>
+    for RustManifests
+{
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;
     type ManifestDiagnostic = ManifestDiagnosticItem;

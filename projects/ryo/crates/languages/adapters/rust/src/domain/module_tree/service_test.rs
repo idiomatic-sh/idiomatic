@@ -167,7 +167,6 @@ fn a_module_loaded_in_a_cycle() -> Repository {
     )
 }
 
-/// The rows of this part's cases.
 /// The production worker and its substitution control.
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -292,90 +291,6 @@ fn succeeds() {
     });
 }
 
-/// Retain the repository layout but deny resolution of relative module paths.
-struct NoModules(crate::domain::paths::service::PathsService);
-
-use crate::domain::paths::types::{
-    Asked, Entry, EntryName, Height, Lying, Ownership, Relative, Settlement,
-};
-impl crate::domain::paths::interface::Paths for NoModules {
-    type Selector<I: ryo_language::Instruments> = crate::domain::paths::types::ProjectSelector<I>;
-    fn present<T>(&self, section: Section<T>) -> Option<T> {
-        self.0.present(section)
-    }
-
-    fn directory_of(&self, path: &RepoPath) -> RepoPath {
-        self.0.directory_of(path)
-    }
-
-    fn name_of(&self, path: &RepoPath) -> EntryName {
-        self.0.name_of(path)
-    }
-
-    fn join(&self, directory: &RepoPath, relative: &Relative) -> Option<RepoPath> {
-        self.0.join(directory, relative)
-    }
-
-    fn written(&self, directory: &RepoPath, relative: &Relative) -> RepoPath {
-        self.0.written(directory, relative)
-    }
-
-    fn manifest_in(&self, directory: &RepoPath) -> RepoPath {
-        self.0.manifest_in(directory)
-    }
-
-    fn within(&self, path: &RepoPath, directory: &RepoPath) -> Lying {
-        self.0.within(path, directory)
-    }
-
-    fn stem(&self, file: &RepoPath) -> EntryName {
-        self.0.stem(file)
-    }
-
-    fn owns_directory(&self, file: &RepoPath) -> Ownership {
-        self.0.owns_directory(file)
-    }
-
-    fn lexical_join(&self, _: &RepoPath, _: &Relative) -> Option<RepoPath> {
-        None
-    }
-
-    fn found_above(&self, directory: &RepoPath, height: Height, name: &EntryName) -> RepoPath {
-        self.0.found_above(directory, height, name)
-    }
-
-    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
-    where
-        K: Ord + Clone,
-        V: Clone,
-    {
-        self.0.told(asked, key, pending)
-    }
-
-    fn settlement_of<K, V>(&self, asked: &Asked<K, V>) -> Settlement
-    where
-        K: Ord,
-    {
-        self.0.settlement_of(asked)
-    }
-
-    fn entries_among(
-        &self,
-        files: &[ryo_language::FilePath],
-        supplied: &[ryo_language::ManifestFile],
-        directory: &RepoPath,
-    ) -> Vec<Entry> {
-        self.0.entries_among(files, supplied, directory)
-    }
-
-    fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, answer: impl FnMut(&K) -> V)
-    where
-        K: Ord,
-    {
-        self.0.fulfil(asked, answer);
-    }
-}
-
 fn directory_lookup_uses_the_module_workers_paths() -> Value {
     use crate::fixtures::contract::QuietKit;
     let ordinary = crate::domain::paths::service::PathsService;
@@ -387,8 +302,11 @@ fn directory_lookup_uses_the_module_workers_paths() -> Value {
     let lookup = |file: &RepoPath| (file == &root).then_some(&known);
     let complete =
         ModuleTreeService::new(ordinary, QuietKit).tree(&files, &package, &root, &lookup);
-    let missing = ModuleTreeService::new(NoModules(ordinary), QuietKit)
-        .tree(&files, &package, &root, &lookup);
+    let missing = ModuleTreeService::new(
+        crate::fixtures::project::RestrictedPaths(ordinary),
+        QuietKit,
+    )
+    .tree(&files, &package, &root, &lookup);
     assert!(complete.files.contains_key(&child));
     assert!(!missing.files.contains_key(&child));
     assert_eq!(missing.gaps.len(), 1);

@@ -10,8 +10,10 @@ use super::errors::PackagesError;
 
 use super::types::Packages;
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
+use crate::domain::link_state::interface::LinkState as _;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::workspaces::errors::WorkspacesError;
+use crate::domain::workspaces::fixtures::PATH_MEMBER;
 use crate::domain::workspaces::fixtures::{Files, answering};
 
 /// What a row of the cases asks of a repository.
@@ -60,21 +62,6 @@ const GLOB_MEMBERS: Files = &[
         "[package]\nname = \"old\"\nversion = \"0.1.0\"\n",
     ),
     ("crates/old/src/lib.rs", ""),
-];
-
-/// A package below the workspace that no pattern names is a member when a member depends on it by path.
-const PATH_MEMBER: Files = &[
-    ("Cargo.toml", "[workspace]\nmembers = [\"app\"]\n"),
-    (
-        "app/Cargo.toml",
-        "[package]\nname = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nhelper = { path = \"../helper\", optional = true }\n[target.'cfg( all( unix, target_pointer_width = \"64\" ) )'.dev-dependencies]\nhelper = { path = \"../helper\" }\n",
-    ),
-    ("app/src/lib.rs", ""),
-    (
-        "helper/Cargo.toml",
-        "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n",
-    ),
-    ("helper/src/lib.rs", ""),
 ];
 
 /// A dependency a member inherits from the workspace, under another name.
@@ -171,11 +158,15 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
         .iter()
         .map(|path| ryo_language::FilePath::from((*path).to_owned()))
         .collect();
-    let mut placed: Vec<(u32, String)> = reader
-        .numbered(&files, &packages)
-        .into_iter()
-        .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))
-        .collect();
+    let names = reader.named_manifests(&packages);
+    let mut placed: Vec<(u32, String)> = crate::domain::link_state::service::LinkStateService::new(
+        crate::fixtures::contract::QuietKit,
+    )
+    .located_of(&files, names, packages)
+    .listed
+    .into_iter()
+    .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))
+    .collect();
     placed.sort();
     let lines: Vec<String> = placed
         .into_iter()
@@ -477,29 +468,6 @@ fn discovery() -> Value {
     Box::leak(format!("{count} passes, {} members", packages.members.len()).into_boxed_str())
 }
 
-/// A source that reports no dependencies for any manifest.
-struct NoDeclarations;
-
-impl crate::domain::dependencies::interface::ReadDeclarations for NoDeclarations {
-    type Paths = ();
-    type Conditions = ();
-    fn new((): (), (): ()) -> Self {
-        Self
-    }
-    fn declared_of(
-        &self,
-        _directory: &RepoPath,
-        _manifest: &crate::domain::rust_targets::types::Manifest,
-        _shared: crate::domain::dependencies::types::Shared<'_>,
-        _platforms: &mut crate::domain::paths::types::Asked<
-            crate::domain::rust_targets::types::Platform,
-            crate::domain::conditions::types::PlatformCondition,
-        >,
-    ) -> Vec<crate::domain::dependencies::types::DeclaredDependency> {
-        Vec::new()
-    }
-}
-
 /// Read identical manifests twice, swapping the dependency source in the second reader.
 fn without_declarations() -> Value {
     let selected = crate::package_reader(crate::fixtures::contract::QuietKit);
@@ -510,7 +478,7 @@ fn without_declarations() -> Value {
         selected.paths,
         selected.workspaces,
         selected.targets,
-        NoDeclarations,
+        crate::fixtures::project::NoDeclarations,
     );
     let swapped = answering(PATH_MEMBER, |looking| reader.read(&manifests, looking));
     if !baseline.dependencies.is_empty()

@@ -8,7 +8,7 @@ use ryo_language::{ByteSlice, FileId, Tree};
 /// Scenarios exercising `FactExtractionService`.
 #[derive(Clone, Copy)]
 enum Scenario {
-    /// Compare the selected syntax reader with the production worker.
+    /// Substitute the token decoder used by the syntax reader.
     Injected,
     /// Extracts project notes from a module declaration tree.
     ModuleNote,

@@ -6,7 +6,6 @@ use ryo_language::{FilePath, Offset};
 
 use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleSpelling, Unfollowed};
 use crate::domain::package_index::types::ListIndex;
-use crate::domain::packages::types::PackageRefusal;
 use crate::domain::paths::types::RepoPath;
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
@@ -45,9 +44,9 @@ pub(crate) struct Linked {
     /// The file each of `gaps` is about, in the same order: `u32::MAX` when the file that declares the module is not listed.
     pub gap_files: Vec<ryo_language::FileId>,
     /// What the manifests declared, when the project has a manifest of the language: read once when the project was resolved.
-    pub packages: Option<crate::domain::packages::types::Packages>,
-    /// Manifest numbers and the requested file placements for static relation readers.
-    pub placement: Packaged,
+    pub located: Option<crate::domain::packages::types::Located>,
+    /// The requested file placements, in file order.
+    pub placement: Vec<Placed>,
 }
 
 /// A file and the package it belongs to.
@@ -57,17 +56,6 @@ pub(crate) struct Placed {
     pub place: ListIndex,
     /// The package's manifest, relative to the repository root.
     pub package: RepoPath,
-}
-
-/// What the manifests say about which package holds each file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Packaged {
-    /// The files that belong to a package, in the order of their places.
-    pub files: Vec<Placed>,
-    /// The manifests that could not be read: the files they would have held are missing.
-    pub refused: Vec<PackageRefusal>,
-    /// The number of the file of each manifest the packages name: its place among the files the run lists, or after them.
-    pub listed: BTreeMap<RepoPath, ryo_language::FileId>,
 }
 
 /// One dependency of a file on another, before the place of the target is known: the target and where the path is written.

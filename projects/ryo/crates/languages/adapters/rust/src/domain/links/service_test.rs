@@ -181,7 +181,6 @@ fn files_in_an_output_directory_belong_to_no_package() -> Repository {
     made
 }
 
-/// The rows of this part's cases.
 /// The production worker and its substitution control.
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -395,11 +394,10 @@ impl crate::domain::package_index::interface::PackageIndex for NoOwner {
 fn file_placement_uses_the_selected_ownership_index() -> Value {
     use crate::fixtures::contract::QuietKit;
     let files = ["p/Cargo.toml", "p/src/lib.rs"].map(|name| FilePath::from(name.to_owned()));
-    let packages = crate::domain::packages::types::Packages::default();
-    let indexed = || crate::package_index(QuietKit).build(&files, &[], &packages.roots);
+    let indexed = || crate::package_index(QuietKit).build(&files, &[], &BTreeMap::new());
     let worker = crate::link_merger(QuietKit);
-    let baseline = worker.packaged_in(&files, &packages, BTreeMap::new(), indexed());
-    assert_eq!(baseline.files.len(), 2);
+    let baseline = worker.packaged_in(&files, indexed());
+    assert_eq!(baseline.len(), 2);
     let swapped = super::types::LinkMerger::new(
         worker.paths,
         worker.dependencies,
@@ -408,7 +406,7 @@ fn file_placement_uses_the_selected_ownership_index() -> Value {
         worker.notes,
         worker.instruments,
     );
-    let changed = swapped.packaged_in(&files, &packages, BTreeMap::new(), indexed());
-    assert_eq!(changed.files.len(), 0);
+    let changed = swapped.packaged_in(&files, indexed());
+    assert_eq!(changed.len(), 0);
     "selected"
 }
