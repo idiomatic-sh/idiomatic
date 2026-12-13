@@ -31,7 +31,6 @@ use domain::model_resolution::service::ModelResolutionService;
 use domain::model_resolution::types::ResolutionBuilder;
 use domain::model_schedule::service::ModelScheduleService;
 use domain::model_view::types::ModelBuilder;
-use domain::qualification::interface::Qualification as _;
 use domain::string_annotations::interface::StringAnnotations;
 use domain::unresolved_names::interface::UnresolvedNames as _;
 pub use types::PythonPoint;
@@ -141,8 +140,7 @@ where
 {
     let symbols = domain::lexical_facts::types::LexicalSymbols {
         labels: names.batch(instruments.clone()),
-        builtins: domain::qualification::service::QualificationService
-            .writer(names.clone(), instruments.clone()),
+        builtins: domain::qualification::service::QualificationService,
         origins: domain::unresolved_names::service::UnresolvedNamesService
             .origins(instruments.clone()),
     };

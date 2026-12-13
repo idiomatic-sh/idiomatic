@@ -10,13 +10,12 @@ use crate::domain::model_flow::interface::FlowIndex as _;
 use crate::domain::model_names::interface::FindName;
 use crate::domain::model_resolution::interface::ResolveName;
 use crate::domain::node::interface::NodeIdentity;
-use crate::domain::relations::types::PythonFile;
 
 use crate::domain::model_view::types::QualifiedPath;
 
 use crate::domain::model_names::types::DottedText;
 
-use crate::domain::model_view::interface::{BuildModel, ModelView, SemanticsAccess};
+use crate::domain::model_view::interface::{ModelView, SemanticsAccess};
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 
 use ryo_language::{
@@ -214,7 +213,9 @@ impl<
                 stringify!(::),
                 stringify!(KeyedRowsService.binding_read_rows_of)
             )));
-        if let Some(read) = self.bindings.flow_read(file, ModelPart::ReadsByName, rows)
+        if let Some(read) = self
+            .bindings
+            .flow_read(file.semantics(ModelPart::ReadsByName), rows)
             && let Some(text) = key_text(words, key)
             && let Some(name) = self.names.find(&read.model.names, text)
         {
@@ -251,7 +252,7 @@ impl<
             )));
         if let Some(read) = self
             .bindings
-            .flow_read(file, ModelPart::ShadowsByBinding, rows)
+            .flow_read(file.semantics(ModelPart::ShadowsByBinding), rows)
             && let Some(binding) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
@@ -280,7 +281,9 @@ impl<
                 stringify!(::),
                 stringify!(KeyedRowsService.lookup_scope_rows_of)
             )));
-        if let Some(read) = self.bindings.flow_read(file, ModelPart::ReadsByNode, rows)
+        if let Some(read) = self
+            .bindings
+            .flow_read(file.semantics(ModelPart::ReadsByNode), rows)
             && let Some(reference) = self.nodes.keyed_place(read.file, read.tree, key)
         {
             self.bindings
@@ -294,13 +297,13 @@ impl<
 macro_rules! whole_rows {
     ($writer:ident; $( $method:ident => $row:ident; )*) => {
         $(
-            fn $method<K, M>(
+            fn $method<'v, K>(
                 &self,
-                file: &mut PythonFile<'_, K, M>,
-                words: &mut Dictionary<K>,
+                read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+                words: &mut Dictionary<impl ryo_language::Instruments>,
                 rows: &mut impl Rows<ryo_language::$row>,
-            ) where K: ryo_language::Instruments, M: BuildModel<Instruments = K> {
-                self.$writer.$method(file, words, rows);
+            ) where K: ryo_language::Instruments {
+                self.$writer.$method(read, words, rows);
             }
         )*
     };
@@ -309,12 +312,14 @@ macro_rules! whole_rows {
 impl<F: LexicalFacts, B, N, R, T, A, I> crate::domain::lexical_facts::interface::WriteLexicalFacts
     for KeyedRowsService<F, B, N, R, T, A, I>
 {
-    fn scope_rows<K, M>(&self, file: &mut PythonFile<'_, K, M>, rows: &mut impl Rows<ScopeRow>)
-    where
+    fn scope_rows<'v, K>(
+        &self,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        rows: &mut impl Rows<ScopeRow>,
+    ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
-        self.lexical.scope_rows(file, rows);
+        self.lexical.scope_rows(read, rows);
     }
     whole_rows! {
         lexical;

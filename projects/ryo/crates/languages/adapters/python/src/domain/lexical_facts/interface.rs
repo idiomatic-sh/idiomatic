@@ -2,10 +2,8 @@
 
 use super::types::NameProvenance;
 use crate::domain::model_names::types::{FactWords, NameCode};
-use crate::domain::model_view::interface::BuildModel;
 use crate::domain::model_view::types::QualifiedPath;
-use crate::domain::model_view::types::{ModelRead, SemanticModel};
-use crate::domain::relations::types::PythonFile;
+use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
 
 use ryo_language::{
     ByteSpan, DefinesRow, Dictionary, ImplicitSymbolRow, NodeId, Position, QualifiedNameRow,
@@ -73,58 +71,55 @@ pub(crate) trait QualifyName {
 /// Whole-file lexical relation writers.
 pub(crate) trait WriteLexicalFacts {
     /// Writes one row per scope.
-    fn scope_rows<K, M>(&self, file: &mut PythonFile<'_, K, M>, rows: &mut impl Rows<ScopeRow>)
-    where
-        K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>;
+    fn scope_rows<'v, K>(
+        &self,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        rows: &mut impl Rows<ScopeRow>,
+    ) where
+        K: ryo_language::Instruments;
 
     /// Writes one row per definition, in source order.
-    fn defines_rows<K, M>(
+    fn defines_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
-        K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>;
+        K: ryo_language::Instruments;
 
     /// Writes one row per name or attribute expression that is read or deleted and is not the object of an attribute that is read.
-    fn reference_rows<K, M>(
+    fn reference_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
-        K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>;
+        K: ryo_language::Instruments;
 
     /// Writes one row per name expression that is read and resolves to a definition of the file.
-    fn resolves_rows<K, M>(
+    fn resolves_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
-        K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>;
+        K: ryo_language::Instruments;
 
     /// Writes one row per name or attribute expression that is read.
-    fn qualified_name_rows<K, M>(
+    fn qualified_name_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
-        K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>;
+        K: ryo_language::Instruments;
 
     /// Writes the catalog of names the language supplies to every module: the same rows for every file, owned by its module.
-    fn implicit_symbol_rows<K, M>(
+    fn implicit_symbol_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
-        K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>;
+        K: ryo_language::Instruments;
 }

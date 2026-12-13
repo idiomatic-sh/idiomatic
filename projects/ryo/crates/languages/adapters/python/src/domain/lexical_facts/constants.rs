@@ -130,3 +130,7 @@ pub(crate) const MODULE_GLOBALS: &[CatalogName] = &[
         integer_from_le_bytes((14_i64).to_le_bytes()),
     ),
 ];
+
+/// Retain the original measurement identity of the versioned builtin inventory.
+pub(crate) const BUILTIN_ROWS_POINT: &str =
+    "ryo_python::domain::qualification::service::BuiltinWriter.builtin_rows";

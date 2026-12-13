@@ -45,6 +45,8 @@ struct ObservedNames {
     finds: Arc<AtomicUsize>,
     /// Name cells written through the selected dictionary policy.
     writes: Arc<AtomicUsize>,
+    /// Interning of one builtin emitted only by the versioned inventory.
+    abs: Arc<AtomicUsize>,
 }
 
 impl FindName for ObservedNames {
@@ -98,12 +100,49 @@ impl ModelNames for ObservedNames {
         known: &mut FixedWords,
         text: NameText<'static>,
     ) -> Symbol {
+        if <&str>::from(text) == "abs" {
+            let _before = self.abs.fetch_add(1, Ordering::Relaxed);
+        }
         ModelNamesService.fixed_word(words, known, text)
     }
 
     fn clear_words(&self, known: &mut FactWords) {
         ModelNamesService.clear_words(known);
     }
+}
+
+/// Builtins use the linked dictionary policy without requiring any semantic passes.
+fn check_selected_builtin() {
+    let names = ObservedNames::default();
+    let walk = crate::build_walk(
+        crate::settings::parser_settings::value::PythonParserSettings::default(),
+        QuietKit,
+        names.clone(),
+    );
+    with_parsed(&walk, "pass\n", |file| {
+        let before = file.built;
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &FrozenDictionary::default(),
+        );
+        let mut sink = ColumnSink::default();
+        let relation = Relation::ImplicitSymbol;
+        let answer = WalkFiles::new(&walk, &QuietKit).file_source(file).fill(
+            relation,
+            &whole_demand(relation),
+            &mut words,
+            &mut sink,
+        );
+        assert!(matches!(answer, FactAnswer::Answered(_)));
+        let abs = words.intern(TextBytes::from(b"abs".as_slice()));
+        let key = CellWord::from(u64::from(u32::from(abs)));
+        let Some(column) = sink.columns.first() else {
+            panic!("missing implicit symbol names");
+        };
+        assert_eq!(column.iter().filter(|cell| **cell == key).count(), 1);
+        assert_eq!(file.built, before);
+    });
+    assert_eq!(names.abs.load(Ordering::Relaxed), 1);
 }
 
 /// The same model name can have different word ids in different demand dictionaries.
@@ -195,6 +234,7 @@ fn subject(source: Input) -> usize {
 #[test]
 fn succeeds() {
     check_selected_names();
+    check_selected_builtin();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     viewed(
         &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),

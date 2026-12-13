@@ -15,8 +15,7 @@ use crate::domain::model_resolution::interface::ModelResolution;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeIdentity;
-use crate::domain::qualification::interface::WriteQualification;
-use crate::domain::relations::types::PythonFile;
+use crate::domain::qualification::interface::Qualification;
 use crate::domain::unresolved_names::interface::UnresolvedOrigins;
 
 use crate::domain::model_lexical::constants::MODULE;
@@ -28,7 +27,6 @@ use crate::domain::model_lexical::types::{
 };
 
 use crate::domain::model_names::types::{FactWords, NameCode, NameTable};
-use crate::domain::model_view::interface::{BuildModel, SemanticsAccess as _};
 use crate::domain::model_view::types::{ModelPart, ModelRead, SemanticModel};
 
 use crate::domain::qualification::constants::{
@@ -100,7 +98,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification,
+    Q: Qualification,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -254,7 +252,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification,
+    Q: Qualification,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > LexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -388,7 +386,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification,
+    Q: Qualification,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -451,15 +449,17 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification,
+    Q: Qualification,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
 {
-    fn scope_rows<K, M>(&self, file: &mut PythonFile<'_, K, M>, rows: &mut impl Rows<ScopeRow>)
-    where
+    fn scope_rows<'v, K>(
+        &self,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        rows: &mut impl Rows<ScopeRow>,
+    ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -468,7 +468,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.scope_rows)
             )));
-        let read = file.semantics(ModelPart::Lexical);
+        let read = read(ModelPart::Lexical);
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.scope_row(read, at) {
                 rows.write(row);
@@ -476,14 +476,13 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn defines_rows<K, M>(
+    fn defines_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -492,21 +491,20 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.defines_rows)
             )));
-        let read = file.semantics(ModelPart::Lexical);
+        let read = read(ModelPart::Lexical);
         let mut known = read.model.words.borrow_mut();
         for definition in &read.model.definitions.all {
             rows.write(self.defines_row(read, words, &mut known, definition));
         }
         self.instruments.leave(mark, &[]);
     }
-    fn reference_rows<K, M>(
+    fn reference_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -515,7 +513,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.reference_rows)
             )));
-        let read = file.semantics(ModelPart::Lexical);
+        let read = read(ModelPart::Lexical);
         let mut path = read.model.qualified_path.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             if let Some(row) = self.reference_row(read, words, &mut path, at) {
@@ -524,14 +522,13 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn resolves_rows<K, M>(
+    fn resolves_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ResolvesRow>,
     ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -540,7 +537,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.resolves_rows)
             )));
-        let read = file.semantics(ModelPart::Resolution);
+        let read = read(ModelPart::Resolution);
         let mut known = read.model.words.borrow_mut();
         for at in (0..u32::from(self.own_count(read))).map(Position::from) {
             let resolution = &self.resolution;
@@ -551,14 +548,13 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn qualified_name_rows<K, M>(
+    fn qualified_name_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<QualifiedNameRow>,
     ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -567,7 +563,7 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.qualified_name_rows)
             )));
-        let read = file.semantics(ModelPart::Resolution);
+        let read = read(ModelPart::Resolution);
         if read.syntax == ryo_language::SyntaxCompleteness::Incomplete {
             rows.partial(
                 ryo_language::ReportText::from(crate::domain::qualification::constants::INCOMPLETE),
@@ -605,14 +601,13 @@ impl<
         }
         self.instruments.leave(mark, &[]);
     }
-    fn implicit_symbol_rows<K, M>(
+    fn implicit_symbol_rows<'v, K>(
         &self,
-        file: &mut PythonFile<'_, K, M>,
-        words: &mut Dictionary<K>,
+        read: impl FnOnce(ModelPart) -> ModelRead<'v, K>,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ImplicitSymbolRow>,
     ) where
         K: ryo_language::Instruments,
-        M: BuildModel<Instruments = K>,
     {
         let mark = self
             .instruments
@@ -621,24 +616,26 @@ impl<
                 stringify!(::),
                 stringify!(LexicalWriter.implicit_symbol_rows)
             )));
-        let read = file.semantics(ModelPart::Nothing);
+        let read = read(ModelPart::Nothing);
         let scope = self.node(read, MODULE);
         let held = &mut read.model.words.borrow_mut().fixed;
         let builtin = self
             .names
             .fixed_word(words, held, NameText::from(implicit::BUILTIN));
-        self.symbols
-            .builtins
-            .builtin_rows(words, held, |name, since| {
-                rows.write(ImplicitSymbolRow {
-                    name,
-                    kind: builtin,
-                    scope,
-                    since_major: since.major,
-                    since_minor: since.minor,
-                    file: read.file,
-                });
+        let inventory = self
+            .instruments
+            .enter(ryo_language::PointName::from(implicit::BUILTIN_ROWS_POINT));
+        for entry in self.symbols.builtins.builtins() {
+            rows.write(ImplicitSymbolRow {
+                name: self.names.fixed_word(words, held, entry.name),
+                kind: builtin,
+                scope,
+                since_major: entry.since.major,
+                since_minor: entry.since.minor,
+                file: read.file,
             });
+        }
+        self.instruments.leave(inventory, &[]);
         let module_global =
             self.names
                 .fixed_word(words, held, NameText::from(implicit::MODULE_GLOBAL));

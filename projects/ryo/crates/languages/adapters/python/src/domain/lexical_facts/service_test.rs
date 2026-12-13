@@ -1,9 +1,24 @@
 //! Unit tests for the `lexical_facts` service.
 
+use super::interface::WriteLexicalFacts as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::fixtures::walking::{whole_demand, with_parsed};
-use ryo_language::{FactAnswer, FactSource as _, FileSources as _, Relation, WalkFiles};
+use crate::domain::model_view::interface::SemanticsAccess as _;
+use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
+use ryo_language::{FileId, Missing, ReportText, Rows, ScopeRow};
+
+/// Minimal row collector for `ScopeRow`.
+#[derive(Default)]
+struct ScopeSink(Vec<ScopeRow>);
+
+impl Rows<ScopeRow> for ScopeSink {
+    fn write(&mut self, row: ScopeRow) {
+        self.0.push(row);
+    }
+
+    fn partial(&mut self, _cause: ReportText<'_>, _missing: Missing) {}
+
+    fn partial_at(&mut self, _file: FileId, _cause: ReportText<'_>, _missing: Missing) {}
+}
 
 type Input = &'static str;
 type Value = usize;
@@ -27,23 +42,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Emits scope rows via `LexicalFactsService::scope_rows` and returns their count.
 fn subject(source: Input) -> usize {
-    let walk = crate::fixtures::contracts::walk();
+    let mut fixture = ModelFixture::new(&ryo_language::FileTreeFactory::new(
+        crate::fixtures::contract::QuietKit,
+    ));
     let mut count = 0_usize;
-    with_parsed(&walk, source, |file| {
-        let mut words = ryo_language::Dictionaries::layer(
-            &ryo_language::DictionaryFactory::new(QuietKit),
-            &ryo_language::FrozenDictionary::default(),
-        );
-        let mut sink = ColumnSink::default();
-        let relation = Relation::Scope;
-        let answer = WalkFiles::new(&walk, &QuietKit).file_source(file).fill(
-            relation,
-            &whole_demand(relation),
-            &mut words,
-            &mut sink,
-        );
-        assert!(matches!(answer, FactAnswer::Answered(_)));
-        count = sink.columns.first().map_or(0, Vec::len);
+    viewed(&mut fixture, source, FileId::from(0_u32), &mut |view| {
+        let mut sink = ScopeSink::default();
+        crate::lexical_facts(
+            crate::domain::model_names::service::ModelNamesService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .scope_rows(|part| view.semantics(part), &mut sink);
+        count = sink.0.len();
     });
     count
 }
