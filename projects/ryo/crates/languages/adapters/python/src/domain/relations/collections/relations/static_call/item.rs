@@ -5,7 +5,7 @@ use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeLookup as _;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::node_categories::interface::NodeCategories as _;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;

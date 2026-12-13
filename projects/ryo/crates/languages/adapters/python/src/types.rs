@@ -54,7 +54,15 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Sync
         + 'static;
     /// Project syntax rows for relation items.
-    type Nodes: crate::domain::node::interface::Node + Send + Sync + 'static;
+    type Nodes: crate::domain::node::interface::NodeLookup
+        + crate::domain::node::interface::NodeRows
+        + crate::domain::node::interface::NodeWords
+        + crate::domain::node::interface::IndexNodes
+        + crate::domain::node::interface::NodeIdentity
+        + crate::domain::node::interface::NodePositions
+        + Send
+        + Sync
+        + 'static;
     /// Read expression children using the provider's category policy.
     type Children: crate::domain::node_categories::interface::NodeCategories + Send + Sync + 'static;
     /// Build the typed index once per file.

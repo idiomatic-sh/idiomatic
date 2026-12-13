@@ -202,12 +202,9 @@ fn positional_role(
     element: Kind,
     what: Category,
 ) -> Field {
-    let Kind::Node(parent_node) = parent_kind else {
-        return Field::None;
-    };
     if matches!(
-        parent_node,
-        Node::SourceFile | Node::ItemList | Node::AssocItemList | Node::ExternItemList
+        parent_kind,
+        Kind::Node(Node::SourceFile | Node::ItemList | Node::AssocItemList | Node::ExternItemList)
     ) {
         return match what {
             Category::Item => Field::Items,
@@ -218,29 +215,29 @@ fn positional_role(
             | Category::Other => Field::None,
         };
     }
-    if parent_node == Node::StmtList {
+    if parent_kind == Kind::Node(Node::StmtList) {
         return match what {
             Category::Expression if closing(tree, at) == Closing::Last => Field::TailExpr,
             Category::Statement | Category::Item | Category::Expression => Field::Statements,
             Category::Pattern | Category::Type | Category::Other => Field::None,
         };
     }
-    if parent_node == Node::BinExpr && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::BinExpr) && what == Category::Expression {
         return match nodes_before(tree, at) {
             Precedence::Alone => Field::Lhs,
             Precedence::Preceded => Field::Rhs,
         };
     }
-    if parent_node == Node::IndexExpr && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::IndexExpr) && what == Category::Expression {
         return match nodes_before(tree, at) {
             Precedence::Alone => Field::Base,
             Precedence::Preceded => Field::Index,
         };
     }
-    if parent_node == Node::MethodCallExpr && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::MethodCallExpr) && what == Category::Expression {
         return Field::Receiver;
     }
-    if parent_node == Node::LetStmt {
+    if parent_kind == Kind::Node(Node::LetStmt) {
         return match what {
             Category::Pattern => Field::Pat,
             Category::Type => Field::Ty,
@@ -248,8 +245,10 @@ fn positional_role(
             Category::Item | Category::Statement | Category::Other => Field::None,
         };
     }
-    if matches!(parent_node, Node::RangeExpr | Node::RangePat) && what != Category::Other {
-        let marker = if parent_node == Node::RangeExpr
+    if matches!(parent_kind, Kind::Node(Node::RangeExpr | Node::RangePat))
+        && what != Category::Other
+    {
+        let marker = if parent_kind == Kind::Node(Node::RangeExpr)
             && after(tree, at, Kind::Token(Token::Dot2)) == Following::After
         {
             Following::After
@@ -262,18 +261,18 @@ fn positional_role(
             Field::Start
         };
     }
-    branch_role(tree, at, parent_node, element, what)
+    branch_role(tree, at, parent_kind, element, what)
 }
 
 /// The role of an element under a branch or loop construct.
 fn branch_role(
     tree: &impl FieldTree,
     at: Position,
-    parent_node: Node,
+    parent_kind: Kind,
     element: Kind,
     what: Category,
 ) -> Field {
-    if parent_node == Node::IfExpr {
+    if parent_kind == Kind::Node(Node::IfExpr) {
         return match what {
             Category::Expression
                 if after(tree, at, Kind::Token(Token::ElseKw)) == Following::After =>
@@ -289,17 +288,17 @@ fn branch_role(
             | Category::Other => Field::None,
         };
     }
-    if parent_node == Node::WhileExpr && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::WhileExpr) && what == Category::Expression {
         return if closing(tree, at) == Closing::Last {
             Field::LoopBody
         } else {
             Field::Condition
         };
     }
-    if parent_node == Node::LoopExpr && element == Kind::Node(Node::BlockExpr) {
+    if parent_kind == Kind::Node(Node::LoopExpr) && element == Kind::Node(Node::BlockExpr) {
         return Field::LoopBody;
     }
-    if parent_node == Node::ForExpr {
+    if parent_kind == Kind::Node(Node::ForExpr) {
         return match what {
             Category::Pattern => Field::Pat,
             Category::Expression if closing(tree, at) == Closing::Last => Field::LoopBody,
@@ -307,10 +306,10 @@ fn branch_role(
             Category::Type | Category::Item | Category::Statement | Category::Other => Field::None,
         };
     }
-    if parent_node == Node::MatchExpr && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::MatchExpr) && what == Category::Expression {
         return Field::Expr;
     }
-    if parent_node == Node::MatchArm {
+    if parent_kind == Kind::Node(Node::MatchArm) {
         return match what {
             Category::Pattern => Field::Pat,
             Category::Expression => Field::Expr,
@@ -323,24 +322,24 @@ fn branch_role(
             }
         };
     }
-    if parent_node == Node::MatchArmList && element == Kind::Node(Node::MatchArm) {
+    if parent_kind == Kind::Node(Node::MatchArmList) && element == Kind::Node(Node::MatchArm) {
         return Field::Arms;
     }
-    if parent_node == Node::MatchGuard && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::MatchGuard) && what == Category::Expression {
         return Field::Condition;
     }
-    member_role(tree, at, parent_node, element, what)
+    member_role(tree, at, parent_kind, element, what)
 }
 
 /// The role of an element under a construct that lists members.
 fn member_role(
     tree: &impl FieldTree,
     at: Position,
-    parent_node: Node,
+    parent_kind: Kind,
     element: Kind,
     what: Category,
 ) -> Field {
-    if parent_node == Node::RecordExprFieldList {
+    if parent_kind == Kind::Node(Node::RecordExprFieldList) {
         if element == Kind::Node(Node::RecordExprField) {
             return Field::Fields;
         }
@@ -350,45 +349,54 @@ fn member_role(
             Field::None
         };
     }
-    if parent_node == Node::RecordFieldList && element == Kind::Node(Node::RecordField) {
+    if parent_kind == Kind::Node(Node::RecordFieldList) && element == Kind::Node(Node::RecordField)
+    {
         return Field::Fields;
     }
-    if parent_node == Node::TupleFieldList && element == Kind::Node(Node::TupleField) {
+    if parent_kind == Kind::Node(Node::TupleFieldList) && element == Kind::Node(Node::TupleField) {
         return Field::Fields;
     }
-    if parent_node == Node::RecordPatFieldList && element == Kind::Node(Node::RecordPatField) {
+    if parent_kind == Kind::Node(Node::RecordPatFieldList)
+        && element == Kind::Node(Node::RecordPatField)
+    {
         return Field::Fields;
     }
-    if parent_node == Node::VariantList && element == Kind::Node(Node::Variant) {
+    if parent_kind == Kind::Node(Node::VariantList) && element == Kind::Node(Node::Variant) {
         return Field::Variants;
     }
     if matches!(
-        parent_node,
-        Node::TupleExpr | Node::ArrayExpr | Node::TuplePat | Node::TupleType | Node::TupleStructPat
+        parent_kind,
+        Kind::Node(
+            Node::TupleExpr
+                | Node::ArrayExpr
+                | Node::TuplePat
+                | Node::TupleType
+                | Node::TupleStructPat
+        )
     ) && what != Category::Other
     {
         return Field::Fields;
     }
-    declaration_role(tree, at, parent_node, element, what)
+    declaration_role(tree, at, parent_kind, element, what)
 }
 
 /// The role of an element under an argument, parameter, generic list, or declaration.
 fn declaration_role(
     tree: &impl FieldTree,
     at: Position,
-    parent_node: Node,
+    parent_kind: Kind,
     element: Kind,
     what: Category,
 ) -> Field {
-    if parent_node == Node::ArgList && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::ArgList) && what == Category::Expression {
         return Field::Args;
     }
-    if parent_node == Node::ParamList
+    if parent_kind == Kind::Node(Node::ParamList)
         && matches!(element, Kind::Node(Node::Param | Node::SelfParam))
     {
         return Field::Params;
     }
-    if parent_node == Node::GenericParamList
+    if parent_kind == Kind::Node(Node::GenericParamList)
         && matches!(
             element,
             Kind::Node(Node::TypeParam | Node::ConstParam | Node::LifetimeParam)
@@ -396,7 +404,7 @@ fn declaration_role(
     {
         return Field::Params;
     }
-    if parent_node == Node::GenericArgList
+    if parent_kind == Kind::Node(Node::GenericArgList)
         && matches!(
             element,
             Kind::Node(Node::TypeArg | Node::ConstArg | Node::LifetimeArg | Node::AssocTypeArg)
@@ -404,16 +412,16 @@ fn declaration_role(
     {
         return Field::Args;
     }
-    if parent_node == Node::WhereClause && element == Kind::Node(Node::WherePred) {
+    if parent_kind == Kind::Node(Node::WhereClause) && element == Kind::Node(Node::WherePred) {
         return Field::Predicates;
     }
-    if parent_node == Node::TypeBoundList && element == Kind::Node(Node::TypeBound) {
+    if parent_kind == Kind::Node(Node::TypeBoundList) && element == Kind::Node(Node::TypeBound) {
         return Field::Bounds;
     }
-    if parent_node == Node::Fn && element == Kind::Node(Node::BlockExpr) {
+    if parent_kind == Kind::Node(Node::Fn) && element == Kind::Node(Node::BlockExpr) {
         return Field::Body;
     }
-    if matches!(parent_node, Node::Const | Node::Static) {
+    if matches!(parent_kind, Kind::Node(Node::Const | Node::Static)) {
         return match what {
             Category::Type => Field::Ty,
             Category::Expression => Field::Body,
@@ -422,20 +430,20 @@ fn declaration_role(
             }
         };
     }
-    if parent_node == Node::ClosureExpr && what == Category::Expression {
+    if parent_kind == Kind::Node(Node::ClosureExpr) && what == Category::Expression {
         return Field::Body;
     }
-    if parent_node == Node::MacroDef && element == Kind::Node(Node::TokenTree) {
+    if parent_kind == Kind::Node(Node::MacroDef) && element == Kind::Node(Node::TokenTree) {
         return if nodes_before_of_kind(tree, at, Kind::Node(Node::TokenTree)) == Precedence::Alone {
             Field::Args
         } else {
             Field::Body
         };
     }
-    if parent_node == Node::MacroRules && element == Kind::Node(Node::TokenTree) {
+    if parent_kind == Kind::Node(Node::MacroRules) && element == Kind::Node(Node::TokenTree) {
         return Field::Body;
     }
-    if parent_node == Node::Impl && what == Category::Type {
+    if parent_kind == Kind::Node(Node::Impl) && what == Category::Type {
         return if after(tree, at, Kind::Token(Token::ForKw)) == Following::After
             || !tree
                 .children(tree.parent(at))
@@ -446,10 +454,10 @@ fn declaration_role(
             Field::Trait
         };
     }
-    if parent_node == Node::TypeParam && what == Category::Type {
+    if parent_kind == Kind::Node(Node::TypeParam) && what == Category::Type {
         return Field::DefaultType;
     }
-    if parent_node == Node::ConstParam {
+    if parent_kind == Kind::Node(Node::ConstParam) {
         if element == Kind::Node(Node::ConstArg) {
             return Field::DefaultVal;
         }
@@ -459,70 +467,78 @@ fn declaration_role(
             Field::None
         };
     }
-    binding_role(parent_node, element, what)
+    binding_role(parent_kind, element, what)
 }
 
 /// The role of an element under a parameter, field, pattern, unary expression, or path.
-fn binding_role(parent_node: Node, element: Kind, what: Category) -> Field {
+fn binding_role(parent_kind: Kind, element: Kind, what: Category) -> Field {
     if matches!(
-        parent_node,
-        Node::Param
-            | Node::SelfParam
-            | Node::RecordField
-            | Node::TupleField
-            | Node::TypeAlias
-            | Node::CastExpr
-            | Node::RefType
-            | Node::PtrType
-            | Node::SliceType
-            | Node::ArrayType
-            | Node::ParenType
+        parent_kind,
+        Kind::Node(
+            Node::Param
+                | Node::SelfParam
+                | Node::RecordField
+                | Node::TupleField
+                | Node::TypeAlias
+                | Node::CastExpr
+                | Node::RefType
+                | Node::PtrType
+                | Node::SliceType
+                | Node::ArrayType
+                | Node::ParenType
+        )
     ) && what == Category::Type
     {
         return Field::Ty;
     }
     if matches!(
-        parent_node,
-        Node::Param | Node::RecordPatField | Node::RefPat | Node::BoxPat | Node::ParenPat
+        parent_kind,
+        Kind::Node(
+            Node::Param | Node::RecordPatField | Node::RefPat | Node::BoxPat | Node::ParenPat
+        )
     ) && what == Category::Pattern
     {
         return Field::Pat;
     }
     if matches!(
-        parent_node,
-        Node::Variant
-            | Node::RecordExprField
-            | Node::FieldExpr
-            | Node::CallExpr
-            | Node::PrefixExpr
-            | Node::RefExpr
-            | Node::TryExpr
-            | Node::AwaitExpr
-            | Node::CastExpr
-            | Node::ParenExpr
-            | Node::ReturnExpr
-            | Node::BreakExpr
-            | Node::ExprStmt
+        parent_kind,
+        Kind::Node(
+            Node::Variant
+                | Node::RecordExprField
+                | Node::FieldExpr
+                | Node::CallExpr
+                | Node::PrefixExpr
+                | Node::RefExpr
+                | Node::TryExpr
+                | Node::AwaitExpr
+                | Node::CastExpr
+                | Node::ParenExpr
+                | Node::ReturnExpr
+                | Node::BreakExpr
+                | Node::ExprStmt
+        )
     ) && what == Category::Expression
     {
         return Field::Expr;
     }
     if matches!(
-        parent_node,
-        Node::PathExpr
-            | Node::PathType
-            | Node::PathPat
-            | Node::TupleStructPat
-            | Node::RecordPat
-            | Node::RecordExpr
-            | Node::MacroCall
-            | Node::PathMeta
-            | Node::UseTree
+        parent_kind,
+        Kind::Node(
+            Node::PathExpr
+                | Node::PathType
+                | Node::PathPat
+                | Node::TupleStructPat
+                | Node::RecordPat
+                | Node::RecordExpr
+                | Node::MacroCall
+                | Node::PathMeta
+                | Node::UseTree
+        )
     ) && element == Kind::Node(Node::Path)
     {
         return Field::Path;
     }
-    if parent_node == Node::Path && element == Kind::Node(Node::Path) {
+    if parent_kind == Kind::Node(Node::Path) && element == Kind::Node(Node::Path) {
         return Field::Qualifier;
     }
     Field::None

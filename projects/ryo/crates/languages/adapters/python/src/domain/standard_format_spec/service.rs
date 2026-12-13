@@ -51,7 +51,10 @@ impl<I: ryo_language::Instruments, N, F, L, W, U> StandardFormatSpecService<I, N
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::Node,
+    N: crate::domain::node::interface::NodeLookup
+        + crate::domain::node::interface::NodeRows
+        + crate::domain::node::interface::NodeWords
+        + crate::domain::node::interface::IndexNodes,
     F: crate::domain::spec_facts::interface::SpecFacts,
     L: crate::domain::literal_facts::interface::LiteralValues,
     W: crate::domain::model_names::interface::ModelNames,
@@ -183,7 +186,10 @@ impl<
 
 impl<
     I: ryo_language::Instruments,
-    N: crate::domain::node::interface::Node,
+    N: crate::domain::node::interface::NodeLookup
+        + crate::domain::node::interface::NodeRows
+        + crate::domain::node::interface::NodeWords
+        + crate::domain::node::interface::IndexNodes,
     F: crate::domain::spec_facts::interface::SpecFacts,
     L: crate::domain::literal_facts::interface::LiteralValues,
     W: crate::domain::model_names::interface::ModelNames,

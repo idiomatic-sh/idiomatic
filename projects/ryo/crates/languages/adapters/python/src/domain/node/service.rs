@@ -99,23 +99,6 @@ impl NodeIdentity for NodeService {
 
 impl Node for NodeService {
     type Writer<I: ryo_language::Instruments> = super::types::IdentifierWriter<I, Self>;
-    fn keyed_node(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        key: CellWord,
-    ) -> Option<Position> {
-        self.keyed_id(file.file, key)
-            .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len())
-    }
-
-    fn node_at<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Option<AnyNodeRef<'f>> {
-        file.nodes.get(usize::from(self.index_of(id))).copied()
-    }
-
     #[cfg(test)]
     fn typed_nodes<'f, K>(
         &self,
@@ -170,19 +153,6 @@ impl Node for NodeService {
         } else {
             Field::None
         }
-    }
-
-    fn scope_id(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        scope_of: &[Position],
-        id: Position,
-    ) -> Position {
-        self.place_of_id(file.tree, id)
-            .and_then(|place| scope_of.get(usize::from(self.index_of(place))))
-            .map_or(Position::from(0_u32), |&place| {
-                self.table_id(file.tree.segments, place)
-            })
     }
 
     fn visit_element<'a, V>(&self, visitor: &mut V, element: &'a InterpolatedStringElement)
@@ -490,5 +460,37 @@ impl super::interface::NodeRange for NodeService {
             },
             |segment| segment.root,
         )
+    }
+}
+
+impl super::interface::NodeLookup for NodeService {
+    fn keyed_node(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: CellWord,
+    ) -> Option<Position> {
+        self.keyed_id(file.file, key)
+            .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len())
+    }
+
+    fn node_at<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>> {
+        file.nodes.get(usize::from(self.index_of(id))).copied()
+    }
+
+    fn scope_id(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        scope_of: &[Position],
+        id: Position,
+    ) -> Position {
+        self.place_of_id(file.tree, id)
+            .and_then(|place| scope_of.get(usize::from(self.index_of(place))))
+            .map_or(Position::from(0_u32), |&place| {
+                self.table_id(file.tree.segments, place)
+            })
     }
 }

@@ -1,6 +1,6 @@
 //! The `function` relation of the language: every `def`, async or not, at any depth, methods included; a lambda is no function.
 
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeLookup as _;
 use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 

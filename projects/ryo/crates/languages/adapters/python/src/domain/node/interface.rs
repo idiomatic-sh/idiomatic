@@ -23,26 +23,11 @@ pub(crate) trait Node:
     + NodeWords
     + SemanticNodes
     + NodeRange
+    + NodeLookup
     + IndexAst
 {
     /// Worker bound at provider construction.
     type Writer<I: ryo_language::Instruments>: WriteNode;
-
-    /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn keyed_node(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        key: CellWord,
-    ) -> Option<Position>;
-
-    /// The typed node of a syntax node id; none for a token and for an id the file does not have.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn node_at<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Option<AnyNodeRef<'f>>;
 
     /// The syntax nodes of the file, in id order.
     #[cfg(test)]
@@ -57,15 +42,6 @@ pub(crate) trait Node:
     /// interpolation's conversion, the dots of a relative import and the `async` of a comprehension. Every other token fills none.
     #[must_use = "returns a value that should be used by the caller"]
     fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field;
-
-    /// The scope the node `id` is evaluated in, as a table id: the model's `scope_of` over the place the id numbers, the module when
-    /// the model holds none.
-    fn scope_id(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        scope_of: &[Position],
-        id: Position,
-    ) -> Position;
 
     /// Visits an element of an f-string or a t-string as the library does, with an interpolation's
     /// format spec entered as the `JoinedStr` node it represents.
@@ -220,4 +196,32 @@ pub(crate) trait NodeRange {
     /// The id after the last element of the file's own tree: its nodes, then its tokens. The embedded segments follow.
     #[must_use = "returns a value that should be used by the caller"]
     fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position;
+}
+
+/// Read typed syntax entries and their enclosing scopes.
+pub(crate) trait NodeLookup {
+    /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn keyed_node(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        key: CellWord,
+    ) -> Option<Position>;
+
+    /// The typed node of a syntax node id; none for a token and for an id the file does not have.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn node_at<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>>;
+
+    /// The scope the node `id` is evaluated in, as a table id: the model's `scope_of` over the place the id numbers, the module when
+    /// the model holds none.
+    fn scope_id(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        scope_of: &[Position],
+        id: Position,
+    ) -> Position;
 }

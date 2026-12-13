@@ -5,7 +5,7 @@ use crate::domain::literal_facts::interface::LiteralValues as _;
 
 use crate::domain::model_view::interface::BuildModel as _;
 
-use crate::domain::node::interface::{Node as _, NodeIdentity as _};
+use crate::domain::node::interface::{NodeIdentity as _, NodeLookup as _};
 use crate::domain::node::interface::{NodePositions as _, NodeRows as _};
 use crate::domain::node_categories::interface::NodeCategories as _;
 use crate::domain::nodes::types::Node;
