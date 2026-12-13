@@ -25,6 +25,35 @@ const FILES: [&str; 7] = [
     "src/b.rs",
 ];
 
+/// Discover providers from the actual registry so a newly linked walk must also
+/// record its nested vocabulary work on the kit supplied by the CLI.
+#[test]
+fn every_registered_walk_records_its_vocabulary_on_the_root_kit() {
+    let kit = instrumentation::recording::Recorder::default();
+    let registered = LanguageRegistry::new(kit.clone())
+        .connect()
+        .expect("link every registered walk");
+    let snapshot = kit.snapshot().expect("balanced vocabulary measurements");
+    let calls = |point: &str| {
+        snapshot
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get(point))
+            .map(|entry| entry.calls)
+            .sum::<u64>()
+    };
+    assert!(!registered.languages.0.is_empty());
+    assert_eq!(
+        calls("language.vocabulary"),
+        u64::try_from(registered.languages.0.len()).expect("provider count fits u64"),
+    );
+    for language in &registered.languages.0 {
+        let name: &str = language.name().as_ref();
+        let point = format!("ryo_{name}::domain::syntax::service::kind_names");
+        assert_eq!(calls(&point), 1, "root recorder did not see one {point}");
+    }
+}
+
 /// `query run` does not enter the directories the linked languages declare.
 #[test]
 fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
