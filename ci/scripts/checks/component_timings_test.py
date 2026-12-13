@@ -319,6 +319,32 @@ def test_old_dispatch_api_is_unpriced(tmp_path):
     assert timings.reference_verifier(tmp_path) is None
 
 
+@pytest.mark.parametrize("calls", [None, 0, 1, 2, 3])
+@pytest.mark.parametrize("destination", [FIXTURE, "moved/case.toml"])
+def test_surviving_outer_clock_does_not_hide_a_removed_inner_point(
+    tmp_path, monkeypatch, calls, capsys, destination
+):
+    def inventory(root, *_):
+        before = root.parents[1].name == "base"
+        count = 2 if before else calls
+        points = (("outer", 1),) + ((("inner", count),) if count is not None else ())
+        case = replace(CAPTURE, single_point="outer", point_calls=points)
+        path = FIXTURE if before else destination
+        return {"pkg": ({}, tmp_path, {"probe": {path: case}})}
+
+    monkeypatch.setattr(timings, "inventory", inventory)
+    monkeypatch.setattr(timings, "build_binary", lambda *_: "binary")
+    monkeypatch.setattr(timings, "reference_verifier", lambda *_: object())
+    monkeypatch.setattr(timings, "compare", lambda *_: False)
+    status = timings.run(tmp_path / "base", tmp_path / "head", tmp_path, None, None)
+    diagnostic = capsys.readouterr().err
+    if calls:
+        assert status == 0 and not diagnostic
+    else:
+        assert status == 1
+        assert f"UNPRICED pkg/probe/{destination} point.inner calls=2" in diagnostic
+
+
 @pytest.mark.parametrize(
     "loss", ["changed", "retired", "package", "protocol", "boundary"]
 )

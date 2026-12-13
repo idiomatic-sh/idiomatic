@@ -380,6 +380,18 @@ def run(reference, candidate, target, package_name, selected):
                         f"UNPRICED {label}/{source}: lost baseline comparison"
                     )
                     lost = True
+                    continue
+                # A cheaper algorithm can call a point less often. Removing
+                # its last observation loses coverage even if the outer clock survives.
+                name = pairs[source]
+                observed = dict(fixtures[1][name].point_calls)
+                for point, calls in old_fixtures[source].point_calls:
+                    if calls > 0 and observed.get(point, 0) <= 0:
+                        report_failure(
+                            f"UNPRICED {label}/{name} point.{point} calls={calls}: "
+                            "lost baseline point"
+                        )
+                        lost = True
             if not names:
                 continue
             sample = partial(

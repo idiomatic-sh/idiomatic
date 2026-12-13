@@ -4,6 +4,18 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Complete regression measurements
+
+[Worker attribution](https://github.com/idiomatic-sh/idiomatic/pull/818) is published. The timing check now fails when an inner point disappears even if its enclosing operation can still be compared. Moving a capture preserves that obligation. A changed positive call count is allowed, though that point is only timed against an equivalent workload.
+
+The allocation tool requires six distinct DHAT observations with one unsigned value for each of the two counters. Missing or duplicate counters fail before the tool emits BMF. All 55 focused tests and repository checks passed. The six engine suites reported zero regressions and zero unseeded metrics locally. Eight tighter values on ARM are local observations only. The baseline and 5% threshold remain unchanged pending comparable runner evidence. There is no performance claim in this batch.
+
+| Requirement before production migration | Verified locally | Outstanding |
+|---|---|---|
+| Shared behavior | All discovered outbound adapter and fake tests run the same checker. | Verify concrete collection subjects and general service and inbound coverage. |
+| Runtime attribution | Whole-query recordings on JSON and measured component replay reports. | Prove coverage of the remaining roles, useful lazy fills, heap and exclusive time. |
+| Regression protection | Negative checks for lost timing points and incomplete allocation records. | Confirm remote jobs and extend the evidence beyond the six engine allocation cases. |
+
 ### Worker attribution in the standalone runner
 
 [Outbound contracts](https://github.com/idiomatic-sh/idiomatic/pull/817) are published. The title check passed on the second [#816 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49177984969). Product jobs remain separate.
