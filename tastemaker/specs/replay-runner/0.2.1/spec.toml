@@ -12,6 +12,8 @@ templates = [
   { alias = "instrumentation-replay", template = "role", file = "benches/instrumentation.rs", description = "Run the production Off adapter with the frozen Django span.", params = { declaration = "struct SpanReplay;" } },
   { alias = "arguments", template = "role", file = "src/arguments.rs", description = "Decode the package bench command line into workload selection and sampling controls.", params = { declaration = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}" } },
   { alias = "artifacts", file = "src/artifacts.rs", template = "role", description = "Represent verified captures and independently recorded counts.", params = { declaration = "pub(crate) struct RecordedOperation(pub String);" } },
+  { alias = "answer-audit", template = "role", file = "src/audit.rs", description = "Challenge the verifier with a changed answer after restoring the recorded reference.", params = { declaration = "pub(crate) fn challenge<C>(capture: &Capture, baseline: &C::Expected) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit>, {}" } },
+  { alias = "answer-audit-proof", template = "role", file = "src/audit_test.rs", description = "Reject a verifier that only checks the number of values.", params = { declaration = "#[test] fn length_only_comparison_accepts_the_mutation_and_fails_the_audit() {}" } },
   { alias = "capture", template = "role", file = "src/capture.rs", description = "Read-only handle to the verified capture.", params = { declaration = "pub struct Capture(Artifacts);" } },
   { alias = "protocol", template = "role", file = "src/case.rs", description = "Every released domain replay contract requires the actual measurement trait.", params = { declaration = "pub trait ReplayCase<I: Instruments> {}" } },
   { alias = "clock", template = "role", file = "src/collector.rs", description = "Monotonic wall and current-thread CPU intervals.", params = { declaration = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }" } },
@@ -64,6 +66,8 @@ given.files."runner/benches/archive/process.rs" = "pub(super) fn claim(path: &Pa
 given.files."runner/benches/instrumentation.rs" = "struct SpanReplay;"
 given.files."runner/src/arguments.rs" = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}"
 given.files."runner/src/artifacts.rs" = "pub(crate) struct RecordedOperation(pub String);"
+given.files."runner/src/audit.rs" = "pub(crate) fn challenge<C>(capture: &Capture, baseline: &C::Expected) -> Result<String, ReplayError> where C: ReplayCase<RecordingKit>, {}"
+given.files."runner/src/audit_test.rs" = "#[test] fn length_only_comparison_accepts_the_mutation_and_fails_the_audit() {}"
 given.files."runner/src/capture.rs" = "pub struct Capture(Artifacts);"
 given.files."runner/src/case.rs" = "pub trait ReplayCase<I: Instruments> {}"
 given.files."runner/src/collector.rs" = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }"
@@ -105,3 +109,14 @@ scenario = "A new source role requires an updated inventory."
 given.files.'runner/src/other.rs' = 'pub fn new_role() {}'
 then.only = ["idiomatic.arch/replay-runner#closed"]
 then.findings = [{ rule = "replay-runner#closed", path = "runner/src/other.rs" }]
+
+[[scenarios]]
+id = "wrong-audit-roles"
+scenario = "A placeholder cannot replace the verifier challenge or its regression test."
+given.files.'runner/src/audit.rs' = 'pub(crate) fn unrelated() {}'
+given.files.'runner/src/audit_test.rs' = '#[test] fn unrelated() {}'
+then.only = ["idiomatic.arch/replay-runner/role(answer-audit)#template", "idiomatic.arch/replay-runner/role(answer-audit-proof)#template"]
+then.findings = [
+  { rule = "idiomatic.arch/replay-runner/role(answer-audit)#template", path = "runner/src/audit.rs" },
+  { rule = "idiomatic.arch/replay-runner/role(answer-audit-proof)#template", path = "runner/src/audit_test.rs" },
+]
