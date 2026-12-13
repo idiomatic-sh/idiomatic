@@ -138,7 +138,7 @@ fn file_buffers_keep_their_tables_on_the_worker() {
     assert_eq!(*threads.lock().unwrap(), [caller]);
     let observed = recorder.snapshot().unwrap();
     assert_eq!(
-        observed.threads[&caller].points["ryo_operators::run::service::open"].calls,
+        observed.threads[&caller].points["operators.worker.open"].calls,
         1
     );
 }

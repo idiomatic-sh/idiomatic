@@ -228,6 +228,7 @@ impl From<OperatorsPoint> for PointName {
             OperatorsPoint::PrepareStep(name) => PrepareStepPoint::Step(name).into(),
             OperatorsPoint::Bind(function) => BindPoint::Function(function).into(),
             OperatorsPoint::Shape => const { point_literal(b"operators.catalog.shape") },
+            OperatorsPoint::WorkerOpen => const { point_literal(b"operators.worker.open") },
             OperatorsPoint::Run => const { point_literal(b"operators.run") },
             OperatorsPoint::Stop => const { point_literal(b"operators.stop") },
             OperatorsPoint::Fill => const { point_literal(b"operators.fill") },

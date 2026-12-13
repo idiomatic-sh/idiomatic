@@ -324,6 +324,8 @@ pub use crate::run::concepts::resources::types::{
 /// Closed set of measurement points emitted by the operators crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum OperatorsPoint {
+    /// Opening the run-local frame and its selected store.
+    WorkerOpen,
     /// Around one `prepare` call.
     Prepare,
     /// Preparing one operator step.

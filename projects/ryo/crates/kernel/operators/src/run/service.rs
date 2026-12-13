@@ -49,7 +49,7 @@ impl<F: StoreFactory, I: Instruments> WorkerFactory for WorkerStores<F, I> {
     fn open(&self, share: WorkerShare) -> FileBuffers<Self::Store> {
         let start = self
             .instruments
-            .enter(concat!(module_path!(), "::open").into());
+            .enter(crate::run::types::OperatorsPoint::WorkerOpen.into());
         let store = self.worker(share);
         let buffers = FileBuffers::from(super::types::WorkerStorage {
             store,
