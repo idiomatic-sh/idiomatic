@@ -1010,7 +1010,7 @@ impl std::io::Write for FailedOutput {
 
 /// The command distinguishes downstream closure from a real output failure in both modes.
 fn query_run_preserves_output_errors() {
-    use super::schemas::RunSchemaError;
+    use super::schemas::RunSchemaError as RunRefusal;
     use std::io::ErrorKind;
 
     let request = RunRequest {
@@ -1035,10 +1035,10 @@ fn query_run_preserves_output_errors() {
         };
         assert!(matches!(
             fail(ErrorKind::BrokenPipe),
-            RunSchemaError::OutputClosed
+            RunRefusal::OutputClosed
         ));
         assert!(
-            matches!(fail(ErrorKind::StorageFull), RunSchemaError::Output(reason) if reason == "refused report")
+            matches!(fail(ErrorKind::StorageFull), RunRefusal::Output(reason) if reason == "refused report")
         );
     }
 }
