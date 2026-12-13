@@ -14,21 +14,37 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`ff539c450`](https://github.com/idiomatic-sh/idiomatic/commit/ff539c450) has **1,661 findings across 14 crates**. Against `65f51e531`, 135 findings cleared and no new findings appeared. The baseline had 5,158 findings. The zero-finding gate remains closed.
+The workspace scan at [`9420b9963`](https://github.com/idiomatic-sh/idiomatic/commit/9420b9963) has **1,627 findings across 13 crates**. Against `ff539c450`, 34 findings cleared and no new findings appeared. The baseline had 5,158 findings. The zero-finding gate remains closed.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 60 | 730 | 1,243 |
-| component-construction-at-root | 30 | 1,732 | 103 |
-| concrete-service-implementation | 14 | 85 | 169 |
-| no-collaborator-params | 4 | 225 | 0 |
-| service-constructor-kit | 13 | 148 | 26 |
-| no-operation-dependency-params | 5 | 191 | 0 |
-| role-construction-at-root | 2 | 127 | 59 |
-| no-ignored-port-params | 7 | 10 | 53 |
+| service-operations-on-traits | 22 | 752 | 1,221 |
+| component-construction-at-root | 4 | 1,736 | 99 |
+| concrete-service-implementation | 5 | 90 | 164 |
+| no-collaborator-params | 0 | 225 | 0 |
+| service-constructor-kit | 3 | 151 | 23 |
+| no-operation-dependency-params | 0 | 191 | 0 |
+| role-construction-at-root | 0 | 127 | 59 |
+| no-ignored-port-params | 0 | 10 | 53 |
 | provider-fill-receivers | 0 | 25 | 0 |
 | no-unwrap-or-default | 0 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
+
+### Python providers and operator selection at `9420b9963`
+
+| Changed crate | Before | After | Removed |
+|---|---:|---:|---:|
+| kernel/operators | 419 | 402 | 17 |
+| languages/adapters/python | 17 | 0 | 17 |
+
+- All nine language adapters have zero findings. The shared language interface has 217. Next, tackle provider construction around the numbered walk and project links, then verify both routes again. The workspace gate still blocks profiling.
+- Python binds one walk for a file and one project reader for project facts. Standalone linking and registration each build the pair once. The same recorder suite exercises both paths, including malformed manifests. In a disposable checkout at `a281687b4`, replacing the registered recorder broke the walk nesting assertion. Giving only its project a fresh recorder produced zero manifest entries instead of one. Both tests passed after restoring the original recorder.
+- A substitute manifest reader supplies custom names and a dependency receipt. Whole and keyed constant requests share the decision to reuse a pass, including after refused storage. Node projections use the injected cell codec and labels. Both grammar and adapter timing stay opt-in on each decoded string.
+- General select planning and scanning now use the configured implementation. Substitution tests check the selected rows, failures, paired phases and reach. Specialized band, ordering and native bucket eligibility remain separate. The injection contract is crate-private, so the roots can choose an exported service and alternate test implementations live inside the operators crate.
+- The first migration scans found new module cycles, disconnected contracts and ambiguous uses of `Node`. The projection contract now has a distinct name. The identifier recording point retains its historical identity. The intermediate scan at `a281687b4` still had one new inline-literal finding. No lint was disabled.
+- Local verification passed formatting, strict workspace Clippy, 2,547 library tests, 30 compile cases, 17 language contracts, 24 engine contracts and 1,799 replay captures with wrong-answer controls. The 1,791 output contracts on #807 remain covered. The component checks passed 45 engine operations, 106 operator operations, 35 language operations, seven operator workflows and four language workflows. The Python package passed 107 unit tests, seven integration tests and one doctest.
+- [#807](https://github.com/idiomatic-sh/idiomatic/pull/807) is the published stack tip. Screen planning and result interfaces cleared 20 findings against #806, down to 4,510 on that branch. The integration checkpoint includes additional changes awaiting focused PRs. Claude Opus reviewed the screen, selection and Python changes.
+- At 2026-12-13 12:36 UTC the 73 linked GitHub heads had 33 passing, 38 failing and 2 pending. [#805](https://github.com/idiomatic-sh/idiomatic/actions/runs/49105492154) failed the timing gate on Django query rows and SDK validation dispatch. This identifies the measured paths. Attribution remains open. Keep thresholds intact and resolve failures before claiming performance gains.
 
 ### Provider wiring and exact screen decisions at `ff539c450`
 
