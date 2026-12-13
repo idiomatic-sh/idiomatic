@@ -97,6 +97,8 @@ where
     X: ProjectContext + Send + Sync,
     F: Files + Send + Sync,
 {
+    /// Registration selects these readers once with the provider's kit.
+    /// The shared interface's kit parameter cannot replace them per request.
     type Worker<Kit: ryo_language::Instruments> = M::Readers;
     type Derived = Linked;
     type PerFile = NoPerFileProject;

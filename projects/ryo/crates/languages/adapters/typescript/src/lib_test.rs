@@ -647,22 +647,49 @@ fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
     }
 }
 
+struct ProjectProbe<'a>(&'a WorkerTrace);
+
+impl LanguageRegistration<WorkerTrace> for ProjectProbe<'_> {
+    type Registered = ();
+
+    fn register<W, P, D>(
+        &mut self,
+        _: LanguageName,
+        _: LanguageBuild,
+        _: NumberedWalk<W, WorkerTrace, D>,
+        project: P,
+    ) where
+        W: WalkUseCase<Instruments = WorkerTrace>,
+        D: ryo_language::Dictionaries<Instruments = WorkerTrace>,
+        P: ProjectEngine + 'static,
+    {
+        assert_project_measurements(self.0, &project);
+    }
+}
+
 #[test]
-fn linked_project_measures_selected_workers_only_when_requested() {
-    use ryo_language::{ProjectFileRows, Relation, Symbols};
+fn both_roots_measure_selected_project_workers_only_when_requested() {
     let trace = WorkerTrace::default();
     let connection = crate::linked(trace.clone()).expect("link TypeScript");
+    assert_project_measurements(&trace, connection.project());
+    let registered = WorkerTrace::default();
+    crate::register(
+        registered.clone(),
+        ryo_language::DictionaryFactory::new(registered.clone()),
+        &mut ProjectProbe(&registered),
+    )
+    .expect("register TypeScript");
+}
+
+fn assert_project_measurements(trace: &WorkerTrace, project: &(impl ProjectEngine + ?Sized)) {
+    use ryo_language::{ProjectFileRows, Relation, Symbols};
     trace.assert_complete();
     for relation in [Relation::PackageDependency, Relation::SourceDependency] {
         let owned =
             crate::fixtures::projects::request(crate::fixtures::projects::IMPORTS, vec![relation]);
         let mut rows = ProjectFileRows::default();
         let result = owned
-            .with_request(|request| {
-                connection
-                    .project()
-                    .project(request, &mut Symbols::default(), &mut rows)
-            })
+            .with_request(|request| project.project(request, &mut Symbols::default(), &mut rows))
             .expect("resolve project");
         assert_eq!(result.refused, []);
         assert_ne!(rows, ProjectFileRows::default());

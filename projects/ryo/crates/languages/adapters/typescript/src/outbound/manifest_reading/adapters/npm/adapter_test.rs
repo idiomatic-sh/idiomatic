@@ -170,18 +170,22 @@ fn succeeds() {
             requirements,
         )
         .into_resolver();
-        assert_eq!(shared_resolver.resolved(&mut packages.clone()), []);
+        let mut sibling = packages.clone();
+        assert_eq!(shared_resolver.resolved(&mut sibling), []);
         packages.entries.first_mut().expect("catalog root").manifest =
             ManifestPath("package.json".into());
         let rejected = resolver.resolved(&mut packages);
         assert!(rejected.is_empty(), "{rejected:?}");
-        let dependency = packages
-            .entries
-            .last()
-            .and_then(|each| each.declared.requirements.first())
-            .expect("dependency requirement");
-        assert_eq!(dependency.spec.0.as_ref(), "1.2.3");
-        assert_eq!(dependency.written_catalog.0.as_ref(), "catalog:");
+        for resolved in [&sibling, &packages] {
+            let dependency = resolved
+                .entries
+                .last()
+                .and_then(|each| each.declared.requirements.first())
+                .expect("dependency requirement");
+            assert_eq!(dependency.spec.0.as_ref(), "1.2.3");
+            assert_eq!(dependency.written_catalog.0.as_ref(), "catalog:");
+            assert_eq!(dependency.catalog, None);
+        }
         Ok(())
     });
 }

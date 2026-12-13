@@ -119,7 +119,8 @@ pub(crate) fn packages() -> crate::domain::packages::service::PackagesService<
 }
 
 /// Catalog policy bound to the fixture's package operations.
-pub(crate) fn catalogs() -> impl crate::domain::catalogs::interface::Catalogs + Clone {
+pub(crate) fn catalogs()
+-> impl crate::domain::catalogs::interface::Catalogs<Resolver: Send + Sync> + Clone {
     crate::domain::catalogs::service::CatalogsService::new(
         contract::QuietKit,
         packages(),

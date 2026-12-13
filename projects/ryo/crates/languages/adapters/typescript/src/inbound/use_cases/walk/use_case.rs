@@ -149,6 +149,8 @@ pub(crate) struct TypeScriptScratch<P> {
     pub(crate) syntax: P,
 }
 
+/// Clears only the walk and parser buffers. File boundaries must call
+/// `WalkUseCase::reset_after_file` so the selected model also clears its indexes.
 impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
     fn reset_after_file(&mut self) {
         clear_and_shrink_walk_buffers(&mut self.walk);
