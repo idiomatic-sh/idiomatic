@@ -5,8 +5,8 @@
 use instrumentation::Instruments;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
-    FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
-    LanguagePort as _, LanguagePortService, Languages, NumberedWalk, ProjectEngine,
+    FixedNamesError, LanguageBuild, LanguageConnection, LanguageName, LanguagePort as _,
+    LanguagePortService, LanguageRegistration, Languages, NumberedWalk, ProjectEngine,
 };
 use std::sync::Arc;
 
