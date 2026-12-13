@@ -22,7 +22,7 @@ use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
 use crate::domain::wiring::types::{
-    SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
+    SdkCheckEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
 };
 use core::marker::PhantomData;
 use instrumentation::{
@@ -46,7 +46,7 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
     RunService, StopsService,
 };
-use ryo_plan::lower::service::LowerParts;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_plan::{BindingNumber, LowerService};
@@ -727,7 +727,7 @@ where
     type Refusal = SharedRefusal<Rf>;
     type Scheduler = S;
     type Memory = Mem;
-    type Headings = SdkHeadings<K>;
+    type Headings = RunHeadings<K>;
     type Instruments = K;
 }
 
@@ -1388,7 +1388,7 @@ where
     /// Missing-contribution resolver for cross-file collection.
     missing: F,
     /// Pre-built headings resolver or named-declaration conflict message.
-    headings: Result<SdkHeadings<K>, Message>,
+    headings: Result<RunHeadings<K>, Message>,
     /// Shared memory port probed once per `run` call.
     memory_port: SharedMemory<M>,
     /// Registration factories retained for per-run cross-file execution.
@@ -1609,3 +1609,44 @@ where
         kit,
     )
 }
+
+/// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
+#[derive(Debug)]
+pub(super) struct SdkLowerEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Expand = ryo_plan::ExpansionService<
+        CatalogService,
+        OperatorCatalogService<K>,
+        ryo_plan::ArgumentsService<K>,
+        ryo_plan::OperatorsService<
+            ryo_plan::ArgumentsService<K>,
+            ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
+            ryo_plan::TextOpsService<
+                ryo_plan::ArgumentsService<K>,
+                ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
+                K,
+            >,
+            K,
+        >,
+        K,
+    >;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
+    type Typing = ryo_plan::TypingService<
+        CatalogReader<CatalogService, K>,
+        DescriptionReader<DescriptionService, K>,
+        VocabularyReader<K>,
+        K,
+    >;
+    type Passes = PassesService<K>;
+    type Partition = PartitionService<K>;
+    type Instruments = K;
+}
+
+/// Heading checks share the same checker and lowering graph as the run.
+type RunHeadings<K> = SdkHeadings<
+    SharedCheck<CheckService<SdkCheckEnv<K>>>,
+    SharedLower<LowerService<SdkLowerEnv<K>>>,
+>;

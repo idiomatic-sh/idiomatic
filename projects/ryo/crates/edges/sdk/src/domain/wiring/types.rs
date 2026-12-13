@@ -1,17 +1,11 @@
-//! Shared static environments (`SdkSyntaxEnv`, `SdkCheckEnv`, `SdkLowerEnv`) and zero-erasure
+//! Shared static environments (`SdkSyntaxEnv`, `SdkCheckEnv`) and zero-erasure
 //! shared wrappers for SDK query composition.
 
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use ryo_operators::{CompareService, OperatorCatalogService};
-use ryo_plan::lower::service::LowerEnv;
-use ryo_plan::partition::service::PartitionService;
-use ryo_plan::passes::service::PassesService;
+use ryo_operators::OperatorCatalogService;
 use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
-use ryo_relations::catalog::service::CatalogReader;
-use ryo_relations::description::service::DescriptionReader;
-use ryo_relations::terms::service::VocabularyReader;
-use ryo_relations::{CatalogService, DescriptionService, KindVocabularies};
+use ryo_relations::{CatalogService, KindVocabularies};
 use ryo_ryoql::check::service::CheckEnv;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
@@ -136,40 +130,5 @@ impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
     type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
-    type Instruments = K;
-}
-
-/// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
-#[derive(Debug)]
-pub(crate) struct SdkLowerEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<K>;
-    type Expand = ryo_plan::ExpansionService<
-        CatalogService,
-        OperatorCatalogService<K>,
-        ryo_plan::ArgumentsService<K>,
-        ryo_plan::OperatorsService<
-            ryo_plan::ArgumentsService<K>,
-            ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
-            ryo_plan::TextOpsService<
-                ryo_plan::ArgumentsService<K>,
-                ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
-                K,
-            >,
-            K,
-        >,
-        K,
-    >;
-    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
-    type Typing = ryo_plan::TypingService<
-        CatalogReader<CatalogService, K>,
-        DescriptionReader<DescriptionService, K>,
-        VocabularyReader<K>,
-        K,
-    >;
-    type Passes = PassesService<K>;
-    type Partition = PartitionService<K>;
     type Instruments = K;
 }

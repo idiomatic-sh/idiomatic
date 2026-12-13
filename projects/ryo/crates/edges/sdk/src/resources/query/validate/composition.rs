@@ -3,7 +3,7 @@
 
 use super::types::{MeasuredValidation, Validator};
 use crate::domain::language::types::LanguageRegistrations;
-use crate::domain::wiring::types::{SdkLowerEnv, SharedSyntax};
+use crate::domain::wiring::types::SharedSyntax;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
 use ryo_language::{LanguagePortService, Languages};
@@ -11,7 +11,7 @@ use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
 use ryo_plan::LowerService;
-use ryo_plan::lower::service::LowerParts;
+use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
 use ryo_relations::catalog::service::CatalogReader;
@@ -185,4 +185,39 @@ where
 #[must_use = "inspect or format the returned catalog spelling"]
 pub(super) fn build_operator_word(name: OperatorName) -> OperatorWord<'static> {
     OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InstrumentsOff).word(name)
+}
+
+/// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.
+#[derive(Debug)]
+struct SdkLowerEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> LowerEnv for SdkLowerEnv<K> {
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Expand = ryo_plan::ExpansionService<
+        CatalogService,
+        OperatorCatalogService<K>,
+        ryo_plan::ArgumentsService<K>,
+        ryo_plan::OperatorsService<
+            ryo_plan::ArgumentsService<K>,
+            ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
+            ryo_plan::TextOpsService<
+                ryo_plan::ArgumentsService<K>,
+                ryo_plan::ParsersService<ryo_plan::ArgumentsService<K>, K>,
+                K,
+            >,
+            K,
+        >,
+        K,
+    >;
+    type KindCheck = ryo_plan::KindCheckService<CatalogService, CompareService<K>, K>;
+    type Typing = ryo_plan::TypingService<
+        CatalogReader<CatalogService, K>,
+        DescriptionReader<DescriptionService, K>,
+        VocabularyReader<K>,
+        K,
+    >;
+    type Passes = PassesService<K>;
+    type Partition = PartitionService<K>;
+    type Instruments = K;
 }
