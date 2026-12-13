@@ -72,3 +72,172 @@ pub(crate) fn fake_walk()
         },
     }
 }
+
+use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::model::types::WordBuffer;
+use crate::domain::syntax::types::{Kind, Leaf};
+use crate::domain::syntax_reading::interface::SyntaxReading;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::types::{NameMark, WordSink};
+use ryo_language::{
+    Dictionary, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
+};
+
+/// Keep token children visible to name decoding while hiding AST child nodes.
+#[derive(Clone, Copy)]
+pub(crate) struct TokenChildrenOnly;
+
+impl SyntaxReading for TokenChildrenOnly {
+    type Numbers<'i, I: Instruments + 'i> = <SyntaxReadingService as SyntaxReading>::Numbers<'i, I>;
+    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
+    where
+        I: Instruments,
+    {
+        SyntaxReadingService.numbers(instruments)
+    }
+
+    fn word_sink<'w, K>(
+        &self,
+        words: &'w mut Dictionary<K>,
+        built: &'w mut WordBuffer,
+    ) -> WordSink<'w, K>
+    where
+        K: Instruments,
+    {
+        SyntaxReadingService.word_sink(words, built)
+    }
+
+    fn kind_bits(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> KindBits {
+        SyntaxReadingService.kind_bits(file, at)
+    }
+
+    fn kind(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Kind {
+        SyntaxReadingService.kind(file, at)
+    }
+
+    fn is_token(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Leaf {
+        SyntaxReadingService.is_token(file, at)
+    }
+
+    fn parent(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Position {
+        SyntaxReadingService.parent(file, at)
+    }
+
+    fn children<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_, impl Instruments>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        SyntaxReadingService
+            .children(file, at)
+            .filter(move |child| !matches!(SyntaxReadingService.kind(file, *child), Kind::Node(_)))
+    }
+
+    fn start_of(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Offset {
+        SyntaxReadingService.start_of(file, at)
+    }
+
+    fn end_of(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Offset {
+        SyntaxReadingService.end_of(file, at)
+    }
+
+    fn decoded_of<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_, impl Instruments>,
+        at: Position,
+    ) -> Option<NameText<'a>> {
+        SyntaxReadingService.decoded_of(file, at)
+    }
+
+    fn property_of<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_, impl Instruments>,
+        at: Position,
+        property: PropertyId,
+    ) -> Option<NameText<'a>> {
+        SyntaxReadingService.property_of(file, at, property)
+    }
+
+    fn last(&self, file: &TypeScriptFile<'_, impl Instruments>, at: Position) -> Position {
+        SyntaxReadingService.last(file, at)
+    }
+
+    fn positions<'a>(
+        &self,
+        file: &'a TypeScriptFile<'_, impl Instruments>,
+    ) -> impl Iterator<Item = Position> + 'a {
+        SyntaxReadingService.positions(file)
+    }
+
+    fn written<'a>(
+        &self,
+        file: &TypeScriptFile<'a, impl Instruments>,
+        at: Position,
+    ) -> NameText<'a> {
+        SyntaxReadingService.written(file, at)
+    }
+
+    fn spelling(
+        &self,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut WordSink<'_, impl Instruments>,
+        at: Position,
+    ) -> Symbol {
+        SyntaxReadingService.spelling(file, words, at)
+    }
+
+    fn kind_symbol(
+        &self,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut WordSink<'_, impl Instruments>,
+        at: Position,
+    ) -> Symbol {
+        SyntaxReadingService.kind_symbol(file, words, at)
+    }
+
+    fn parameter_kind(
+        &self,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        at: Position,
+    ) -> ParameterKind {
+        SyntaxReadingService.parameter_kind(file, at)
+    }
+
+    fn derived(&self, words: &mut WordSink<'_, impl Instruments>, text: NameText<'_>) -> Symbol {
+        SyntaxReadingService.derived(words, text)
+    }
+
+    fn text_of<'a>(
+        &self,
+        words: &'a WordSink<'_, impl Instruments>,
+        symbol: Symbol,
+    ) -> Option<NameText<'a>> {
+        SyntaxReadingService.text_of(words, symbol)
+    }
+
+    fn begin_name(&self, words: &mut WordSink<'_, impl Instruments>) -> NameMark {
+        SyntaxReadingService.begin_name(words)
+    }
+
+    fn push_text(&self, words: &mut WordSink<'_, impl Instruments>, text: NameText<'_>) {
+        SyntaxReadingService.push_text(words, text);
+    }
+
+    fn push_span(
+        &self,
+        words: &mut WordSink<'_, impl Instruments>,
+        source: ByteSlice<'_>,
+        start: Offset,
+        end: Offset,
+    ) {
+        SyntaxReadingService.push_span(words, source, start, end);
+    }
+
+    fn push_name(&self, words: &mut WordSink<'_, impl Instruments>, symbol: Symbol) {
+        SyntaxReadingService.push_name(words, symbol);
+    }
+
+    fn end_name(&self, words: &mut WordSink<'_, impl Instruments>, from: NameMark) -> Symbol {
+        SyntaxReadingService.end_name(words, from)
+    }
+}

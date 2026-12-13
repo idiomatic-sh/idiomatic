@@ -48,7 +48,7 @@ fn redeclaration_of(
 pub(crate) struct BindingsService<'i, I, N> {
     /// Kit borrowed from the current worker.
     instruments: &'i I,
-    /// Name operations selected by the walk.
+    /// Name operations selected at the provider root.
     names: &'i N,
 }
 

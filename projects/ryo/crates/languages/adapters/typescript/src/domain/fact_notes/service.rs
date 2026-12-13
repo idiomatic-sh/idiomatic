@@ -1,4 +1,4 @@
-//! Implementation of `FactNotes`: extracts per-file import notes and identifies specifier string literals.
+//! Extract per-file import notes through the name reader selected at the provider root.
 
 use super::interface::ExtractNote;
 use super::types::{ImportNote, ImportSpelling, Note, Specifier};

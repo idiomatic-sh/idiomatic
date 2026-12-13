@@ -1,4 +1,4 @@
-//! Contract for extracting per-file module specifier notes and classifying import specifier literals.
+//! Contract for extracting per-file module import notes.
 
 use super::types::Note;
 use crate::domain::file_view::types::TypeScriptFile;

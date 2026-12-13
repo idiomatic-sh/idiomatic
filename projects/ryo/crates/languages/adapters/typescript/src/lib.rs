@@ -194,7 +194,7 @@ where
     domain::numbered_fields::service::NumberedFieldsService::new(instruments, placing, holding)
 }
 
-/// Select the name and binding readers shared by project notes and relation filling.
+/// Bind the name reader shared by project notes and relation filling.
 fn name_facts<I>(instruments: I) -> impl domain::name_facts::interface::NameFacts + Clone
 where
     I: Instruments,

@@ -27,7 +27,7 @@ use ryo_language::{KeyWordPush, Keys as _, KeysService, NO_FIELD, NameText, Posi
 pub(crate) struct ExpressionShapesService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
-    /// Name operations selected by the walk.
+    /// Name operations selected at the provider root.
     names: &'i N,
 }
 

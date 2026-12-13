@@ -1,19 +1,19 @@
 //! Unit tests for the `walk` use case over fake ports and lazy-pass isolation over a counting spy.
 
-use super::fixtures::fake_walk;
+use super::fixtures::{TokenChildrenOnly, fake_walk};
 use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::{FileView, OpenFile};
+use crate::domain::file_view::interface::{FileView as _, OpenFile};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{
-    FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptFile,
-    TypeScriptWalk,
+    FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
 };
-use crate::domain::syntax::types::{Dialect, Kind, Stretch};
+use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::outbound::notes::fixtures::fake::NotesFake;
+use crate::outbound::notes::factory::postcard;
+use crate::outbound::notes::interface::NotesPort as _;
 use crate::outbound::syntax::factory::oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
@@ -39,7 +39,7 @@ enum Given {
     WalkDeclined(&'static str),
     /// Walks TypeScript source through `CountingSyntax` and fills the given relations.
     LazyProbe(&'static str, &'static [Relation]),
-    /// Compare normal name projection with the selected reader hiding all declarations.
+    /// Compare parameters and import notes with and without child nodes in the name reader.
     SelectedNames,
     /// Verifies every declared `SourceWords` column's emitted identifiers appear in TypeScript's token words.
     SourceWordsDeclaredColumns,
@@ -65,7 +65,7 @@ enum Outcome {
         /// Whether every requested relation returned at least one row.
         all_non_empty: bool,
     },
-    /// Parameter row counts with the production and substituted file views.
+    /// Parameter row counts with normal and token-only child traversal.
     ParameterCounts(usize, usize),
     /// Every declared `SourceWords` column's emitted identifiers matched raw token words.
     SourceWordsVerified,
@@ -377,25 +377,44 @@ fn subject(given: Input) -> Result<Value, Failure> {
             )?;
             Ok(Outcome::Recognized(Recognition::Reads))
         }
-        Given::LazyProbe(source, relations) => {
-            probe_lazy_walk(source, relations, crate::name_facts(QuietKit))
-                .map(|(outcome, _)| outcome)
-        }
+        Given::LazyProbe(source, relations) => probe_lazy_walk(
+            source,
+            relations,
+            crate::name_facts(QuietKit),
+            NoteRequest::Unwanted,
+        )
+        .map(|(outcome, _)| outcome),
         Given::SelectedNames => {
-            let source = "function identity(value: string) { return value; }";
-            let relations = &[Relation::Parameter];
-            let (_, normal) = probe_lazy_walk(source, relations, crate::name_facts(QuietKit))?;
+            let source = "import './module'; require('dep'); const text = 'plain'; function identity(value: string) { return value; }";
+            let relations = &[Relation::Parameter, Relation::StringLiteral];
+            let (_, normal) = probe_lazy_walk(
+                source,
+                relations,
+                crate::name_facts(QuietKit),
+                NoteRequest::Wanted,
+            )?;
             let names = crate::domain::name_facts::service::NameFactsService::new(
-                crate::domain::syntax_reading::service::SyntaxReadingService,
-                NoDeclarations,
+                TokenChildrenOnly,
+                FileViewService,
                 ryo_language::TermsService,
                 QuietKit,
             );
-            let (_, substituted) = probe_lazy_walk(source, relations, names)?;
-            let ([normal], [substituted]) = (normal.as_slice(), substituted.as_slice()) else {
-                panic!("the walk must answer one request per reader")
+            let (_, substituted) = probe_lazy_walk(source, relations, names, NoteRequest::Wanted)?;
+            let ([normal_parameters, 3], [substituted_parameters, 3]) =
+                (normal.counts.as_slice(), substituted.counts.as_slice())
+            else {
+                panic!("each walk must answer both requests and retain all three strings")
             };
-            Ok(Outcome::ParameterCounts(*normal, *substituted))
+            assert_eq!(normal.imports, ["./module"]);
+            assert_eq!(substituted.imports, Vec::<String>::new());
+            // Import syntax alone identifies the first string. Only the normal reader sees
+            // the require callee. An ordinary string never identifies a module.
+            assert_eq!(normal.import_flags, [1, 1, 0]);
+            assert_eq!(substituted.import_flags, [1, 0, 0]);
+            Ok(Outcome::ParameterCounts(
+                *normal_parameters,
+                *substituted_parameters,
+            ))
         }
         Given::SourceWordsDeclaredColumns => {
             check_source_words_declared_columns();
@@ -521,6 +540,12 @@ struct FillListVisit<'a> {
     relations: &'a [Relation],
     /// Row counts recorded for each relation.
     counts: Vec<usize>,
+    /// Whether this case also exercises project notes.
+    notes: NoteRequest,
+    /// Module names decoded from the actual note bytes.
+    imports: Vec<String>,
+    /// Values of `string_literal.import` in source order.
+    import_flags: Vec<u64>,
 }
 
 impl FileVisit for FillListVisit<'_> {
@@ -534,6 +559,18 @@ impl FileVisit for FillListVisit<'_> {
             &ryo_language::DictionaryFactory::new(QuietKit),
             &frozen,
         );
+        if matches!(self.notes, NoteRequest::Wanted) {
+            let mut encoded = ryo_language::Bytes::default();
+            file.facts.notes(file.tree, file.source, &mut encoded);
+            let note = postcard(QuietKit)
+                .note_in(encoded.as_slice())
+                .expect("project note");
+            self.imports = note
+                .imports
+                .into_iter()
+                .map(|entry| String::from(entry.specifier.0))
+                .collect();
+        }
         for &rel in self.relations {
             let mut sink = ColumnSink::default();
             let demand = all_columns(rel);
@@ -542,6 +579,26 @@ impl FileVisit for FillListVisit<'_> {
                 matches!(answer, FactAnswer::Answered(_)),
                 "expected Answered for {rel:?}, got {answer:?}"
             );
+            if rel == Relation::StringLiteral {
+                let index = CatalogService
+                    .columns(rel)
+                    .iter()
+                    .position(|column| {
+                        *column
+                            == ryo_language::Column::StringLiteral(
+                                ryo_language::StringLiteralColumn::Import,
+                            )
+                    })
+                    .expect("string_literal.import column");
+                self.import_flags = sink
+                    .columns
+                    .get(index)
+                    .expect("import column")
+                    .iter()
+                    .copied()
+                    .map(u64::from)
+                    .collect();
+            }
             self.counts
                 .push(sink.columns.first().map_or(0_usize, Vec::len));
         }
@@ -563,70 +620,13 @@ impl<V: OpenFile<QuietKit>> OpenFile<QuietKit> for CountingOpener<V> {
     }
 }
 
-/// Hide declarations only in the name reader. Parsing and the walk's file opener stay unchanged.
-#[derive(Clone, Copy)]
-struct NoDeclarations;
-
-impl FileView for NoDeclarations {
-    type Diagnostics<'i, I: ryo_language::Instruments + 'i> =
-        <FileViewService as FileView>::Diagnostics<'i, I>;
-    type Opener<I: ryo_language::Instruments> = <FileViewService as FileView>::Opener<I>;
-
-    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViewService.diagnostics(instruments)
-    }
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViewService.opener(instruments)
-    }
-    fn of_kinds<'f>(
-        &self,
-        _: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
-        _: &'f [Kind],
-    ) -> impl Iterator<Item = ryo_language::Position> + 'f {
-        core::iter::empty()
-    }
-    fn written<'f>(
-        &self,
-        file: &TypeScriptFile<'f, impl ryo_language::Instruments>,
-        at: ryo_language::Position,
-    ) -> ryo_language::NameText<'f> {
-        FileViewService.written(file, at)
-    }
-    fn node_cell(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: ryo_language::Position,
-    ) -> ryo_language::NodeId {
-        FileViewService.node_cell(file, at)
-    }
-    fn span_at(
-        &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        at: ryo_language::Position,
-    ) -> ryo_language::ByteSpan {
-        FileViewService.span_at(file, at)
-    }
-    fn word(
-        &self,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol {
-        FileViewService.word(words, text)
-    }
-}
-
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
-fn probe_lazy_walk(
+fn probe_lazy_walk<'a>(
     source: &str,
-    relations: &[Relation],
+    relations: &'a [Relation],
     names: impl crate::domain::name_facts::interface::NameFacts + Clone + Send + Sync + 'static,
-) -> Result<(Outcome, Vec<usize>), WalkError> {
+    notes: NoteRequest,
+) -> Result<(Outcome, FillListVisit<'a>), WalkError> {
     let syntax = CountingSyntax {
         inner: oxc_parser(
             QuietKit,
@@ -655,7 +655,7 @@ fn probe_lazy_walk(
             embedded: NoEmbedded,
             notes: WalkNotes {
                 facts: FactNotesService::new(names, QuietKit),
-                codec: NotesFake,
+                codec: postcard(QuietKit),
             },
             instruments: QuietKit,
         },
@@ -672,6 +672,9 @@ fn probe_lazy_walk(
     let mut visit = FillListVisit {
         relations,
         counts: Vec::new(),
+        notes,
+        imports: Vec::new(),
+        import_flags: Vec::new(),
     };
     walk.walk(
         WalkRequest {
@@ -694,7 +697,7 @@ fn probe_lazy_walk(
             patterns: walk.ports.syntax.patterns.load(Ordering::Relaxed),
             all_non_empty: visit.counts.iter().all(|&rows| rows > 0_usize),
         },
-        visit.counts,
+        visit,
     ))
 }
 

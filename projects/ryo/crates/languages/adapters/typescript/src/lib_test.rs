@@ -52,15 +52,22 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
     }
 }
 
-type FieldEvents = Vec<(&'static str, bool)>;
+type WorkerEvents = Vec<(&'static str, bool)>;
 
-/// Each root must record exactly one ordered field enumeration during vocabulary construction.
+/// Selected events observed on the worker passed to the root.
 #[derive(Clone, Default)]
-struct FieldTrace(std::sync::Arc<std::sync::Mutex<FieldEvents>>);
+struct WorkerTrace(std::sync::Arc<std::sync::Mutex<WorkerEvents>>);
 
-impl FieldTrace {
+impl WorkerTrace {
     fn record(&self, point: &'static str, entering: bool) {
-        if matches!(point, "language.vocabulary" | "OrderedFields.names") {
+        if matches!(
+            point,
+            "language.vocabulary"
+                | "OrderedFields.names"
+                | "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows"
+                | "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows"
+                | "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows"
+        ) {
             self.0.lock().expect("trace lock").push((point, entering));
         }
     }
@@ -76,11 +83,15 @@ impl FieldTrace {
     }
 }
 
-impl Instruments for FieldTrace {
+impl Instruments for WorkerTrace {
     type Start = &'static str;
     fn enter(&self, point: PointName) -> Self::Start {
         let full = <&str>::from(point);
-        let name = full.rsplit_once("::").map_or(full, |(_, name)| name);
+        let name = if full.starts_with("ryo_typescript::domain::name_facts::service::") {
+            full
+        } else {
+            full.rsplit_once("::").map_or(full, |(_, name)| name)
+        };
         self.record(name, true);
         name
     }
@@ -92,7 +103,7 @@ impl Instruments for FieldTrace {
 
 #[test]
 fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
-    let trace = FieldTrace::default();
+    let trace = WorkerTrace::default();
     let _connection = crate::linked(trace.clone()).expect("link TypeScript");
     trace.assert_complete();
     let _name = crate::register(
@@ -102,6 +113,79 @@ fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
     )
     .expect("register TypeScript");
     trace.assert_complete();
+}
+
+#[test]
+fn name_rows_record_on_the_linked_worker() {
+    use crate::fixtures::contract::ColumnSink;
+    use ryo_language::{
+        ByteSlice, Demand, FactAnswer, FieldRequest, FileId, LanguageNaming, NoteRequest, Relation,
+        SourcePath, VisitRequest, WalkRequest, WordRequest,
+    };
+    let trace = WorkerTrace::default();
+    let linked = crate::linked(trace.clone()).expect("link TypeScript");
+    trace.assert_complete();
+    let walk = linked.walk();
+    let mut reader = walk.open();
+    // Keep the tree's recorder independent from the one registered with the walk.
+    let mut tree =
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(WorkerTrace::default()));
+    let mut symbols = ryo_language::Symbols::default();
+    let request = VisitRequest {
+        request: WalkRequest {
+            path: SourcePath::from("names.ts"),
+            file: FileId::from(0_u32),
+            source: ByteSlice::from(
+                b"class Child extends Base {} function id(value: string) {return value;}"
+                    .as_slice(),
+            ),
+            fields: FieldRequest::Wanted,
+        },
+        naming: LanguageNaming::Detected,
+        notes: NoteRequest::Unwanted,
+        words: WordRequest::Unwanted,
+    };
+    reader
+        .visit(request, &mut tree, &mut symbols, &mut |file, _| {
+            for relation in [Relation::Parameter, Relation::Annotates, Relation::Inherits] {
+                let mut sink = ColumnSink::default();
+                let answer = file
+                    .facts
+                    .fill(relation, &Demand::Exists, file.fact_words, &mut sink);
+                assert!(matches!(answer, FactAnswer::Answered(_)), "{relation:?}");
+            }
+        })
+        .expect("visit names.ts");
+    let recorded = std::mem::take(&mut *trace.0.lock().expect("trace lock"));
+    assert_eq!(
+        recorded,
+        [
+            (
+                "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows",
+                true
+            ),
+            (
+                "ryo_typescript::domain::name_facts::service::NameWriter.parameter_rows",
+                false
+            ),
+            (
+                "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows",
+                true
+            ),
+            (
+                "ryo_typescript::domain::name_facts::service::NameWriter.annotates_rows",
+                false
+            ),
+            (
+                "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows",
+                true
+            ),
+            (
+                "ryo_typescript::domain::name_facts::service::NameWriter.inherits_rows",
+                false
+            ),
+        ]
+    );
 }
 
 #[test]

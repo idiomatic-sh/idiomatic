@@ -18,7 +18,7 @@ use ryo_language::{Cells as _, CellsService, NodeId, Position};
 pub(crate) struct ResolutionsService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
-    /// Name operations selected by the walk.
+    /// Name operations selected at the provider root.
     names: &'i N,
 }
 

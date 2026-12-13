@@ -22,7 +22,7 @@ use ryo_language::{ByteSlice, Offset, Position, Symbol};
 pub(crate) struct DecorationsService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
-    /// Name operations selected by the walk.
+    /// Name operations selected at the provider root.
     names: &'i N,
 }
 
