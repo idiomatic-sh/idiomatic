@@ -227,6 +227,9 @@ fn register_syntax_passes(suite: &mut Suite, root: &Path) -> Result<(), ReplayEr
         SyntaxChild at "ryo_go::domain::pieces::service::PieceArranger.arrange" => ("syntax.arrange", "syntax_child", "input.go"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SyntaxChild at "go.walk.tree" => ("fields.walk", "syntax_child", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
         SyntaxChild at "ryo_go::domain::roles::service::RoleClassifier.classify" => ("fields.classify", "syntax_child", "input.go"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;

@@ -10,7 +10,7 @@ use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSib
 use crate::domain::syntax::service::{is_root, is_token, kind, parent};
 use crate::domain::syntax::types::{Kind, Leaf, Rootness};
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Count, FieldCode, FileId, FileTreeWriter, Position};
+use ryo_language::{ByteSlice, Count, FileId, FileTreeWriter, Position};
 
 /// Assigns grammar roles across each written file.
 #[derive(Debug)]
@@ -487,41 +487,48 @@ impl<I: ryo_language::Instruments, S: Siblings, R: Roles> FieldClassification
         }
     }
 
-    fn fields_for<K>(
-        &self,
-        source: ByteSlice<'_>,
-        file: FileId,
-        classified: &std::cell::Cell<Count>,
-    ) -> impl Fn(&ryo_language::FileTree<K>, Position) -> FieldCode
-    where
-        K: ryo_language::Instruments,
-    {
-        move |table, at| {
-            classified.set(Count::from(usize::from(classified.get()).saturating_add(1)));
-            self.roles.field_bits(self.field_of(
-                &WalkedTree {
-                    table,
-                    source,
-                    file,
-                },
-                at,
-            ))
-        }
-    }
-
     fn classify(
         &self,
         tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         source: ByteSlice<'_>,
         file: FileId,
-    ) -> Count {
+        fields: ryo_language::FieldRequest,
+    ) {
         let start = self.instruments.enter(ryo_language::PointName::from(
-            crate::domain::language::constants::POINT_FIELD_CLASSIFICATION,
+            crate::types::GoPoint::WalkTree,
         ));
-        let classified = std::cell::Cell::new(Count::from(0_usize));
-        ryo_language::classify_written_fields(tree, self.fields_for(source, file, &classified));
-        let total = classified.get();
-        self.instruments.leave(start, &[]);
-        total
+        // Each role depends on both earlier and later siblings. Only visit a complete tree.
+        let classified = if fields == ryo_language::FieldRequest::Wanted {
+            self.instruments.measure(
+                ryo_language::PointName::from(
+                    crate::domain::language::constants::POINT_FIELD_CLASSIFICATION,
+                ),
+                || {
+                    self.roles.write_fields(tree, |table, at| {
+                        self.field_of(
+                            &WalkedTree {
+                                table,
+                                source,
+                                file,
+                            },
+                            at,
+                        )
+                    })
+                },
+            )
+        } else {
+            Count::from(0_usize)
+        };
+        self.instruments.leave(
+            start,
+            &[ryo_language::MeasurementCount {
+                name: ryo_language::CountName::from(
+                    crate::domain::language::constants::COUNT_ELEMENTS,
+                ),
+                value: u64::try_from(usize::from(classified))
+                    .unwrap_or(u64::MAX)
+                    .into(),
+            }],
+        );
     }
 }

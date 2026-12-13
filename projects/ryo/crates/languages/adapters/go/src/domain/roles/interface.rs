@@ -6,6 +6,14 @@ use ryo_language::{FieldCode, NameText, Position};
 
 /// Operations for Go `go/ast` field roles and `Field` node name/type splitting.
 pub(crate) trait Roles {
+    /// Write the field codes of a completed tree, counting the elements visited.
+    fn write_fields<K>(
+        &self,
+        tree: &mut ryo_language::FileTreeWriter<'_, K>,
+        role: impl Fn(&ryo_language::FileTree<K>, Position) -> AstField,
+    ) -> ryo_language::Count
+    where
+        K: ryo_language::Instruments;
     /// Encodes `field` into its element-table `FieldCode`.
     fn field_bits(&self, field: AstField) -> FieldCode;
     /// Returns the kebab-case field name for `field`.

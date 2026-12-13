@@ -101,8 +101,30 @@ where
     FieldClassificationService::new(instruments, siblings, RolesService)
 }
 
+/// Walk implementation selected by the Go composition root.
+type ProviderWalk<I, S, N, F> = GoWalk<
+    WalkPorts<
+        S,
+        N,
+        I,
+        F,
+        domain::language::service::LanguageService<I>,
+        domain::modfile::service::ModfileService<I>,
+        domain::file_view::types::FileViews<I>,
+        FactNotesService<I, domain::go_names::service::GoNamesService>,
+        ryo_language::ConnectionService,
+    >,
+>;
+
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+fn build_walk<I>(
+    instruments: I,
+) -> ProviderWalk<
+    I,
+    impl outbound::syntax::interface::SyntaxPort,
+    impl NotesPort,
+    impl FieldClassification + Send + Sync,
+>
 where
     I: Instruments,
 {

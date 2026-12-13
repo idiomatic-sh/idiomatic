@@ -2,7 +2,7 @@
 
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::roles::types::AstField;
-use ryo_language::{ByteSlice, Count, FieldCode, FileId, FileTreeWriter, Position};
+use ryo_language::{ByteSlice, FileId, FileTreeWriter, Position};
 
 /// Whole-file classification after the syntax writer finishes all siblings.
 pub(crate) trait FieldClassification {
@@ -20,21 +20,12 @@ pub(crate) trait FieldClassification {
         holder: crate::domain::nodes::types::Node,
     ) -> AstField;
 
-    /// Bind the file and its progress count to the tree writer's field callback.
-    fn fields_for<K>(
-        &self,
-        source: ByteSlice<'_>,
-        file: FileId,
-        classified: &std::cell::Cell<Count>,
-    ) -> impl Fn(&ryo_language::FileTree<K>, Position) -> FieldCode
-    where
-        K: ryo_language::Instruments;
-
-    /// Populate the written tree's field column in place.
+    /// Populate the written tree's field column if the walk requested it.
     fn classify(
         &self,
         tree: &mut FileTreeWriter<'_, impl ryo_language::Instruments>,
         source: ByteSlice<'_>,
         file: FileId,
-    ) -> Count;
+        fields: ryo_language::FieldRequest,
+    );
 }

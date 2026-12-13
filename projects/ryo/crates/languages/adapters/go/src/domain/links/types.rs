@@ -108,7 +108,7 @@ pub(crate) struct Rest<'a>(pub &'a str);
 #[derive(Debug)]
 pub(crate) struct LinkResolver<I, L> {
     /// Package lookup and ownership rules chosen at provider construction.
-    pub(super) links: L,
+    pub(crate) links: L,
     /// Instruments supplied by the composition root.
     pub(crate) instruments: I,
 }

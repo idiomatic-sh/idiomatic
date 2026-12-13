@@ -14,6 +14,21 @@ use strum::IntoEnumIterator as _;
 pub(crate) struct RolesService;
 
 impl Roles for RolesService {
+    fn write_fields<K>(
+        &self,
+        tree: &mut ryo_language::FileTreeWriter<'_, K>,
+        role: impl Fn(&ryo_language::FileTree<K>, Position) -> AstField,
+    ) -> ryo_language::Count
+    where
+        K: ryo_language::Instruments,
+    {
+        let count = std::cell::Cell::new(0_usize);
+        ryo_language::classify_written_fields(tree, |table, at| {
+            count.set(count.get().saturating_add(1));
+            self.field_bits(role(table, at))
+        });
+        ryo_language::Count::from(count.get())
+    }
     fn field_bits(&self, field: AstField) -> FieldCode {
         let ordinal: u16 = match field {
             AstField::None => 0,

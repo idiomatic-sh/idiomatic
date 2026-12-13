@@ -17,6 +17,7 @@ sha256 = "004b0125ba7f92f5a28788fab3092bc742909c536e5e60174e7d2924c908da2f"
 "syntax.grammar" = "src/domain/grammar/service.rs"
 "syntax.arrange" = "src/domain/pieces/service.rs"
 "syntax.shapes" = "src/domain/tree_shapes/service.rs"
+"fields.walk" = "src/domain/field_classification/service.rs"
 "fields.classify" = "src/domain/roles/service.rs"
 
 [operations]
@@ -24,6 +25,7 @@ sha256 = "004b0125ba7f92f5a28788fab3092bc742909c536e5e60174e7d2924c908da2f"
 "syntax.grammar" = 1
 "syntax.arrange" = 1
 "syntax.shapes" = 1
+"fields.walk" = 1
 "fields.classify" = 1
 
 [entry_clocks]
@@ -31,6 +33,7 @@ sha256 = "004b0125ba7f92f5a28788fab3092bc742909c536e5e60174e7d2924c908da2f"
 "syntax.grammar" = "ryo_go::domain::grammar::service::GrammarAssembler.assemble"
 "syntax.arrange" = "ryo_go::domain::pieces::service::PieceArranger.arrange"
 "syntax.shapes" = "ryo_go::domain::tree_shapes::service::TreeShapesService.find_into"
+"fields.walk" = "go.walk.tree"
 "fields.classify" = "ryo_go::domain::roles::service::RoleClassifier.classify"
 
 [expected_outputs]
@@ -38,7 +41,14 @@ sha256 = "004b0125ba7f92f5a28788fab3092bc742909c536e5e60174e7d2924c908da2f"
 "syntax.grammar" = ["decoded-rows"]
 "syntax.arrange" = ["decoded-rows"]
 "syntax.shapes" = ["decoded-rows"]
+"fields.walk" = ["decoded-rows"]
 "fields.classify" = ["decoded-rows"]
+
+[[points]]
+operation = "fields.walk"
+point = "go.walk.tree"
+calls = 1
+counts = { elements = 87 }
 
 [[points]]
 operation = "fields.classify"

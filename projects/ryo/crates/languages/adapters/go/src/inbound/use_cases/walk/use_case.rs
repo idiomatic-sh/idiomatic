@@ -7,7 +7,7 @@ use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::field_classification::interface::FieldClassification;
 use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{GoFillScratch, GoWalk, GoWalkFile};
-use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
+use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::language::interface::Language;
 use crate::domain::language::types::GoFileKind;
 use crate::domain::modfile::interface::Modfile;
@@ -21,10 +21,10 @@ use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::GoPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    Connection, Count, CountName, Expansions, FieldRequest, FileFacts, FileRelation,
-    FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
-    ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
-    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
+    Connection, Count, Expansions, FileFacts, FileRelation, FileTreeWriter, FileVisit, Instruments,
+    OptionalCapability, ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation,
+    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
@@ -180,29 +180,9 @@ where
             }
             self.ports.instruments.leave(start, &[]);
         }
-        // A role is read from the siblings, those after the element too: it is given once the tree is written.
-        {
-            let start = self
-                .ports
-                .instruments
-                .enter(PointName::from(GoPoint::WalkTree));
-            let classified = if request.fields == FieldRequest::Wanted {
-                self.ports
-                    .fields
-                    .classify(tree, request.source, request.file)
-            } else {
-                Count::from(0_usize)
-            };
-            self.ports.instruments.leave(
-                start,
-                &[MeasurementCount {
-                    name: CountName::from(COUNT_ELEMENTS),
-                    value: u64::try_from(usize::from(classified))
-                        .unwrap_or(u64::MAX)
-                        .into(),
-                }],
-            );
-        }
+        self.ports
+            .fields
+            .classify(tree, request.source, request.file, request.fields);
         let view = self
             .ports
             .views
