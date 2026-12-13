@@ -68,7 +68,6 @@ workload = "Dagster Ruff gate (413 rules). LOG015 with 14 transitive fragments p
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
-"plan.expansion.decode-arguments" = 1
 "plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
@@ -288,7 +287,7 @@ sha256 = "b858a8350ad99387a25dc30b67d0d9367620c040cb67f9d2e1338d3159080692"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "4103722cb9f0fc90821ee09e94c3bc0731fe91a09c12b6d07554b7714231661e"
+sha256 = "cc7ba1244bc53f479c0b271d7c96f4dd468d5c0d3212ca90782c4b6c07ad2a0f"
 
 [[files]]
 path = "fragments/calls.ryoql"
@@ -1777,32 +1776,7 @@ point = "ryo_plan::typing::concepts::patterns::service::type_replace"
 calls = 7
 counts = {}
 
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
-calls = 1
-counts = {}
-
 [expected_outputs]
-"plan.expansion.decode-arguments" = ["decoded-arguments"]
 "plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]

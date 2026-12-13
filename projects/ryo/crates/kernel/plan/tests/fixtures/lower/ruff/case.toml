@@ -68,7 +68,6 @@ workload = "Ruff Clippy gate (70 rules). self_assignment with 8 transitive fragm
 "plan.passes" = "src/passes/service.rs"
 
 [operations]
-"plan.expansion.decode-arguments" = 1
 "plan.typing.replace" = 1
 "plan.typing.axis" = 1
 "plan.typing.bounds" = 1
@@ -292,7 +291,7 @@ sha256 = "71dddf32acc8a4fc5ff900c4969bbba3dcb321c8da5500cb2600ebfb0625f3d2"
 [[files]]
 path = "expected.capture"
 roles = ["expected"]
-sha256 = "2d7580712920a5e69154aad4f6dd29f1caa721fbd76eecaf0d1c7605893c50b8"
+sha256 = "8721cc0101ab80cb5b31f949aaa4dea4344ca7c13d3c1cf25578871fb506c027"
 
 [[files]]
 path = "fragments/attribute-items.ryoql"
@@ -1728,32 +1727,7 @@ point = "ryo_plan::typing::concepts::patterns::service::type_replace"
 calls = 3
 counts = {}
 
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::operators::service::build_operator_call"
-calls = 1
-counts = {}
-
-[[points]]
-operation = "plan.expansion.decode-arguments"
-point = "ryo_plan::expansion::concepts::text_ops::service::build_text_and_tree_call"
-calls = 1
-counts = {}
-
 [expected_outputs]
-"plan.expansion.decode-arguments" = ["decoded-arguments"]
 "plan.typing.replace" = ["replacement-headings"]
 "plan.typing.axis" = ["axis-headings"]
 "plan.typing.bounds" = ["bounds-headings"]

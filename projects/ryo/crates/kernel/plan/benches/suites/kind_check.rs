@@ -20,7 +20,7 @@ use ryo_ryoql::syntax::service::{
 };
 use ryo_ryoql::{
     NamedRelationSchema, Parse as _, ParseService, QueryModuleCatalog, QueryRequest, QuerySourceId,
-    QueryText, QueryView, RuleText, SyntaxEnv, SyntaxService,
+    QueryText, QueryView, RuleProgram, RuleText, SyntaxEnv, SyntaxService,
 };
 use ryo_table::{CellKind, Shape, ShapeColumn};
 use std::marker::PhantomData;
@@ -441,6 +441,21 @@ pub(crate) fn control_inputs(capture: &Capture, path: &str) -> Result<CorpusInpu
     control_pack(capture, &[path])
 }
 
+/// Parse just the requested control programs from their authenticated inputs.
+pub(crate) fn control_programs(
+    capture: &Capture,
+    paths: &[&str],
+) -> Result<Vec<RuleProgram>, ReplayError> {
+    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
+    let roots = paths
+        .iter()
+        .map(|path| {
+            text(capture, path).map(|source| RuleText::Written(QueryText::from(source.to_owned())))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(parser.rules(&roots.iter().collect::<Vec<_>>()))
+}
+
 /// Replace the captured roots in order, keeping the corpus fragments and vocabulary.
 pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusInputs, ReplayError> {
     let mut inputs = load_inputs(capture)?;
@@ -449,14 +464,7 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
             "control pack exceeds the captured root count",
         ));
     }
-    let parser = ParseService::new(SyntaxService::<PrepSyntaxEnv>::new(grammar(), Off), Off);
-    let roots = paths
-        .iter()
-        .map(|path| {
-            text(capture, path).map(|source| RuleText::Written(QueryText::from(source.to_owned())))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let programs = parser.rules(&roots.iter().collect::<Vec<_>>());
+    let programs = control_programs(capture, paths)?;
     inputs.pack.rules.truncate(paths.len());
     inputs.rule_ids.truncate(paths.len());
     for (rule, program) in inputs.pack.rules.iter_mut().zip(programs) {

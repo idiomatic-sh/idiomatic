@@ -95,7 +95,9 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::passes::FilterExpressionsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::PackOutputsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::RuleScopesReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<suites::expansion::DecodingReplay>(&subject_dir)?;
+    // Keep the decoding oracle independent of the lowering workload fingerprints.
+    let decode_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/decode");
+    suite.run_corpus_matrix::<suites::expansion::DecodingReplay>(decode_dir)?;
     suite.run_corpus_matrix::<suites::expansion::OperatorCallsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::CallArgumentsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expansion::RelationInputsReplay>(&subject_dir)?;
