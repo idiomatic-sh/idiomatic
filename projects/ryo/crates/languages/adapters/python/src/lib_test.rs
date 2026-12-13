@@ -165,23 +165,37 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
     assert_eq!(diffs.len(), 0_usize);
 }
 
-/// Record completed points on the recorder selected when linking the provider.
+/// Distinguish ordinary span boundaries from opt-in leaf calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    /// The recorder opened a span.
+    Enter,
+    /// The recorder closed a span.
+    Leave,
+    /// A fine-grained operation completed under its enclosing span.
+    Leaf,
+}
+
+/// Events observed on the recorder selected when linking the provider.
 #[derive(Clone, Default)]
-struct RecordingKit(std::sync::Arc<std::sync::Mutex<Vec<PointName>>>);
+struct RecordingKit(std::sync::Arc<std::sync::Mutex<Vec<(Event, PointName)>>>);
 
 impl Instruments for RecordingKit {
     type Start = PointName;
 
     fn enter(&self, point: PointName) -> Self::Start {
+        self.0.lock().expect("points").push((Event::Enter, point));
         point
     }
 
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
-        self.0.lock().expect("points").push(start);
+        self.0.lock().expect("points").push((Event::Leave, start));
     }
 
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        self.measure(point, operation)
+        let answer = operation();
+        self.0.lock().expect("points").push((Event::Leaf, point));
+        answer
     }
 
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
@@ -273,13 +287,17 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
                 .0
                 .lock()
                 .expect("tree points")
-                .contains(&PointName::from(expected)),
+                .iter()
+                .any(|(_, point)| *point == PointName::from(expected)),
             "provider recorded on tree for {relation:?}"
         );
         assert!(result.rows > 0, "empty {relation:?}");
         let points = kit.0.lock().expect("points");
         assert!(
-            points.contains(&PointName::from(expected)),
+            points
+                .iter()
+                .any(|(event, point)| matches!(event, Event::Leave | Event::Leaf)
+                    && *point == PointName::from(expected)),
             "{relation:?} missing {expected} in {points:?}"
         );
     }
@@ -307,7 +325,14 @@ fn linked_formats_finish_the_selected_grammar_before_the_adapter() {
             "ryo_python::outbound::format_syntax::adapters::ruff_literal_cformat::adapter::FormatSyntaxRuffLiteralCformatAdapter.parse",
         ),
     ] {
-        let pair = [PointName::from(grammar), PointName::from(adapter)];
+        let leaf = PointName::from(grammar);
+        let span = PointName::from(adapter);
+        let expected = [
+            (Event::Enter, span),
+            (Event::Leaf, leaf),
+            (Event::Leave, span),
+        ];
+        let belongs = |(_, point): &(Event, PointName)| *point == leaf || *point == span;
         for source in sources {
             kit.0.lock().expect("provider points").clear();
             let caller = RecordingKit::default();
@@ -320,23 +345,18 @@ fn linked_formats_finish_the_selected_grammar_before_the_adapter() {
             )
             .expect("read format parse result");
             assert_eq!(result.rows, 1);
-            let completed: Vec<_> = kit
-                .0
-                .lock()
-                .expect("provider points")
-                .iter()
-                .copied()
-                .filter(|point| pair.contains(point))
-                .collect();
-            assert_eq!(completed, pair, "{relation:?} for {source:?}");
-            assert!(
-                !caller
-                    .0
-                    .lock()
-                    .expect("caller points")
-                    .iter()
-                    .any(|point| pair.contains(point))
+            let events = kit.0.lock().expect("provider points");
+            assert_eq!(
+                events.iter().filter(|event| belongs(event)).count(),
+                expected.len()
             );
+            assert!(
+                events
+                    .windows(expected.len())
+                    .any(|window| window == expected),
+                "expected one grammar leaf inside its adapter for {relation:?} on {source:?}, got {events:?}"
+            );
+            assert!(!caller.0.lock().expect("caller points").iter().any(belongs));
         }
     }
 }

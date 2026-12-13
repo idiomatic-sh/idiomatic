@@ -218,8 +218,9 @@ pub(super) trait ParsePercent {
 
 impl<I: ryo_language::Instruments, F: ReadFlags> ParsePercent for PercentGrammarService<I, F> {
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
-        // Keep the original grammar point ID for replay.
-        self.instruments.measure(
+        // The selected flag reader only updates FormatFlags and emits no child points.
+        // Keep this per-string grammar opt-in under the adapter's ordinary parse span.
+        self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
