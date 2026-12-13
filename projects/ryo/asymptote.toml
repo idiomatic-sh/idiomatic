@@ -294,6 +294,13 @@ run = ["python3", "../../ci/scripts/checks/component_replays.py"]
 timeout-seconds = 3600
 
 [[tools]]
+id = "replay-audit"
+groups = ["pr", "pr-test", "pr-main", "check"]
+# Each verified capture must reject a changed answer through the same named checks.
+run = ["python3", "../../ci/scripts/checks/replay_audit.py"]
+timeout-seconds = 3600
+
+[[tools]]
 id = "component-timings"
 # Linux same-runner clocks; the independent correctness gate also runs on macOS and Windows.
 groups = ["pr", "pr-test", "pr-main"]
