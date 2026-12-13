@@ -112,7 +112,9 @@ impl Node for NodeService {
             node: *node,
         })
     }
+}
 
+impl super::interface::NodeTraversal for NodeService {
     fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field {
         if matches!(parent, AnyNodeRef::ExprName(_)) && named == Token::Name {
             Field::Id

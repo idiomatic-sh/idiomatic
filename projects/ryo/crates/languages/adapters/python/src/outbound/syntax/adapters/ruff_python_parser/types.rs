@@ -10,6 +10,12 @@ pub(super) struct Depth(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ByteIndex(pub usize);
 
+impl From<ByteIndex> for Offset {
+    fn from(index: ByteIndex) -> Self {
+        Self::from(u32::try_from(index.0).unwrap_or(u32::MAX))
+    }
+}
+
 /// A place among the tokens of the library, from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct TokenIndex(pub usize);
@@ -129,7 +135,9 @@ pub(super) struct OpenWalked<'t> {
 
 /// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
 /// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 'w, 't, I, N> {
+pub(super) struct Walker<'b, 'w, 't, I, N, T> {
+    /// Traversal shared across the file and its embedded expressions.
+    pub nodes: &'b T,
     /// The same worker observes field projections in both module and embedded trees.
     pub node_fields: &'b N,
     /// The table's builder.
@@ -231,20 +239,6 @@ pub(super) struct TextAround<'p> {
     pub text: ryo_language::NameText<'p>,
     /// How its bytes map to the file's.
     pub mapping: ryo_language::EmbeddedMapping,
-}
-
-/// Parser settings and instrumentation shared across all passes on a file.
-#[derive(Debug)]
-pub(super) struct RuffPasses<I, N> {
-    /// Field projection shared by module and embedded walkers.
-    pub(super) node_fields: N,
-    /// The instrument kit supplied by the language composition root.
-    pub(super) instruments: I,
-    /// The settings the factory injects: the target version the parser reads under.
-    pub(super) settings: crate::settings::parser_settings::value::PythonParserSettings,
-    /// Actual whole-file parses, observed per adapter only in tests.
-    #[cfg(test)]
-    pub(super) file_parses: std::sync::atomic::AtomicUsize,
 }
 
 /// Module-prefix directives and diagnostics, checked before visiting declarations.

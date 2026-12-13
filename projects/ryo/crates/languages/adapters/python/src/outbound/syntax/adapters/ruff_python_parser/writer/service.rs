@@ -1,43 +1,116 @@
 //! The walker of the engine's node table: one source-order walk of the library's tree that writes every node as it opens, with the
 //! field it fills under its parent, and the tokens between the nodes, and keeps the typed node of each id.
+use super::super::constants::{
+    BRACES, FUTURE, FUTURE_FEATURE_NOT_DEFINED, FUTURE_FEATURES, NOT_A_CHANCE, NOT_DEFINED,
+    UNKNOWN_FEATURE,
+};
 use super::super::constants::{ELSE_WITHOUT_EXCEPT, ELSE_WITHOUT_EXCEPT_CODE};
-use super::super::future::service::unknown_futures;
-use super::super::lexical::service::opens;
 use super::super::schemas::{concrete_node_kind, token_kind};
-use super::super::types::{FieldSlotIndex, OpenWalked, ParserRefusal, Said, Strings, Walker};
+use super::super::types::{
+    Depth, FieldSlotIndex, FutureAnnotations, OpenWalked, ParserRefusal, Said, Strings, TokenIndex,
+    Walker,
+};
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::interface::NodePositions as _;
-use crate::domain::node::service::NodeService;
-
-use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};
-
+use crate::domain::node::interface::NodeTraversal;
+use crate::domain::node::types::{AnnotationSeed, Placed, StringSite, WalkBuffers};
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
 use crate::domain::syntax::service::kind_bits;
-
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::visitor::source_order::{
     SourceOrderVisitor, TraversalSignal, walk_annotation,
 };
 use ruff_python_ast::{AnyNodeRef, Expr, HasNodeIndex as _, InterpolatedStringElement, NodeIndex};
+use ruff_python_ast::{NodeKind as RuffNode, StmtImportFrom};
 use ruff_python_ast::{StmtTry, token::TokenKind};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ryo_language::{
-    DiagnosticMetadata, DiagnosticPhase, FieldCode, FieldRequest, NameText, Offset, Position,
-    TreeImpact, TreeWrite as _,
+    DiagnosticMetadata, DiagnosticPhase, FieldCode, FieldRequest, FileTreeWriter, NameText, Offset,
+    Position, TreeImpact, TreeWrite as _,
 };
+
+/// The text of the module property that records declaration binding.
+fn declarations_text(
+    declarations: crate::domain::model::types::AnnotatedDeclarations,
+) -> NameText<'static> {
+    NameText::from(match declarations {
+        crate::domain::model::types::AnnotatedDeclarations::Declared => {
+            crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED
+        }
+        crate::domain::model::types::AnnotatedDeclarations::Unbound => {
+            crate::domain::syntax::constants::MODULE_DECLARATIONS_UNBOUND
+        }
+    })
+}
+
+/// The text of the module property that records annotation timing.
+fn annotation_timing(deferred: ryo_language::Flag) -> NameText<'static> {
+    NameText::from(if deferred == ryo_language::Flag::Raised {
+        crate::domain::syntax::constants::MODULE_ANNOTATIONS_DEFERRED
+    } else {
+        crate::domain::syntax::constants::MODULE_ANNOTATIONS_IMMEDIATE
+    })
+}
+
+/// Where `CPython`'s parser refuses a feature of `from __future__ import ...` it does not know, and what it says: each alias whose
+/// name is none of `__future__`'s features. The library reads any name there without an error.
+fn unknown_futures(statement: &StmtImportFrom) -> impl Iterator<Item = ParserRefusal> + '_ {
+    let future = statement.level == 0
+        && statement
+            .module
+            .as_ref()
+            .is_some_and(|module| module.as_str() == FUTURE);
+    statement
+        .names
+        .iter()
+        .filter(move |alias| future && !FUTURE_FEATURES.contains(&alias.name.as_str()))
+        .map(|alias| {
+            let said = if alias.name.as_str() == BRACES {
+                NOT_A_CHANCE.to_owned()
+            } else {
+                format!("{UNKNOWN_FEATURE}{}{NOT_DEFINED}", alias.name.as_str())
+            };
+            ParserRefusal {
+                at: alias.name.range(),
+                said: Said(said),
+                metadata: DiagnosticMetadata {
+                    phase: DiagnosticPhase::Validation,
+                    impact: TreeImpact::Preserved,
+                    code: FUTURE_FEATURE_NOT_DEFINED,
+                },
+            }
+        })
+}
+
+/// The kind of string a node of the library opens, for the interpolations inside it: an f-string or a format spec, a t-string, or
+/// none. The standard's format spec is a `JoinedStr` in a t-string too: what it interpolates is a `FormattedValue`.
+#[must_use = "returns a value that should be used by the caller"]
+const fn opens(kind: RuffNode) -> Option<Strings> {
+    if matches!(kind, RuffNode::ExprTString) {
+        Some(Strings::Template)
+    } else if matches!(
+        kind,
+        RuffNode::ExprFString | RuffNode::InterpolatedStringFormatSpec
+    ) {
+        Some(Strings::Formatted)
+    } else {
+        None
+    }
+}
 
 /// Where an offset the library gives is in the text being walked, which starts at `origin` among the library's offsets.
 fn placed(origin: Offset, at: TextSize) -> Offset {
     Offset::from(at.to_u32().saturating_sub(u32::from(origin)))
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    Walker<'_, '_, '_, I, N>
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    T: NodeTraversal,
+> Walker<'_, '_, '_, I, N, T>
 {
     /// Where `CPython`'s parser refuses a `try` the library reads without an error: an `else` with no `except` before it (`CPython`: "expected
     /// 'except' or 'finally' block", at the `else`). The library refuses a `try` with neither `except` nor `finally`, and nothing else
@@ -92,7 +165,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
         let field = if self.emit_fields == FieldRequest::Wanted {
             match (self.open.last(), kind) {
                 (Some(open), Kind::Token(named)) => {
-                    NodeService.token_field(open.node, token.kind(), named)
+                    self.nodes.token_field(open.node, token.kind(), named)
                 }
                 (Some(_) | None, Kind::Node(_) | Kind::Token(_) | Kind::Extra(_)) => Field::None,
             }
@@ -100,7 +173,7 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
             Field::None
         };
         self.builder
-            .token(kind_bits(kind), NodeService.field_code(field), start, end);
+            .token(kind_bits(kind), self.nodes.field_code(field), start, end);
         self.written = end;
     }
 
@@ -128,8 +201,12 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
     }
 }
 
-impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    Walker<'_, '_, 't, I, N>
+impl<
+    't,
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    T: NodeTraversal,
+> Walker<'_, '_, 't, I, N, T>
 {
     /// The field `node` fills under the innermost open node, as that node's typed fields say it; none under no node. Children open
     /// in the order their fields were read, so the next field is tried first.
@@ -169,23 +246,27 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
         );
         self.builder.node_property(
             crate::domain::syntax::constants::MODULE_ANNOTATION_TIMING,
-            super::super::future::service::annotation_timing(self.annotations_deferred),
+            annotation_timing(self.annotations_deferred),
         );
         self.builder.node_property(
             crate::domain::syntax::constants::MODULE_ANNOTATED_DECLARATIONS,
-            super::super::future::service::declarations_text(self.declarations),
+            declarations_text(self.declarations),
         );
     }
 }
 
-impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N>
+impl<
+    't,
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    T: NodeTraversal,
+> SourceOrderVisitor<'t> for Walker<'_, '_, 't, I, N, T>
 {
     fn visit_interpolated_string_element(
         &mut self,
         interpolated_string_element: &'t InterpolatedStringElement,
     ) {
-        NodeService.visit_element(self, interpolated_string_element);
+        self.nodes.visit_element(self, interpolated_string_element);
     }
 
     fn visit_annotation(&mut self, expr: &'t Expr) {
@@ -215,7 +296,7 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
         node.node_index().set(NodeIndex::from(id));
         self.builder.enter_node(
             kind_bits(concrete_node_kind(node, strings)),
-            NodeService.field_code(field),
+            self.nodes.field_code(field),
             start,
         );
         if matches!(node, AnyNodeRef::ModModule(_)) {
@@ -310,7 +391,7 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
             let after = Position::from(u32::try_from(self.parents.len()).unwrap_or(u32::MAX));
             if let Some(subtree_end) = self
                 .subtree_ends
-                .get_mut(usize::from(NodeService.index_of(open.at)))
+                .get_mut(usize::from(self.nodes.index_of(open.at)))
             {
                 *subtree_end = after;
             }
@@ -319,24 +400,117 @@ impl<'t, I: ryo_language::Instruments, N: crate::domain::node_fields::interface:
     }
 }
 
-/// Emits a parsed module into the native file tree.
-pub(in super::super) trait ModuleWriter<I, N> {
-    /// Writes the module into its file tree in source order.
-    fn write_module<'t>(
-        &self,
-        walker: &mut Walker<'_, '_, 't, I, N>,
-        module: &'t ruff_python_ast::Mod,
-    );
+/// Module root properties and source extents computed by the walk.
+pub(in super::super) struct ModuleProperties {
+    /// Valid annotations directive.
+    pub(in super::super) future: FutureAnnotations,
+    /// Annotation evaluation mode, accounting for stubs.
+    pub(in super::super) deferred: ryo_language::Flag,
+    /// Binding policy for declarations without values.
+    pub(in super::super) declarations: crate::domain::model::types::AnnotatedDeclarations,
+    /// Source length in bytes.
+    pub(in super::super) length: Offset,
+    /// Requested grammar fields.
+    pub(in super::super) emit_fields: FieldRequest,
 }
 
-impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::NodeFields>
-    ModuleWriter<I, N> for super::super::types::RuffPasses<I, N>
-{
-    fn write_module<'t>(
+/// Data collected by the module walk before embedded expressions are expanded.
+pub(in super::super) struct WrittenModule {
+    /// Syntax positions and reusable storage.
+    pub(in super::super) buffers: WalkBuffers,
+    /// Parser refusals in source order.
+    pub(in super::super) refused: Vec<ParserRefusal>,
+}
+
+/// Emits a parsed module into the native file tree.
+pub(in super::super) trait ModuleWriter<I> {
+    /// Writes the module into its file tree in source order.
+    fn write_module(
         &self,
-        walker: &mut Walker<'_, '_, 't, I, N>,
-        module: &'t ruff_python_ast::Mod,
-    ) {
+        builder: &mut FileTreeWriter<'_, I>,
+        parsed: &ruff_python_parser::Parsed<ruff_python_ast::Mod>,
+        properties: ModuleProperties,
+        buffers: WalkBuffers,
+    ) -> WrittenModule;
+}
+
+/// Configured writer pass of the native Python parser.
+pub(in super::super) struct ModuleWriterService<I, N, T> {
+    /// Traversal and field projection shared with embedded expressions.
+    nodes: T,
+    /// Selected field projection.
+    node_fields: std::sync::Arc<N>,
+    /// Measures this pass on the provider's recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, N, T> ModuleWriterService<I, N, T> {
+    /// Bind this pass once for the provider.
+    pub(in super::super) const fn new(
+        nodes: T,
+        node_fields: std::sync::Arc<N>,
+        instruments: I,
+    ) -> Self {
+        Self {
+            nodes,
+            node_fields,
+            instruments,
+        }
+    }
+}
+
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    T: NodeTraversal,
+> ModuleWriter<I> for ModuleWriterService<I, N, T>
+{
+    fn write_module(
+        &self,
+        builder: &mut FileTreeWriter<'_, I>,
+        parsed: &ruff_python_parser::Parsed<ruff_python_ast::Mod>,
+        properties: ModuleProperties,
+        mut buffers: WalkBuffers,
+    ) -> WrittenModule {
+        buffers.parents.clear();
+        buffers.ends.clear();
+        buffers.strings.clear();
+        buffers.imports.clear();
+        buffers.segments.clear();
+        buffers.open_ends.clear();
+        buffers.hosts.clear();
+        let fields_capacity = if properties.emit_fields == FieldRequest::Wanted {
+            64_usize
+        } else {
+            0_usize
+        };
+        let mut walker = Walker {
+            node_fields: self.node_fields.as_ref(),
+            nodes: &self.nodes,
+            builder,
+            tokens: parsed.tokens(),
+            next: TokenIndex(0),
+            written: Offset::from(0),
+            ends: buffers.open_ends,
+            strings: Vec::new(),
+            parsed_tokens: parsed.tokens(),
+            refused: Vec::new(),
+            future_annotations: properties.future,
+            annotations_deferred: properties.deferred,
+            declarations: properties.declarations,
+            length: properties.length,
+            parents: buffers.parents,
+            subtree_ends: buffers.ends,
+            open: Vec::with_capacity(32),
+            fields: Vec::with_capacity(fields_capacity),
+            origin: Offset::from(0),
+            host: None,
+            annotating: Depth(0),
+            literals: buffers.strings,
+            imports: buffers.imports,
+            emit_fields: properties.emit_fields,
+        };
+
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -344,7 +518,19 @@ impl<I: ryo_language::Instruments, N: crate::domain::node_fields::interface::Nod
                 stringify!(::),
                 stringify!(RuffPasses.write_module)
             )));
-        walker.visit_mod(module);
+        walker.visit_mod(parsed.syntax());
         self.instruments.leave(mark, &[]);
+        WrittenModule {
+            buffers: WalkBuffers {
+                parents: walker.parents,
+                ends: walker.subtree_ends,
+                strings: walker.literals,
+                imports: walker.imports,
+                segments: buffers.segments,
+                open_ends: walker.ends,
+                hosts: buffers.hosts,
+            },
+            refused: walker.refused,
+        }
     }
 }

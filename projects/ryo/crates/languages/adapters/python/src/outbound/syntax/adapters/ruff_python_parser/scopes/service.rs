@@ -1,28 +1,12 @@
 //! The scopes the declaration checks walk: what each scope declares, and the state one walk keeps.
 
-use super::super::constants::{
-    BARE_STARRED_TARGET, BARE_STARRED_TARGET_MESSAGE, DUPLICATE_KEYWORD_ARGUMENT,
-    DUPLICATE_PARAMETER, DUPLICATE_TYPE_PARAMETER, DUPLICATE_TYPE_PARAMETER_MESSAGE,
-    TYPE_PARAMETER_DEFAULT_ORDER,
-};
-use super::super::types::{BoundName, DiagnosticMessage, SemanticSyntaxDiagnostic};
+use super::super::types::BoundName;
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
-use ruff_python_ast::{Arguments, Expr, Parameters, Stmt, TypeParams};
+use ruff_python_ast::{Parameters, Stmt};
 use ruff_text_size::Ranged as _;
 use ruff_text_size::TextSize;
-use ryo_language::{DiagnosticCode, DiagnosticPhase, TreeImpact};
-use std::collections::{HashMap, HashSet};
 
-/// Mutable visitor state accumulated while validating Python scopes and declarations.
-#[derive(Default)]
-pub(crate) struct VisitorState {
-    /// Active lexical scope stack.
-    pub scopes: Vec<ScopeState>,
-    /// Active comprehension target name sets.
-    pub comprehensions: Vec<HashSet<BoundName>>,
-    /// Accumulated semantic syntax diagnostics.
-    pub errors: Vec<SemanticSyntaxDiagnostic>,
-}
+use std::collections::{HashMap, HashSet};
 
 /// Kind of lexical scope tracked during validation.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,7 +75,7 @@ impl<'a> Visitor<'a> for GlobalDeclarationIndexer {
 
 impl ScopeState {
     /// Indexes parameters and `global` declarations for a newly entered scope.
-    pub(crate) fn indexed(kind: ScopeKind, parameters: Option<&Parameters>, body: &[Stmt]) -> Self {
+    fn indexed(kind: ScopeKind, parameters: Option<&Parameters>, body: &[Stmt]) -> Self {
         let parameters = parameters.map_or_else(HashSet::new, |parameters| {
             parameters
                 .iter()
@@ -110,118 +94,30 @@ impl ScopeState {
     }
 }
 
-impl VisitorState {
-    /// Returns the innermost active scope, if any.
-    pub(crate) fn scope(&self) -> Option<&ScopeState> {
-        self.scopes.last()
-    }
-
-    /// Appends one preserved-tree validation diagnostic to `self.errors`.
-    pub(crate) fn report(
-        &mut self,
-        code: DiagnosticCode,
-        message: impl Into<DiagnosticMessage>,
-        range: ruff_text_size::TextRange,
-    ) {
-        self.errors.push(SemanticSyntaxDiagnostic {
-            message: message.into(),
-            range,
-            code,
-            phase: DiagnosticPhase::Validation,
-            impact: TreeImpact::Preserved,
-        });
-    }
-
-    /// A bare starred target needs an unpacking tuple or list around it.
-    pub(crate) fn bare_starred_target(&mut self, target: &Expr) {
-        if let Expr::Starred(starred) = target {
-            self.report(
-                BARE_STARRED_TARGET,
-                BARE_STARRED_TARGET_MESSAGE,
-                starred.range(),
-            );
-        }
-    }
-
-    /// Reports duplicate parameter names in a function or lambda parameter list.
-    pub(crate) fn duplicate_parameters(&mut self, parameters: &Parameters) {
-        if parameters.len() < 2 {
-            return;
-        }
-        let mut names = HashSet::new();
-        for parameter in parameters {
-            let name = parameter.name().as_str();
-            if !names.insert(name) {
-                self.report(
-                    DUPLICATE_PARAMETER,
-                    format!(r#"Duplicate parameter "{name}""#),
-                    parameter.name().range(),
-                );
-            }
-        }
-    }
-
-    /// Reports duplicate names and invalid default ordering in PEP 695 type parameters.
-    pub(crate) fn type_parameters(&mut self, parameters: &TypeParams) {
-        if parameters.len() < 2 {
-            return;
-        }
-        let mut names = HashSet::new();
-        for parameter in parameters {
-            let name = parameter.name().id.as_str();
-            if !names.insert(name) {
-                self.report(
-                    DUPLICATE_TYPE_PARAMETER,
-                    DUPLICATE_TYPE_PARAMETER_MESSAGE,
-                    parameter.range(),
-                );
-            }
-        }
-        let mut saw_default = false;
-        for parameter in parameters {
-            if saw_default && parameter.default().is_none() {
-                self.report(
-                    TYPE_PARAMETER_DEFAULT_ORDER,
-                    format!(
-                        "non default type parameter `{}` follows default type parameter",
-                        parameter.name().id.as_str()
-                    ),
-                    parameter.range(),
-                );
-            }
-            saw_default |= parameter.default().is_some();
-        }
-    }
-
-    /// Reports duplicate keyword argument names in a call's arguments.
-    pub(crate) fn duplicate_keywords(&mut self, arguments: &Arguments) {
-        if arguments.keywords.len() < 2 {
-            return;
-        }
-        let mut names = HashSet::new();
-        for (name, range) in arguments
-            .keywords
-            .iter()
-            .filter_map(|keyword| keyword.arg.as_ref().map(|name| (name, keyword.range)))
-        {
-            if !names.insert(name.as_str()) {
-                self.report(
-                    DUPLICATE_KEYWORD_ARGUMENT,
-                    format!("Duplicate keyword argument `{}`", name.as_str()),
-                    range,
-                );
-            }
-        }
-    }
-}
-
-/// Indexes global declarations for the whole module.
-pub(in super::super) trait ModuleScope {
+/// Index each lexical scope before traversing its declarations.
+pub(in super::super) trait ScopeIndex {
     /// Indexes global declarations for the whole module.
     fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState;
+    /// Index the parameters and global declarations in one function.
+    fn function_scope(&self, function: &ruff_python_ast::StmtFunctionDef) -> ScopeState;
+    /// Index the global declarations in one class.
+    fn class_scope(&self, class: &ruff_python_ast::StmtClassDef) -> ScopeState;
 }
 
-impl<I: ryo_language::Instruments, N> ModuleScope for super::super::types::RuffPasses<I, N> {
+/// Configured scopes pass of the native Python parser.
+pub(in super::super) struct ScopeService<I> {
+    /// Measures this pass on the provider's recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> ScopeService<I> {
+    /// Bind this pass once for the provider.
+    pub(in super::super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> ScopeIndex for ScopeService<I> {
     fn module_scope(&self, module: &ruff_python_ast::ModModule) -> ScopeState {
         let mark = self
             .instruments
@@ -233,5 +129,17 @@ impl<I: ryo_language::Instruments, N> ModuleScope for super::super::types::RuffP
         let answer = ScopeState::indexed(ScopeKind::Module, None, &module.body);
         self.instruments.leave(mark, &[]);
         answer
+    }
+
+    fn function_scope(&self, function: &ruff_python_ast::StmtFunctionDef) -> ScopeState {
+        ScopeState::indexed(
+            ScopeKind::Function,
+            Some(&function.parameters),
+            &function.body,
+        )
+    }
+
+    fn class_scope(&self, class: &ruff_python_ast::StmtClassDef) -> ScopeState {
+        ScopeState::indexed(ScopeKind::Class, None, &class.body)
     }
 }

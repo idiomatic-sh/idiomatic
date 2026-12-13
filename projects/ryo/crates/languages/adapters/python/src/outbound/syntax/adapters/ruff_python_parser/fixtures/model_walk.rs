@@ -8,10 +8,13 @@ use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
 };
 use crate::domain::syntax::service::{kind_bits, kinds};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::adapters::ruff_python_parser::future::service::{
-    annotation_timing, module_future_annotations,
+    FutureImportsCheck as _, FutureImportsService,
 };
-use crate::outbound::syntax::adapters::ruff_python_parser::options::service::options;
+use crate::outbound::syntax::adapters::ruff_python_parser::options::service::{
+    ModuleOptions as _, OptionsService,
+};
 use crate::outbound::syntax::adapters::ruff_python_parser::schemas::concrete_node_kind;
 use crate::outbound::syntax::adapters::ruff_python_parser::types::Strings;
 use crate::outbound::syntax::types::PythonSourceKind;
@@ -28,7 +31,7 @@ use ryo_language::{
 /// The walk: every node the library's source-order visit enters, numbered as it opens.
 struct Walker<'b, 't, 'a> {
     /// The table's builder.
-    builder: &'b mut FileTreeWriter<'t, crate::fixtures::contract::QuietKit>,
+    builder: &'b mut FileTreeWriter<'t, QuietKit>,
     /// The library's node of each id so far.
     nodes: Vec<AnyNodeRef<'a>>,
     /// What the module's future-annotations property says.
@@ -49,11 +52,11 @@ impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
                 .node_property(MODULE_FUTURE_ANNOTATIONS, self.future);
             self.builder.node_property(
                 crate::domain::syntax::constants::MODULE_ANNOTATION_TIMING,
-                annotation_timing(
+                NameText::from(
                     if <&str>::from(self.future) == MODULE_FUTURE_ANNOTATIONS_ENABLED {
-                        ryo_language::Flag::Raised
+                        crate::domain::syntax::constants::MODULE_ANNOTATIONS_DEFERRED
                     } else {
-                        ryo_language::Flag::Lowered
+                        crate::domain::syntax::constants::MODULE_ANNOTATIONS_IMMEDIATE
                     },
                 ),
             );
@@ -68,7 +71,7 @@ impl<'a> SourceOrderVisitor<'a> for Walker<'_, '_, 'a> {
 }
 
 /// Syntax tree used by model tests.
-type ModelTree = FileTree<crate::fixtures::contract::QuietKit>;
+type ModelTree = FileTree<QuietKit>;
 
 /// Parses `source` under `settings`, walks it into `table`, and lends the finished table, the library's node of each node id
 /// and the settings' language target to `visit`.
@@ -78,10 +81,18 @@ pub(crate) fn walked(
     settings: PythonParserSettings,
     visit: &mut dyn FnMut(&ModelTree, &[AnyNodeRef<'_>], TargetVersion),
 ) {
-    let parsed = parse_unchecked(source, options(PythonSourceKind::Python, settings));
+    let parsed = parse_unchecked(
+        source,
+        OptionsService::new(settings, QuietKit).module_options(PythonSourceKind::Python),
+    );
     let module = parsed.syntax();
     let enabled = match module {
-        Mod::Module(body) => module_future_annotations(body, &mut Vec::new()).0,
+        Mod::Module(body) => {
+            FutureImportsService::new(QuietKit)
+                .directives(body)
+                .annotations
+                .0
+        }
         Mod::Expression(_) => false,
     };
     let future = NameText::from(if enabled {

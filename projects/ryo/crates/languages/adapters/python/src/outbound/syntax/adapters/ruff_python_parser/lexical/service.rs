@@ -1,16 +1,10 @@
 //! Certify lexical facts from the parser's consumed token stream and lexer state errors.
-use super::super::constants::UNREADABLE;
-use super::super::types::{
-    ByteIndex, DelimiterEof, LexicallyComplete, Readable, Strings, UnclosedDelimiter,
-};
-use crate::outbound::syntax::types::SyntaxSource;
+
+use super::super::types::{DelimiterEof, LexicallyComplete, UnclosedDelimiter};
 use ruff_python_ast::Mod;
-use ruff_python_ast::NodeKind as RuffNode;
 use ruff_python_ast::token::{Token, TokenKind};
 use ruff_python_parser::{LexicalErrorType, ParseErrorType, Parsed};
 use ruff_text_size::Ranged as _;
-use ryo_language::Offset;
-use std::borrow::Cow;
 
 /// Parser recovery does not by itself make comment or indentation facts incomplete.
 /// The parser consumes its token source through EOF. An unclosed delimiter reports
@@ -68,7 +62,7 @@ fn has_unclosed_delimiter(tokens: &[Token]) -> UnclosedDelimiter {
 
 /// Ordered, bounded tokens must cover every non-whitespace source byte.
 /// Only a separately certified synthetic EOF error token may be ignored.
-pub(crate) fn covered(
+fn covered(
     tokens: &[Token],
     source: ryo_language::ByteSlice<'_>,
     delimiter_eof: DelimiterEof,
@@ -118,41 +112,6 @@ pub(crate) fn covered(
     )
 }
 
-/// The text the library reads for `bytes`: the bytes themselves when they are UTF-8, or else each byte that is not part of a
-/// character replaced by one the lexer cannot read, so every offset is the file's.
-pub(crate) fn readable(bytes: SyntaxSource<'_>) -> Readable<'_> {
-    if let Ok(text) = std::str::from_utf8(bytes.0) {
-        return Readable(Cow::Borrowed(text));
-    }
-    let mut text = String::with_capacity(bytes.0.len());
-    for chunk in bytes.0.utf8_chunks() {
-        text.push_str(chunk.valid());
-        text.extend(chunk.invalid().iter().map(|_| UNREADABLE));
-    }
-    Readable(Cow::Owned(text))
-}
-
-/// The offset of a byte index of the text.
-pub(crate) fn offset(index: ByteIndex) -> Offset {
-    Offset::from(u32::try_from(index.0).unwrap_or(u32::MAX))
-}
-
-/// The kind of string a node of the library opens, for the interpolations inside it: an f-string or a format spec, a t-string, or
-/// none. The standard's format spec is a `JoinedStr` in a t-string too: what it interpolates is a `FormattedValue`.
-#[must_use = "returns a value that should be used by the caller"]
-pub(crate) const fn opens(kind: RuffNode) -> Option<Strings> {
-    if matches!(kind, RuffNode::ExprTString) {
-        Some(Strings::Template)
-    } else if matches!(
-        kind,
-        RuffNode::ExprFString | RuffNode::InterpolatedStringFormatSpec
-    ) {
-        Some(Strings::Formatted)
-    } else {
-        None
-    }
-}
-
 /// Checks the lexical guarantees of parser recovery.
 pub(in super::super) trait LexicalRecovery {
     /// Determines whether recovered syntax still supports complete lexical facts.
@@ -163,7 +122,20 @@ pub(in super::super) trait LexicalRecovery {
     ) -> LexicallyComplete;
 }
 
-impl<I: ryo_language::Instruments, N> LexicalRecovery for super::super::types::RuffPasses<I, N> {
+/// Configured lexical pass of the native Python parser.
+pub(in super::super) struct LexicalService<I> {
+    /// Measures this pass on the provider's recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> LexicalService<I> {
+    /// Bind this pass once for the provider.
+    pub(in super::super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> LexicalRecovery for LexicalService<I> {
     fn complete(
         &self,
         parsed: &Parsed<Mod>,

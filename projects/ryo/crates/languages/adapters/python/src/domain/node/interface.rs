@@ -37,7 +37,10 @@ pub(crate) trait Node:
     ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
     where
         K: ryo_language::Instruments;
+}
 
+/// Traverse parser nodes in the order used by the syntax table.
+pub(crate) trait NodeTraversal: NodePositions {
     /// The field a token fills under the node that holds it: a name's identifier, an operation's operator, a constant's literal, an
     /// interpolation's conversion, the dots of a relative import and the `async` of a comprehension. Every other token fills none.
     #[must_use = "returns a value that should be used by the caller"]

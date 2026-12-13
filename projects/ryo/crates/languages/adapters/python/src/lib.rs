@@ -406,6 +406,7 @@ where
                 settings,
                 instruments.clone(),
                 node_fields(instruments.clone()),
+                NodeService,
             ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone()),

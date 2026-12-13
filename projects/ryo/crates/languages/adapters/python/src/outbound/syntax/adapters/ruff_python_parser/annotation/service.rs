@@ -164,7 +164,20 @@ pub(in super::super) trait AnnotationCheck {
     ) -> Vec<SemanticSyntaxDiagnostic>;
 }
 
-impl<I: ryo_language::Instruments, N> AnnotationCheck for super::super::types::RuffPasses<I, N> {
+/// Configured annotation pass of the native Python parser.
+pub(in super::super) struct AnnotationService<I> {
+    /// Measures this pass on the provider's recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> AnnotationService<I> {
+    /// Bind this pass once for the provider.
+    pub(in super::super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> AnnotationCheck for AnnotationService<I> {
     fn annotations(
         &self,
         module: &ruff_python_ast::ModModule,

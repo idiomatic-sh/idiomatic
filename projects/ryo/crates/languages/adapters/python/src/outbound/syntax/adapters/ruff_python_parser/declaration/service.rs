@@ -6,90 +6,215 @@ use super::super::constants::{
     GLOBAL_PARAMETER, NONLOCAL_AT_MODULE, NONLOCAL_DECLARATION_NOT_ALLOWED_AT_MODULE_LEVEL,
     NONLOCAL_GLOBAL_CONFLICT, NONLOCAL_PARAMETER, PATTERN_BINDINGS_MISMATCH,
 };
-use super::super::scopes::service::{ScopeKind, ScopeState, VisitorState};
+use super::super::constants::{
+    BARE_STARRED_TARGET, BARE_STARRED_TARGET_MESSAGE, DUPLICATE_KEYWORD_ARGUMENT,
+    DUPLICATE_PARAMETER, DUPLICATE_TYPE_PARAMETER, DUPLICATE_TYPE_PARAMETER_MESSAGE,
+    TYPE_PARAMETER_DEFAULT_ORDER,
+};
+use super::super::scopes::service::{ScopeIndex, ScopeKind, ScopeState};
+use super::super::types::DiagnosticMessage;
 use super::super::types::{BoundName, SemanticSyntaxDiagnostic};
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_pattern, walk_stmt};
+use ruff_python_ast::{Arguments, Parameters, TypeParams};
 use ruff_python_ast::{Expr, Pattern, Stmt, StmtAnnAssign, StmtGlobal, StmtNonlocal};
 use ruff_text_size::Ranged as _;
 use ryo_language::NameText;
+use ryo_language::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 use std::collections::HashSet;
 
-/// Checks `nonlocal` declarations against module level, parameters, and `global` bindings.
-fn check_nonlocal(state: &mut VisitorState, nonlocal: &StmtNonlocal) {
-    if state
-        .scope()
-        .is_some_and(|scope| scope.kind == ScopeKind::Module)
-    {
-        state.report(
-            NONLOCAL_AT_MODULE,
-            NONLOCAL_DECLARATION_NOT_ALLOWED_AT_MODULE_LEVEL,
-            nonlocal.range,
-        );
-        return;
-    }
-    for name in &nonlocal.names {
-        if state
-            .scope()
-            .is_some_and(|scope| scope.parameters.contains(name.as_str()))
-        {
-            state.report(
-                NONLOCAL_PARAMETER,
-                format!(
-                    "name `{}` cannot refer to a parameter and a nonlocal variable",
-                    name.as_str()
-                ),
-                name.range(),
-            );
-        } else if state
-            .scope()
-            .is_some_and(|scope| scope.globals.contains_key(name.as_str()))
-        {
-            state.report(
-                NONLOCAL_GLOBAL_CONFLICT,
-                format!("name `{}` is nonlocal and global", name.as_str()),
-                name.range(),
-            );
-        } else {
-            // Valid nonlocal name in this scope.
-        }
-    }
+/// Mutable visitor state accumulated while validating Python scopes and declarations.
+struct VisitorState<'s, S> {
+    /// Indexer bound to the declaration pass for every scope.
+    index: &'s S,
+    /// Active lexical scope stack.
+    scopes: Vec<ScopeState>,
+    /// Active comprehension target name sets.
+    comprehensions: Vec<HashSet<BoundName>>,
+    /// Accumulated semantic syntax diagnostics.
+    errors: Vec<SemanticSyntaxDiagnostic>,
 }
 
-/// Checks `global` declarations against function parameters.
-fn check_global(state: &mut VisitorState, global: &StmtGlobal) {
-    for name in &global.names {
-        if state
-            .scope()
-            .is_some_and(|scope| scope.parameters.contains(name.as_str()))
-        {
-            state.report(
-                GLOBAL_PARAMETER,
-                format!(
-                    "name `{}` cannot refer to a parameter and a global variable",
-                    name.as_str()
-                ),
-                name.range(),
+impl<S> VisitorState<'_, S> {
+    /// Returns the innermost active scope, if any.
+    fn scope(&self) -> Option<&ScopeState> {
+        self.scopes.last()
+    }
+
+    /// Appends one preserved-tree validation diagnostic to `self.errors`.
+    fn report(
+        &mut self,
+        code: DiagnosticCode,
+        message: impl Into<DiagnosticMessage>,
+        range: ruff_text_size::TextRange,
+    ) {
+        self.errors.push(SemanticSyntaxDiagnostic {
+            message: message.into(),
+            range,
+            code,
+            phase: DiagnosticPhase::Validation,
+            impact: TreeImpact::Preserved,
+        });
+    }
+
+    /// A bare starred target needs an unpacking tuple or list around it.
+    fn bare_starred_target(&mut self, target: &Expr) {
+        if let Expr::Starred(starred) = target {
+            self.report(
+                BARE_STARRED_TARGET,
+                BARE_STARRED_TARGET_MESSAGE,
+                starred.range(),
             );
         }
     }
-}
 
-/// Checks annotated assignments against `global` declarations in the enclosing scope.
-fn check_annotated_global(state: &mut VisitorState, assignment: &StmtAnnAssign) {
-    if let Expr::Name(name) = assignment.target.as_ref() {
-        let global = state
+    /// Reports duplicate parameter names in a function or lambda parameter list.
+    fn duplicate_parameters(&mut self, parameters: &Parameters) {
+        if parameters.len() < 2 {
+            return;
+        }
+        let mut names = HashSet::new();
+        for parameter in parameters {
+            let name = parameter.name().as_str();
+            if !names.insert(name) {
+                self.report(
+                    DUPLICATE_PARAMETER,
+                    format!(r#"Duplicate parameter "{name}""#),
+                    parameter.name().range(),
+                );
+            }
+        }
+    }
+
+    /// Reports duplicate names and invalid default ordering in PEP 695 type parameters.
+    fn type_parameters(&mut self, parameters: &TypeParams) {
+        if parameters.len() < 2 {
+            return;
+        }
+        let mut names = HashSet::new();
+        for parameter in parameters {
+            let name = parameter.name().id.as_str();
+            if !names.insert(name) {
+                self.report(
+                    DUPLICATE_TYPE_PARAMETER,
+                    DUPLICATE_TYPE_PARAMETER_MESSAGE,
+                    parameter.range(),
+                );
+            }
+        }
+        let mut saw_default = false;
+        for parameter in parameters {
+            if saw_default && parameter.default().is_none() {
+                self.report(
+                    TYPE_PARAMETER_DEFAULT_ORDER,
+                    format!(
+                        "non default type parameter `{}` follows default type parameter",
+                        parameter.name().id.as_str()
+                    ),
+                    parameter.range(),
+                );
+            }
+            saw_default |= parameter.default().is_some();
+        }
+    }
+
+    /// Reports duplicate keyword argument names in a call's arguments.
+    fn duplicate_keywords(&mut self, arguments: &Arguments) {
+        if arguments.keywords.len() < 2 {
+            return;
+        }
+        let mut names = HashSet::new();
+        for (name, range) in arguments
+            .keywords
+            .iter()
+            .filter_map(|keyword| keyword.arg.as_ref().map(|name| (name, keyword.range)))
+        {
+            if !names.insert(name.as_str()) {
+                self.report(
+                    DUPLICATE_KEYWORD_ARGUMENT,
+                    format!("Duplicate keyword argument `{}`", name.as_str()),
+                    range,
+                );
+            }
+        }
+    }
+
+    /// Checks `nonlocal` declarations against module level, parameters, and `global` bindings.
+    fn check_nonlocal(&mut self, nonlocal: &StmtNonlocal) {
+        if self
             .scope()
-            .and_then(|scope| scope.globals.get(name.id.as_str()).copied());
-        if let Some(global) = global {
-            let is_module = state
+            .is_some_and(|scope| scope.kind == ScopeKind::Module)
+        {
+            self.report(
+                NONLOCAL_AT_MODULE,
+                NONLOCAL_DECLARATION_NOT_ALLOWED_AT_MODULE_LEVEL,
+                nonlocal.range,
+            );
+            return;
+        }
+        for name in &nonlocal.names {
+            if self
                 .scope()
-                .is_some_and(|scope| scope.kind == ScopeKind::Module);
-            if !is_module || name.range().start() < global {
-                state.report(
-                    ANNOTATED_GLOBAL,
-                    format!("annotated name `{}` can't be global", name.id.as_str()),
+                .is_some_and(|scope| scope.parameters.contains(name.as_str()))
+            {
+                self.report(
+                    NONLOCAL_PARAMETER,
+                    format!(
+                        "name `{}` cannot refer to a parameter and a nonlocal variable",
+                        name.as_str()
+                    ),
                     name.range(),
                 );
+            } else if self
+                .scope()
+                .is_some_and(|scope| scope.globals.contains_key(name.as_str()))
+            {
+                self.report(
+                    NONLOCAL_GLOBAL_CONFLICT,
+                    format!("name `{}` is nonlocal and global", name.as_str()),
+                    name.range(),
+                );
+            } else {
+                // Valid nonlocal name in this scope.
+            }
+        }
+    }
+
+    /// Checks `global` declarations against function parameters.
+    fn check_global(&mut self, global: &StmtGlobal) {
+        for name in &global.names {
+            if self
+                .scope()
+                .is_some_and(|scope| scope.parameters.contains(name.as_str()))
+            {
+                self.report(
+                    GLOBAL_PARAMETER,
+                    format!(
+                        "name `{}` cannot refer to a parameter and a global variable",
+                        name.as_str()
+                    ),
+                    name.range(),
+                );
+            }
+        }
+    }
+
+    /// Checks annotated assignments against `global` declarations in the enclosing scope.
+    fn check_annotated_global(&mut self, assignment: &StmtAnnAssign) {
+        if let Expr::Name(name) = assignment.target.as_ref() {
+            let global = self
+                .scope()
+                .and_then(|scope| scope.globals.get(name.id.as_str()).copied());
+            if let Some(global) = global {
+                let is_module = self
+                    .scope()
+                    .is_some_and(|scope| scope.kind == ScopeKind::Module);
+                if !is_module || name.range().start() < global {
+                    self.report(
+                        ANNOTATED_GLOBAL,
+                        format!("annotated name `{}` can't be global", name.id.as_str()),
+                        name.range(),
+                    );
+                }
             }
         }
     }
@@ -143,7 +268,7 @@ fn pattern_bindings(pattern: &Pattern) -> HashSet<NameText<'_>> {
     names
 }
 
-impl<'a> Visitor<'a> for VisitorState {
+impl<'a, S: ScopeIndex> Visitor<'a> for VisitorState<'_, S> {
     fn visit_pattern(&mut self, pattern: &'a Pattern) {
         if let Pattern::MatchOr(alternatives) = pattern
             && let Some(first) = alternatives.patterns.first()
@@ -171,10 +296,10 @@ impl<'a> Visitor<'a> for VisitorState {
             "the module scope is installed before AST traversal"
         );
         match stmt {
-            Stmt::Nonlocal(nonlocal) => check_nonlocal(self, nonlocal),
-            Stmt::Global(global) => check_global(self, global),
+            Stmt::Nonlocal(nonlocal) => self.check_nonlocal(nonlocal),
+            Stmt::Global(global) => self.check_global(global),
             Stmt::AnnAssign(assignment) => {
-                check_annotated_global(self, assignment);
+                self.check_annotated_global(assignment);
                 walk_stmt(self, stmt);
             }
             Stmt::FunctionDef(function) => {
@@ -182,11 +307,7 @@ impl<'a> Visitor<'a> for VisitorState {
                     self.type_parameters(parameters);
                 }
                 self.duplicate_parameters(&function.parameters);
-                self.scopes.push(ScopeState::indexed(
-                    ScopeKind::Function,
-                    Some(&function.parameters),
-                    &function.body,
-                ));
+                self.scopes.push(self.index.function_scope(function));
                 walk_stmt(self, stmt);
                 let _popped_scope = self.scopes.pop();
             }
@@ -197,8 +318,7 @@ impl<'a> Visitor<'a> for VisitorState {
                 if let Some(arguments) = &class.arguments {
                     self.duplicate_keywords(arguments);
                 }
-                self.scopes
-                    .push(ScopeState::indexed(ScopeKind::Class, None, &class.body));
+                self.scopes.push(self.index.class_scope(class));
                 walk_stmt(self, stmt);
                 let _popped_scope = self.scopes.pop();
             }
@@ -359,19 +479,27 @@ impl<'a> Visitor<'a> for ComprehensionTargets {
 /// Validates binding rules using the module scope and nested lexical scopes.
 pub(in super::super) trait DeclarationCheck {
     /// Validates binding rules using the module scope and nested lexical scopes.
-    fn declarations(
-        &self,
-        module: &ruff_python_ast::ModModule,
-        scope: ScopeState,
-    ) -> Vec<SemanticSyntaxDiagnostic>;
+    fn declarations(&self, module: &ruff_python_ast::ModModule) -> Vec<SemanticSyntaxDiagnostic>;
 }
 
-impl<I: ryo_language::Instruments, N> DeclarationCheck for super::super::types::RuffPasses<I, N> {
-    fn declarations(
-        &self,
-        module: &ruff_python_ast::ModModule,
-        scope: ScopeState,
-    ) -> Vec<SemanticSyntaxDiagnostic> {
+/// Configured declaration pass of the native Python parser.
+pub(in super::super) struct DeclarationService<I, S> {
+    /// Indexer shared across all lexical scopes.
+    index: S,
+    /// Measures this pass on the provider's recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, S: ScopeIndex> DeclarationService<I, S> {
+    /// Bind this pass once for the provider.
+    pub(in super::super) const fn new(index: S, instruments: I) -> Self {
+        Self { index, instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments, S: ScopeIndex> DeclarationCheck for DeclarationService<I, S> {
+    fn declarations(&self, module: &ruff_python_ast::ModModule) -> Vec<SemanticSyntaxDiagnostic> {
+        let scope = self.index.module_scope(module);
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -380,6 +508,7 @@ impl<I: ryo_language::Instruments, N> DeclarationCheck for super::super::types::
                 stringify!(RuffPasses.declarations)
             )));
         let mut visitor = VisitorState {
+            index: &self.index,
             scopes: vec![scope],
             comprehensions: Vec::new(),
             errors: Vec::new(),

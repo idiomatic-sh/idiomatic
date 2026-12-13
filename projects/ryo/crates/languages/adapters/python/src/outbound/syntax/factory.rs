@@ -8,13 +8,19 @@ pub(crate) fn ruff_python_parser<I>(
     settings: crate::settings::parser_settings::value::PythonParserSettings,
     instruments: I,
     node_fields: impl crate::domain::node_fields::interface::NodeFields + Send + Sync,
+    nodes: impl crate::domain::node::interface::NodeTraversal
+    + crate::domain::node::interface::NodeIdentity
+    + Clone
+    + Send
+    + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort<I>
 where
     I: ryo_language::Instruments,
 {
-    super::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter::new(
+    super::adapters::ruff_python_parser::composition::parser(
         settings,
         instruments,
         node_fields,
+        nodes,
     )
 }

@@ -1,45 +1,28 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
 
+use super::walk::service::SyntaxWalk;
 use crate::domain::node::types::WalkBuffers;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
-use crate::settings::parser_settings::value::PythonParserSettings;
 use ryo_language::{FileTreeWriter, Position};
 
 /// The `ruff_python_parser` syntax adapter.
-#[derive(Debug)]
-pub(crate) struct SyntaxRuffPythonParserAdapter<I, N> {
-    /// All native passes share one configured measuring kit.
-    pub(super) passes: super::types::RuffPasses<I, N>,
+pub(super) struct SyntaxRuffPythonParserAdapter<I, W> {
+    /// Native parser and tree walk.
+    walk: W,
+    /// Provider instrumentation.
+    instruments: I,
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-> SyntaxRuffPythonParserAdapter<I, N>
-{
-    /// Binds the native passes to the provider's settings and measuring kit.
-    pub(crate) const fn new(
-        settings: PythonParserSettings,
-        instruments: I,
-        node_fields: N,
-    ) -> Self {
-        Self {
-            passes: super::types::RuffPasses {
-                node_fields,
-                instruments,
-                settings,
-                #[cfg(test)]
-                file_parses: std::sync::atomic::AtomicUsize::new(0),
-            },
-        }
+impl<I: ryo_language::Instruments, W: SyntaxWalk<I>> SyntaxRuffPythonParserAdapter<I, W> {
+    /// Bind the selected parser and measuring kit.
+    pub(super) const fn new(walk: W, instruments: I) -> Self {
+        Self { walk, instruments }
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    N: crate::domain::node_fields::interface::NodeFields + Send + Sync,
-> SyntaxPort<I> for SyntaxRuffPythonParserAdapter<I, N>
+impl<I: ryo_language::Instruments, W: SyntaxWalk<I> + Send + Sync> SyntaxPort<I>
+    for SyntaxRuffPythonParserAdapter<I, W>
 {
     fn read(
         &self,
@@ -53,7 +36,6 @@ impl<
         ),
     ) -> WalkBuffers {
         let mark = self
-            .passes
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -65,8 +47,8 @@ impl<
             source_kind: options.source_kind,
             emit_fields: options.emit_fields,
         };
-        let walked = self.passes.walked(&input, builder, buffers, on_walked);
-        self.passes.instruments.leave(mark, &[]);
+        let walked = self.walk.walked(&input, builder, buffers, on_walked);
+        self.instruments.leave(mark, &[]);
         walked
     }
 }

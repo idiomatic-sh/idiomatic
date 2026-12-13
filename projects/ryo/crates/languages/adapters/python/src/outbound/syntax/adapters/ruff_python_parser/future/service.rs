@@ -1,20 +1,16 @@
 //! Compiler directives: `from __future__` imports are valid only in a module prefix, and only known features enable a mode.
 
 use super::super::constants::{
-    ANNOTATIONS, BRACES, FUTURE, FUTURE_FEATURE_NOT_DEFINED, FUTURE_FEATURES,
-    FUTURE_IMPORT_NOT_FIRST_MESSAGE, LAZY_FUTURE_IMPORT_MESSAGE, NOT_A_CHANCE, NOT_DEFINED,
-    UNKNOWN_FEATURE,
+    ANNOTATIONS, FUTURE, FUTURE_FEATURES, FUTURE_IMPORT_NOT_FIRST_MESSAGE,
+    LAZY_FUTURE_IMPORT_MESSAGE,
 };
 use super::super::types::{
-    DiagnosticMessage, FutureAnnotations, FutureValidity, ParserRefusal, Said,
-    SemanticSyntaxDiagnostic,
+    DiagnosticMessage, FutureAnnotations, FutureValidity, SemanticSyntaxDiagnostic,
 };
-use crate::outbound::syntax::types::PythonSourceKind;
 use ruff_python_ast::Stmt;
-use ruff_python_ast::StmtImportFrom;
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
 use ruff_text_size::{Ranged as _, TextRange};
-use ryo_language::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use ryo_language::{DiagnosticCode, DiagnosticPhase, TreeImpact};
 use std::collections::HashSet;
 
 /// Visitor checking placement and feature names of `from __future__ import ...` statements.
@@ -83,55 +79,9 @@ impl<'a> Visitor<'a> for FutureImports<'_> {
     }
 }
 
-/// Whether a module's annotations are postponed: under a valid future import, or in a stub, which is never run.
-pub(crate) fn annotations_deferred(
-    future: FutureAnnotations,
-    kind: PythonSourceKind,
-) -> ryo_language::Flag {
-    if future.0 || kind == PythonSourceKind::Stub {
-        ryo_language::Flag::Raised
-    } else {
-        ryo_language::Flag::Lowered
-    }
-}
-
-/// What a declaration `x: T` without a value does to `x` in a source of this kind: a stub, which is never run, declares `x` by
-/// the typing specification; a module that runs gives it no value.
-pub(crate) const fn annotated_declarations(
-    kind: PythonSourceKind,
-) -> crate::domain::model::types::AnnotatedDeclarations {
-    match kind {
-        PythonSourceKind::Stub => crate::domain::model::types::AnnotatedDeclarations::Declared,
-        PythonSourceKind::Python => crate::domain::model::types::AnnotatedDeclarations::Unbound,
-    }
-}
-
-/// The text of the module property that records [`annotated_declarations`].
-pub(crate) fn declarations_text(
-    declarations: crate::domain::model::types::AnnotatedDeclarations,
-) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(match declarations {
-        crate::domain::model::types::AnnotatedDeclarations::Declared => {
-            crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED
-        }
-        crate::domain::model::types::AnnotatedDeclarations::Unbound => {
-            crate::domain::syntax::constants::MODULE_DECLARATIONS_UNBOUND
-        }
-    })
-}
-
-/// The text of the module property that records [`annotations_deferred`].
-pub(crate) fn annotation_timing(deferred: ryo_language::Flag) -> ryo_language::NameText<'static> {
-    ryo_language::NameText::from(if deferred == ryo_language::Flag::Raised {
-        crate::domain::syntax::constants::MODULE_ANNOTATIONS_DEFERRED
-    } else {
-        crate::domain::syntax::constants::MODULE_ANNOTATIONS_IMMEDIATE
-    })
-}
-
 /// Validate compiler directives and enable features only in a legal module prefix.
 /// Relative imports are ordinary imports, and rejected directives never enable a mode.
-pub(crate) fn module_future_annotations(
+fn module_future_annotations(
     module: &ruff_python_ast::ModModule,
     errors: &mut Vec<SemanticSyntaxDiagnostic>,
 ) -> FutureAnnotations {
@@ -163,38 +113,6 @@ pub(crate) fn module_future_annotations(
     FutureAnnotations(visitor.enabled.0 && visitor.valid.0)
 }
 
-/// Where `CPython`'s parser refuses a feature of `from __future__ import ...` it does not know, and what it says: each alias whose
-/// name is none of `__future__`'s features. The library reads any name there without an error.
-pub(crate) fn unknown_futures(
-    statement: &StmtImportFrom,
-) -> impl Iterator<Item = ParserRefusal> + '_ {
-    let future = statement.level == 0
-        && statement
-            .module
-            .as_ref()
-            .is_some_and(|module| module.as_str() == FUTURE);
-    statement
-        .names
-        .iter()
-        .filter(move |alias| future && !FUTURE_FEATURES.contains(&alias.name.as_str()))
-        .map(|alias| {
-            let said = if alias.name.as_str() == BRACES {
-                NOT_A_CHANCE.to_owned()
-            } else {
-                format!("{UNKNOWN_FEATURE}{}{NOT_DEFINED}", alias.name.as_str())
-            };
-            ParserRefusal {
-                at: alias.name.range(),
-                said: Said(said),
-                metadata: DiagnosticMetadata {
-                    phase: DiagnosticPhase::Validation,
-                    impact: TreeImpact::Preserved,
-                    code: FUTURE_FEATURE_NOT_DEFINED,
-                },
-            }
-        })
-}
-
 /// Checks module directives before walking any annotations.
 pub(in super::super) trait FutureImportsCheck {
     /// Checks module directives before walking any annotations.
@@ -204,7 +122,20 @@ pub(in super::super) trait FutureImportsCheck {
     ) -> super::super::types::FutureDirectives;
 }
 
-impl<I: ryo_language::Instruments, N> FutureImportsCheck for super::super::types::RuffPasses<I, N> {
+/// Configured future pass of the native Python parser.
+pub(in super::super) struct FutureImportsService<I> {
+    /// Measures this pass on the provider's recorder.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments> FutureImportsService<I> {
+    /// Bind this pass once for the provider.
+    pub(in super::super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: ryo_language::Instruments> FutureImportsCheck for FutureImportsService<I> {
     fn directives(
         &self,
         module: &ruff_python_ast::ModModule,

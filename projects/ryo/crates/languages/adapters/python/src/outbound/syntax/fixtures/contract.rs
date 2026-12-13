@@ -41,15 +41,29 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxPort<crate::fixtures::contract::QuietKit>,
     source: &str,
 ) -> Vec<(Kind, String)> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+    elements_in(
+        adapter,
+        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
+            crate::fixtures::contract::QuietKit,
+        )),
+        source,
+    )
+}
+
+/// Read syntax elements with a recorder bound to the test adapter and tree.
+pub(crate) fn elements_in<I>(
+    adapter: &impl SyntaxPort<I>,
+    mut tree: ryo_language::FileTree<I>,
+    source: &str,
+) -> Vec<(Kind, String)>
+where
+    I: ryo_language::Instruments,
+{
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let mut file_writer = writer(&mut tree, kind_count);
     let buffers = WalkBuffers::default();
     let mut collected = Vec::new();
-    let mut consume = |walked: Walked<'_, '_, '_, crate::fixtures::contract::QuietKit>,
-                       hosts: &mut Vec<Position>| match walked {
+    let mut consume = |walked: Walked<'_, '_, '_, I>, hosts: &mut Vec<Position>| match walked {
         Walked::Strings(_) => hosts.clear(),
         Walked::Whole(written, _walked_tree) => {
             let finalized = finished(written);
