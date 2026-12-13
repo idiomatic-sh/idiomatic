@@ -2,7 +2,8 @@
 //! block each node is evaluated in, drafted by the parser's node ids before the semantic pass is dropped and kept in the table by
 //! element position once the projection has written every element.
 
-use super::super::arena::service::{ArenaScratch as _, FlowArena};
+use super::super::arena::scratch::ArenaScratch as _;
+use super::super::arena::service::FlowArena;
 use super::super::constants::NO_INDEX;
 use super::super::schemas::{parse_options, source_type_of};
 use super::super::semantics::service::FlowBindings;

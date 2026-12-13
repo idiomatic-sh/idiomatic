@@ -15,7 +15,7 @@ use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
-use crate::outbound::syntax::composition::oxc_parser;
+use crate::outbound::syntax::composition::build_oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
 use ryo_language::FileSources as _;
@@ -687,7 +687,7 @@ where
     >: Send + Sync,
 {
     let syntax = CountingSyntax {
-        inner: oxc_parser(
+        inner: build_oxc_parser(
             QuietKit,
             crate::domain::fields::service::FieldsService::new(QuietKit),
             crate::numbered_fields(QuietKit),

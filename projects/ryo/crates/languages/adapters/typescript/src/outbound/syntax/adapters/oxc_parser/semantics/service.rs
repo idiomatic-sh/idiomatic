@@ -1,7 +1,7 @@
 //! Lazy `oxc_semantic` binding facts and semantic early-error collection mapped onto finalized
 //! `FileTree` positions.
 
-use super::super::arena::service::ArenaScratch as _;
+use super::super::arena::scratch::ArenaScratch as _;
 use super::super::schemas::{parse_options, source_type_of};
 use super::super::types::{
     DraftRedeclaration, DraftReference, FlowDraft, IdentPlace, OxcWalkScratch,

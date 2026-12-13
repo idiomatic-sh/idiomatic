@@ -1,7 +1,7 @@
 //! Read TypeScript with Oxc: syntax-only `FileTree` projection during `walk()`, plus independent
 //! lazy `oxc_semantic` binding, CFG, and regex-pattern passes invoked only on demand.
 
-use super::arena::service::ArenaScratch as _;
+use super::arena::scratch::ArenaScratch as _;
 use super::arena::service::SyntaxArena;
 use super::constants::{NOT_UTF8, TYPESCRIPT_SOURCE_WORD_COLUMNS};
 use super::flow::service::OxcGraphCollection;

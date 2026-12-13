@@ -21,6 +21,96 @@ use ryo_language::{
     Relation, RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
+use crate::domain::syntax::types::{Stretch, Written};
+use crate::outbound::embedded::interface::EmbeddedPort;
+use crate::outbound::embedded::types::{BlockLanguage, Markup};
+use crate::types::TypescriptPoint;
+use ryo_language::{ByteSlice, Count, PointName, Recognition, SourcePath};
+
+/// Converts embedded adapter blocks into domain `Stretch` values.
+fn blocks_to_stretches<'a>(
+    blocks: &crate::outbound::embedded::types::Blocks<'a>,
+) -> Vec<Stretch<'a>> {
+    blocks
+        .0
+        .iter()
+        .map(|block| Stretch {
+            start: Count::from(block.start.0),
+            text: ByteSlice::from(block.text.0.as_bytes()),
+            written: match block.dialect {
+                BlockLanguage::Script => Written::Script,
+                BlockLanguage::TypeScript => Written::TypeScript,
+                BlockLanguage::Tsx => Written::Tsx,
+            },
+        })
+        .collect()
+}
+
+/// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
+fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
+    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
+}
+
+/// Select the first matching embedded-script reader for each host file.
+pub(crate) struct EmbeddedReadersService<I, V, S> {
+    /// Record recognition on the selected worker.
+    instruments: I,
+    /// Script reader for Vue components.
+    vue: V,
+    /// Script reader for Svelte components.
+    svelte: S,
+}
+
+impl<I: Instruments, V, S> EmbeddedReadersService<I, V, S> {
+    /// Bind both host readers to the provider's measuring kit.
+    pub(crate) const fn new(instruments: I, vue: V, svelte: S) -> Self {
+        Self {
+            instruments,
+            vue,
+            svelte,
+        }
+    }
+}
+
+impl<I: Instruments, V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
+    for EmbeddedReadersService<I, V, S>
+{
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        if self.vue.claims(path) == Recognition::Reads
+            || self.svelte.claims(path) == Recognition::Reads
+        {
+            Recognition::Reads
+        } else {
+            Recognition::Declines
+        }
+    }
+
+    fn stretches<'a>(
+        &self,
+        path: SourcePath<'_>,
+        source: ByteSlice<'a>,
+    ) -> Option<Vec<Stretch<'a>>> {
+        let mark = self
+            .instruments
+            .enter(PointName::from(TypescriptPoint::WalkRecognize));
+        let found = if self.vue.claims(path) == Recognition::Reads {
+            Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.vue.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            })
+        } else if self.svelte.claims(path) == Recognition::Reads {
+            Some(match markup_of(source) {
+                Ok(markup) => blocks_to_stretches(&self.svelte.blocks(markup)),
+                Err(_invalid_utf8) => Vec::new(),
+            })
+        } else {
+            None
+        };
+        self.instruments.leave(mark, &[]);
+        found
+    }
+}
+
 impl<S, N, I: Instruments, C: DetectCarriers> TypeScriptWalkFile<'_, S, S::Scratch, N, I, C>
 where
     S: SyntaxPort<I>,

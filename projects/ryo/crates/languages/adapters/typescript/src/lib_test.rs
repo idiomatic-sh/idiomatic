@@ -274,10 +274,11 @@ fn fixtures_bundle_covers_every_kind_and_reads_fixture_bytes() {
 fn an_invalid_host_stays_claimed_but_yields_no_partial_script() {
     use crate::EmbeddedReaders as _;
     use ryo_language::{ByteSlice, SourcePath};
-    let readers = crate::TypeScriptEmbeddedReaders {
-        vue: crate::vue(RootQuietInstruments),
-        svelte: crate::svelte(RootQuietInstruments),
-    };
+    let readers = crate::EmbeddedReadersService::new(
+        RootQuietInstruments,
+        crate::vue(RootQuietInstruments),
+        crate::svelte(RootQuietInstruments),
+    );
     let malformed = ByteSlice::from(b"<script>let a;</script>\xff".as_slice());
     for path in ["view.vue", "view.svelte"] {
         let claimed = SourcePath::from(path);

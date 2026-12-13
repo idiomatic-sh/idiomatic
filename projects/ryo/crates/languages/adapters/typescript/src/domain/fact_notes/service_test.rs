@@ -15,7 +15,7 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
 use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort as _;
-use crate::outbound::syntax::composition::oxc_parser;
+use crate::outbound::syntax::composition::build_oxc_parser;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use ryo_language::{ByteSlice, Count, FileId, FileTreeFactory, FileTrees as _, finished, writer};
@@ -112,7 +112,7 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
             crate::fixtures::name_facts(QuietKit),
             crate::domain::syntax_reading::service::SyntaxReadingService,
         );
-        let syntax = oxc_parser(
+        let syntax = build_oxc_parser(
             QuietKit,
             crate::domain::fields::service::FieldsService::new(QuietKit),
             crate::numbered_fields(QuietKit),

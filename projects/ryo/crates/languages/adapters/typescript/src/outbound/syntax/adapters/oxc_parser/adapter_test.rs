@@ -8,7 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_name;
 use crate::domain::syntax::types::{Dialect, Kind, PatternNode};
 use crate::domain::tokens::types::Token;
-use crate::outbound::syntax::composition::oxc_parser;
+use crate::outbound::syntax::composition::build_oxc_parser;
 use crate::outbound::syntax::fixtures::contract::{check, elements_of};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::{FlowInput, FlowScope, SyntaxSource, WalkBuffers};
@@ -144,7 +144,7 @@ fn parser<I>(instruments: I) -> impl crate::outbound::syntax::interface::SyntaxP
 where
     I: Instruments,
 {
-    oxc_parser(
+    build_oxc_parser(
         instruments.clone(),
         crate::domain::fields::service::FieldsService::new(instruments.clone()),
         crate::numbered_fields(instruments.clone()),
@@ -482,7 +482,7 @@ fn check_linked_classifier() -> String {
         RecordingHolder(&seen),
         crate::domain::field_placing::service::FieldPlacingService::new(QuietKit),
     );
-    let parser = oxc_parser(
+    let parser = build_oxc_parser(
         QuietKit,
         crate::domain::fields::service::FieldsService::new(QuietKit),
         roles,
@@ -506,7 +506,7 @@ fn check_linked_prefix() -> String {
     let eager = OxcPassLog::default();
     let lazy = OxcPassLog::default();
     let log = crate::fixtures::contract::QuietKit;
-    let adapter = oxc_parser(
+    let adapter = build_oxc_parser(
         log,
         crate::domain::fields::service::FieldsService::new(log),
         crate::numbered_fields(log),

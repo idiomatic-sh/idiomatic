@@ -38,70 +38,25 @@ use crate::domain::packages::{interface::Packages, service::PackagesService};
 use crate::domain::patterns::interface::{DetectCarriers as _, Patterns};
 use crate::domain::patterns::service::PatternsService;
 use crate::domain::relations::interface::RelationReaders;
-use crate::domain::syntax::types::Stretch;
 use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::interface::WriteNumbers as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
+use crate::inbound::use_cases::walk::service::EmbeddedReadersService;
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
-use crate::inbound::use_cases::walk::use_case::{
-    EmbeddedReaders, WalkPorts, blocks_to_stretches, markup_of,
-};
+use crate::inbound::use_cases::walk::use_case::{EmbeddedReaders, WalkPorts};
 use crate::outbound::embedded::factory::{svelte, vue};
-use crate::outbound::embedded::interface::EmbeddedPort;
 use crate::outbound::manifest_reading::factory::{bun, npm, pnpm, tsconfig};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::syntax::composition::oxc_parser;
+use crate::outbound::syntax::composition::build_oxc_parser;
 use domain::links::{interface::Links, service::LinksService, types::LinkResolver};
 use ryo_language::{
-    ByteSlice, FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration,
-    ManifestFile, ManifestName, NameText, Recognition, Refused, SourcePath, ToolMessage,
+    FilePath, FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, ManifestFile,
+    ManifestName, NameText, Refused, ToolMessage,
 };
-
-/// Static composition of TypeScript's Vue and Svelte embedded-script host adapters.
-struct TypeScriptEmbeddedReaders<V, S> {
-    /// Script reader for Vue components.
-    vue: V,
-    /// Script reader for Svelte components.
-    svelte: S,
-}
-
-impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
-    for TypeScriptEmbeddedReaders<V, S>
-{
-    fn claims(&self, path: SourcePath<'_>) -> Recognition {
-        if self.vue.claims(path) == Recognition::Reads
-            || self.svelte.claims(path) == Recognition::Reads
-        {
-            Recognition::Reads
-        } else {
-            Recognition::Declines
-        }
-    }
-
-    fn stretches<'a>(
-        &self,
-        path: SourcePath<'_>,
-        source: ByteSlice<'a>,
-    ) -> Option<Vec<Stretch<'a>>> {
-        if self.vue.claims(path) == Recognition::Reads {
-            return Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.vue.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            });
-        }
-        if self.svelte.claims(path) == Recognition::Reads {
-            return Some(match markup_of(source) {
-                Ok(markup) => blocks_to_stretches(&self.svelte.blocks(markup)),
-                Err(_invalid_utf8) => Vec::new(),
-            });
-        }
-        None
-    }
-}
 
 /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
 fn read_with_adapter<A>(
@@ -357,7 +312,7 @@ where
             ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             model: ModelService,
-            syntax: oxc_parser(
+            syntax: build_oxc_parser(
                 instruments.clone(),
                 FieldsService::new(instruments.clone()),
                 numbered_fields(instruments.clone()),
@@ -365,10 +320,11 @@ where
                 lazy_source,
                 eager_source,
             ),
-            embedded: TypeScriptEmbeddedReaders {
-                vue: vue(instruments.clone()),
-                svelte: svelte(instruments.clone()),
-            },
+            embedded: EmbeddedReadersService::new(
+                instruments.clone(),
+                vue(instruments.clone()),
+                svelte(instruments.clone()),
+            ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone(), names, SyntaxReadingService),
                 codec: postcard(instruments.clone()),

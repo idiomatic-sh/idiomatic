@@ -5,7 +5,7 @@ use ryo_language::Instruments;
 
 /// Select Oxc passes and bind each to the provider kit.
 #[must_use = "constructs the Oxc syntax adapter"]
-pub(crate) fn oxc_parser<I, F, N, D, T, E>(
+pub(crate) fn build_oxc_parser<I, F, N, D, T, E>(
     instruments: I,
     fields: F,
     roles: N,

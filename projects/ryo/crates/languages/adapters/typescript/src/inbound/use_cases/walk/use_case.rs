@@ -12,9 +12,8 @@ use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
-use crate::domain::syntax::types::{PatternNode, Scripting, Stretch, Written};
+use crate::domain::syntax::types::{PatternNode, Scripting, Stretch};
 use crate::domain::tokens::types::Token;
-use crate::outbound::embedded::types::{BlockLanguage, Markup};
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
@@ -39,30 +38,6 @@ pub(crate) trait EmbeddedReaders: Send + Sync + 'static {
         path: SourcePath<'_>,
         source: ByteSlice<'a>,
     ) -> Option<Vec<Stretch<'a>>>;
-}
-
-/// Converts embedded adapter blocks into domain `Stretch` values.
-pub(crate) fn blocks_to_stretches<'a>(
-    blocks: &crate::outbound::embedded::types::Blocks<'a>,
-) -> Vec<Stretch<'a>> {
-    blocks
-        .0
-        .iter()
-        .map(|block| Stretch {
-            start: Count::from(block.start.0),
-            text: ByteSlice::from(block.text.0.as_bytes()),
-            written: match block.dialect {
-                BlockLanguage::Script => Written::Script,
-                BlockLanguage::TypeScript => Written::TypeScript,
-                BlockLanguage::Tsx => Written::Tsx,
-            },
-        })
-        .collect()
-}
-
-/// Accept only complete UTF-8 hosts so extracted spans always refer to the original bytes.
-pub(crate) fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::Utf8Error> {
-    std::str::from_utf8(<&[u8]>::from(source)).map(Markup)
 }
 
 /// Collaborators lent together when the visitor requests project notes.
@@ -118,7 +93,7 @@ fn shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
 }
 
 /// Clears per-file syntax walk buffers and shrinks any buffer that grew past its soft cap.
-pub(crate) fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
+fn clear_and_shrink_walk_buffers(buffers: &mut WalkBuffers) {
     let items_cap = Count::from(SOFT_CAP_WALK_ITEMS);
     let patterns_cap = Count::from(SOFT_CAP_PATTERNS);
     buffers.semantics.references.clear();
@@ -331,15 +306,7 @@ where
         scratch: &mut Self::Scratch,
         visit: &mut impl ParsedVisit<Self>,
     ) -> Result<(), WalkError> {
-        let stretches = {
-            let mark = self
-                .ports
-                .instruments
-                .enter(PointName::from(TypescriptPoint::WalkRecognize));
-            let found = self.ports.embedded.stretches(request.path, request.source);
-            self.ports.instruments.leave(mark, &[]);
-            found
-        };
+        let stretches = self.ports.embedded.stretches(request.path, request.source);
         if let Some(blocks) = stretches.as_deref()
             && self.ports.language.recognized(request.path, Some(blocks)) != Recognition::Reads
         {
