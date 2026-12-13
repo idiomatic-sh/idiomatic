@@ -1,15 +1,25 @@
 //! Canonical `blake3` hashing of `(BuildIdentity, LoadGroup)` into a 32-byte [`PackGroupKey`].
 
-use super::super::super::adapter::PackKey;
 use super::super::super::constants::PACK_FILE_HEADER;
 use super::super::super::types::PackGroupKey;
+use super::super::operator_codec::interface::PackRelations;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
-use ryo_relations::{Catalog, HostKind, HostedRelation};
+use ryo_relations::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
 use ryo_table::{CellKind, Count, Shape};
+
+/// Derive the address a persisted group must match on both reads and writes.
+pub(in crate::outbound::load) trait PackKey: Send + Sync {
+    /// The same measurement kit type as the load adapter.
+    type Instruments: instrumentation::Instruments;
+
+    /// Hash the build identity and every input affecting compilation of this group.
+    #[must_use = "use the computed key to address and verify the pack"]
+    fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey;
+}
 
 /// Typed discriminator byte fed into the canonical key hasher.
 #[derive(Clone, Copy)]
@@ -206,7 +216,7 @@ pub(in crate::outbound::load) struct PackKeyService<C, I> {
     instruments: I,
 }
 
-impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
+impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
     /// Bind the selected relation catalog and recorder when the cache is configured.
     #[must_use = "supply the keys to the cached programs adapter"]
     pub(in crate::outbound::load) const fn new(catalog: C, instruments: I) -> Self {
@@ -233,7 +243,7 @@ impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
         }
         hash_len(hasher, Count::from(lang.supplies.len()));
         for supply in &lang.supplies {
-            let rel_num = u64::try_from(usize::from(self.catalog.number_of(supply.relation)))
+            let rel_num = u64::try_from(usize::from(self.catalog.ordinal(supply.relation)))
                 .unwrap_or(u64::MAX);
             let _hasher = hasher.update(&rel_num.to_le_bytes());
             let supply_tag = match supply.supply {
@@ -252,7 +262,9 @@ impl<C: Catalog, I: instrumentation::Instruments> PackKeyService<C, I> {
     }
 }
 
-impl<C: Catalog + Send + Sync, I: instrumentation::Instruments> PackKey for PackKeyService<C, I> {
+impl<C: PackRelations + Send + Sync, I: instrumentation::Instruments> PackKey
+    for PackKeyService<C, I>
+{
     type Instruments = I;
 
     fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {

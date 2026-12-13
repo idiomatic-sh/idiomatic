@@ -2,6 +2,7 @@
 
 pub(in crate::outbound::load) mod call_args_codec;
 pub(in crate::outbound::load) mod call_codec;
+pub(in crate::outbound::load) mod frame_codec;
 pub(in crate::outbound::load) mod operator_codec;
 pub(in crate::outbound::load) mod pack_key;
 pub(in crate::outbound::load) mod pack_wire;

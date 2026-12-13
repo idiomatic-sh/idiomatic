@@ -2,7 +2,9 @@
 
 use super::super::super::types::CallPool;
 use super::super::super::types::PackDecodeFault;
-use super::super::pack_wire::types::{WireReader, WireStr, WireTag, WireU64, WireWriter};
+use super::super::pack_wire::types::{
+    CodecPrimitives, WireReader, WireStr, WireTag, WireU64, WireWriter,
+};
 use ryo_operators::{
     AsOfArguments, AsOfBound, CapturedText, CountMark, CountedRows, GroupCountArguments,
     GroupDigestArguments, GroupOrderArguments, GroupOrdinalArguments, LiteralText, OperatorCall,
@@ -88,10 +90,8 @@ pub(in crate::outbound::load) trait CallArgsCodec: Send + Sync {
 /// [`CallArgsCodec`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
 pub(in crate::outbound::load) struct CallArgsCodecService<W, O, I> {
-    /// Binary representation and checked cursor operations.
-    wire: W,
-    /// Operator primitives shared by both pool formats.
-    operators: O,
+    /// Shared wire and operator format.
+    primitives: CodecPrimitives<W, O>,
     /// Recorder supplied by the load factory.
     instruments: I,
 }
@@ -103,10 +103,12 @@ impl<
 > CallArgsCodecService<W, O, I>
 {
     /// Bind the dependencies once for all groups.
-    pub(in crate::outbound::load) const fn new(wire: W, operators: O, instruments: I) -> Self {
+    pub(in crate::outbound::load) const fn new(
+        primitives: CodecPrimitives<W, O>,
+        instruments: I,
+    ) -> Self {
         Self {
-            wire,
-            operators,
+            primitives,
             instruments,
         }
     }
@@ -114,20 +116,22 @@ impl<
     /// Write an [`OptionalColumn`].
     fn enc_opt_col(&self, writer: &mut WireWriter, col: &OptionalColumn) {
         match col {
-            OptionalColumn::Unwritten => self.wire.write_tag(writer, WireTag(0_u8)),
+            OptionalColumn::Unwritten => self.primitives.wire.write_tag(writer, WireTag(0_u8)),
             OptionalColumn::Written(name) => {
-                self.wire.write_tag(writer, WireTag(1_u8));
-                self.wire.write_str(writer, WireStr(name.as_ref()));
+                self.primitives.wire.write_tag(writer, WireTag(1_u8));
+                self.primitives
+                    .wire
+                    .write_str(writer, WireStr(name.as_ref()));
             }
         }
     }
 
     /// Read an [`OptionalColumn`].
     fn dec_opt_col(&self, reader: &mut WireReader<'_>) -> Result<OptionalColumn, PackDecodeFault> {
-        match self.wire.read_tag(reader)?.0 {
+        match self.primitives.wire.read_tag(reader)?.0 {
             0_u8 => Ok(OptionalColumn::Unwritten),
             1_u8 => Ok(OptionalColumn::Written(ColumnName::from(
-                self.wire.read_string(reader)?.0,
+                self.primitives.wire.read_string(reader)?.0,
             ))),
             _ => Err(PackDecodeFault::InvalidPayload),
         }
@@ -135,59 +139,57 @@ impl<
 
     /// Write text, rank, and span [`OperatorCall`] variants (tags `16..=22`).
     fn enc_text_span_call(&self, writer: &mut WireWriter, call: &OperatorCall) {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
         match call {
             OperatorCall::Prefixes(args) => {
-                self.wire.write_tag(writer, WireTag(16_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.text.as_ref()));
-                self.wire
-                    .write_str(writer, WireStr(args.separator.as_ref()));
-                self.wire.write_str(writer, WireStr(args.output.as_ref()));
+                wire.write_tag(writer, WireTag(16_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.text.as_ref()));
+                wire.write_str(writer, WireStr(args.separator.as_ref()));
+                wire.write_str(writer, WireStr(args.output.as_ref()));
             }
             OperatorCall::Rank(args) => {
-                self.wire.write_tag(writer, WireTag(17_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.column.as_ref()));
-                self.operators.enc_constant(writer, &args.sets);
-                self.wire.write_str(writer, WireStr(args.output.as_ref()));
+                wire.write_tag(writer, WireTag(17_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.column.as_ref()));
+                operators.enc_constant(writer, &args.sets);
+                wire.write_str(writer, WireStr(args.output.as_ref()));
             }
             OperatorCall::RenderSyntax(args) => {
-                self.wire.write_tag(writer, WireTag(18_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.node.as_ref()));
-                self.wire.write_str(writer, WireStr(args.context.as_ref()));
-                self.wire.write_str(writer, WireStr(args.output.as_ref()));
+                wire.write_tag(writer, WireTag(18_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.node.as_ref()));
+                wire.write_str(writer, WireStr(args.context.as_ref()));
+                wire.write_str(writer, WireStr(args.output.as_ref()));
             }
             OperatorCall::Replace(args) => {
-                self.wire.write_tag(writer, WireTag(19_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.text.as_ref()));
-                self.wire.write_str(writer, WireStr(args.pattern.as_ref()));
-                self.wire
-                    .write_str(writer, WireStr(args.replacement.as_ref()));
-                self.wire.write_str(writer, WireStr(args.output.as_ref()));
+                wire.write_tag(writer, WireTag(19_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.text.as_ref()));
+                wire.write_str(writer, WireStr(args.pattern.as_ref()));
+                wire.write_str(writer, WireStr(args.replacement.as_ref()));
+                wire.write_str(writer, WireStr(args.output.as_ref()));
             }
             OperatorCall::SpanBetween(args) => {
-                self.wire.write_tag(writer, WireTag(20_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.start.as_ref()));
-                self.wire.write_str(writer, WireStr(args.end.as_ref()));
-                self.wire.write_str(writer, WireStr(args.output.as_ref()));
+                wire.write_tag(writer, WireTag(20_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.start.as_ref()));
+                wire.write_str(writer, WireStr(args.end.as_ref()));
+                wire.write_str(writer, WireStr(args.output.as_ref()));
             }
             OperatorCall::SpanBounds(args) => {
-                self.wire.write_tag(writer, WireTag(21_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.span.as_ref()));
-                self.wire
-                    .write_str(writer, WireStr(args.start_output.as_ref()));
-                self.wire
-                    .write_str(writer, WireStr(args.end_output.as_ref()));
+                wire.write_tag(writer, WireTag(21_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.span.as_ref()));
+                wire.write_str(writer, WireStr(args.start_output.as_ref()));
+                wire.write_str(writer, WireStr(args.end_output.as_ref()));
             }
             OperatorCall::Words(args) => {
-                self.wire.write_tag(writer, WireTag(22_u8));
-                self.operators.enc_step(writer, args.from);
-                self.wire.write_str(writer, WireStr(args.text.as_ref()));
-                self.wire.write_str(writer, WireStr(args.word.as_ref()));
+                wire.write_tag(writer, WireTag(22_u8));
+                operators.enc_step(writer, args.from);
+                wire.write_str(writer, WireStr(args.text.as_ref()));
+                wire.write_str(writer, WireStr(args.word.as_ref()));
             }
             OperatorCall::Antijoin(_)
             | OperatorCall::AsOf(_)
@@ -229,26 +231,27 @@ impl<
     type Instruments = I;
 
     fn enc_cols(&self, writer: &mut WireWriter, cols: &[ColumnName]) {
-        self.wire.write_slice(writer, cols, |buf, col| {
-            self.wire.write_str(buf, WireStr(col.as_ref()));
+        self.primitives.wire.write_slice(writer, cols, |buf, col| {
+            self.primitives.wire.write_str(buf, WireStr(col.as_ref()));
         });
     }
 
     fn dec_cols(&self, reader: &mut WireReader<'_>) -> Result<Vec<ColumnName>, PackDecodeFault> {
-        self.wire.read_vec(reader, |cur| {
-            Ok(ColumnName::from(self.wire.read_string(cur)?.0))
+        self.primitives.wire.read_vec(reader, |cur| {
+            Ok(ColumnName::from(self.primitives.wire.read_string(cur)?.0))
         })
     }
 
     fn enc_output_cols(&self, writer: &mut WireWriter, cols: &[OutputColumn]) {
-        self.wire.write_slice(writer, cols, |buf, col| {
-            self.wire.write_str(buf, WireStr(col.name.as_ref()));
+        let wire = &self.primitives.wire;
+        wire.write_slice(writer, cols, |buf, col| {
+            wire.write_str(buf, WireStr(col.name.as_ref()));
             let side_tag = match col.side {
                 Side::Left => 0_u8,
                 Side::Right => 1_u8,
             };
-            self.wire.write_tag(buf, WireTag(side_tag));
-            self.wire.write_str(buf, WireStr(col.column.as_ref()));
+            wire.write_tag(buf, WireTag(side_tag));
+            wire.write_str(buf, WireStr(col.column.as_ref()));
         });
     }
 
@@ -256,105 +259,109 @@ impl<
         &self,
         reader: &mut WireReader<'_>,
     ) -> Result<Vec<OutputColumn>, PackDecodeFault> {
-        self.wire.read_vec(reader, |cur| {
-            let name = ColumnName::from(self.wire.read_string(cur)?.0);
-            let side = match self.wire.read_tag(cur)?.0 {
+        let wire = &self.primitives.wire;
+        wire.read_vec(reader, |cur| {
+            let name = ColumnName::from(wire.read_string(cur)?.0);
+            let side = match wire.read_tag(cur)?.0 {
                 0_u8 => Side::Left,
                 1_u8 => Side::Right,
                 _ => return Err(PackDecodeFault::InvalidPayload),
             };
-            let column = ColumnName::from(self.wire.read_string(cur)?.0);
+            let column = ColumnName::from(wire.read_string(cur)?.0);
             Ok(OutputColumn { name, side, column })
         })
     }
 
     fn enc_select(&self, writer: &mut WireWriter, pool: CallPool, args: &SelectArguments) {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
         let point = match pool {
             CallPool::Prepared => concat!(module_path!(), stringify!(::enc_prepared_select)),
             CallPool::Catalog => concat!(module_path!(), stringify!(::enc_catalog_select)),
         };
         self.instruments.measure(point.into(), || {
-            self.wire.write_slice(writer, &args.sources, |buf, src| {
-                self.operators.enc_step(buf, src.step);
-                self.operators.enc_alias(buf, &src.alias);
+            wire.write_slice(writer, &args.sources, |buf, src| {
+                operators.enc_step(buf, src.step);
+                operators.enc_alias(buf, &src.alias);
             });
             match &args.columns {
-                SelectedColumns::All => self.wire.write_tag(writer, WireTag(0_u8)),
+                SelectedColumns::All => wire.write_tag(writer, WireTag(0_u8)),
                 SelectedColumns::Items(items) => {
-                    self.wire.write_tag(writer, WireTag(1_u8));
+                    wire.write_tag(writer, WireTag(1_u8));
                     let slice = ryo_operators::operator_catalog::service::items(items);
-                    self.wire.write_slice(writer, slice, |buf, item| {
-                        self.wire.write_str(buf, WireStr(item.name.as_ref()));
-                        self.operators.enc_expr(buf, &item.value);
+                    wire.write_slice(writer, slice, |buf, item| {
+                        wire.write_str(buf, WireStr(item.name.as_ref()));
+                        operators.enc_expr(buf, &item.value);
                     });
                 }
             }
             match &args.condition {
-                RowCondition::Every => self.wire.write_tag(writer, WireTag(0_u8)),
+                RowCondition::Every => wire.write_tag(writer, WireTag(0_u8)),
                 RowCondition::Tested(expr) => {
-                    self.wire.write_tag(writer, WireTag(1_u8));
-                    self.operators
-                        .enc_expr(writer, ryo_operators::compare::service::expression(expr));
+                    wire.write_tag(writer, WireTag(1_u8));
+                    operators.enc_expr(writer, ryo_operators::compare::service::expression(expr));
                 }
             }
             match &args.probe {
-                ProbeMark::Unmarked => self.wire.write_tag(writer, WireTag(0_u8)),
+                ProbeMark::Unmarked => wire.write_tag(writer, WireTag(0_u8)),
                 ProbeMark::Probed(src) => {
-                    self.wire.write_tag(writer, WireTag(1_u8));
-                    self.wire.write_u64(
+                    wire.write_tag(writer, WireTag(1_u8));
+                    wire.write_u64(
                         writer,
                         WireU64(u64::try_from(usize::from(*src)).unwrap_or(u64::MAX)),
                     );
                 }
                 ProbeMark::Filtered(expr) => {
-                    self.wire.write_tag(writer, WireTag(2_u8));
-                    self.operators.enc_expr(writer, expr);
+                    wire.write_tag(writer, WireTag(2_u8));
+                    operators.enc_expr(writer, expr);
                 }
             }
             let count_tag = match args.count {
                 CountMark::Unmarked => 0_u8,
                 CountMark::Counted => 1_u8,
             };
-            self.wire.write_tag(writer, WireTag(count_tag));
+            wire.write_tag(writer, WireTag(count_tag));
         });
     }
 
     fn dec_select(&self, reader: &mut WireReader<'_>) -> Result<SelectArguments, PackDecodeFault> {
-        let sources = self.wire.read_vec(reader, |cur| {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
+        let sources = wire.read_vec(reader, |cur| {
             Ok(SelectSource {
-                step: self.operators.dec_step(cur)?,
-                alias: self.operators.dec_alias(cur)?,
+                step: operators.dec_step(cur)?,
+                alias: operators.dec_alias(cur)?,
             })
         })?;
-        let columns = match self.wire.read_tag(reader)?.0 {
+        let columns = match wire.read_tag(reader)?.0 {
             0_u8 => SelectedColumns::All,
             1_u8 => {
-                let items = self.wire.read_vec(reader, |cur| {
+                let items = wire.read_vec(reader, |cur| {
                     Ok(SelectItem {
-                        name: ColumnName::from(self.wire.read_string(cur)?.0),
-                        value: self.operators.dec_expr(cur)?,
+                        name: ColumnName::from(wire.read_string(cur)?.0),
+                        value: operators.dec_expr(cur)?,
                     })
                 })?;
                 SelectedColumns::Items(SharedItems::from(items))
             }
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let condition = match self.wire.read_tag(reader)?.0 {
+        let condition = match wire.read_tag(reader)?.0 {
             0_u8 => RowCondition::Every,
-            1_u8 => RowCondition::Tested(self.operators.dec_expr(reader)?.into()),
+            1_u8 => RowCondition::Tested(operators.dec_expr(reader)?.into()),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let probe = match self.wire.read_tag(reader)?.0 {
+        let probe = match wire.read_tag(reader)?.0 {
             0_u8 => ProbeMark::Unmarked,
             1_u8 => {
-                let raw = self.wire.read_u64(reader)?.0;
+                let raw = wire.read_u64(reader)?.0;
                 let ord = usize::try_from(raw).map_err(|_err| PackDecodeFault::InvalidDomain)?;
                 ProbeMark::Probed(SourceOrdinal::from(ord))
             }
-            2_u8 => ProbeMark::Filtered(Box::new(self.operators.dec_expr(reader)?)),
+            2_u8 => ProbeMark::Filtered(Box::new(operators.dec_expr(reader)?)),
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
-        let count = match self.wire.read_tag(reader)?.0 {
+        let count = match wire.read_tag(reader)?.0 {
             0_u8 => CountMark::Unmarked,
             1_u8 => CountMark::Counted,
             _ => return Err(PackDecodeFault::InvalidPayload),
@@ -369,138 +376,144 @@ impl<
     }
 
     fn enc_source_matches(&self, writer: &mut WireWriter, args: &SourceMatchesArguments) {
-        self.operators.enc_step(writer, args.from);
-        self.wire.write_str(writer, WireStr(args.span.as_ref()));
+        let wire = &self.primitives.wire;
+        self.primitives.operators.enc_step(writer, args.from);
+        wire.write_str(writer, WireStr(args.span.as_ref()));
         self.enc_opt_col(writer, &args.base_line);
-        self.wire.write_str(writer, WireStr(args.pattern.as_ref()));
-        self.wire.write_str(writer, WireStr(args.output.as_ref()));
+        wire.write_str(writer, WireStr(args.pattern.as_ref()));
+        wire.write_str(writer, WireStr(args.output.as_ref()));
         self.enc_opt_col(writer, &args.line_output);
         self.enc_opt_col(writer, &args.capture);
         self.enc_opt_col(writer, &args.capture_output);
         self.enc_opt_col(writer, &args.capture_text_output);
         self.enc_opt_col(writer, &args.capture_line_output);
-        self.wire
-            .write_slice(writer, &args.capture_texts, |buf, cap| {
-                self.wire.write_str(buf, WireStr(cap.group.as_ref()));
-                self.wire.write_str(buf, WireStr(cap.output.as_ref()));
-            });
+        wire.write_slice(writer, &args.capture_texts, |buf, cap| {
+            wire.write_str(buf, WireStr(cap.group.as_ref()));
+            wire.write_str(buf, WireStr(cap.output.as_ref()));
+        });
     }
 
     fn dec_source_matches(
         &self,
         reader: &mut WireReader<'_>,
     ) -> Result<SourceMatchesArguments, PackDecodeFault> {
+        let wire = &self.primitives.wire;
         Ok(SourceMatchesArguments {
-            from: self.operators.dec_step(reader)?,
-            span: ColumnName::from(self.wire.read_string(reader)?.0),
+            from: self.primitives.operators.dec_step(reader)?,
+            span: ColumnName::from(wire.read_string(reader)?.0),
             base_line: self.dec_opt_col(reader)?,
-            pattern: LiteralText::from(self.wire.read_string(reader)?.0),
-            output: ColumnName::from(self.wire.read_string(reader)?.0),
+            pattern: LiteralText::from(wire.read_string(reader)?.0),
+            output: ColumnName::from(wire.read_string(reader)?.0),
             line_output: self.dec_opt_col(reader)?,
             capture: self.dec_opt_col(reader)?,
             capture_output: self.dec_opt_col(reader)?,
             capture_text_output: self.dec_opt_col(reader)?,
             capture_line_output: self.dec_opt_col(reader)?,
-            capture_texts: self.wire.read_vec(reader, |cur| {
+            capture_texts: wire.read_vec(reader, |cur| {
                 Ok(CapturedText {
-                    group: ColumnName::from(self.wire.read_string(cur)?.0),
-                    output: ColumnName::from(self.wire.read_string(cur)?.0),
+                    group: ColumnName::from(wire.read_string(cur)?.0),
+                    output: ColumnName::from(wire.read_string(cur)?.0),
                 })
             })?,
         })
     }
 
     fn enc_worklist(&self, writer: &mut WireWriter, args: &WorklistArguments) {
-        self.operators.enc_step(writer, args.from);
-        self.operators.enc_step(writer, args.edges);
-        self.operators.enc_step(writer, args.lattice);
-        self.wire.write_str(writer, WireStr(args.root.as_ref()));
-        self.wire.write_str(writer, WireStr(args.state.as_ref()));
-        self.wire.write_str(writer, WireStr(args.source.as_ref()));
-        self.wire
-            .write_str(writer, WireStr(args.destination.as_ref()));
-        self.wire.write_str(writer, WireStr(args.order.as_ref()));
-        self.wire.write_str(writer, WireStr(args.before.as_ref()));
-        self.wire.write_str(writer, WireStr(args.output.as_ref()));
-        self.wire.write_str(writer, WireStr(args.after.as_ref()));
-        self.wire.write_str(writer, WireStr(args.lower.as_ref()));
-        self.wire.write_str(writer, WireStr(args.upper.as_ref()));
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
+        operators.enc_step(writer, args.from);
+        operators.enc_step(writer, args.edges);
+        operators.enc_step(writer, args.lattice);
+        wire.write_str(writer, WireStr(args.root.as_ref()));
+        wire.write_str(writer, WireStr(args.state.as_ref()));
+        wire.write_str(writer, WireStr(args.source.as_ref()));
+        wire.write_str(writer, WireStr(args.destination.as_ref()));
+        wire.write_str(writer, WireStr(args.order.as_ref()));
+        wire.write_str(writer, WireStr(args.before.as_ref()));
+        wire.write_str(writer, WireStr(args.output.as_ref()));
+        wire.write_str(writer, WireStr(args.after.as_ref()));
+        wire.write_str(writer, WireStr(args.lower.as_ref()));
+        wire.write_str(writer, WireStr(args.upper.as_ref()));
         self.enc_cols(writer, &args.root_keys);
         self.enc_cols(writer, &args.edge_keys);
-        self.wire
-            .write_slice(writer, &args.written_inputs.0, |buf, &step| {
-                self.operators.enc_step(buf, step);
-            });
+        wire.write_slice(writer, &args.written_inputs.0, |buf, &step| {
+            operators.enc_step(buf, step);
+        });
     }
 
     fn dec_worklist(
         &self,
         reader: &mut WireReader<'_>,
     ) -> Result<WorklistArguments, PackDecodeFault> {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
         Ok(WorklistArguments {
-            from: self.operators.dec_step(reader)?,
-            edges: self.operators.dec_step(reader)?,
-            lattice: self.operators.dec_step(reader)?,
-            root: ColumnName::from(self.wire.read_string(reader)?.0),
-            state: ColumnName::from(self.wire.read_string(reader)?.0),
-            source: ColumnName::from(self.wire.read_string(reader)?.0),
-            destination: ColumnName::from(self.wire.read_string(reader)?.0),
-            order: ColumnName::from(self.wire.read_string(reader)?.0),
-            before: ColumnName::from(self.wire.read_string(reader)?.0),
-            output: ColumnName::from(self.wire.read_string(reader)?.0),
-            after: ColumnName::from(self.wire.read_string(reader)?.0),
-            lower: ColumnName::from(self.wire.read_string(reader)?.0),
-            upper: ColumnName::from(self.wire.read_string(reader)?.0),
+            from: operators.dec_step(reader)?,
+            edges: operators.dec_step(reader)?,
+            lattice: operators.dec_step(reader)?,
+            root: ColumnName::from(wire.read_string(reader)?.0),
+            state: ColumnName::from(wire.read_string(reader)?.0),
+            source: ColumnName::from(wire.read_string(reader)?.0),
+            destination: ColumnName::from(wire.read_string(reader)?.0),
+            order: ColumnName::from(wire.read_string(reader)?.0),
+            before: ColumnName::from(wire.read_string(reader)?.0),
+            output: ColumnName::from(wire.read_string(reader)?.0),
+            after: ColumnName::from(wire.read_string(reader)?.0),
+            lower: ColumnName::from(wire.read_string(reader)?.0),
+            upper: ColumnName::from(wire.read_string(reader)?.0),
             root_keys: self.dec_cols(reader)?,
             edge_keys: self.dec_cols(reader)?,
-            written_inputs: StepInputs(
-                self.wire
-                    .read_vec(reader, |cur| self.operators.dec_step(cur))?,
-            ),
+            written_inputs: StepInputs(wire.read_vec(reader, |cur| operators.dec_step(cur))?),
         })
     }
 
     fn enc_subtree_class(&self, writer: &mut WireWriter, args: &SubtreeClassArguments) {
-        self.operators.enc_step(writer, args.from);
-        self.operators.enc_step(writer, args.relation);
-        self.operators.enc_step(writer, args.labels);
-        self.operators.enc_step(writer, args.leaves);
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
+        operators.enc_step(writer, args.from);
+        operators.enc_step(writer, args.relation);
+        operators.enc_step(writer, args.labels);
+        operators.enc_step(writer, args.leaves);
         self.enc_cols(writer, &args.label);
         self.enc_cols(writer, &args.leaf_label);
         self.enc_cols(writer, &args.step);
-        self.wire.write_str(writer, WireStr(args.output.as_ref()));
-        self.wire.write_str(writer, WireStr(args.id.as_ref()));
-        self.wire.write_str(writer, WireStr(args.parent.as_ref()));
-        self.wire.write_str(writer, WireStr(args.child.as_ref()));
+        wire.write_str(writer, WireStr(args.output.as_ref()));
+        wire.write_str(writer, WireStr(args.id.as_ref()));
+        wire.write_str(writer, WireStr(args.parent.as_ref()));
+        wire.write_str(writer, WireStr(args.child.as_ref()));
     }
 
     fn dec_subtree_class(
         &self,
         reader: &mut WireReader<'_>,
     ) -> Result<SubtreeClassArguments, PackDecodeFault> {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
         Ok(SubtreeClassArguments {
-            from: self.operators.dec_step(reader)?,
-            relation: self.operators.dec_step(reader)?,
-            labels: self.operators.dec_step(reader)?,
-            leaves: self.operators.dec_step(reader)?,
+            from: operators.dec_step(reader)?,
+            relation: operators.dec_step(reader)?,
+            labels: operators.dec_step(reader)?,
+            leaves: operators.dec_step(reader)?,
             label: self.dec_cols(reader)?,
             leaf_label: self.dec_cols(reader)?,
             step: self.dec_cols(reader)?,
-            output: ColumnName::from(self.wire.read_string(reader)?.0),
-            id: ColumnName::from(self.wire.read_string(reader)?.0),
-            parent: ColumnName::from(self.wire.read_string(reader)?.0),
-            child: ColumnName::from(self.wire.read_string(reader)?.0),
+            output: ColumnName::from(wire.read_string(reader)?.0),
+            id: ColumnName::from(wire.read_string(reader)?.0),
+            parent: ColumnName::from(wire.read_string(reader)?.0),
+            child: ColumnName::from(wire.read_string(reader)?.0),
         })
     }
 
     fn enc_as_of(&self, writer: &mut WireWriter, args: &AsOfArguments) {
-        self.operators.enc_step(writer, args.left);
-        self.operators.enc_step(writer, args.right);
+        self.primitives.operators.enc_step(writer, args.left);
+        self.primitives.operators.enc_step(writer, args.right);
         self.enc_cols(writer, &args.left_on);
         self.enc_cols(writer, &args.right_on);
-        self.wire
+        self.primitives
+            .wire
             .write_str(writer, WireStr(args.left_order.as_ref()));
-        self.wire
+        self.primitives
+            .wire
             .write_str(writer, WireStr(args.right_order.as_ref()));
         let bound_tag = match args.bound {
             AsOfBound::AtOrBefore => 0_u8,
@@ -508,19 +521,19 @@ impl<
             AsOfBound::AtOrAfter => 2_u8,
             AsOfBound::After => 3_u8,
         };
-        self.wire.write_tag(writer, WireTag(bound_tag));
+        self.primitives.wire.write_tag(writer, WireTag(bound_tag));
         self.enc_output_cols(writer, &args.output);
     }
 
     fn dec_as_of(&self, reader: &mut WireReader<'_>) -> Result<AsOfArguments, PackDecodeFault> {
         Ok(AsOfArguments {
-            left: self.operators.dec_step(reader)?,
-            right: self.operators.dec_step(reader)?,
+            left: self.primitives.operators.dec_step(reader)?,
+            right: self.primitives.operators.dec_step(reader)?,
             left_on: self.dec_cols(reader)?,
             right_on: self.dec_cols(reader)?,
-            left_order: ColumnName::from(self.wire.read_string(reader)?.0),
-            right_order: ColumnName::from(self.wire.read_string(reader)?.0),
-            bound: match self.wire.read_tag(reader)?.0 {
+            left_order: ColumnName::from(self.primitives.wire.read_string(reader)?.0),
+            right_order: ColumnName::from(self.primitives.wire.read_string(reader)?.0),
+            bound: match self.primitives.wire.read_tag(reader)?.0 {
                 0_u8 => AsOfBound::AtOrBefore,
                 1_u8 => AsOfBound::Before,
                 2_u8 => AsOfBound::AtOrAfter,
@@ -532,44 +545,46 @@ impl<
     }
 
     fn enc_ordered_dfs(&self, writer: &mut WireWriter, args: &OrderedDfsArguments) {
-        self.operators.enc_step(writer, args.from);
-        self.wire.write_str(writer, WireStr(args.root.as_ref()));
-        self.operators.enc_step(writer, args.edges);
-        self.wire.write_str(writer, WireStr(args.source.as_ref()));
-        self.wire
-            .write_str(writer, WireStr(args.destination.as_ref()));
-        self.wire.write_str(writer, WireStr(args.order.as_ref()));
-        self.wire.write_str(writer, WireStr(args.edge.as_ref()));
+        let wire = &self.primitives.wire;
+        self.primitives.operators.enc_step(writer, args.from);
+        wire.write_str(writer, WireStr(args.root.as_ref()));
+        self.primitives.operators.enc_step(writer, args.edges);
+        wire.write_str(writer, WireStr(args.source.as_ref()));
+        wire.write_str(writer, WireStr(args.destination.as_ref()));
+        wire.write_str(writer, WireStr(args.order.as_ref()));
+        wire.write_str(writer, WireStr(args.edge.as_ref()));
         self.enc_cols(writer, &args.keys);
-        self.wire.write_str(writer, WireStr(args.output.as_ref()));
+        wire.write_str(writer, WireStr(args.output.as_ref()));
     }
 
     fn dec_ordered_dfs(
         &self,
         reader: &mut WireReader<'_>,
     ) -> Result<OrderedDfsArguments, PackDecodeFault> {
+        let wire = &self.primitives.wire;
         Ok(OrderedDfsArguments {
-            from: self.operators.dec_step(reader)?,
-            root: ColumnName::from(self.wire.read_string(reader)?.0),
-            edges: self.operators.dec_step(reader)?,
-            source: ColumnName::from(self.wire.read_string(reader)?.0),
-            destination: ColumnName::from(self.wire.read_string(reader)?.0),
-            order: ColumnName::from(self.wire.read_string(reader)?.0),
-            edge: ColumnName::from(self.wire.read_string(reader)?.0),
+            from: self.primitives.operators.dec_step(reader)?,
+            root: ColumnName::from(wire.read_string(reader)?.0),
+            edges: self.primitives.operators.dec_step(reader)?,
+            source: ColumnName::from(wire.read_string(reader)?.0),
+            destination: ColumnName::from(wire.read_string(reader)?.0),
+            order: ColumnName::from(wire.read_string(reader)?.0),
+            edge: ColumnName::from(wire.read_string(reader)?.0),
             keys: self.dec_cols(reader)?,
-            output: ColumnName::from(self.wire.read_string(reader)?.0),
+            output: ColumnName::from(wire.read_string(reader)?.0),
         })
     }
 
     fn enc_group_count(&self, writer: &mut WireWriter, args: &GroupCountArguments) {
-        self.operators.enc_step(writer, args.from);
+        let wire = &self.primitives.wire;
+        self.primitives.operators.enc_step(writer, args.from);
         self.enc_cols(writer, &args.keys);
-        self.wire.write_str(writer, WireStr(args.count.as_ref()));
+        wire.write_str(writer, WireStr(args.count.as_ref()));
         match &args.distinct {
-            CountedRows::Every => self.wire.write_tag(writer, WireTag(0_u8)),
+            CountedRows::Every => wire.write_tag(writer, WireTag(0_u8)),
             CountedRows::Distinct(col) => {
-                self.wire.write_tag(writer, WireTag(1_u8));
-                self.wire.write_str(writer, WireStr(col.as_ref()));
+                wire.write_tag(writer, WireTag(1_u8));
+                wire.write_str(writer, WireStr(col.as_ref()));
             }
         }
     }
@@ -579,45 +594,49 @@ impl<
         reader: &mut WireReader<'_>,
     ) -> Result<GroupCountArguments, PackDecodeFault> {
         Ok(GroupCountArguments {
-            from: self.operators.dec_step(reader)?,
+            from: self.primitives.operators.dec_step(reader)?,
             keys: self.dec_cols(reader)?,
-            count: ColumnName::from(self.wire.read_string(reader)?.0),
-            distinct: match self.wire.read_tag(reader)?.0 {
+            count: ColumnName::from(self.primitives.wire.read_string(reader)?.0),
+            distinct: match self.primitives.wire.read_tag(reader)?.0 {
                 0_u8 => CountedRows::Every,
-                1_u8 => CountedRows::Distinct(ColumnName::from(self.wire.read_string(reader)?.0)),
+                1_u8 => CountedRows::Distinct(ColumnName::from(
+                    self.primitives.wire.read_string(reader)?.0,
+                )),
                 _ => return Err(PackDecodeFault::InvalidPayload),
             },
         })
     }
 
     fn enc_misc_call(&self, writer: &mut WireWriter, call: &OperatorCall) {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
         match call {
             OperatorCall::GroupDigest(args) => {
-                self.wire.write_tag(writer, WireTag(12_u8));
-                self.operators.enc_step(writer, args.from);
+                wire.write_tag(writer, WireTag(12_u8));
+                operators.enc_step(writer, args.from);
                 self.enc_cols(writer, &args.keys);
-                self.wire.write_str(writer, WireStr(args.distinct.as_ref()));
-                self.wire.write_str(writer, WireStr(args.digest.as_ref()));
-                self.wire.write_str(writer, WireStr(args.count.as_ref()));
+                wire.write_str(writer, WireStr(args.distinct.as_ref()));
+                wire.write_str(writer, WireStr(args.digest.as_ref()));
+                wire.write_str(writer, WireStr(args.count.as_ref()));
             }
             OperatorCall::GroupMax(args) => {
-                self.wire.write_tag(writer, WireTag(13_u8));
-                self.operators.enc_step(writer, args.from);
+                wire.write_tag(writer, WireTag(13_u8));
+                operators.enc_step(writer, args.from);
                 self.enc_cols(writer, &args.keys);
-                self.wire.write_str(writer, WireStr(args.order.as_ref()));
+                wire.write_str(writer, WireStr(args.order.as_ref()));
             }
             OperatorCall::GroupMin(args) => {
-                self.wire.write_tag(writer, WireTag(14_u8));
-                self.operators.enc_step(writer, args.from);
+                wire.write_tag(writer, WireTag(14_u8));
+                operators.enc_step(writer, args.from);
                 self.enc_cols(writer, &args.keys);
-                self.wire.write_str(writer, WireStr(args.order.as_ref()));
+                wire.write_str(writer, WireStr(args.order.as_ref()));
             }
             OperatorCall::GroupOrdinal(args) => {
-                self.wire.write_tag(writer, WireTag(15_u8));
-                self.operators.enc_step(writer, args.from);
+                wire.write_tag(writer, WireTag(15_u8));
+                operators.enc_step(writer, args.from);
                 self.enc_cols(writer, &args.keys);
-                self.wire.write_str(writer, WireStr(args.order.as_ref()));
-                self.wire.write_str(writer, WireStr(args.output.as_ref()));
+                wire.write_str(writer, WireStr(args.order.as_ref()));
+                wire.write_str(writer, WireStr(args.output.as_ref()));
             }
             OperatorCall::Prefixes(_)
             | OperatorCall::Rank(_)
@@ -657,71 +676,73 @@ impl<
         tag: WireTag,
         reader: &mut WireReader<'_>,
     ) -> Result<OperatorCall, PackDecodeFault> {
+        let operators = &self.primitives.operators;
+        let wire = &self.primitives.wire;
         match tag.0 {
             12_u8 => Ok(OperatorCall::GroupDigest(GroupDigestArguments {
-                from: self.operators.dec_step(reader)?,
+                from: operators.dec_step(reader)?,
                 keys: self.dec_cols(reader)?,
-                distinct: ColumnName::from(self.wire.read_string(reader)?.0),
-                digest: ColumnName::from(self.wire.read_string(reader)?.0),
-                count: ColumnName::from(self.wire.read_string(reader)?.0),
+                distinct: ColumnName::from(wire.read_string(reader)?.0),
+                digest: ColumnName::from(wire.read_string(reader)?.0),
+                count: ColumnName::from(wire.read_string(reader)?.0),
             })),
             13_u8 => Ok(OperatorCall::GroupMax(GroupOrderArguments {
-                from: self.operators.dec_step(reader)?,
+                from: operators.dec_step(reader)?,
                 keys: self.dec_cols(reader)?,
-                order: ColumnName::from(self.wire.read_string(reader)?.0),
+                order: ColumnName::from(wire.read_string(reader)?.0),
             })),
             14_u8 => Ok(OperatorCall::GroupMin(GroupOrderArguments {
-                from: self.operators.dec_step(reader)?,
+                from: operators.dec_step(reader)?,
                 keys: self.dec_cols(reader)?,
-                order: ColumnName::from(self.wire.read_string(reader)?.0),
+                order: ColumnName::from(wire.read_string(reader)?.0),
             })),
             15_u8 => Ok(OperatorCall::GroupOrdinal(GroupOrdinalArguments {
-                from: self.operators.dec_step(reader)?,
+                from: operators.dec_step(reader)?,
                 keys: self.dec_cols(reader)?,
-                order: ColumnName::from(self.wire.read_string(reader)?.0),
-                output: ColumnName::from(self.wire.read_string(reader)?.0),
+                order: ColumnName::from(wire.read_string(reader)?.0),
+                output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             16_u8 => Ok(OperatorCall::Prefixes(PrefixesArguments {
-                from: self.operators.dec_step(reader)?,
-                text: ColumnName::from(self.wire.read_string(reader)?.0),
-                separator: LiteralText::from(self.wire.read_string(reader)?.0),
-                output: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                text: ColumnName::from(wire.read_string(reader)?.0),
+                separator: LiteralText::from(wire.read_string(reader)?.0),
+                output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             17_u8 => Ok(OperatorCall::Rank(RankArguments {
-                from: self.operators.dec_step(reader)?,
-                column: ColumnName::from(self.wire.read_string(reader)?.0),
-                sets: self.operators.dec_constant(reader)?,
-                output: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                column: ColumnName::from(wire.read_string(reader)?.0),
+                sets: operators.dec_constant(reader)?,
+                output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             18_u8 => Ok(OperatorCall::RenderSyntax(RenderSyntaxArguments {
-                from: self.operators.dec_step(reader)?,
-                node: ColumnName::from(self.wire.read_string(reader)?.0),
-                context: LiteralText::from(self.wire.read_string(reader)?.0),
-                output: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                node: ColumnName::from(wire.read_string(reader)?.0),
+                context: LiteralText::from(wire.read_string(reader)?.0),
+                output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             19_u8 => Ok(OperatorCall::Replace(ReplaceArguments {
-                from: self.operators.dec_step(reader)?,
-                text: ColumnName::from(self.wire.read_string(reader)?.0),
-                pattern: LiteralText::from(self.wire.read_string(reader)?.0),
-                replacement: LiteralText::from(self.wire.read_string(reader)?.0),
-                output: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                text: ColumnName::from(wire.read_string(reader)?.0),
+                pattern: LiteralText::from(wire.read_string(reader)?.0),
+                replacement: LiteralText::from(wire.read_string(reader)?.0),
+                output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             20_u8 => Ok(OperatorCall::SpanBetween(SpanBetweenArguments {
-                from: self.operators.dec_step(reader)?,
-                start: ColumnName::from(self.wire.read_string(reader)?.0),
-                end: ColumnName::from(self.wire.read_string(reader)?.0),
-                output: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                start: ColumnName::from(wire.read_string(reader)?.0),
+                end: ColumnName::from(wire.read_string(reader)?.0),
+                output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             21_u8 => Ok(OperatorCall::SpanBounds(SpanBoundsArguments {
-                from: self.operators.dec_step(reader)?,
-                span: ColumnName::from(self.wire.read_string(reader)?.0),
-                start_output: ColumnName::from(self.wire.read_string(reader)?.0),
-                end_output: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                span: ColumnName::from(wire.read_string(reader)?.0),
+                start_output: ColumnName::from(wire.read_string(reader)?.0),
+                end_output: ColumnName::from(wire.read_string(reader)?.0),
             })),
             22_u8 => Ok(OperatorCall::Words(WordsArguments {
-                from: self.operators.dec_step(reader)?,
-                text: ColumnName::from(self.wire.read_string(reader)?.0),
-                word: ColumnName::from(self.wire.read_string(reader)?.0),
+                from: operators.dec_step(reader)?,
+                text: ColumnName::from(wire.read_string(reader)?.0),
+                word: ColumnName::from(wire.read_string(reader)?.0),
             })),
             _ => Err(PackDecodeFault::InvalidPayload),
         }

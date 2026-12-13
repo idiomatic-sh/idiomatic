@@ -2,7 +2,7 @@
 use super::super::super::types::CallPool;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
 use super::service::{CallArgsCodec as _, CallArgsCodecService};
 use ryo_operators::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
 
@@ -11,7 +11,13 @@ fn writes_probe_ordinal_and_counted_mode_in_both_pools() {
     let kit = instrumentation::Off;
     let wire = PackWireService::new(kit);
     let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
-    let encoder = CallArgsCodecService::new(wire.clone(), operators, kit);
+    let encoder = CallArgsCodecService::new(
+        CodecPrimitives {
+            wire: wire.clone(),
+            operators,
+        },
+        kit,
+    );
     let args = SelectArguments {
         sources: Vec::new(),
         columns: SelectedColumns::All,

@@ -1,7 +1,7 @@
 //! Sensitivity and determinism tests for [`PackKeyService::compute_group_key`].
 
-use super::super::super::adapter::PackKey as _;
 use super::super::super::types::PackFileName;
+use super::service::PackKey as _;
 use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{LiteralText, ParameterName, PlanConstant, RuleOrdinal};

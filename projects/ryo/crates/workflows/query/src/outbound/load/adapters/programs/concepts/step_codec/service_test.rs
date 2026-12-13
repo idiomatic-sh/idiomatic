@@ -2,7 +2,7 @@
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::PackWire as _;
 use super::super::pack_wire::service::PackWireService;
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
 use super::service::{StepCodec as _, StepCodecService};
 use ryo_operators::{
     BoundOperationSnapshot, CandidatesSnapshot, MultiplicitySnapshot, OperatorName,
@@ -16,7 +16,13 @@ fn writes_literal_probe_predicate_and_scope_in_wire_order() {
     let kit = instrumentation::Off;
     let wire = PackWireService::new(kit);
     let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
-    let encoder = StepCodecService::new(wire.clone(), operators, kit);
+    let encoder = StepCodecService::new(
+        CodecPrimitives {
+            wire: wire.clone(),
+            operators,
+        },
+        kit,
+    );
     let mut writer = WireWriter::default();
     let step = PreparedStepSnapshot {
         operator: OperatorName::Select,

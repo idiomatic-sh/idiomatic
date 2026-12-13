@@ -1,7 +1,7 @@
 //! Binary layout of the single-node filter.
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
 use super::service::{PrefixPatternCodec as _, PrefixPatternCodecService};
 use ryo_operators::{PrefixConditionSnapshot, SnapshotWord};
 
@@ -10,7 +10,13 @@ fn writes_all_kinds_before_the_condition_tag() {
     let kit = instrumentation::Off;
     let wire = PackWireService::new(kit);
     let operators = OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit);
-    let encoder = PrefixPatternCodecService::new(wire.clone(), operators, kit);
+    let encoder = PrefixPatternCodecService::new(
+        CodecPrimitives {
+            wire: wire.clone(),
+            operators,
+        },
+        kit,
+    );
     let mut writer = WireWriter::default();
     encoder.enc_node_filter(
         &mut writer,

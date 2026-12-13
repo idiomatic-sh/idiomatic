@@ -3,7 +3,7 @@ use super::super::super::types::CallPool;
 use super::super::call_args_codec::service::CallArgsCodecService;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{WireBytes, WireWriter};
+use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
 use super::service::{CallCodec as _, CallCodecService};
 use ryo_operators::OperatorCall;
 
@@ -13,7 +13,13 @@ fn preserves_the_call_pool_and_distinguishes_logical_and_prepared_spans() {
     let wire = PackWireService::new(kit.clone());
     let operators =
         OperatorCodecService::new(wire.clone(), ryo_relations::CatalogService, kit.clone());
-    let arguments = CallArgsCodecService::new(wire.clone(), operators.clone(), kit.clone());
+    let arguments = CallArgsCodecService::new(
+        CodecPrimitives {
+            wire: wire.clone(),
+            operators: operators.clone(),
+        },
+        kit.clone(),
+    );
     let encoder = CallCodecService::new(wire.clone(), operators, arguments, kit.clone());
     let calls = [
         OperatorCall::Base(3_u32.into()),

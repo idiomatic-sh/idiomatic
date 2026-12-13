@@ -55,3 +55,26 @@ pub(crate) enum PackDecodeFault {
     /// Deserialized payload failed domain validation (`Relation`, ordinal overflow, etc.).
     InvalidDomain,
 }
+
+/// Why an on-disk `.ryopack` frame was rejected as corrupt, incompatible, or invalid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::outbound::load) enum PackFrameFault {
+    /// File was shorter than the leading checksum.
+    TooShort,
+    /// Leading `blake3` digest did not match the body bytes.
+    ChecksumMismatch,
+    /// Magic header did not match `PACK_FILE_HEADER`.
+    InvalidHeader,
+    /// Header length prefix, slice, or group key was truncated.
+    Truncated,
+    /// Embedded build identity bytes were not valid UTF-8.
+    InvalidUtf8,
+    /// Embedded build identity did not match the active binary.
+    BuildMismatch,
+    /// Embedded group key did not match the requested `LoadGroup`.
+    KeyMismatch,
+    /// Postcard or binary payload failed to decode or left trailing unconsumed bytes.
+    InvalidPayload,
+    /// Deserialized snapshot failed domain validation (`restore_programs`).
+    InvalidDomain,
+}

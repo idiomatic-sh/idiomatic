@@ -2,14 +2,18 @@
 //! [`LoadProgramsAdapter`].
 
 use super::adapter::LoadProgramsAdapter;
-use super::adapter::PackKey;
+use super::concepts::frame_codec::service::{FrameCodec, FrameCodecService};
+use super::concepts::operator_codec::interface::PackRelations;
+use super::concepts::pack_key::service::PackKey;
 use super::concepts::pack_key::service::PackKeyService;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::concepts::program_codec::service::ProgramCodec;
+use super::concepts::program_codec::interface::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
+use super::types::{EncodedPack, PackFrameFault};
 use super::types::{PackDecodeFault, PackGroupKey};
 use super::writer::{pack_file_path, packs_dir};
 use crate::outbound::cache::fixtures::fake::NoopInstruments;
+use crate::outbound::load::factory::PackFormat;
 use crate::outbound::load::factory::{programs as programs_factory, programs_with_blake3_cache};
 use crate::outbound::load::fixtures::contract::check;
 use crate::outbound::load::fixtures::fake::empty_loaded_rules;
@@ -43,6 +47,7 @@ use ryo_ryoql::syntax::service::{modules, query_module_catalog_try_new};
 use ryo_ryoql::{
     ParseService, QueryText, QueryView, RuleText, RyoQlQuery, SyntaxEnv, SyntaxService,
 };
+use ryo_table::Count;
 use std::fs::{OpenOptions, metadata, read, read_dir, write};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -470,6 +475,38 @@ impl<P: ProgramCodec> ProgramCodec for MarkedPayload<P> {
     }
 }
 
+/// A test envelope that requires an outer marker before the checksummed frame.
+struct MarkedFrame<F>(F);
+
+impl<F: FrameCodec> FrameCodec for MarkedFrame<F> {
+    type Instruments = F::Instruments;
+
+    fn encode_pack(
+        &self,
+        build: &PackBuildIdentity,
+        group_key: PackGroupKey,
+        programs: &ryo_programs::Programs,
+    ) -> Result<EncodedPack, PackFrameFault> {
+        let mut frame = self.0.encode_pack(build, group_key, programs)?;
+        frame.0.insert(0, 0xA5);
+        Ok(frame)
+    }
+
+    fn decode_pack(
+        &self,
+        mut frame: EncodedPack,
+        expected_build: &PackBuildIdentity,
+        expected_key: PackGroupKey,
+    ) -> Result<ryo_programs::Programs, PackFrameFault> {
+        if frame.0.first() != Some(&0xA5) {
+            return Err(PackFrameFault::InvalidHeader);
+        }
+        let marker = frame.0.remove(0);
+        assert_eq!(marker, 0xA5);
+        self.0.decode_pack(frame, expected_build, expected_key)
+    }
+}
+
 /// Give a second cache namespace to the same build and group.
 struct AlternateKeys<K>(K);
 
@@ -504,10 +541,9 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             build: PackBuild::Explicit(build),
         }),
         AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
-        MarkedPayload(crate::outbound::load::factory::program_codec(
-            CatalogService,
-            recorder.clone(),
-        )),
+        MarkedFrame(FrameCodecService::new(MarkedPayload(
+            PackFormat::new(CatalogService, recorder.clone()).program_codec(),
+        ))),
         recorder.clone(),
     );
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
@@ -516,6 +552,12 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         read(pack_file_path(&directory, alternate))
             .expect("persisted group")
             .ends_with(b"alternate-payload")
+    );
+    assert_eq!(
+        read(pack_file_path(&directory, alternate))
+            .expect("persisted frame")
+            .first(),
+        Some(&0xA5)
     );
     assert!(!pack_file_path(&directory, canonical).exists());
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
@@ -559,6 +601,52 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
         assert_eq!(key_calls(&recorder), None);
     }
     assert!(read_dir(dir.path()).expect("empty cache").next().is_none());
+}
+
+/// Put every relation beyond the canonical range, forcing two-byte wire ordinals.
+#[derive(Clone, Copy)]
+struct OffsetRelations;
+
+impl PackRelations for OffsetRelations {
+    fn ordinal(&self, relation: Relation) -> Count {
+        Count::from(usize::from(CatalogService.ordinal(relation)) + 128_usize)
+    }
+    fn relation_at(&self, ordinal: Count) -> Option<Relation> {
+        CatalogService.relation_at(Count::from(usize::from(ordinal).checked_sub(128)?))
+    }
+}
+
+/// A real compilation using the selected numbering must survive a cache hit.
+/// Reading its payload with the ordinary catalog must instead reject its ordinals.
+fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
+    let dir = tempdir().expect("catalog directory");
+    let directory = PackCacheDirectory::from(dir.path().to_path_buf());
+    let (loader, calls) = CountingRealLoad::new();
+    let adapter = PackFormat::new(OffsetRelations, Off).cached(
+        loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: directory.clone(),
+            build: PackBuild::Explicit(build.clone()),
+        }),
+    );
+    let key = PackKeyService::new(OffsetRelations, Off).compute_group_key(build, &group);
+    let canonical = PackKeyService::new(CatalogService, Off).compute_group_key(build, &group);
+    assert_ne!(key, canonical);
+    let first = adapter.load(LoadGroups { groups: &[group] });
+    let bytes = read(pack_file_path(&directory, key)).expect("key uses selected catalog");
+    assert!(!pack_file_path(&directory, canonical).exists());
+    let ordinary = FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec());
+    assert!(matches!(
+        ordinary.decode_pack(EncodedPack(bytes), build, key),
+        Err(PackFrameFault::InvalidDomain)
+    ));
+    let second = adapter.load(LoadGroups { groups: &[group] });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let ordinal = RuleOrdinal::from(0_u32);
+    assert_eq!(
+        bases(&first[0].programs, ordinal),
+        bases(&second[0].programs, ordinal)
+    );
 }
 
 /// The first cache miss extracts one plan and subsequent hits only restore its bytes.
@@ -625,6 +713,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
         languages: &languages,
     };
 
+    check_catalog_wiring(group, &build);
     let first = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);

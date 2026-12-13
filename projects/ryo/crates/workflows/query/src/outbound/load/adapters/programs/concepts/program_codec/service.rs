@@ -26,28 +26,12 @@ use ryo_symbols::intern::types::{DictionaryBytes, DictionarySnapshot, SlotEndOff
 use ryo_symbols::{TextBytes, TextId};
 use ryo_table::{ColumnName, ColumnNumber};
 
-use super::super::super::adapter::SnapshotPrograms;
 use super::super::call_codec::service::CallCodec;
 use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;
 use super::super::prepared_codec::service::PreparedCodec;
 
-/// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
-pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
-    /// Recorder selected by the load factory.
-    type Instruments: instrumentation::Instruments;
-    /// Encode a refusal-free group and release the snapshot before framing.
-    fn encode_programs_payload(
-        &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault>;
-    /// Decode a compact binary payload buffer directly into [`ProgramsSnapshot`], verifying exact
-    /// consumption of every byte.
-    fn decode_programs_payload(
-        &self,
-        raw: WireBytes<'_>,
-    ) -> Result<ProgramsSnapshot, PackDecodeFault>;
-}
+use super::interface::{ProgramCodec, SnapshotPrograms};
 
 /// [`ProgramCodec`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]

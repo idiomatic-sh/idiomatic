@@ -3,42 +3,20 @@
 use super::super::super::types::CallPool;
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
-    WireLen, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
+    WireLen, WireReader, WireStr, WireTag, WireU8, WireU32, WireU64, WireWriter,
 };
 use ryo_operators::{
     BoundNodeSnapshot, BoundObservationPlace, BoundSource, CallPoolId, ColumnOrigin, ColumnSet,
-    ConsumersSnapshot, Demand, EmissionModeSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
-    FrontierPlace, Gate, GlobByteOffset, GlobPoolEntry, HostedNumber, InputDemand, InputNumber,
-    InputSet, InterpretedGlobSnapshot, MultiplicityBlindnessSnapshot, NodeProfileSnapshot,
+    ConsumersSnapshot, Demand, EmissionModeSnapshot, FrontierPlace, Gate, GlobByteOffset,
+    GlobPoolEntry, HostedNumber, InputDemand, InputNumber, InputSet, InterpretedGlobSnapshot,
     ObservationBindingId, OptionalNodeFault, OptionalPreparedStep, PartitionSubgraphSnapshot,
-    PatternString, PlanNodeId, PreparedSnapshot, ProbeReachabilitySnapshot, ProducerSnapshot,
-    RelationDepsMask, RelationInput, RelationOverflowSnapshot, RowFailure, RuleDemandSnapshot,
-    RuleFault, RuleOrdinal, ScanSelectivitySnapshot, ShapePoolId, SnapshotWord, SourceOrdinal,
-    StepScope, StepSummary, StepTest, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue,
-    SubjectScope, TraversalCostSnapshot, TreeForm, WordList,
+    PatternString, PlanNodeId, PreparedSnapshot, ProducerSnapshot, RelationInput, RowFailure,
+    RuleDemandSnapshot, RuleFault, RuleOrdinal, ShapePoolId, SnapshotWord, SourceOrdinal,
+    StepScope, StepSummary, StepTest, StopDepsSnapshot, StopFlagsBits, SubjectScope, TreeForm,
+    WordList,
 };
 use ryo_symbols::TextId;
 use ryo_table::{CellWord, ColumnNumber};
-
-/// Bitmask for packed `NodeProfile` flags: `heavy_traversal`.
-const PROFILE_FLAG_HEAVY_TRAVERSAL: u8 = 1_u8 << 0;
-/// Bitmask for packed `NodeProfile` flags: `unfiltered_scan`.
-const PROFILE_FLAG_UNFILTERED_SCAN: u8 = 1_u8 << 1;
-/// Bitmask for packed `NodeProfile` flags: `subgraph_may_fault`.
-const PROFILE_FLAG_SUBGRAPH_MAY_FAULT: u8 = 1_u8 << 2;
-/// Bitmask for packed `NodeProfile` flags: `single_file_clean`.
-const PROFILE_FLAG_SINGLE_FILE_CLEAN: u8 = 1_u8 << 3;
-/// Bitmask for packed `NodeProfile` flags: `relation_deps_overflow`.
-const PROFILE_FLAG_RELATION_DEPS_OVERFLOW: u8 = 1_u8 << 4;
-/// Bitmask for packed `NodeProfile` flags: `probe_reachable`.
-const PROFILE_FLAG_PROBE_REACHABLE: u8 = 1_u8 << 5;
-/// Valid bitmask for packed `NodeProfile` flags.
-const PROFILE_FLAGS_MASK: u8 = PROFILE_FLAG_HEAVY_TRAVERSAL
-    | PROFILE_FLAG_UNFILTERED_SCAN
-    | PROFILE_FLAG_SUBGRAPH_MAY_FAULT
-    | PROFILE_FLAG_SINGLE_FILE_CLEAN
-    | PROFILE_FLAG_RELATION_DEPS_OVERFLOW
-    | PROFILE_FLAG_PROBE_REACHABLE;
 
 use super::super::call_codec::service::CallCodec;
 use super::super::operator_codec::service::OperatorCodec;
@@ -274,100 +252,6 @@ impl<
         })
     }
 
-    /// Write [`NodeProfileSnapshot`].
-    fn enc_profile(&self, writer: &mut WireWriter, profile: &NodeProfileSnapshot) {
-        let mut flags = 0_u8;
-        if matches!(profile.heavy_traversal, TraversalCostSnapshot::Heavy) {
-            flags |= PROFILE_FLAG_HEAVY_TRAVERSAL;
-        }
-        if matches!(profile.unfiltered_scan, ScanSelectivitySnapshot::Unfiltered) {
-            flags |= PROFILE_FLAG_UNFILTERED_SCAN;
-        }
-        if matches!(profile.subgraph_may_fault, FaultRiskSnapshot::MayFault) {
-            flags |= PROFILE_FLAG_SUBGRAPH_MAY_FAULT;
-        }
-        if matches!(profile.file_domain, FileDomainSnapshot::SingleFileClean) {
-            flags |= PROFILE_FLAG_SINGLE_FILE_CLEAN;
-        }
-        if matches!(
-            profile.relation_deps_overflow,
-            RelationOverflowSnapshot::Overflow
-        ) {
-            flags |= PROFILE_FLAG_RELATION_DEPS_OVERFLOW;
-        }
-        if matches!(
-            profile.probe_reachable,
-            ProbeReachabilitySnapshot::HeavyPartition
-        ) {
-            flags |= PROFILE_FLAG_PROBE_REACHABLE;
-        }
-        self.wire.write_u8(writer, WireU8(flags));
-        self.wire
-            .write_u16(writer, WireU16(profile.subgraph_weight.0));
-        let mult = match profile.multiplicity_blind {
-            MultiplicityBlindnessSnapshot::Observing => 0_u8,
-            MultiplicityBlindnessSnapshot::BlindDirectDedup => 1_u8,
-            MultiplicityBlindnessSnapshot::Blind => 2_u8,
-        };
-        self.wire.write_tag(writer, WireTag(mult));
-        self.wire
-            .write_u64(writer, WireU64(profile.relation_deps_mask.0));
-    }
-
-    /// Read [`NodeProfileSnapshot`].
-    fn dec_profile(
-        &self,
-        reader: &mut WireReader<'_>,
-    ) -> Result<NodeProfileSnapshot, PackDecodeFault> {
-        let flags = self.wire.read_u8(reader)?.0;
-        if (flags & !PROFILE_FLAGS_MASK) != 0_u8 {
-            return Err(PackDecodeFault::InvalidDomain);
-        }
-        let subgraph_weight = SubgraphWeightValue(self.wire.read_u16(reader)?.0);
-        let multiplicity_blind = match self.wire.read_tag(reader)?.0 {
-            0_u8 => MultiplicityBlindnessSnapshot::Observing,
-            1_u8 => MultiplicityBlindnessSnapshot::BlindDirectDedup,
-            2_u8 => MultiplicityBlindnessSnapshot::Blind,
-            _ => return Err(PackDecodeFault::InvalidPayload),
-        };
-        let relation_deps_mask = RelationDepsMask(self.wire.read_u64(reader)?.0);
-        Ok(NodeProfileSnapshot {
-            heavy_traversal: if (flags & PROFILE_FLAG_HEAVY_TRAVERSAL) != 0_u8 {
-                TraversalCostSnapshot::Heavy
-            } else {
-                TraversalCostSnapshot::Light
-            },
-            subgraph_weight,
-            unfiltered_scan: if (flags & PROFILE_FLAG_UNFILTERED_SCAN) != 0_u8 {
-                ScanSelectivitySnapshot::Unfiltered
-            } else {
-                ScanSelectivitySnapshot::Selective
-            },
-            subgraph_may_fault: if (flags & PROFILE_FLAG_SUBGRAPH_MAY_FAULT) != 0_u8 {
-                FaultRiskSnapshot::MayFault
-            } else {
-                FaultRiskSnapshot::Clean
-            },
-            file_domain: if (flags & PROFILE_FLAG_SINGLE_FILE_CLEAN) != 0_u8 {
-                FileDomainSnapshot::SingleFileClean
-            } else {
-                FileDomainSnapshot::General
-            },
-            multiplicity_blind,
-            relation_deps_mask,
-            relation_deps_overflow: if (flags & PROFILE_FLAG_RELATION_DEPS_OVERFLOW) != 0_u8 {
-                RelationOverflowSnapshot::Overflow
-            } else {
-                RelationOverflowSnapshot::Bounded
-            },
-            probe_reachable: if (flags & PROFILE_FLAG_PROBE_REACHABLE) != 0_u8 {
-                ProbeReachabilitySnapshot::HeavyPartition
-            } else {
-                ProbeReachabilitySnapshot::None
-            },
-        })
-    }
-
     /// Write [`BoundSource`].
     fn enc_source(&self, writer: &mut WireWriter, src: &BoundSource) {
         match src {
@@ -511,7 +395,7 @@ impl<
             }
         }
         self.enc_scope(writer, node.step_lifetime);
-        self.enc_profile(writer, &node.node_profile);
+        self.steps.enc_profile(writer, &node.node_profile);
         self.wire.write_u8(writer, WireU8(node.node_stop_flags.0));
         match &node.node_stop_deps {
             StopDepsSnapshot::None => self.wire.write_tag(writer, WireTag(0_u8)),
@@ -593,7 +477,7 @@ impl<
             _ => return Err(PackDecodeFault::InvalidPayload),
         };
         let step_lifetime = self.dec_scope(reader)?;
-        let node_profile = self.dec_profile(reader)?;
+        let node_profile = self.steps.dec_profile(reader)?;
         let node_stop_flags = StopFlagsBits(self.wire.read_u8(reader)?.0);
         let node_stop_deps = match self.wire.read_tag(reader)?.0 {
             0_u8 => StopDepsSnapshot::None,

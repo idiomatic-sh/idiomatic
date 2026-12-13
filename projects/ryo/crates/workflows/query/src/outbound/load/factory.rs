@@ -1,16 +1,19 @@
 //! Constructor-injection factory for `load` port adapters.
 
 use super::adapters::programs::adapter::LoadProgramsAdapter;
+use super::adapters::programs::concepts::operator_codec::interface::PackRelations;
 use super::adapters::programs::concepts::pack_key::service::PackKeyService;
 use super::adapters::programs::concepts::{
     call_args_codec::service::CallArgsCodecService,
     call_codec::service::CallCodecService,
+    frame_codec::service::FrameCodecService,
     operator_codec::service::OperatorCodecService,
     pack_wire::service::PackWireService,
+    pack_wire::types::CodecPrimitives,
     prefix_codec::service::PrefixCodecService,
     prefix_pattern_codec::service::PrefixPatternCodecService,
     prepared_codec::service::PreparedCodecService,
-    program_codec::service::{ProgramCodec, ProgramCodecService},
+    program_codec::{interface::ProgramCodec, service::ProgramCodecService},
     step_codec::service::StepCodecService,
 };
 use super::interface::LoadPort;
@@ -42,42 +45,72 @@ where
     C: Catalog + Clone + Send + Sync,
     I: Instruments,
 {
-    LoadProgramsAdapter::with_cache(
-        loader,
-        cache,
-        PackKeyService::new(catalog.clone(), kit.clone()),
-        program_codec(catalog, kit.clone()),
-        kit,
-    )
+    PackFormat::new(catalog, kit).cached(loader, cache)
 }
 
-/// Bind both directions of the pack format to the same catalog and load recorder.
-pub(super) fn program_codec<C, I>(catalog: C, kit: I) -> impl ProgramCodec<Instruments = I>
+/// Catalog and recorder that determine the cache's binary representation.
+pub(super) struct PackFormat<C, I> {
+    /// Shared numbering policy.
+    catalog: C,
+    /// Recorder held by all child codecs.
+    kit: I,
+}
+
+impl<C, I> PackFormat<C, I>
 where
-    C: Catalog + Clone + Send + Sync,
+    C: PackRelations + Clone + Send + Sync,
     I: Instruments,
 {
-    let wire = PackWireService::new(kit.clone());
-    let operators = OperatorCodecService::new(wire.clone(), catalog, kit.clone());
-    let arguments = CallArgsCodecService::new(wire.clone(), operators.clone(), kit.clone());
-    let calls = CallCodecService::new(wire.clone(), operators.clone(), arguments, kit.clone());
-    let steps = StepCodecService::new(wire.clone(), operators.clone(), kit.clone());
-    let patterns = PrefixPatternCodecService::new(wire.clone(), operators.clone(), kit.clone());
-    let prefixes = PrefixCodecService::new(wire.clone(), operators.clone(), patterns, kit.clone());
-    let plans = PreparedCodecService::new(
-        wire.clone(),
-        operators.clone(),
-        calls.clone(),
-        steps,
-        prefixes,
-        kit.clone(),
-    );
-    ProgramCodecService::new(
-        wire,
-        operators,
-        calls,
-        plans,
-        ryo_programs::ProgramSnapshots::new(kit.clone()),
-        kit,
-    )
+    /// Select one format for reading and writing.
+    pub(super) const fn new(catalog: C, kit: I) -> Self {
+        Self { catalog, kit }
+    }
+
+    /// Select one numbering policy for addressing and interpreting cached programs.
+    pub(super) fn cached<L>(self, loader: L, cache: PackCachePolicy) -> impl LoadPort
+    where
+        L: Load,
+    {
+        let kit = self.kit.clone();
+        LoadProgramsAdapter::with_cache(
+            loader,
+            cache,
+            PackKeyService::new(self.catalog.clone(), kit.clone()),
+            FrameCodecService::new(self.program_codec()),
+            kit,
+        )
+    }
+
+    /// Build the graph for the selected binary payload format.
+    pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
+        let Self { catalog, kit } = self;
+        let wire = PackWireService::new(kit.clone());
+        let operators = OperatorCodecService::new(wire.clone(), catalog, kit.clone());
+        let primitives = CodecPrimitives {
+            wire: wire.clone(),
+            operators: operators.clone(),
+        };
+        let arguments = CallArgsCodecService::new(primitives.clone(), kit.clone());
+        let calls = CallCodecService::new(wire.clone(), operators.clone(), arguments, kit.clone());
+        let steps = StepCodecService::new(primitives.clone(), kit.clone());
+        let patterns = PrefixPatternCodecService::new(primitives, kit.clone());
+        let prefixes =
+            PrefixCodecService::new(wire.clone(), operators.clone(), patterns, kit.clone());
+        let plans = PreparedCodecService::new(
+            wire.clone(),
+            operators.clone(),
+            calls.clone(),
+            steps,
+            prefixes,
+            kit.clone(),
+        );
+        ProgramCodecService::new(
+            wire,
+            operators,
+            calls,
+            plans,
+            ryo_programs::ProgramSnapshots::new(kit.clone()),
+            kit,
+        )
+    }
 }

@@ -71,3 +71,12 @@ pub(crate) struct WireReader<'a> {
     /// Current read cursor offset.
     pub(crate) pos: WireOffset,
 }
+
+/// Primitive wire operations and operator values shared by the three leaf codecs.
+#[derive(Clone, Debug)]
+pub(in crate::outbound::load) struct CodecPrimitives<W, O> {
+    /// Binary representation and checked cursor operations.
+    pub(in crate::outbound::load) wire: W,
+    /// Primitive operator values in the same binary format.
+    pub(in crate::outbound::load) operators: O,
+}

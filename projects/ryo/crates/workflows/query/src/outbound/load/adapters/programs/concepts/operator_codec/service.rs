@@ -5,6 +5,7 @@ use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
     WireDepth, WireI64, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
 };
+use super::interface::PackRelations;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExistsMark, ExpressionColumn,
     ExpressionPair, FillMessage, FractionNumber, Function, FunctionCall, InvalidPatternFault,
@@ -12,7 +13,7 @@ use ryo_operators::{
     PlanNumber, RegexReason, RenderContext, RenderReason, RenderRefusal, RowComparison,
     SourceAlias, StepNumber, UnsupportedRenderFault, WholeNumber, WithheldInput,
 };
-use ryo_relations::{Catalog, Relation};
+use ryo_relations::Relation;
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::Presence;
 
@@ -96,7 +97,7 @@ pub(in crate::outbound::load) struct OperatorCodecService<W, C, I> {
     instruments: I,
 }
 
-impl<W: PackWire<Instruments = I>, C: Catalog + Send + Sync, I: instrumentation::Instruments>
+impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrumentation::Instruments>
     OperatorCodecService<W, C, I>
 {
     /// Bind the dependencies once for all groups.
@@ -198,7 +199,7 @@ impl<W: PackWire<Instruments = I>, C: Catalog + Send + Sync, I: instrumentation:
     }
 }
 
-impl<W: PackWire<Instruments = I>, C: Catalog + Send + Sync, I: instrumentation::Instruments>
+impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrumentation::Instruments>
     OperatorCodec for OperatorCodecService<W, C, I>
 {
     type Instruments = I;
@@ -299,16 +300,14 @@ impl<W: PackWire<Instruments = I>, C: Catalog + Send + Sync, I: instrumentation:
     }
 
     fn enc_relation(&self, writer: &mut WireWriter, relation: Relation) {
-        let idx = u16::try_from(usize::from(self.catalog.number_of(relation))).unwrap_or(u16::MAX);
+        let idx = u16::try_from(usize::from(self.catalog.ordinal(relation))).unwrap_or(u16::MAX);
         self.wire.write_u16(writer, WireU16(idx));
     }
 
     fn dec_relation(&self, reader: &mut WireReader<'_>) -> Result<Relation, PackDecodeFault> {
         let idx = self.wire.read_u16(reader)?.0;
         self.catalog
-            .all()
-            .get(usize::from(idx))
-            .copied()
+            .relation_at(Count::from(usize::from(idx)))
             .ok_or(PackDecodeFault::InvalidDomain)
     }
 

@@ -1,11 +1,11 @@
 //! What the schemas of this adapter accept and refuse, one row of `CASES` for each input.
 
+use super::super::concepts::frame_codec::service::{FrameCodec as _, FrameCodecService};
 use super::super::constants::PACK_FILE_HEADER;
+use super::super::types::PackFrameFault;
 use super::super::types::{EncodedPack, PackGroupKey};
-use super::ProgramCodec as _;
-use super::{CompiledPackSchemaError, DecodePack as _};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::outbound::load::factory::program_codec;
+use crate::outbound::load::factory::PackFormat;
 use crate::outbound::load::types::PackBuildIdentity;
 use instrumentation::Off;
 use ryo_operators::{
@@ -109,7 +109,7 @@ struct DecodedPackSummary {
 type Value = DecodedPackSummary;
 
 /// Schema rejection error returned on refused inputs.
-type Failure = CompiledPackSchemaError;
+type Failure = PackFrameFault;
 
 /// Compiles one valid rule into a real [`Programs`] value.
 fn sample_programs() -> Programs {
@@ -211,10 +211,8 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 /// Builds a valid encoded `.ryopack` frame for `(build, key)` and returns its frame bytes.
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
-    let payload = program_codec(CatalogService, Off)
-        .encode_programs_payload(&programs)
-        .expect("valid group");
-    super::encode_pack(build, key, payload)
+    FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec())
+        .encode_pack(build, key, &programs)
         .expect("refusal-free programs encode")
         .0
 }
@@ -246,7 +244,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             build: PackBuildIdentity::from("build-alpha"),
             key: PackGroupKey([7_u8; 32]),
         },
-        expect: Expect::Error(CompiledPackSchemaError::TooShort),
+        expect: Expect::Error(PackFrameFault::TooShort),
     },
     Case {
         name: CaseName("corrupted_checksum_refused"),
@@ -260,7 +258,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             }
             Input { bytes, build, key }
         },
-        expect: Expect::Error(CompiledPackSchemaError::ChecksumMismatch),
+        expect: Expect::Error(PackFrameFault::ChecksumMismatch),
     },
     Case {
         name: CaseName("wrong_magic_header_refused"),
@@ -270,7 +268,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             build: PackBuildIdentity::from("build-alpha"),
             key: PackGroupKey([7_u8; 32]),
         },
-        expect: Expect::Error(CompiledPackSchemaError::InvalidHeader),
+        expect: Expect::Error(PackFrameFault::InvalidHeader),
     },
     Case {
         name: CaseName("truncated_header_refused"),
@@ -280,7 +278,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             build: PackBuildIdentity::from("build-alpha"),
             key: PackGroupKey([7_u8; 32]),
         },
-        expect: Expect::Error(CompiledPackSchemaError::Truncated),
+        expect: Expect::Error(PackFrameFault::Truncated),
     },
     Case {
         name: CaseName("invalid_utf8_build_refused"),
@@ -295,7 +293,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 key: PackGroupKey([7_u8; 32]),
             }
         },
-        expect: Expect::Error(CompiledPackSchemaError::InvalidUtf8),
+        expect: Expect::Error(PackFrameFault::InvalidUtf8),
     },
     Case {
         name: CaseName("mismatched_build_identity_refused"),
@@ -309,7 +307,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 key,
             }
         },
-        expect: Expect::Error(CompiledPackSchemaError::BuildMismatch),
+        expect: Expect::Error(PackFrameFault::BuildMismatch),
     },
     Case {
         name: CaseName("mismatched_group_key_refused"),
@@ -323,7 +321,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 key: PackGroupKey([9_u8; 32]),
             }
         },
-        expect: Expect::Error(CompiledPackSchemaError::KeyMismatch),
+        expect: Expect::Error(PackFrameFault::KeyMismatch),
     },
     Case {
         name: CaseName("trailing_bytes_after_payload_refused"),
@@ -340,7 +338,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 key,
             }
         },
-        expect: Expect::Error(CompiledPackSchemaError::InvalidPayload),
+        expect: Expect::Error(PackFrameFault::InvalidPayload),
     },
     Case {
         name: CaseName("corrupt_postcard_payload_refused"),
@@ -361,15 +359,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 key,
             }
         },
-        expect: Expect::Error(CompiledPackSchemaError::InvalidPayload),
+        expect: Expect::Error(PackFrameFault::InvalidPayload),
     },
 ];
 
 /// Runs `decode_pack` on one case input and projects its summary.
 fn subject(input: Input) -> Result<Value, Failure> {
     let SchemaCaseInput { bytes, build, key } = input;
-    let programs =
-        program_codec(CatalogService, Off).decode_pack(EncodedPack(bytes), &build, key)?;
+    let programs = FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec())
+        .decode_pack(EncodedPack(bytes), &build, key)?;
     Ok(DecodedPackSummary {
         symbol_count: u64::from(ryo_programs::symbols(&programs).count()),
         absent_raw: u32::from(ryo_programs::absent_word(&programs)),
