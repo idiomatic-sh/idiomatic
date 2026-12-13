@@ -264,12 +264,11 @@ where
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
-        let mut symbols = std::mem::take(&mut core.visit_symbols);
         let mut loan = VisitTree {
             tree: core.visit_tree.take(),
             scratch,
         };
-        let Some(tree) = loan.tree.as_mut() else {
+        let (Some(tree), Some(active)) = (loan.tree.as_mut(), loan.scratch.core_mut()) else {
             self.instruments.leave(read_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
@@ -277,6 +276,7 @@ where
             };
         };
 
+        let mut symbols = std::mem::take(&mut active.visit_symbols);
         let findings_before = findings.rules.len();
         let mut consumer = VisitConsumer {
             instruments: &self.instruments,

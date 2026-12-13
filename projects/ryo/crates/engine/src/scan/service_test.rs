@@ -224,6 +224,9 @@ impl TypedReader for TestStub {
         _: &mut Symbols,
         _: &mut impl NumberedConsumer<Instruments = Off>,
     ) -> Result<(), WalkError> {
+        if self.0 {
+            std::panic::resume_unwind(Box::new(()));
+        }
         Ok(())
     }
 }
@@ -237,7 +240,7 @@ impl WholeFileWorker<TestStore, LocateService<Off>, TestStub, TestStub> for Stub
     where
         O: FileProject,
     {
-        let mut reader = TestStub(false, 0_usize);
+        let mut reader = TestStub(true, 0_usize);
         self.0.visit_file(file, &mut reader)
     }
 }
@@ -405,6 +408,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
         FileLanguage::Unclaimed
     );
     assert_eq!(sink.1, 1_usize);
+    check_worker_recovery(&service, file, &mut scratch, &mut findings, &mut sink);
     let failing = [TestStub(true, 0_usize)];
     let enabled = [EnabledRule {
         binding: places[0],
@@ -421,4 +425,33 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let r3 = service.scan(file, &mut scratch, &mut findings, &mut sink);
     assert!(matches!(r3.status, Err(ScanError::ProjectTables(_))));
     scratch.close();
+}
+
+fn check_worker_recovery<'s>(
+    service: &'s ScanService<TestStub>,
+    file: ScanFile<'_, TestStub, TestStub>,
+    scratch: &mut ScanScratch<'s, TestStore, LocateService<Off>, TestStub, StubWorker<'s>, Off>,
+    findings: &mut FileAnswers<TestStore>,
+    sink: &mut TestStub,
+) {
+    // Drive a real scan through the worker loan and an aborting language reader.
+    scratch.workers.push(Some(StubWorker(service)));
+    let claimed = ScanFile {
+        language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+        ..file
+    };
+    let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        service.scan(claimed, scratch, findings, sink)
+    }));
+    let _payload = aborted.expect_err("the language reader aborted");
+    assert!(
+        scratch
+            .core_mut()
+            .expect("returned worker core")
+            .visit_tree
+            .is_some()
+    );
+    let recovered = service.scan(file, scratch, findings, sink);
+    recovered.status.expect("manifest after worker unwinds");
+    assert_eq!(sink.1, 2_usize);
 }

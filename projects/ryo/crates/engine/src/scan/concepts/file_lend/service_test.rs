@@ -311,8 +311,13 @@ fn make_test_visit_svc() -> TestVisitService {
     )
 }
 
-#[test]
-fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
+fn with_visit(
+    run: impl FnOnce(
+        ScanFile<'_, StubProject, StubObserve>,
+        &mut ScanScratch<'_, TestStore, LocateService<Off>, EmptyHost, (), Off>,
+        &[ScanBinding],
+    ),
+) {
     let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -363,42 +368,81 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         request: RequestPlace::from(0_u32),
     }];
     let file = make_scan_file(&enabled, &observe, &projects, &root);
-    assert_eq!(
-        effective_notes::<_, _, Off>(&file, &bindings),
-        NoteRequest::Wanted
-    );
-    let lend_svc = make_test_lend_svc();
-    let mut findings = FileAnswers::default();
-    let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
-    let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
-        visit_test_reader(
+    run(file, &mut scratch, &bindings);
+}
+
+#[test]
+fn missing_tree_preserves_worker_symbols() {
+    with_visit(|file, scratch, _bindings| {
+        let lend_svc = make_test_lend_svc();
+        let mut findings = FileAnswers::default();
+        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        // Refusing a visit without a tree must not discard the retained symbol table.
+        let core = scratch.core_mut().expect("worker core");
+        let tree = core.visit_tree.take();
+        let empty = ryo_language::ByteSlice::from(&b""[..]);
+        let marker = ryo_table::NameText::from("retained");
+        let symbol = ryo_language::SymbolTable::intern_derived(
+            &SymbolTableService,
+            &mut core.visit_symbols,
+            empty,
+            marker,
+        );
+        let missing = visit_test_reader(
             &lend_svc,
             file,
-            &mut scratch,
-            output,
+            scratch,
+            &mut findings,
             &mut sink,
-            &mut reader,
-        )
-        .status
-    };
-    for count in [0, 2] {
+            &mut TestReader::Abort,
+        );
+        assert!(matches!(missing.status, Err(ScanError::NotDelivered)));
+        let retained = scratch.core_mut().expect("worker core");
+        assert_eq!(
+            ryo_language::SymbolTable::text_of(
+                &SymbolTableService,
+                &retained.visit_symbols,
+                empty,
+                symbol
+            ),
+            ryo_language::SymbolText::Text(marker),
+        );
+        retained.visit_tree = tree;
+    });
+}
+
+#[test]
+fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
+    with_visit(|file, scratch, bindings| {
+        assert_eq!(
+            effective_notes::<_, _, Off>(&file, bindings),
+            NoteRequest::Wanted
+        );
+        let lend_svc = make_test_lend_svc();
+        let mut findings = FileAnswers::default();
+        let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
+        let mut read = |mut reader: TestReader, output: &mut FileAnswers<TestStore>| {
+            visit_test_reader(&lend_svc, file, scratch, output, &mut sink, &mut reader).status
+        };
+        for count in [0, 2] {
+            assert!(matches!(
+                read(TestReader::Deliver(count), &mut findings),
+                Err(ScanError::NotDelivered)
+            ));
+        }
         assert!(matches!(
-            read(TestReader::Deliver(count), &mut findings),
-            Err(ScanError::NotDelivered)
+            read(TestReader::Fail, &mut findings),
+            Err(ScanError::Walk(WalkError::Unsupported))
         ));
-    }
-    assert!(matches!(
-        read(TestReader::Fail, &mut findings),
-        Err(ScanError::Walk(WalkError::Unsupported))
-    ));
-    assert!(findings.rules.is_empty());
-    let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        read(TestReader::Abort, &mut findings)
-    }));
-    let _payload = aborted.expect_err("reader unwinds during the visit");
-    read(TestReader::Deliver(1), &mut findings)
-        .expect("the same worker can deliver the next file after an aborted visit");
-    assert_eq!(findings.rules.len(), 1);
+        assert!(findings.rules.is_empty());
+        let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            read(TestReader::Abort, &mut findings)
+        }));
+        let _payload = aborted.expect_err("reader unwinds during the visit");
+        read(TestReader::Deliver(1), &mut findings)
+            .expect("the same worker can deliver the next file after an aborted visit");
+        assert_eq!(findings.rules.len(), 1);
+    });
 }
 
 fn visit_test_reader<R>(
