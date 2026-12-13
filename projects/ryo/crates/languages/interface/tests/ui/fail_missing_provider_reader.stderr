@@ -1,0 +1,38 @@
+error[E0277]: the trait bound `(): FunctionReader` is not satisfied
+  --> tests/ui/fail_missing_provider_reader.rs:27:14
+   |
+27 |     register(FillService::new(ryo_language::CatalogService, Off));
+   |     -------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `FunctionReader` is not implemented for `()`
+   |     |
+   |     required by a bound introduced by this call
+   |
+help: this trait has no implementations, consider adding one
+  --> tests/ui/fail_missing_provider_reader.rs:7:1
+   |
+ 7 | trait FunctionReader {
+   | ^^^^^^^^^^^^^^^^^^^^
+note: required for `FillService<instrumentation::Off, CatalogService>` to implement `FillRows<Functions<instrumentation::Off>>`
+  --> tests/ui/fail_missing_provider_reader.rs:11:1
+   |
+11 | / ryo_language::fills! {
+12 | |     Functions<I> => Function, file('f, &'f str)
+13 | |     readers(reader: FunctionReader) |file, _words, _rows| {
+14 | |         reader.visit(file);
+15 | |     }
+16 | | }
+   | |_^ unsatisfied trait bound introduced here
+note: required for `FillService<instrumentation::Off, CatalogService>` to implement `ProviderRelations<instrumentation::Off>`
+  --> tests/ui/fail_missing_provider_reader.rs:18:1
+   |
+18 | / ryo_language::require_fill_rows! {
+19 | |     FillRows, filled {
+20 | |         function: Function => Functions<I>;
+21 | |     }
+22 | | }
+   | |_^ unsatisfied trait bound introduced here
+note: required by a bound in `register`
+  --> tests/ui/fail_missing_provider_reader.rs:24:45
+   |
+24 | fn register<I: Instruments>(_dispatch: impl ProviderRelations<I>) {}
+   |                                             ^^^^^^^^^^^^^^^^^^^^ required by this bound in `register`
+   = note: this error originates in the macro `$crate::fills` which comes from the expansion of the macro `ryo_language::require_fill_rows` (in Nightly builds, run with -Z macro-backtrace for more info)

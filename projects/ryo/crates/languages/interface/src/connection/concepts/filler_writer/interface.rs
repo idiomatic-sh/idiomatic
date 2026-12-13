@@ -11,6 +11,10 @@ use ryo_table::{CellWord, Count};
 pub trait FillDispatch {
     /// Worker that owns the provider's measurements.
     type Recorder: Instruments;
+    /// Readers selected at the provider's composition root.
+    type Readers;
+    /// Borrow the same readers on whole and keyed fills.
+    fn readers(&self) -> &Self::Readers;
     /// Recorder used by generated item methods.
     fn instruments(&self) -> &Self::Recorder;
     /// Return the one-based ordinal of the requested key, or zero when absent.

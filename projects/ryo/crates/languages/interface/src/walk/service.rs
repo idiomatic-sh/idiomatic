@@ -16,7 +16,9 @@ impl super::interface::WalkScratch for () {
 
 /// Dispatch catalog relations and select keyed arms on the registered worker.
 #[derive(Clone, Copy, Debug)]
-pub struct FillService<I, C> {
+pub struct FillService<I, C, P = ()> {
+    /// Selected relation readers for this provider.
+    readers: P,
     /// Resolves catalog ordinals in the same schema as this worker.
     catalog: C,
     /// Recorder chosen for the registered walk and its relation readers.
@@ -27,13 +29,23 @@ impl<I: Instruments, C: Catalog> FillService<I, C> {
     /// Bind the worker for all dispatches.
     #[must_use = "use the bound service to select a keyed fill"]
     pub const fn new(catalog: C, instruments: I) -> Self {
+        Self::with_readers(catalog, instruments, ())
+    }
+}
+
+impl<I: Instruments, C: Catalog, P> FillService<I, C, P> {
+    /// Bind the provider's readers once, alongside its catalog and recorder.
+    #[must_use = "use the bound worker for whole and keyed fills"]
+    pub const fn with_readers(catalog: C, instruments: I, readers: P) -> Self {
         Self {
+            readers,
             catalog,
             instruments,
         }
     }
 }
-impl<Worker: Instruments, C: Catalog> FillDispatch for FillService<Worker, C> {
+
+impl<Worker: Instruments, C: Catalog, P> FillDispatch for FillService<Worker, C, P> {
     fn filled<I>(
         &self,
         file: &mut I::File<'_>,
@@ -91,6 +103,11 @@ impl<Worker: Instruments, C: Catalog> FillDispatch for FillService<Worker, C> {
     }
 
     type Recorder = Worker;
+    type Readers = P;
+
+    fn readers(&self) -> &P {
+        &self.readers
+    }
 
     fn instruments(&self) -> &Worker {
         &self.instruments
@@ -140,6 +157,8 @@ macro_rules! require_fill_rows {
 ///
 /// For an item generic over its worker, declare a view with `Item<I> => Relation, file('f, View<'f, I>)`.
 /// The `walk(Walk<I>)` shorthand projects the registered walk's file type.
+/// Add `readers(name: Port)` before the body parameters to borrow the selected
+/// readers through a provider-owned interface in both whole and keyed bodies.
 /// An optional instrument parameter on the item
 /// lets the walk lend a typed, construction-bound reader to its fillers through the file view.
 /// This parameter is omitted from the measured item name. An optional fourth binding after
@@ -184,6 +203,7 @@ macro_rules! fills {
     };
     (
         @item $item:ident $(<$kit:ident>)? => $relation:ty, $dictionary:ty, file($life:lifetime, $view:ty)
+        $(readers($readers:ident: $port:path))?
         |$file:ident, $words:ident, $rows:ident $(, $worker:ident)?|
         { $($body:tt)* }
         $(
@@ -198,8 +218,8 @@ macro_rules! fills {
             type Relation = $relation;
         }
 
-        impl<Recorder: $crate::Instruments, Registry: $crate::Catalog $(, $kit: $crate::Instruments)?>
-            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder, Registry>
+        impl<Recorder: $crate::Instruments, Registry: $crate::Catalog, SelectedReaders $(: $port)? $(, $kit: $crate::Instruments)?>
+            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder, Registry, SelectedReaders>
         {
             fn fill(
                 &self,
@@ -208,6 +228,7 @@ macro_rules! fills {
                 $rows: &mut impl $crate::Rows<<$relation as $crate::RelationsItem>::Row>,
             ) {
                 let instruments = $crate::FillDispatch::instruments(self);
+                $(let $readers = $crate::FillDispatch::readers(self);)?
                 $crate::fills!(@measure instruments, $item.fill, {
                     $(let $worker = instruments;)?
                     $($body)*
@@ -216,13 +237,13 @@ macro_rules! fills {
         }
 
         $crate::fills! {
-            @keyed $item $(<$kit>)?, $relation, $dictionary;
+            @keyed $item $(<$kit>)?, $relation, $dictionary; $(readers($readers: $port))?;
             $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
         }
     };
-    (@keyed $item:ident $(<$kit:ident>)?, $relation:ty, $dictionary:ty;) => {};
+    (@keyed $item:ident $(<$kit:ident>)?, $relation:ty, $dictionary:ty; $(readers($readers:ident: $port:path))?;) => {};
     (
-        @keyed $item:ident $(<$kit:ident>)?, $relation:ty, $dictionary:ty;
+        @keyed $item:ident $(<$kit:ident>)?, $relation:ty, $dictionary:ty; $(readers($readers:ident: $port:path))?;
         $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
     ) => {
         $crate::fills!(@no_duplicate_keys $( $column ),+);
@@ -246,8 +267,8 @@ macro_rules! fills {
             };
         )+
 
-        impl<Recorder: $crate::Instruments, Registry: $crate::Catalog $(, $kit: $crate::Instruments)?>
-            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder, Registry>
+        impl<Recorder: $crate::Instruments, Registry: $crate::Catalog, SelectedReaders $(: $port)? $(, $kit: $crate::Instruments)?>
+            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder, Registry, SelectedReaders>
         {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 
@@ -261,6 +282,7 @@ macro_rules! fills {
             ) {
                 const DECLARED_KEYS: &[$crate::Column] = &[$( $column ),+];
                 let instruments = $crate::FillDispatch::instruments(self);
+                $(let $readers = $crate::FillDispatch::readers(self);)?
                 let selected = $crate::FillDispatch::key_ordinal(self, DECLARED_KEYS, column);
                 $(
                     // Resolve the selector slot and provider metrics at compile time.

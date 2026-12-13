@@ -30,6 +30,10 @@ struct FullScan {
 
 impl FillDispatch for FullScan {
     type Recorder = Off;
+    type Readers = ();
+    fn readers(&self) -> &() {
+        &()
+    }
     fn instruments(&self) -> &Off {
         &self.recorder
     }

@@ -628,14 +628,17 @@ fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
 struct MultiArmLinks;
 
 crate::fills! {
-    MultiArmLinks => crate::TokenLink, walk(CountingWalk<Off>) |_file, _words, _rows| {}
+    MultiArmLinks => crate::TokenLink, walk(CountingWalk<Off>)
+    readers(selected: AsRef<[FileId]>) |file, _words, _rows| {
+        file.file = selected.as_ref()[0];
+    }
     key(crate::Column::TokenLink(crate::TokenLinkColumn::Source)) |file, _words, key, _rows| {
         assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
-        file.file = FileId::from(1_u32);
+        file.file = selected.as_ref()[1];
     }
     key(crate::Column::TokenLink(crate::TokenLinkColumn::Target)) |file, _words, key, _rows| {
         assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
-        file.file = FileId::from(2_u32);
+        file.file = selected.as_ref()[2];
     }
 }
 
@@ -708,15 +711,32 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
             step: Arc::default(),
             ordinal: u64::from(ordinal),
         };
-        <crate::FillService<_, crate::CatalogService> as crate::KeyedFillItem<MultiArmLinks>>::fill_key(
-            &crate::FillService::new(crate::CatalogService, kit.clone()),
+        let files = [
+            FileId::from(8_u32),
+            FileId::from(19_u32),
+            FileId::from(27_u32),
+        ];
+        let worker = crate::FillService::with_readers(crate::CatalogService, kit.clone(), files);
+        <_ as crate::KeyedFillItem<MultiArmLinks>>::fill_key(
+            &worker,
             &mut file,
             &mut words,
             Column::TokenLink(column),
             CellWord::from(0x0000_0002_0000_0007_u64),
             &mut rows,
         );
-        assert_eq!(file.file, FileId::from(ordinal));
+        let expected = match ordinal {
+            1 => 19_u32,
+            2 => 27_u32,
+            _ => 0_u32,
+        };
+        assert_eq!(file.file, FileId::from(expected));
+        for first in [8_u32, 42_u32] {
+            let whole =
+                crate::FillService::with_readers(crate::CatalogService, Off, [FileId::from(first)]);
+            <_ as crate::FillRows<MultiArmLinks>>::fill(&whole, &mut file, &mut words, &mut rows);
+            assert_eq!(file.file, FileId::from(first));
+        }
         assert_eq!(
             kit.step.load(Ordering::SeqCst),
             if ordinal == 0 { 2 } else { 4 }
