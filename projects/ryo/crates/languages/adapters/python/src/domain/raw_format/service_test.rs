@@ -4,10 +4,22 @@ use super::interface::RawFormat as _;
 use super::types::RawFormatToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
-/// A raw string token.
-type Input = &'static str;
-/// The body, as text.
-type Value = &'static str;
+/// Token extraction and partial field projection cases.
+#[derive(Clone, Copy)]
+enum Input {
+    /// A raw string token.
+    Token(&'static str),
+    /// The five combinations of missing segments and incomplete input.
+    PartialFields,
+}
+/// Observations from raw-format projection.
+#[derive(Debug, PartialEq, Eq)]
+enum Value {
+    /// Whether the raw token has a string body and its exact contents.
+    Body(Option<&'static str>),
+    /// Relation-wide partial reports across the five projections.
+    Reports(usize),
+}
 /// Nothing is refused.
 type Failure = ();
 
@@ -16,35 +28,40 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_bytes_token_has_no_format_body"),
         word: Word::Succeeds,
-        input: || "rb'%d'",
-        expect: Expect::Value("None"),
+        input: || Input::Token("rb'%d'"),
+        expect: Expect::Value(Value::Body(None)),
     },
     Case {
         name: CaseName("a_triple_quoted_token_has_its_inner_body"),
         word: Word::Succeeds,
-        input: || "'''%s'''",
-        expect: Expect::Value("Some(\"%s\")"),
+        input: || Input::Token("'''%s'''"),
+        expect: Expect::Value(Value::Body(Some("%s"))),
+    },
+    Case {
+        name: CaseName("missing_segments_reset_ordinals_and_incomplete_sources_suppress_fields"),
+        word: Word::Succeeds,
+        input: || Input::PartialFields,
+        expect: Expect::Value(Value::Reports(5)),
     },
 ];
 
-fn subject(token: Input) -> &'static str {
-    Box::leak(
-        format!(
-            "{:?}",
+fn subject(input: Input) -> Value {
+    match input {
+        Input::Token(token) => Value::Body(
             super::service::RawFormatService::new(
                 crate::domain::node::service::NodeService,
                 crate::domain::model_names::service::ModelNamesService,
                 crate::composition::format_syntax(
                     crate::domain::model_names::service::ModelNamesService,
-                    crate::fixtures::contract::QuietKit
+                    crate::fixtures::contract::QuietKit,
                 ),
-                crate::fixtures::contract::QuietKit
+                crate::fixtures::contract::QuietKit,
             )
             .body(RawFormatToken(token))
-            .map(|each| each.0)
-        )
-        .into_boxed_str(),
-    )
+            .map(|each| each.0),
+        ),
+        Input::PartialFields => Value::Reports(partial_fields()),
+    }
 }
 
 #[test]
@@ -116,8 +133,7 @@ impl ryo_language::Rows<ryo_language::RawFormatFieldRow> for Output {
 }
 
 /// An unavailable segment drops its entire literal. An incomplete file drops all literals.
-#[test]
-fn partial_fields() {
+fn partial_fields() -> usize {
     use super::interface::WriteRawFields as _;
     use super::types::{RawFieldWriter, RawSegments};
     use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
@@ -141,6 +157,7 @@ fn partial_fields() {
         QuietKit,
     );
     let parse = |text| Some(parser.parse(FormatInput(text), FormatDialect::PercentString));
+    let mut reports = 0_usize;
     crate::fixtures::syntax_files::with_file("'%d' '%s'\n'%i' '%f'\n'%x'\n", &mut |file| {
         let count = u32::try_from(usize::from(file.table.element_count())).expect("small fixture");
         let of_kind = |kind| {
@@ -197,6 +214,7 @@ fn partial_fields() {
                 &mut out,
             );
             assert_eq!(out.partials, 1);
+            reports += out.partials;
             if source == Incomplete {
                 assert_eq!(out.rows.len(), 0);
             } else {
@@ -214,6 +232,7 @@ fn partial_fields() {
             }
         }
     });
+    reports
 }
 
 /// Literal identity, segment, field within the literal, and field within the segment.
