@@ -189,7 +189,7 @@ fn load_case(
 
 /// The same format checks the captured plan outside the measured operation.
 type ReplaySnapshots = ryo_programs::ProgramSnapshotService<
-    ryo_operators::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+    PreparedSnapshotGraph<ryo_replay::ComponentKit>,
     ryo_replay::ComponentKit,
 >;
 /// Extract the refusal-free program pool and verify the restored rule projections.
@@ -340,7 +340,7 @@ impl LoadTarget for AdmitCandidates {
 
 /// Bind node and prefix conversion to the same format and recorder.
 #[must_use = "keep the configured graph"]
-fn prepared_snapshots<I>(kit: I) -> ryo_operators::PreparedSnapshotGraph<I>
+fn prepared_snapshots<I>(kit: I) -> PreparedSnapshotGraph<I>
 where
     I: Instruments,
 {
@@ -349,3 +349,14 @@ where
     let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
     ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }
+
+/// Concrete graph retained by roots that use the standard format.
+type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
+    ryo_operators::StepSnapshotService<I>,
+    ryo_operators::PrefixSnapshotService<
+        ryo_operators::StepSnapshotService<I>,
+        ryo_operators::PatternSnapshotService<I>,
+        I,
+    >,
+    I,
+>;

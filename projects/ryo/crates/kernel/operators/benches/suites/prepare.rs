@@ -445,7 +445,7 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
     type Prepared = (
         crate::kernels::SelectGraph,
         ryo_replay::ComponentKit,
-        ops::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+        PreparedSnapshotGraph<ryo_replay::ComponentKit>,
     );
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<
@@ -719,7 +719,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
         crate::builder::Work<ryo_replay::ComponentKit>,
-        ops::PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+        PreparedSnapshotGraph<ryo_replay::ComponentKit>,
         ops::prefix::PrefixService<ryo_replay::ComponentKit>,
     );
     type Expected = crate::suites::Oracle;
@@ -762,7 +762,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
 
 /// Bind node and prefix conversion to the same format and recorder.
 #[must_use = "keep the configured graph"]
-fn prepared_snapshots<I>(kit: I) -> ryo_operators::PreparedSnapshotGraph<I>
+fn prepared_snapshots<I>(kit: I) -> PreparedSnapshotGraph<I>
 where
     I: Instruments,
 {
@@ -771,3 +771,14 @@ where
     let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
     ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }
+
+/// Concrete graph retained by roots that use the standard format.
+type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
+    ryo_operators::StepSnapshotService<I>,
+    ryo_operators::PrefixSnapshotService<
+        ryo_operators::StepSnapshotService<I>,
+        ryo_operators::PatternSnapshotService<I>,
+        I,
+    >,
+    I,
+>;

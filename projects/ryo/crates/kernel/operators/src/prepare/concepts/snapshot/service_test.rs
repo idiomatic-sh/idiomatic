@@ -652,7 +652,7 @@ fn restore_prepared_rejects_cycles_arity_mismatches_and_duplicates() {
 
 /// Bind node and prefix conversion to the same format and recorder.
 #[must_use = "keep the configured graph"]
-fn prepared_snapshots<I>(kit: I) -> crate::PreparedSnapshotGraph<I>
+fn prepared_snapshots<I>(kit: I) -> impl crate::PreparedSnapshots
 where
     I: instrumentation::Instruments,
 {

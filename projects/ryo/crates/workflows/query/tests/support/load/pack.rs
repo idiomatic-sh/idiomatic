@@ -302,7 +302,7 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
         return Err(ReplayError::new("expected one pack group"));
     };
     let snapshot = ryo_programs::ProgramSnapshotService::new(
-        ryo_query::outbound::load::factory::prepared_snapshots(instrumentation::Off),
+        prepared_snapshots(instrumentation::Off),
         instrumentation::Off,
     )
     .snapshot_programs(&group.programs)
@@ -362,6 +362,10 @@ where
             calls: Arc::clone(&state.calls),
         },
         ryo_relations::CatalogService,
+        ryo_programs::ProgramSnapshotService::new(
+            prepared_snapshots(state.kit.clone()),
+            state.kit.clone(),
+        ),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: state.directory.clone(),
             build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),
@@ -489,4 +493,16 @@ pub(crate) fn run(suite: &mut ryo_replay::Suite<impl std::io::Write>) -> Result<
     suite.run::<PackReplay<CatalogCalls>>(&persisted)?;
     suite.run::<PackReplay<CatalogSelect>>(&persisted)?;
     Ok(())
+}
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+fn prepared_snapshots<I>(kit: I) -> impl ryo_operators::PreparedSnapshots + Clone + Send + Sync
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

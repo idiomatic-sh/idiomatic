@@ -1143,10 +1143,17 @@ impl<K: Instruments> RunComposer<K> {
             workers.dictionaries.clone(),
             self.kit.clone(),
         );
+        let steps = ryo_operators::StepSnapshotService::new(self.kit.clone());
+        let patterns = ryo_operators::PatternSnapshotService::new(self.kit.clone());
+        let prefixes =
+            ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, self.kit.clone());
+        let plans = ryo_operators::PreparedSnapshotService::new(steps, prefixes, self.kit.clone());
+        let snapshots = ryo_programs::ProgramSnapshotService::new(plans, self.kit.clone());
         let load = SharedLoad(Arc::new(
             ryo_query::outbound::load::factory::programs_with_blake3_cache(
                 loader,
                 CatalogService,
+                snapshots,
                 pack_cache,
                 self.kit.clone(),
             ),

@@ -287,6 +287,7 @@ fn passes_contract() {
     let cached = programs_with_blake3_cache(
         MockLoad::default(),
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("test-build"))),
@@ -639,8 +640,13 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
     ] {
         let recorder = Recorder::default();
         let loader = MockLoad::default();
-        let adapter =
-            programs_with_blake3_cache(loader.clone(), CatalogService, policy, recorder.clone());
+        let adapter = programs_with_blake3_cache(
+            loader.clone(),
+            CatalogService,
+            snapshots_for(recorder.clone()),
+            policy,
+            recorder.clone(),
+        );
         assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
         assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
         assert_eq!(key_calls(&recorder), None);
@@ -733,6 +739,7 @@ where
     let recorder = Recorder::default();
     let adapter = PackFormat::new(catalog, recorder.clone()).cached(
         loader,
+        snapshots_for(recorder.clone()),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(build.clone()),
@@ -769,6 +776,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let (loader, calls) = CountingRealLoad::new();
     let adapter = PackFormat::new(OffsetRelations::<32768>, Off).cached(
         loader,
+        snapshots_for(Off),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: directory.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -862,6 +870,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(recorder.clone()),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -953,6 +962,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let other_adapter = programs_with_blake3_cache(
         other_loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir,
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("build-v2"))),
@@ -972,6 +982,7 @@ fn refused_rules_are_never_cached() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1035,6 +1046,7 @@ fn eviction_caps_packs_dir() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1118,6 +1130,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1179,4 +1192,17 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         calls.load(Ordering::SeqCst) > before_flips,
         "mutated payload offsets should trigger fail-closed recompilation"
     );
+}
+
+/// Select a matched reader and writer for this test cache.
+fn snapshots_for<I>(
+    kit: I,
+) -> impl ryo_programs::ProgramSnapshots<Instruments = I> + Send + Sync + Clone
+where
+    I: instrumentation::Instruments,
+{
+    ryo_programs::ProgramSnapshotService::new(
+        crate::outbound::load::factory::prepared_snapshots(kit.clone()),
+        kit,
+    )
 }

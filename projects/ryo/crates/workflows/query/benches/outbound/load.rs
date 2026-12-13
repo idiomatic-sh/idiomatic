@@ -150,11 +150,8 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match ryo_programs::ProgramSnapshotService::new(
-        ryo_query::outbound::load::factory::prepared_snapshots(InnerOff),
-        InnerOff,
-    )
-    .snapshot_programs(&group.programs)
+    match ryo_programs::ProgramSnapshotService::new(prepared_snapshots(InnerOff), InnerOff)
+        .snapshot_programs(&group.programs)
     {
         Ok(snapshot)
             if group.refused.is_empty()
@@ -342,4 +339,18 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
         ryo_symbols::DictionaryFactory::new(InnerOff),
         InnerOff,
     )
+}
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+pub(crate) fn prepared_snapshots<I>(
+    kit: I,
+) -> impl ryo_operators::PreparedSnapshots + Clone + Send + Sync
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

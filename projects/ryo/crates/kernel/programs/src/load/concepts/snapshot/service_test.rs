@@ -367,7 +367,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
 
 /// Bind node and prefix conversion to the same format and recorder.
 #[must_use = "keep the configured graph"]
-fn prepared_snapshots<I>(kit: I) -> ryo_operators::PreparedSnapshotGraph<I>
+fn prepared_snapshots<I>(kit: I) -> impl ryo_operators::PreparedSnapshots
 where
     I: instrumentation::Instruments,
 {

@@ -27,7 +27,7 @@ use super::interface::LoadPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
 use ryo_programs::Load;
-use ryo_programs::ProgramSnapshots as _;
+
 use ryo_relations::Catalog;
 
 /// Wraps a `ryo_programs::Load` service as the `load` port without on-disk pack caching.
@@ -42,18 +42,20 @@ where
 
 /// Wraps a `ryo_programs::Load` service with canonical BLAKE3 keys and a fail-closed on-disk `.ryopack` cache.
 #[must_use = "use the constructed cached programs load adapter as a LoadPort"]
-pub fn programs_with_blake3_cache<L, C, I>(
+pub fn programs_with_blake3_cache<L, C, X, I>(
     loader: L,
     catalog: C,
+    snapshots: X,
     cache: PackCachePolicy,
     kit: I,
 ) -> impl LoadPort
 where
     L: Load + 'static,
     C: Catalog + Clone + Send + Sync,
+    X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
-    PackFormat::new(catalog, kit).cached(loader, cache)
+    PackFormat::new(catalog, kit).cached(loader, snapshots, cache)
 }
 
 /// Catalog and recorder that determine the cache's binary representation.
@@ -75,13 +77,17 @@ where
     }
 
     /// Select one numbering policy for addressing and interpreting cached programs.
-    pub(super) fn cached<L>(self, loader: L, cache: PackCachePolicy) -> impl LoadPort
+    pub(super) fn cached<L, X>(
+        self,
+        loader: L,
+        snapshots: X,
+        cache: PackCachePolicy,
+    ) -> impl LoadPort
     where
         L: Load,
+        X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     {
         let kit = self.kit.clone();
-        let snapshots =
-            ryo_programs::ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit.clone());
         LoadProgramsAdapter::with_cache(
             loader,
             cache,
@@ -139,9 +145,12 @@ where
     }
 }
 
+#[cfg(test)]
 /// Bind node and prefix conversion to the same format and recorder.
 #[must_use = "keep the configured graph"]
-pub fn prepared_snapshots<I>(kit: I) -> ryo_operators::PreparedSnapshotGraph<I>
+pub(super) fn prepared_snapshots<I>(
+    kit: I,
+) -> impl ryo_operators::PreparedSnapshots + Clone + Send + Sync
 where
     I: Instruments,
 {

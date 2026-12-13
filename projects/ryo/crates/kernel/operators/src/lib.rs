@@ -102,7 +102,6 @@ pub use prepare::concepts::snapshot::types::{
 };
 pub use prepare::concepts::step_snapshot::service::StepSnapshotService;
 
-pub use prepare::concepts::snapshot::service::PreparedSnapshotGraph;
 pub use prepare::service::{PrepareService, emit, input, logical_program, node};
 pub use run::concepts::prefix::service as prefix;
 pub use run::concepts::resources::service::{bytes, capture_path};
