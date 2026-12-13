@@ -16,7 +16,7 @@ pub(crate) trait CallArgumentReader {
 
     /// Iterates argument nodes of the call or `new` expression at `call`.
     fn arguments_of<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a;

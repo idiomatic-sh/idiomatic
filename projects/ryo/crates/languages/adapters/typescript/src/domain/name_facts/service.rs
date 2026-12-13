@@ -2,63 +2,99 @@
 
 use super::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, CONSTANT, EXTENDS, HASHBANG, LINE_COMMENT,
-    OPEN_COMPUTED, OPEN_PARAMETERS, SELECTION, USING,
+    OPEN_COMPUTED, OPEN_PARAMETERS, REQUIRE, SELECTION, USING,
 };
 use super::interface::NameFacts;
-use super::types::NameWriter;
 use super::types::{Assignment, NameReference, TokenSpelling};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::Integer;
 use ryo_language::{
-    DeclarationKind, NameText, Position, Symbol, Terms as _, TermsService,
-    unknown_reason_from_le_bytes,
+    DeclarationKind, NameText, Position, Symbol, Terms, unknown_reason_from_le_bytes,
 };
 
-/// Stateless service implementing `NameFacts`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct NameFactsService;
-
-/// No-substitution template literal's cooked value, decoded on its token.
-fn template(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<Symbol> {
-    let mut parts = NameFactsService.nodes(tree, at);
-    let quasi = parts.next().filter(|_| parts.next().is_none())?;
-    let token = SyntaxReadingService
-        .children(tree, quasi)
-        .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::Template))?;
-    SyntaxReadingService
-        .decoded_of(tree, token)
-        .map(|value| SyntaxReadingService.derived(symbols, value))
+/// Name operations sharing the syntax, catalog and file readers selected for this worker.
+#[derive(Clone, Debug)]
+pub(crate) struct NameFactsService<I, S, V, T> {
+    /// Recorder of this walk.
+    instruments: I,
+    /// Syntax and spelling operations.
+    syntax: S,
+    /// Tree traversal and row projection.
+    views: V,
+    /// Catalog terms used for unresolved names.
+    terms: T,
 }
 
-impl NameFacts for NameFactsService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = NameWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NameWriter { instruments }
+impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView, T: Terms>
+    NameFactsService<I, S, V, T>
+{
+    /// Bind one worker's name operations before opening any files.
+    #[must_use = "retain the selected name reader on the walk"]
+    pub(crate) const fn new(syntax: S, views: V, terms: T, instruments: I) -> Self {
+        Self {
+            instruments,
+            syntax,
+            views,
+            terms,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView, T: Terms> NameFacts
+    for NameFactsService<I, S, V, T>
+{
+    fn specifier(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ryo_language::Flag {
+        let enclosing = self.syntax.parent(tree, at);
+        let enclosing_kind = self.syntax.kind(tree, enclosing);
+        let imports = if matches!(
+            enclosing_kind,
+            Kind::Node(
+                Node::ImportDeclaration
+                    | Node::ExportAllDeclaration
+                    | Node::ExportNamedDeclaration
+                    | Node::ImportExpression
+                    | Node::TSExternalModuleReference
+                    | Node::TSImportType
+            )
+        ) {
+            true
+        } else if enclosing_kind == Kind::Node(Node::TSLiteralType) {
+            self.syntax.kind(tree, self.syntax.parent(tree, enclosing))
+                == Kind::Node(Node::TSImportType)
+        } else if enclosing_kind == Kind::Node(Node::CallExpression) {
+            let mut parts = self.nodes(tree, enclosing);
+            parts.next().is_some_and(|callee| {
+                self.syntax.kind(tree, callee) == Kind::Node(Node::Identifier)
+                    && self.text(tree, callee).0 == REQUIRE
+            }) && parts.next() == Some(at)
+        } else {
+            false
+        };
+        if imports {
+            ryo_language::Flag::Raised
+        } else {
+            ryo_language::Flag::Lowered
+        }
     }
 
     fn nodes<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        SyntaxReadingService
+        self.syntax
             .children(tree, at)
-            .filter(|child| matches!(SyntaxReadingService.kind(tree, *child), Kind::Node(_)))
+            .filter(move |child| matches!(self.syntax.kind(tree, *child), Kind::Node(_)))
     }
 
     fn text<'a>(
@@ -66,7 +102,7 @@ impl NameFacts for NameFactsService {
         tree: &TypeScriptFile<'a, impl ryo_language::Instruments>,
         at: Position,
     ) -> TokenSpelling<'a> {
-        TokenSpelling(<&str>::from(SyntaxReadingService.written(tree, at)))
+        TokenSpelling(<&str>::from(self.syntax.written(tree, at)))
     }
 
     fn written(
@@ -75,11 +111,13 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        SyntaxReadingService.derived(symbols, NameText::from(self.text(tree, at).0))
+        self.syntax
+            .derived(symbols, NameText::from(self.text(tree, at).0))
     }
 
     fn unknown(&self) -> Symbol {
-        TermsService.unknown_symbol(unknown_reason_from_le_bytes((0_u8).to_le_bytes()))
+        self.terms
+            .unknown_symbol(unknown_reason_from_le_bytes((0_u8).to_le_bytes()))
     }
 
     fn identifier(
@@ -88,22 +126,22 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::Literal)
+        if self.syntax.kind(tree, at) == Kind::Node(Node::Literal)
             && let Some(value) = self.string(tree, symbols, at)
         {
             return value;
         }
-        let token = SyntaxReadingService.children(tree, at).find(|child| {
+        let token = self.syntax.children(tree, at).find(|child| {
             matches!(
-                SyntaxReadingService.kind(tree, *child),
+                self.syntax.kind(tree, *child),
                 Kind::Token(Token::Identifier | Token::PrivateIdentifier | Token::Keyword)
             )
         });
         match token {
             None => self.written(tree, symbols, at),
-            Some(token) => match SyntaxReadingService.decoded_of(tree, token) {
-                None => SyntaxReadingService.spelling(tree, symbols, token),
-                Some(value) => SyntaxReadingService.derived(symbols, value),
+            Some(token) => match self.syntax.decoded_of(tree, token) {
+                None => self.syntax.spelling(tree, symbols, token),
+                Some(value) => self.syntax.derived(symbols, value),
             },
         }
     }
@@ -114,18 +152,27 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
-        if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
-            return template(tree, symbols, at);
+        if self.syntax.kind(tree, at) == Kind::Node(Node::TemplateLiteral) {
+            let mut parts = self.nodes(tree, at);
+            let quasi = parts.next().filter(|_| parts.next().is_none())?;
+            let token = self
+                .syntax
+                .children(tree, quasi)
+                .find(|child| self.syntax.kind(tree, *child) == Kind::Token(Token::Template))?;
+            return self
+                .syntax
+                .decoded_of(tree, token)
+                .map(|value| self.syntax.derived(symbols, value));
         }
-        let token = SyntaxReadingService.children(tree, at).find(|child| {
+        let token = self.syntax.children(tree, at).find(|child| {
             matches!(
-                SyntaxReadingService.kind(tree, *child),
+                self.syntax.kind(tree, *child),
                 Kind::Token(Token::String | Token::JsxText)
             )
         })?;
-        Some(SyntaxReadingService.decoded_of(tree, token).map_or_else(
+        Some(self.syntax.decoded_of(tree, token).map_or_else(
             || self.unknown(),
-            |value| SyntaxReadingService.derived(symbols, value),
+            |value| self.syntax.derived(symbols, value),
         ))
     }
 
@@ -149,7 +196,7 @@ impl NameFacts for NameFactsService {
         at: Position,
         spelling: TokenSpelling<'_>,
     ) -> Option<Position> {
-        SyntaxReadingService
+        self.syntax
             .children(tree, at)
             .find(|child| self.text(tree, *child).0 == spelling.0)
     }
@@ -161,10 +208,9 @@ impl NameFacts for NameFactsService {
         before: Option<Position>,
     ) -> Option<Position> {
         self.nodes(tree, at).find(|child| {
-            SyntaxReadingService.kind(tree, *child) == Kind::Node(Node::Identifier)
+            self.syntax.kind(tree, *child) == Kind::Node(Node::Identifier)
                 && before.is_none_or(|limit| {
-                    SyntaxReadingService.start_of(tree, *child)
-                        < SyntaxReadingService.start_of(tree, limit)
+                    self.syntax.start_of(tree, *child) < self.syntax.start_of(tree, limit)
                 })
         })
     }
@@ -175,7 +221,7 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         if matches!(
             element_kind,
             Kind::Node(Node::Identifier | Node::PrivateIdentifier)
@@ -202,11 +248,11 @@ impl NameFacts for NameFactsService {
             if left == unknown || right == unknown {
                 return unknown;
             }
-            let mark = SyntaxReadingService.begin_name(symbols);
-            SyntaxReadingService.push_name(symbols, left);
-            SyntaxReadingService.push_text(symbols, NameText::from(SELECTION));
-            SyntaxReadingService.push_name(symbols, right);
-            return SyntaxReadingService.end_name(symbols, mark);
+            let mark = self.syntax.begin_name(symbols);
+            self.syntax.push_name(symbols, left);
+            self.syntax.push_text(symbols, NameText::from(SELECTION));
+            self.syntax.push_name(symbols, right);
+            return self.syntax.end_name(symbols, mark);
         }
         if matches!(
             element_kind,
@@ -228,12 +274,12 @@ impl NameFacts for NameFactsService {
     }
 
     fn parameters<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let callable = matches!(
-            SyntaxReadingService.kind(tree, at),
+            self.syntax.kind(tree, at),
             Kind::Node(
                 Node::FunctionDeclaration
                     | Node::FunctionExpression
@@ -248,33 +294,31 @@ impl NameFacts for NameFactsService {
             )
         );
         callable.then_some(at).into_iter().flat_map(move |at| {
-            let open = NameFactsService
+            let open = self
                 .token(tree, at, TokenSpelling(OPEN_PARAMETERS))
-                .map(|child| SyntaxReadingService.end_of(tree, child));
+                .map(|child| self.syntax.end_of(tree, child));
             let mut depth = 0_i32;
-            let close = SyntaxReadingService
+            let close = self
+                .syntax
                 .children(tree, at)
                 .filter(|child| {
-                    [OPEN_PARAMETERS, CLOSE_PARAMETERS]
-                        .contains(&NameFactsService.text(tree, *child).0)
+                    [OPEN_PARAMETERS, CLOSE_PARAMETERS].contains(&self.text(tree, *child).0)
                 })
                 .find(|child| {
-                    let opening = NameFactsService.text(tree, *child).0 == OPEN_PARAMETERS;
+                    let opening = self.text(tree, *child).0 == OPEN_PARAMETERS;
                     depth += if opening { 1_i32 } else { -1_i32 };
                     depth == 0_i32
                 })
-                .map(|child| SyntaxReadingService.start_of(tree, child));
-            let first = NameFactsService.nodes(tree, at).next();
-            NameFactsService
-                .nodes(tree, at)
+                .map(|child| self.syntax.start_of(tree, child));
+            let first = self.nodes(tree, at).next();
+            self.nodes(tree, at)
                 .filter(move |child| match (open, close) {
                     (Some(open), Some(close)) => {
-                        SyntaxReadingService.start_of(tree, *child) >= open
-                            && SyntaxReadingService.end_of(tree, *child) <= close
+                        self.syntax.start_of(tree, *child) >= open
+                            && self.syntax.end_of(tree, *child) <= close
                     }
                     (Some(_) | None, None) | (None, Some(_)) => {
-                        SyntaxReadingService.kind(tree, at)
-                            == Kind::Node(Node::ArrowFunctionExpression)
+                        self.syntax.kind(tree, at) == Kind::Node(Node::ArrowFunctionExpression)
                             && Some(*child) == first
                     }
                 })
@@ -287,7 +331,7 @@ impl NameFacts for NameFactsService {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         if element_kind == Kind::Node(Node::Identifier) {
             return self.identifier(tree, symbols, at);
         }
@@ -304,32 +348,32 @@ impl NameFacts for NameFactsService {
     }
 
     fn bindings<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        (u32::from(at)..=u32::from(SyntaxReadingService.last(tree, at)))
+        (u32::from(at)..=u32::from(self.syntax.last(tree, at)))
             .map(Position::from)
             .filter(move |candidate| {
                 if !matches!(
-                    SyntaxReadingService.kind(tree, *candidate),
+                    self.syntax.kind(tree, *candidate),
                     Kind::Node(Node::Identifier | Node::PrivateIdentifier | Node::Literal)
                 ) {
                     return false;
                 }
                 let mut child = *candidate;
                 while child != at {
-                    let enclosing = SyntaxReadingService.parent(tree, child);
-                    let enc_kind = SyntaxReadingService.kind(tree, enclosing);
+                    let enclosing = self.syntax.parent(tree, child);
+                    let enc_kind = self.syntax.kind(tree, enclosing);
                     let valid = if matches!(
                         enc_kind,
                         Kind::Node(
                             Node::RestElement | Node::AssignmentPattern | Node::TSParameterProperty
                         )
                     ) {
-                        NameFactsService.nodes(tree, enclosing).next() == Some(child)
+                        self.nodes(tree, enclosing).next() == Some(child)
                     } else if enc_kind == Kind::Node(Node::Property) {
-                        NameFactsService.nodes(tree, enclosing).last() == Some(child)
+                        self.nodes(tree, enclosing).last() == Some(child)
                     } else {
                         matches!(
                             enc_kind,
@@ -346,14 +390,14 @@ impl NameFacts for NameFactsService {
     }
 
     fn declared<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let mut children = self
             .nodes(tree, at)
-            .filter(|child| SyntaxReadingService.kind(tree, *child) != Kind::Node(Node::Decorator));
-        let element_kind = SyntaxReadingService.kind(tree, at);
+            .filter(|child| self.syntax.kind(tree, *child) != Kind::Node(Node::Decorator));
+        let element_kind = self.syntax.kind(tree, at);
         let named = if element_kind == Kind::Node(Node::ImportSpecifier) {
             children.last()
         } else if matches!(
@@ -389,7 +433,7 @@ impl NameFacts for NameFactsService {
         };
         named
             .into_iter()
-            .flat_map(move |child| NameFactsService.bindings(tree, child))
+            .flat_map(move |child| self.bindings(tree, child))
     }
 
     fn declaration_kind(
@@ -397,7 +441,7 @@ impl NameFacts for NameFactsService {
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> DeclarationKind {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         if matches!(
             element_kind,
             Kind::Node(
@@ -458,13 +502,13 @@ impl NameFacts for NameFactsService {
             return DeclarationKind::Property;
         }
         if element_kind == Kind::Node(Node::VariableDeclarator)
-            && SyntaxReadingService
-                .children(tree, SyntaxReadingService.parent(tree, at))
+            && self
+                .syntax
+                .children(tree, self.syntax.parent(tree, at))
                 .any(|child| {
-                    (SyntaxReadingService.kind(tree, child) == Kind::Token(Token::Keyword)
+                    (self.syntax.kind(tree, child) == Kind::Token(Token::Keyword)
                         && self.text(tree, child).0 == CONSTANT)
-                        || (SyntaxReadingService.kind(tree, child)
-                            == Kind::Token(Token::Identifier)
+                        || (self.syntax.kind(tree, child) == Kind::Token(Token::Identifier)
                             && self.text(tree, child).0 == USING)
                 })
         {
@@ -478,8 +522,8 @@ impl NameFacts for NameFactsService {
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> NameReference {
-        let enclosing = SyntaxReadingService.parent(tree, at);
-        let parent_kind = SyntaxReadingService.kind(tree, enclosing);
+        let enclosing = self.syntax.parent(tree, at);
+        let parent_kind = self.syntax.kind(tree, enclosing);
         if matches!(
             parent_kind,
             Kind::Node(
@@ -503,7 +547,7 @@ impl NameFacts for NameFactsService {
         let mut ancestor = enclosing;
         loop {
             if matches!(
-                SyntaxReadingService.kind(tree, ancestor),
+                self.syntax.kind(tree, ancestor),
                 Kind::Node(
                     Node::VariableDeclarator
                         | Node::FunctionDeclaration
@@ -533,10 +577,10 @@ impl NameFacts for NameFactsService {
             {
                 return NameReference::Binding;
             }
-            if ancestor == SyntaxReadingService.parent(tree, ancestor) {
+            if ancestor == self.syntax.parent(tree, ancestor) {
                 break;
             }
-            ancestor = SyntaxReadingService.parent(tree, ancestor);
+            ancestor = self.syntax.parent(tree, ancestor);
         }
         NameReference::Use
     }
@@ -549,40 +593,41 @@ impl NameFacts for NameFactsService {
         let mut children = self.nodes(tree, at);
         let binding = children.next()?;
         let value = children.last()?;
-        let has_string = SyntaxReadingService
+        let has_string = self
+            .syntax
             .children(tree, value)
-            .any(|child| SyntaxReadingService.kind(tree, child) == Kind::Token(Token::String));
+            .any(|child| self.syntax.kind(tree, child) == Kind::Token(Token::String));
         has_string.then_some(Assignment { binding, value })
     }
 
     fn bases<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let interface =
-            SyntaxReadingService.kind(tree, at) == Kind::Node(Node::TSInterfaceDeclaration);
+        let interface = self.syntax.kind(tree, at) == Kind::Node(Node::TSInterfaceDeclaration);
         let extends = self
             .token(tree, at, TokenSpelling(EXTENDS))
-            .map(|child| SyntaxReadingService.end_of(tree, child));
+            .map(|child| self.syntax.end_of(tree, child));
         self.nodes(tree, at).filter(move |child| {
             if interface {
-                return SyntaxReadingService.kind(tree, *child)
-                    == Kind::Node(Node::TSInterfaceHeritage);
+                return self.syntax.kind(tree, *child) == Kind::Node(Node::TSInterfaceHeritage);
             }
             matches!(
-                SyntaxReadingService.kind(tree, *child),
+                self.syntax.kind(tree, *child),
                 Kind::Node(Node::TSClassImplements)
-            ) || (extends.is_some_and(|from| SyntaxReadingService.start_of(tree, *child) >= from)
+            ) || (extends.is_some_and(|from| self.syntax.start_of(tree, *child) >= from)
                 && !matches!(
-                    SyntaxReadingService.kind(tree, *child),
+                    self.syntax.kind(tree, *child),
                     Kind::Node(Node::ClassBody | Node::TSTypeParameterInstantiation)
                 ))
         })
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWriter<'_, I> {
+impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView, T: Terms>
+    super::interface::WriteNameFacts for NameFactsService<I, S, V, T>
+{
     fn parameter_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -598,8 +643,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWrit
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::FunctionDeclaration),
@@ -609,16 +654,16 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWrit
                     Kind::Node(Node::TSEmptyBodyFunctionExpression),
                 ],
             ) {
-                for (ordinal, parameter) in NameFactsService.parameters(file, at).enumerate() {
+                for (ordinal, parameter) in self.parameters(file, at).enumerate() {
                     rows.write(ryo_language::ParameterRow {
-                        id: FileViewService.node_cell(file, parameter),
-                        kind: SyntaxReadingService.parameter_kind(file, parameter),
-                        refinement: SyntaxReadingService.kind_symbol(file, &mut words, parameter),
-                        name: NameFactsService.parameter_name(file, &mut words, parameter),
+                        id: self.views.node_cell(file, parameter),
+                        kind: self.syntax.parameter_kind(file, parameter),
+                        refinement: self.syntax.kind_symbol(file, &mut words, parameter),
+                        name: self.parameter_name(file, &mut words, parameter),
                         ordinal: Integer::from(i64::try_from(ordinal).unwrap_or(i64::MAX)),
-                        owner: FileViewService.node_cell(file, at),
+                        owner: self.views.node_cell(file, at),
                         file: file.file,
-                        span: FileViewService.span_at(file, parameter),
+                        span: self.views.span_at(file, parameter),
                     });
                 }
             }
@@ -640,17 +685,20 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWrit
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::TSTypeAnnotation)]) {
-                let Some(annotation) = NameFactsService.nodes(file, at).next() else {
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self
+                .views
+                .of_kinds(file, &[Kind::Node(Node::TSTypeAnnotation)])
+            {
+                let Some(annotation) = self.nodes(file, at).next() else {
                     continue;
                 };
                 rows.write(ryo_language::AnnotatesRow {
-                    occurrence: FileViewService.node_cell(file, at),
-                    owner: FileViewService.node_cell(file, SyntaxReadingService.parent(file, at)),
-                    annotation: NameFactsService.written(file, &mut words, annotation),
+                    occurrence: self.views.node_cell(file, at),
+                    owner: self.views.node_cell(file, self.syntax.parent(file, at)),
+                    annotation: self.written(file, &mut words, annotation),
                     file: file.file,
-                    span: FileViewService.span_at(file, annotation),
+                    span: self.views.span_at(file, annotation),
                 });
             }
         }
@@ -671,8 +719,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWrit
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(
+            let mut words = self.syntax.word_sink(words, &mut word_buf);
+            for at in self.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::ClassDeclaration),
@@ -680,13 +728,13 @@ impl<I: ryo_language::Instruments> super::interface::WriteNameFacts for NameWrit
                     Kind::Node(Node::TSInterfaceDeclaration),
                 ],
             ) {
-                for base in NameFactsService.bases(file, at) {
+                for base in self.bases(file, at) {
                     rows.write(ryo_language::InheritsRow {
-                        occurrence: FileViewService.node_cell(file, base),
-                        declaration: FileViewService.node_cell(file, at),
-                        target: NameFactsService.target(file, &mut words, base),
+                        occurrence: self.views.node_cell(file, base),
+                        declaration: self.views.node_cell(file, at),
+                        target: self.target(file, &mut words, base),
                         file: file.file,
-                        span: FileViewService.span_at(file, base),
+                        span: self.views.span_at(file, base),
                     });
                 }
             }

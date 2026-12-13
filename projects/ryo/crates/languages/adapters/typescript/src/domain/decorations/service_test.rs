@@ -60,11 +60,11 @@ fn subject((): ()) -> String {
     );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = DecorationsService::new(&crate::fixtures::contract::QuietKit).arguments(
-        &file,
-        &mut sink,
-        Position::from(0_u32),
-    );
+    let sym = DecorationsService::new(
+        &crate::fixtures::contract::QuietKit,
+        &crate::name_facts(crate::fixtures::contract::QuietKit),
+    )
+    .arguments(&file, &mut sink, Position::from(0_u32));
     SyntaxReadingService
         .text_of(&sink, sym)
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())

@@ -41,8 +41,11 @@ fn subject(count: usize) -> &'static str {
     );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = BindingsService::new(&crate::fixtures::contract::QuietKit)
-        .certainty(&mut sink, &candidates);
+    let sym = BindingsService::new(
+        &crate::fixtures::contract::QuietKit,
+        &crate::name_facts(crate::fixtures::contract::QuietKit),
+    )
+    .certainty(&mut sink, &candidates);
     let word = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
     if word == Some("unique") {
         "unique"

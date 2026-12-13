@@ -34,7 +34,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether the row's kind opens a scope.
 fn subject(input: Input) -> Value {
-    ScopesService.opens(input)
+    ScopesService::new(
+        &crate::fixtures::contract::QuietKit,
+        &crate::name_facts(crate::fixtures::contract::QuietKit),
+    )
+    .opens(input)
 }
 
 #[test]

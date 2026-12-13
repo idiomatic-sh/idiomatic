@@ -23,7 +23,6 @@ use crate::domain::catalogs::{
     service::CatalogsService,
     types::{CatalogResolver, RequirementReader},
 };
-use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
@@ -195,6 +194,19 @@ where
     domain::numbered_fields::service::NumberedFieldsService::new(instruments, placing, holding)
 }
 
+/// Select the name and binding readers shared by project notes and relation filling.
+fn name_facts<I>(instruments: I) -> impl domain::name_facts::interface::NameFacts + Clone
+where
+    I: Instruments,
+{
+    domain::name_facts::service::NameFactsService::new(
+        domain::syntax_reading::service::SyntaxReadingService,
+        FileViewService,
+        ryo_language::TermsService,
+        instruments,
+    )
+}
+
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
 fn build_walk<I>(
     instruments: I,
@@ -208,7 +220,11 @@ fn build_walk<I>(
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::ExtractNote,
         impl domain::model::interface::Model,
-        ryo_language::FillService<I, ryo_language::CatalogService>,
+        ryo_language::FillService<
+            I,
+            ryo_language::CatalogService,
+            impl domain::name_facts::interface::NameFacts,
+        >,
     >,
 >
 where
@@ -217,11 +233,13 @@ where
     // The provider root selects independent readers, both recording on the linked kit.
     let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
     let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
+    let names = name_facts(instruments.clone());
     TypeScriptWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::new(
+            fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
+                names.clone(),
             ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
@@ -239,7 +257,7 @@ where
                 svelte: svelte(instruments.clone()),
             },
             notes: WalkNotes {
-                facts: FactNotesService.extractor(instruments.clone()),
+                facts: FactNotesService::new(names, instruments.clone()),
                 codec: postcard(instruments.clone()),
             },
             instruments,

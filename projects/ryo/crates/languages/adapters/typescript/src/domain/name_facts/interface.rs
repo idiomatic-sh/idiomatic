@@ -6,17 +6,16 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{DeclarationKind, NameText, Position, Symbol};
 
 /// Operations extracting static names and syntactic roles from a TypeScript tree.
-pub(crate) trait NameFacts {
-    /// File writer associated with these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNameFacts;
-    /// Borrow the enclosing worker's kit for a file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait NameFacts: WriteNameFacts {
+    /// Whether the string literal at `at` is an import specifier.
+    fn specifier(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> ryo_language::Flag;
     /// Direct AST node children of `at`, excluding tokens and extras.
     fn nodes<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
@@ -74,7 +73,7 @@ pub(crate) trait NameFacts {
     ) -> Symbol;
     /// Parameter AST nodes of a callable node `at`.
     fn parameters<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
@@ -87,13 +86,13 @@ pub(crate) trait NameFacts {
     ) -> Symbol;
     /// Binding identifier positions within pattern `at`.
     fn bindings<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
     /// Declared binding positions owned by declaration `at`.
     fn declared<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
@@ -117,7 +116,7 @@ pub(crate) trait NameFacts {
     ) -> Option<Assignment>;
     /// Explicit base class/interface heritage nodes of `at`.
     fn bases<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;

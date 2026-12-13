@@ -16,7 +16,7 @@ pub(crate) trait Imports {
 
     /// Iterates each imported binding node (or `at` itself for a side-effect import).
     fn imports<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;

@@ -6,6 +6,7 @@ use crate::domain::bindings::service::BindingsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
@@ -18,11 +19,12 @@ pub(crate) struct BindingUseItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `binding-use` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    BindingUseItem<I> => ryo_language::BindingUse, file('f, TypeScriptFile<'f, I>) |file, words, rows, kit| {
+    BindingUseItem<I> => ryo_language::BindingUse, file('f, TypeScriptFile<'f, I>)
+    readers(names: NameFacts) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::BindingUse as ryo_language::RelationsItem>::Row;
         let file = &*file;
-        let bindings = BindingsService::new(kit);
+        let bindings = BindingsService::new(kit, names);
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         for at in FileViewService.of_kinds(
@@ -39,7 +41,7 @@ ryo_language::fills! {
                 rows.write(Row {
                     reference: FileViewService.node_cell(file, at),
                     binding: FileViewService.node_cell(file, candidate.at),
-                    scope: FileViewService.node_cell(file, ScopesService.enclosing(file, at)),
+                    scope: FileViewService.node_cell(file, ScopesService::new(kit, names).enclosing(file, at)),
                     phase: FileViewService.node_cell(file, bindings.phase(file, at)),
                     context,
                     certainty,

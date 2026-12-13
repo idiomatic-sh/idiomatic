@@ -1,7 +1,6 @@
 //! Unit cases for `NameFactsService`.
 
 use super::interface::NameFacts as _;
-use super::service::NameFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::NameText;
 
@@ -31,7 +30,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(raw: Input) -> Value {
-    <&str>::from(NameFactsService.comment_content(NameText::from(raw)))
+    <&str>::from(
+        crate::name_facts(crate::fixtures::contract::QuietKit).comment_content(NameText::from(raw)),
+    )
 }
 
 #[test]

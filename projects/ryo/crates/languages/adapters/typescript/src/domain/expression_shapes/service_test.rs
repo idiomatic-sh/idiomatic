@@ -67,9 +67,12 @@ fn subject((): ()) -> bool {
         classes: &shapes.classes,
         completeness: KeyCompleteness::Whole,
     };
-    ExpressionShapesService::new(&crate::fixtures::contract::QuietKit)
-        .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
-        .is_some()
+    ExpressionShapesService::new(
+        &crate::fixtures::contract::QuietKit,
+        &crate::name_facts(crate::fixtures::contract::QuietKit),
+    )
+    .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
+    .is_some()
         && key_buf.completeness == KeyCompleteness::Whole
 }
 

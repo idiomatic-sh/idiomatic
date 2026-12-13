@@ -9,8 +9,7 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::{
     BLOCK_COMMENT, BLOCK_END, CLOSE_PARAMETERS, LINE_COMMENT, OPEN_PARAMETERS,
 };
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -20,19 +19,21 @@ use ryo_language::{ByteSlice, Offset, Position, Symbol};
 
 /// Whole-file decorates writer and its syntax readers.
 #[derive(Debug)]
-pub(crate) struct DecorationsService<'i, I> {
+pub(crate) struct DecorationsService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
+    /// Name operations selected by the walk.
+    names: &'i N,
 }
 
-impl<'i, I> DecorationsService<'i, I> {
+impl<'i, I: ryo_language::Instruments, N: NameFacts> DecorationsService<'i, I, N> {
     /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
+        Self { instruments, names }
     }
 }
 
-impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
+impl<I: ryo_language::Instruments, N: NameFacts> Decorations for DecorationsService<'_, I, N> {
     fn decorates_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -56,7 +57,7 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
                     declaration: FileViewService.node_cell(file, declaration),
                     ordinal: Integer::from(
                         i64::try_from(
-                            NameFactsService
+                            self.names
                                 .nodes(file, declaration)
                                 .take_while(|child| *child != at)
                                 .filter(|child| {
@@ -67,7 +68,7 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
                         )
                         .unwrap_or(i64::MAX),
                     ),
-                    target: NameFactsService.target(file, &mut words, at),
+                    target: self.names.target(file, &mut words, at),
                     arguments: self.arguments(file, &mut words, at),
                     file: file.file,
                     span: FileViewService.span_at(file, at),
@@ -83,11 +84,11 @@ impl<I: ryo_language::Instruments> Decorations for DecorationsService<'_, I> {
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Symbol {
-        let call = NameFactsService.nodes(tree, at).find(|child| {
+        let call = self.names.nodes(tree, at).find(|child| {
             SyntaxReadingService.kind(tree, *child) == Kind::Node(Node::CallExpression)
         });
         let between = call.and_then(|call| {
-            let mut parts = NameFactsService.nodes(tree, call);
+            let mut parts = self.names.nodes(tree, call);
             let callee = parts.next()?;
             let mut after = SyntaxReadingService.end_of(tree, callee);
             if let Some(generic) = parts.next()

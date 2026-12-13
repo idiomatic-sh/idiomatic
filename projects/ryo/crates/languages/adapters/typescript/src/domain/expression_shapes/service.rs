@@ -8,8 +8,7 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
 use crate::domain::syntax::types::{Kind, Leaf};
@@ -25,15 +24,47 @@ use ryo_language::{KeyWordPush, Keys as _, KeysService, NO_FIELD, NameText, Posi
 
 /// Whole-file expression shape projection bound to the requesting worker.
 #[derive(Debug)]
-pub(crate) struct ExpressionShapesService<'i, I> {
+pub(crate) struct ExpressionShapesService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
+    /// Name operations selected by the walk.
+    names: &'i N,
 }
 
-impl<'i, I> ExpressionShapesService<'i, I> {
+impl<'i, I: ryo_language::Instruments, N: NameFacts> ExpressionShapesService<'i, I, N> {
     /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
+        Self { instruments, names }
+    }
+    /// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
+    fn token_word(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        numeric: Option<NameText<'_>>,
+    ) -> Option<ShapeWord> {
+        match SyntaxReadingService.kind(tree, at) {
+            Kind::Token(Token::Line | Token::Block)
+            | Kind::Extra(_)
+            | Kind::Node(_)
+            | Kind::Pattern(_) => None,
+            Kind::Token(Token::Numeric) if numeric.is_some() => None,
+            Kind::Token(Token::Punctuator)
+                if PARENTHESES
+                    .iter()
+                    .any(|marker| marker.0 == self.names.text(tree, at).0) =>
+            {
+                None
+            }
+            Kind::Token(_) => Some(ShapeWord::Token {
+                kind: SyntaxReadingService.kind_bits(tree, at),
+                text: match SyntaxReadingService.decoded_of(tree, at) {
+                    Some(decoded) => SyntaxReadingService.derived(symbols, decoded),
+                    None => SyntaxReadingService.spelling(tree, symbols, at),
+                },
+            }),
+        }
     }
 }
 
@@ -55,37 +86,9 @@ fn class_of(key: &ShapeKeyBuffer<'_>, child: Position) -> Option<Position> {
     }
 }
 
-/// Shape word contributed by a token, or `None` for comments, gaps, parentheses, or redundant numeric digits.
-fn token_word(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-    symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-    numeric: Option<NameText<'_>>,
-) -> Option<ShapeWord> {
-    match SyntaxReadingService.kind(tree, at) {
-        Kind::Token(Token::Line | Token::Block)
-        | Kind::Extra(_)
-        | Kind::Node(_)
-        | Kind::Pattern(_) => None,
-        Kind::Token(Token::Numeric) if numeric.is_some() => None,
-        Kind::Token(Token::Punctuator)
-            if PARENTHESES
-                .iter()
-                .any(|marker| marker.0 == NameFactsService.text(tree, at).0) =>
-        {
-            None
-        }
-        Kind::Token(_) => Some(ShapeWord::Token {
-            kind: SyntaxReadingService.kind_bits(tree, at),
-            text: match SyntaxReadingService.decoded_of(tree, at) {
-                Some(decoded) => SyntaxReadingService.derived(symbols, decoded),
-                None => SyntaxReadingService.spelling(tree, symbols, at),
-            },
-        }),
-    }
-}
-
-impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<'_, I> {
+impl<I: ryo_language::Instruments, N: NameFacts> ExpressionShapes
+    for ExpressionShapesService<'_, I, N>
+{
     fn expression_shape_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -196,7 +199,7 @@ impl<I: ryo_language::Instruments> ExpressionShapes for ExpressionShapesService<
                     field: NO_FIELD,
                     child: class_of(key, child)?,
                 },
-                Leaf::Token => match token_word(tree, child, symbols, numeric) {
+                Leaf::Token => match self.token_word(tree, child, symbols, numeric) {
                     Some(word) => word,
                     None => continue,
                 },

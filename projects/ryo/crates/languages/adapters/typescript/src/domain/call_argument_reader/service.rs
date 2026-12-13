@@ -6,8 +6,7 @@ use crate::domain::file_view::service::FileViewService;
 use ryo_language::Integer;
 
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -17,19 +16,23 @@ use ryo_language::{NO_SYMBOL, Position, Symbol};
 
 /// Whole-file call argument writer and its syntax readers.
 #[derive(Debug)]
-pub(crate) struct CallArgumentReaderService<'i, I> {
+pub(crate) struct CallArgumentReaderService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
+    /// Name operations selected by the walk.
+    names: &'i N,
 }
 
-impl<'i, I> CallArgumentReaderService<'i, I> {
+impl<'i, I: ryo_language::Instruments, N: NameFacts> CallArgumentReaderService<'i, I, N> {
     /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
+        Self { instruments, names }
     }
 }
 
-impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderService<'_, I> {
+impl<I: ryo_language::Instruments, N: NameFacts> CallArgumentReader
+    for CallArgumentReaderService<'_, I, N>
+{
     fn call_argument_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -69,17 +72,13 @@ impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderServ
     }
 
     fn arguments_of<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         call: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        NameFactsService
-            .nodes(tree, call)
-            .skip(1)
-            .filter(move |each| {
-                SyntaxReadingService.kind(tree, *each)
-                    != Kind::Node(Node::TSTypeParameterInstantiation)
-            })
+        self.names.nodes(tree, call).skip(1).filter(move |each| {
+            SyntaxReadingService.kind(tree, *each) != Kind::Node(Node::TSTypeParameterInstantiation)
+        })
     }
 
     fn passed(
@@ -90,13 +89,13 @@ impl<I: ryo_language::Instruments> CallArgumentReader for CallArgumentReaderServ
     ) -> Symbol {
         let mut current = argument;
         while SyntaxReadingService.kind(tree, current) == Kind::Node(Node::SpreadElement) {
-            match NameFactsService.nodes(tree, current).next() {
+            match self.names.nodes(tree, current).next() {
                 Some(inner) => current = inner,
                 None => return NO_SYMBOL,
             }
         }
         if SyntaxReadingService.kind(tree, current) == Kind::Node(Node::Identifier) {
-            NameFactsService.identifier(tree, symbols, current)
+            self.names.identifier(tree, symbols, current)
         } else {
             NO_SYMBOL
         }

@@ -5,8 +5,7 @@ use crate::domain::bindings::service::BindingsService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -17,11 +16,12 @@ pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `defines` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    DefinesItem<I> => ryo_language::Defines, file('f, TypeScriptFile<'f, I>) |file, words, rows, kit| {
+    DefinesItem<I> => ryo_language::Defines, file('f, TypeScriptFile<'f, I>)
+    readers(names: NameFacts) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::Defines as ryo_language::RelationsItem>::Row;
         let file = &*file;
-        let bindings = BindingsService::new(kit);
+        let bindings = BindingsService::new(kit, names);
         let mut word_buf = file.model.word_buf.borrow_mut();
         let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
         for at in FileViewService.of_kinds(
@@ -58,7 +58,7 @@ ryo_language::fills! {
                     id: FileViewService.node_cell(file, definition.id),
                     kind: definition.kind,
                     refinement: SyntaxReadingService.kind_symbol(file, &mut words, definition.id),
-                    name: NameFactsService.identifier(file, &mut words, definition.binding),
+                    name: names.identifier(file, &mut words, definition.binding),
                     owner: FileViewService.node_cell(file, definition.owner),
                     file: file.file,
                     span: FileViewService.span_at(file, definition.binding),

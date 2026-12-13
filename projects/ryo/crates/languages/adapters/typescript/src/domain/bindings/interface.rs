@@ -11,7 +11,7 @@ use std::cell::{Ref, RefCell};
 pub(crate) trait Bindings {
     /// Definitions bound by declaration `at`.
     fn definitions<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a;

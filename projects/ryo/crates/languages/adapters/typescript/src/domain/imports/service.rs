@@ -8,8 +8,7 @@ use crate::domain::scopes::service::ScopesService;
 
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::constants::REQUIRE;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -19,19 +18,21 @@ use ryo_language::{Position, Symbol};
 
 /// Whole-file static import writer and its syntax readers.
 #[derive(Debug)]
-pub(crate) struct ImportsService<'i, I> {
+pub(crate) struct ImportsService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
+    /// Name operations selected by the walk.
+    names: &'i N,
 }
 
-impl<'i, I> ImportsService<'i, I> {
+impl<'i, I: ryo_language::Instruments, N: NameFacts> ImportsService<'i, I, N> {
     /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
+        Self { instruments, names }
     }
 }
 
-impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
+impl<I: ryo_language::Instruments, N: NameFacts> Imports for ImportsService<'_, I, N> {
     fn static_import_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -62,7 +63,7 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
                 for binding in self.imports(file, at) {
                     rows.write(ryo_language::StaticImportRow {
                         occurrence: FileViewService.node_cell(file, at),
-                        owner: ScopesService.owner(file, at),
+                        owner: ScopesService::new(self.instruments, self.names).owner(file, at),
                         binding: self.import_name(file, &mut words, binding),
                         target,
                         file: file.file,
@@ -75,7 +76,7 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
     }
 
     fn imports<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
@@ -89,8 +90,8 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
                 )
             )
         };
-        let empty = NameFactsService.nodes(tree, at).find(bound).is_none();
-        NameFactsService
+        let empty = self.names.nodes(tree, at).find(bound).is_none();
+        self.names
             .nodes(tree, at)
             .filter(bound)
             .chain(empty.then_some(at))
@@ -106,15 +107,15 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
             SyntaxReadingService.kind(tree, at),
             Kind::Node(Node::ImportExpression | Node::CallExpression)
         ) {
-            return NameFactsService.unknown();
+            return self.names.unknown();
         }
-        NameFactsService
+        self.names
             .nodes(tree, at)
             .filter(|child| SyntaxReadingService.kind(tree, *child) == Kind::Node(Node::Identifier))
             .last()
             .map_or_else(
-                || NameFactsService.unknown(),
-                |name| NameFactsService.identifier(tree, symbols, name),
+                || self.names.unknown(),
+                |name| self.names.identifier(tree, symbols, name),
             )
     }
 
@@ -125,31 +126,31 @@ impl<I: ryo_language::Instruments> Imports for ImportsService<'_, I> {
         at: Position,
     ) -> Option<Symbol> {
         if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::CallExpression) {
-            let mut parts = NameFactsService.nodes(tree, at);
+            let mut parts = self.names.nodes(tree, at);
             let callee = parts.next()?;
             if SyntaxReadingService.kind(tree, callee) != Kind::Node(Node::Identifier)
-                || NameFactsService.text(tree, callee).0 != REQUIRE
+                || self.names.text(tree, callee).0 != REQUIRE
             {
                 return None;
             }
             return Some(
                 parts
                     .next()
-                    .and_then(|source| NameFactsService.string(tree, symbols, source))
-                    .unwrap_or_else(|| NameFactsService.unknown()),
+                    .and_then(|source| self.names.string(tree, symbols, source))
+                    .unwrap_or_else(|| self.names.unknown()),
             );
         }
         if SyntaxReadingService.kind(tree, at) == Kind::Node(Node::ImportExpression) {
             return Some(
-                NameFactsService
+                self.names
                     .nodes(tree, at)
                     .next()
-                    .and_then(|source| NameFactsService.string(tree, symbols, source))
-                    .unwrap_or_else(|| NameFactsService.unknown()),
+                    .and_then(|source| self.names.string(tree, symbols, source))
+                    .unwrap_or_else(|| self.names.unknown()),
             );
         }
-        NameFactsService
+        self.names
             .nodes(tree, at)
-            .find_map(|child| NameFactsService.string(tree, symbols, child))
+            .find_map(|child| self.names.string(tree, symbols, child))
     }
 }

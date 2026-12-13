@@ -60,9 +60,12 @@ fn subject((): ()) -> bool {
     );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    ImportsService::new(&crate::fixtures::contract::QuietKit)
-        .import_source(&file, &mut sink, Position::from(0_u32))
-        .is_none()
+    ImportsService::new(
+        &crate::fixtures::contract::QuietKit,
+        &crate::name_facts(crate::fixtures::contract::QuietKit),
+    )
+    .import_source(&file, &mut sink, Position::from(0_u32))
+    .is_none()
 }
 
 #[test]

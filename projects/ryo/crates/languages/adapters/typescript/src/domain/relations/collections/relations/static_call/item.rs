@@ -3,8 +3,7 @@
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
@@ -17,7 +16,8 @@ pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-call` from the walked file: every row of the file, once.
 ryo_language::fills! {
-    StaticCallItem<I> => ryo_language::StaticCall, file('f, TypeScriptFile<'f, I>) |file, words, rows| {
+    StaticCallItem<I> => ryo_language::StaticCall, file('f, TypeScriptFile<'f, I>)
+    readers(names: NameFacts) |file, words, rows, kit| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
         let file = &*file;
@@ -30,13 +30,13 @@ ryo_language::fills! {
                 Kind::Node(Node::NewExpression),
             ],
         ) {
-            let Some(callee) = NameFactsService.nodes(file, at).next() else {
+            let Some(callee) = names.nodes(file, at).next() else {
                 continue;
             };
             rows.write(Row {
                 occurrence: FileViewService.node_cell(file, at),
-                owner: ScopesService.owner(file, at),
-                target: NameFactsService.target(file, &mut words, callee),
+                owner: ScopesService::new(kit, names).owner(file, at),
+                target: names.target(file, &mut words, callee),
                 file: file.file,
                 span: FileViewService.span_at(file, callee),
             });

@@ -8,8 +8,7 @@ use super::interface::Bindings;
 use super::types::Definition;
 use crate::domain::file_view::types::{ReferenceFact, TypeScriptFile};
 use crate::domain::model::types::{BindingIndex, BoundName, IndexState};
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::Scopes as _;
 use crate::domain::scopes::service::ScopesService;
@@ -46,22 +45,24 @@ fn redeclaration_of(
 
 /// Binding operations for one request on a linked worker.
 #[derive(Debug)]
-pub(crate) struct BindingsService<'i, I> {
+pub(crate) struct BindingsService<'i, I, N> {
     /// Kit borrowed from the current worker.
     instruments: &'i I,
+    /// Name operations selected by the walk.
+    names: &'i N,
 }
 
-impl<'i, I> BindingsService<'i, I> {
+impl<'i, I: ryo_language::Instruments, N: NameFacts> BindingsService<'i, I, N> {
     /// Bind the worker kit without building the file index.
     #[must_use = "returns the binding reader"]
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
+        Self { instruments, names }
     }
 }
 
-impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
+impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_, I, N> {
     fn definitions<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a {
@@ -73,9 +74,9 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
         ) {
             at
         } else {
-            ScopesService.enclosing(tree, at)
+            ScopesService::new(self.instruments, self.names).enclosing(tree, at)
         };
-        let declaration = NameFactsService.declaration_kind(tree, at);
+        let declaration = self.names.declaration_kind(tree, at);
         let callable = matches!(
             element_kind,
             Kind::Node(
@@ -87,11 +88,11 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
             )
         );
         let parameters = callable
-            .then(|| NameFactsService.parameters(tree, at))
+            .then(|| self.names.parameters(tree, at))
             .into_iter()
             .flatten()
             .flat_map(move |parameter| {
-                NameFactsService
+                self.names
                     .bindings(tree, parameter)
                     .map(move |binding| (parameter, binding))
             })
@@ -110,7 +111,7 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
                 Kind::Node(Node::ArrowFunctionExpression | Node::TSEmptyBodyFunctionExpression)
             );
         named
-            .then(|| NameFactsService.declared(tree, at))
+            .then(|| self.names.declared(tree, at))
             .into_iter()
             .flatten()
             .map(move |binding| Definition {
@@ -200,7 +201,7 @@ impl<I: ryo_language::Instruments> Bindings for BindingsService<'_, I> {
         index: &BindingIndex,
         at: Position,
     ) -> Symbol {
-        let name = NameFactsService.identifier(tree, symbols, at);
+        let name = self.names.identifier(tree, symbols, at);
         let word = if reference_fact(tree, at).is_some_and(|fact| fact.declaration.is_some()) {
             if self.candidates(tree, index, at).len() > 1 {
                 ALTERNATIVE_DECLARATIONS

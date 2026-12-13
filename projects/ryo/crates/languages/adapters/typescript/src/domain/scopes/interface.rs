@@ -7,14 +7,7 @@ use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{NodeId, Position, Symbol};
 
 /// Operations over lexical environments and declared functions.
-pub(crate) trait Scopes {
-    /// File writer associated with these syntax readers.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteScopes;
-    /// Borrow the enclosing worker's kit for a file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait Scopes: WriteScopes {
     /// Whether `kind` introduces a new lexical scope.
     fn opens(&self, kind: Kind) -> LexicalScope;
     /// Nearest enclosing lexical scope position (root owns itself).

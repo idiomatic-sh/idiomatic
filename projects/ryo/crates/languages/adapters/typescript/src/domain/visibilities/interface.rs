@@ -17,7 +17,7 @@ pub(crate) trait Visibilities {
 
     /// Iterates every visibility entry emitted for declaration/export node `at`.
     fn visible<'a>(
-        &self,
+        &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Visible> + 'a;

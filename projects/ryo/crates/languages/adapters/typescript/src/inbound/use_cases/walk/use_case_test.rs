@@ -3,14 +3,14 @@
 use super::fixtures::fake_walk;
 use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::{FileView as _, OpenFile};
+use crate::domain::file_view::interface::{FileView, OpenFile};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{
-    FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
+    FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptFile,
+    TypeScriptWalk,
 };
-use crate::domain::syntax::types::{Dialect, Stretch};
+use crate::domain::syntax::types::{Dialect, Kind, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::fixtures::fake::NotesFake;
@@ -39,6 +39,8 @@ enum Given {
     WalkDeclined(&'static str),
     /// Walks TypeScript source through `CountingSyntax` and fills the given relations.
     LazyProbe(&'static str, &'static [Relation]),
+    /// Compare normal name projection with the selected reader hiding all declarations.
+    SelectedNames,
     /// Verifies every declared `SourceWords` column's emitted identifiers appear in TypeScript's token words.
     SourceWordsDeclaredColumns,
 }
@@ -63,6 +65,8 @@ enum Outcome {
         /// Whether every requested relation returned at least one row.
         all_non_empty: bool,
     },
+    /// Parameter row counts with the production and substituted file views.
+    ParameterCounts(usize, usize),
     /// Every declared `SourceWords` column's emitted identifiers matched raw token words.
     SourceWordsVerified,
 }
@@ -84,6 +88,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("parameter_rows_follow_the_registered_name_reader"),
+        word: Word::Succeeds,
+        input: || Given::SelectedNames,
+        expect: Expect::Value(Outcome::ParameterCounts(1, 0)),
+    },
     Case {
         name: CaseName("typescript_extension_is_recognized"),
         word: Word::Succeeds,
@@ -367,7 +377,26 @@ fn subject(given: Input) -> Result<Value, Failure> {
             )?;
             Ok(Outcome::Recognized(Recognition::Reads))
         }
-        Given::LazyProbe(source, relations) => probe_lazy_walk(source, relations),
+        Given::LazyProbe(source, relations) => {
+            probe_lazy_walk(source, relations, crate::name_facts(QuietKit))
+                .map(|(outcome, _)| outcome)
+        }
+        Given::SelectedNames => {
+            let source = "function identity(value: string) { return value; }";
+            let relations = &[Relation::Parameter];
+            let (_, normal) = probe_lazy_walk(source, relations, crate::name_facts(QuietKit))?;
+            let names = crate::domain::name_facts::service::NameFactsService::new(
+                crate::domain::syntax_reading::service::SyntaxReadingService,
+                NoDeclarations,
+                ryo_language::TermsService,
+                QuietKit,
+            );
+            let (_, substituted) = probe_lazy_walk(source, relations, names)?;
+            let ([normal], [substituted]) = (normal.as_slice(), substituted.as_slice()) else {
+                panic!("the walk must answer one request per reader")
+            };
+            Ok(Outcome::ParameterCounts(*normal, *substituted))
+        }
         Given::SourceWordsDeclaredColumns => {
             check_source_words_declared_columns();
             Ok(Outcome::SourceWordsVerified)
@@ -534,8 +563,70 @@ impl<V: OpenFile<QuietKit>> OpenFile<QuietKit> for CountingOpener<V> {
     }
 }
 
+/// Hide declarations only in the name reader. Parsing and the walk's file opener stay unchanged.
+#[derive(Clone, Copy)]
+struct NoDeclarations;
+
+impl FileView for NoDeclarations {
+    type Diagnostics<'i, I: ryo_language::Instruments + 'i> =
+        <FileViewService as FileView>::Diagnostics<'i, I>;
+    type Opener<I: ryo_language::Instruments> = <FileViewService as FileView>::Opener<I>;
+
+    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViewService.diagnostics(instruments)
+    }
+    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
+    where
+        I: ryo_language::Instruments,
+    {
+        FileViewService.opener(instruments)
+    }
+    fn of_kinds<'f>(
+        &self,
+        _: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
+        _: &'f [Kind],
+    ) -> impl Iterator<Item = ryo_language::Position> + 'f {
+        core::iter::empty()
+    }
+    fn written<'f>(
+        &self,
+        file: &TypeScriptFile<'f, impl ryo_language::Instruments>,
+        at: ryo_language::Position,
+    ) -> ryo_language::NameText<'f> {
+        FileViewService.written(file, at)
+    }
+    fn node_cell(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: ryo_language::Position,
+    ) -> ryo_language::NodeId {
+        FileViewService.node_cell(file, at)
+    }
+    fn span_at(
+        &self,
+        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: ryo_language::Position,
+    ) -> ryo_language::ByteSpan {
+        FileViewService.span_at(file, at)
+    }
+    fn word(
+        &self,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        text: ryo_language::NameText<'_>,
+    ) -> ryo_language::Symbol {
+        FileViewService.word(words, text)
+    }
+}
+
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
-fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
+fn probe_lazy_walk(
+    source: &str,
+    relations: &[Relation],
+    names: impl crate::domain::name_facts::interface::NameFacts + Clone + Send + Sync + 'static,
+) -> Result<(Outcome, Vec<usize>), WalkError> {
     let syntax = CountingSyntax {
         inner: oxc_parser(
             QuietKit,
@@ -553,7 +644,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::new(CatalogService, QuietKit),
+            fills: ryo_language::FillService::with_readers(CatalogService, QuietKit, names.clone()),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: CountingOpener {
                 inner: FileViewService.opener(QuietKit),
@@ -563,7 +654,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {
-                facts: FactNotesService.extractor(QuietKit),
+                facts: FactNotesService::new(names, QuietKit),
                 codec: NotesFake,
             },
             instruments: QuietKit,
@@ -594,14 +685,17 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         &mut ryo_language::WalkFiles::new(&walk, &QuietKit).bind(&mut visit),
     )?;
     assert_eq!(walk.ports.views.calls.load(Ordering::Relaxed), 1);
-    Ok(Outcome::LazyCounts {
-        reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
-        semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),
-        flow_graphs: walk.ports.syntax.flow_graphs.load(Ordering::Relaxed),
-        flow_nodes: walk.ports.syntax.flow_nodes.load(Ordering::Relaxed),
-        patterns: walk.ports.syntax.patterns.load(Ordering::Relaxed),
-        all_non_empty: visit.counts.iter().all(|&rows| rows > 0_usize),
-    })
+    Ok((
+        Outcome::LazyCounts {
+            reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
+            semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),
+            flow_graphs: walk.ports.syntax.flow_graphs.load(Ordering::Relaxed),
+            flow_nodes: walk.ports.syntax.flow_nodes.load(Ordering::Relaxed),
+            patterns: walk.ports.syntax.patterns.load(Ordering::Relaxed),
+            all_non_empty: visit.counts.iter().all(|&rows| rows > 0_usize),
+        },
+        visit.counts,
+    ))
 }
 
 #[test]

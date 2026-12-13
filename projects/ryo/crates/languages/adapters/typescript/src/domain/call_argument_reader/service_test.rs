@@ -61,16 +61,19 @@ fn subject((): ()) -> usize {
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
     assert_eq!(
-        CallArgumentReaderService::new(&crate::fixtures::contract::QuietKit).passed(
-            &file,
-            &mut sink,
-            Position::from(0_u32)
-        ),
+        CallArgumentReaderService::new(
+            &crate::fixtures::contract::QuietKit,
+            &crate::name_facts(crate::fixtures::contract::QuietKit)
+        )
+        .passed(&file, &mut sink, Position::from(0_u32)),
         NO_SYMBOL
     );
-    CallArgumentReaderService::new(&crate::fixtures::contract::QuietKit)
-        .arguments_of(&file, Position::from(0_u32))
-        .count()
+    CallArgumentReaderService::new(
+        &crate::fixtures::contract::QuietKit,
+        &crate::name_facts(crate::fixtures::contract::QuietKit),
+    )
+    .arguments_of(&file, Position::from(0_u32))
+    .count()
 }
 
 #[test]

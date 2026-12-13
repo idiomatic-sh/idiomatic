@@ -5,8 +5,7 @@ use super::interface::Prologues;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts as _;
-use crate::domain::name_facts::service::NameFactsService;
+use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -17,15 +16,31 @@ use ryo_language::{NameText, Position, Symbol};
 
 /// Whole-file directive projection bound to the requesting worker.
 #[derive(Debug)]
-pub(crate) struct ProloguesService<'i, I> {
+pub(crate) struct ProloguesService<'i, I, N> {
     /// Kit selected when linking the provider.
     instruments: &'i I,
+    /// Name operations selected by the walk.
+    names: &'i N,
 }
 
-impl<'i, I> ProloguesService<'i, I> {
+impl<'i, I: ryo_language::Instruments, N: NameFacts> ProloguesService<'i, I, N> {
     /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
+        Self { instruments, names }
+    }
+    /// Text between the quotes of string literal `literal`, as written.
+    fn written(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        literal: Position,
+    ) -> Option<Symbol> {
+        let token = SyntaxReadingService
+            .children(tree, literal)
+            .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::String))?;
+        let raw = self.names.text(tree, token).0;
+        let inner = raw.get(1..raw.len().checked_sub(1)?)?;
+        Some(SyntaxReadingService.derived(symbols, NameText::from(inner)))
     }
 }
 
@@ -47,21 +62,7 @@ fn literal_of(
         .then_some(first)
 }
 
-/// Text between the quotes of string literal `literal`, as written.
-fn written(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
-    literal: Position,
-) -> Option<Symbol> {
-    let token = SyntaxReadingService
-        .children(tree, literal)
-        .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::String))?;
-    let raw = NameFactsService.text(tree, token).0;
-    let inner = raw.get(1..raw.len().checked_sub(1)?)?;
-    Some(SyntaxReadingService.derived(symbols, NameText::from(inner)))
-}
-
-impl<I: ryo_language::Instruments> Prologues for ProloguesService<'_, I> {
+impl<I: ryo_language::Instruments, N: NameFacts> Prologues for ProloguesService<'_, I, N> {
     fn directive_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -116,14 +117,15 @@ impl<I: ryo_language::Instruments> Prologues for ProloguesService<'_, I> {
         if !holds_prologue {
             return None;
         }
-        if !NameFactsService
+        if !self
+            .names
             .nodes(tree, enclosing)
             .take_while(|statement| *statement != at)
             .all(|statement| literal_of(tree, statement).is_some())
         {
             return None;
         }
-        written(tree, symbols, literal)
+        self.written(tree, symbols, literal)
     }
 
     fn argument(&self, symbols: &mut WordSink<'_, impl ryo_language::Instruments>) -> Symbol {
