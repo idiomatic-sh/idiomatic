@@ -54,6 +54,9 @@ where
 {
     /// Wraps a language's `WalkUseCase` and measuring kit, validating and freezing its fixed names.
     ///
+    /// The root supplies the same recorder to the walk, dictionary factory and this wrapper.
+    /// The wrapper measures the vocabulary request and the walk measures its nested work.
+    ///
     /// # Errors
     ///
     /// Returns `FixedNamesError::Empty` if any fixed name is empty, or `FixedNamesError::Twice`

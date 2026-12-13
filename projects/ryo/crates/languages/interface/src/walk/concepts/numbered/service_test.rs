@@ -323,7 +323,7 @@ impl Fillers for GatedWalk {
         if self.reads_words {
             Coverage::Answers
         } else {
-            Coverage::Absent(AbsenceCause::NoSuchConstruct)
+            Coverage::Absent(AbsenceCause::NotYetRead)
         }
     }
     fn fills_are_complete((): &()) -> FillCompleteness {
@@ -353,7 +353,11 @@ impl Fillers for GatedWalk {
                 "root"
             })]),
             fields: FieldNames(vec![NameText::from("")]),
-            fixed: FixedNames(Vec::new()),
+            fixed: FixedNames(vec![NameText::from(if self.reads_words {
+                "word"
+            } else {
+                "root"
+            })]),
         }
     }
 }
@@ -462,13 +466,45 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let kind = KindBits::from(0_u16);
     assert_eq!(
         plain.coverage(Relation::TokenLink),
-        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+        Coverage::Absent(AbsenceCause::NotYetRead)
     );
     assert_eq!(words.coverage(Relation::TokenLink), Coverage::Answers);
     assert_eq!(plain.spells(kind), TextCarriage::Omitted);
     assert_eq!(words.spells(kind), TextCarriage::Carries);
     assert_eq!(plain.vocabulary().kinds.0, [NameText::from("root")]);
     assert_eq!(words.vocabulary().kinds.0, [NameText::from("word")]);
+    assert!(
+        !plain
+            .capabilities()
+            .contains(&OptionalCapability::DocumentLink)
+    );
+    assert!(
+        words
+            .capabilities()
+            .contains(&OptionalCapability::DocumentLink)
+    );
+
+    for (walk, expected, carries) in [(&plain, b"root", false), (&words, b"word", true)] {
+        use crate::{Intern as _, TextBytes};
+        let mut reader = walk.open();
+        let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
+        visit.words = WordRequest::Wanted;
+        let mut tree = FileTreeFactory::new(Recorder::default()).empty();
+        let mut visited = false;
+        reader
+            .visit(visit, &mut tree, &mut Symbols::default(), &mut |file, _| {
+                visited = true;
+                assert_eq!(file.words.len(), 1);
+                assert_eq!(file.words.first() != Some(&crate::NO_SYMBOL), carries);
+                let fixed = file.fact_words.intern(TextBytes::from(expected.as_slice()));
+                assert_eq!(
+                    fixed,
+                    ConnectionService.fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
+                );
+            })
+            .expect("visit configured walk");
+        assert!(visited);
+    }
 }
 
 #[test]
