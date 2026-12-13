@@ -29,16 +29,27 @@ pub trait Scan: ScanWorkers + Send + Sync {
     /// Drives one claimed file through the worker's retained `TypedReader`.
     fn visit_file<O, R>(
         &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            Self::Instruments,
+        >,
         reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: TypedReader;
+        R: TypedReader<Instruments = Self::Instruments>;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.
 pub trait ScanWorkers {
+    /// Instruments retained on dictionaries and trees throughout the scan.
+    type Instruments: instrumentation::Instruments;
     /// Concrete mutable placement cache retained on each worker.
     type Locate: Locate + Clone + Send + Sync;
     /// Worker table store fixed by the injected factory.
@@ -57,7 +68,7 @@ pub trait ScanWorkers {
         Self: 's;
 
     /// Binds admitted rules and prepares shared screens once per compatible load and target.
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, Self::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p;
 

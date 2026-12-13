@@ -31,11 +31,12 @@ use ryo_tree::{Locate, Presence};
 /// # Errors
 ///
 /// Propagates any [`TableError`] returned by `CrossFileSink::carry`.
-pub(crate) fn forward_sink<S, X>(
+pub(crate) fn forward_sink<S, X, I>(
     cross_file: &mut X,
-    event: SinkEvent<'_, '_, S>,
+    event: SinkEvent<'_, '_, S, I>,
 ) -> Result<(), TableError>
 where
+    I: Instruments,
     S: Tables,
     X: CrossFileSink<S>,
 {
@@ -102,14 +103,15 @@ where
     H: HostTables,
     P: ProjectTables,
     O: FileProject,
-    Pass: ScreeningPass<S, L, H, P>,
+    Pass: ScreeningPass<S, L, H, P, I>,
     Runner: Run<S>,
     Op: OperatorCatalog,
     I: Instruments,
 {
-    fn consume<F>(&mut self, file: NumberedFile<'_, F>, symbols: &mut Symbols)
+    type Instruments = I;
+    fn consume<F>(&mut self, file: NumberedFile<'_, I, F>, symbols: &mut Symbols)
     where
-        F: FactSource,
+        F: FactSource<Instruments = I>,
     {
         self.delivered = Count::from(usize::from(self.delivered).saturating_add(1_usize));
         if usize::from(self.delivered) == 1_usize {
@@ -204,15 +206,15 @@ where
         &self,
         file: &ScanFile<'_, P, O>,
         demand: &FileDemand,
-        scratch: &mut ScanScratch<'_, S, L, H>,
+        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
         findings: &mut FileAnswers<S>,
-        sink: SinkCallback<'_, S>,
+        sink: SinkCallback<'_, S, I>,
     ) -> ScanResult
     where
         S: Tables,
         P: ProjectTables,
         O: FileProject,
-        Pass: ScreeningPass<S, L, H, P>,
+        Pass: ScreeningPass<S, L, H, P, I>,
         Runner: Run<S>,
     {
         self.eval.evaluate_file_body::<S, H, P, O, NoFactSource>(
@@ -223,7 +225,7 @@ where
     /// Drives one claimed [`WorkerFile`] through the worker's retained [`TypedReader`].
     pub(crate) fn visit_with_reader<S, H, P, O, R>(
         &self,
-        worker_file: WorkerFile<'_, '_, S, L, H, P, O>,
+        worker_file: WorkerFile<'_, '_, S, L, H, P, O, I>,
         reader: &mut R,
     ) -> ScanResult
     where
@@ -231,9 +233,9 @@ where
         H: HostTables,
         P: ProjectTables,
         O: FileProject,
-        Pass: ScreeningPass<S, L, H, P>,
+        Pass: ScreeningPass<S, L, H, P, I>,
         Runner: Run<S>,
-        R: TypedReader,
+        R: TypedReader<Instruments = I>,
     {
         let read_start = self.instruments.enter(ScanPoint::ScanReadParse.into());
         let WorkerFile {
@@ -271,7 +273,13 @@ where
             source: ByteSlice::from(source_bytes),
             fields,
         };
-        let mut tree = std::mem::take(&mut core.visit_tree);
+        let Some(mut tree) = core.visit_tree.take() else {
+            self.instruments.leave(read_start, &[]);
+            return ScanResult {
+                counters: ScanCounters::default(),
+                status: Err(ScanError::NotDelivered),
+            };
+        };
         let mut symbols = std::mem::take(&mut core.visit_symbols);
 
         let findings_before = findings.rules.len();
@@ -339,8 +347,8 @@ where
     /// allocations immediately after large files.
     fn return_visit_buffers<S, H>(
         &self,
-        scratch: &mut ScanScratch<'_, S, L, H>,
-        mut tree: ryo_tree::FileTree,
+        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
+        mut tree: ryo_tree::FileTree<I>,
         mut symbols: Symbols,
         source_len: Count,
     ) where
@@ -356,7 +364,7 @@ where
                 symbols
             };
         if let Some(core_back) = scratch.core_mut() {
-            core_back.visit_tree = tree;
+            core_back.visit_tree = Some(tree);
             core_back.visit_symbols = retained_symbols;
         }
     }

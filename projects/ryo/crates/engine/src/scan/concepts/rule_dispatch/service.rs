@@ -81,13 +81,14 @@ fn push_carried_input(
 
 /// Reports whether `partials` is empty, `verdict` permits screen-absent skips, and `crossing_idx`
 /// was proved absent by screening.
-fn crossing_screened_absent<S, P, O>(
-    target: &RuleTarget<'_, S, P, O>,
+fn crossing_screened_absent<S, P, O, I>(
+    target: &RuleTarget<'_, S, P, O, I>,
     partials: &[PartialRead],
-    worker_group: &GroupWorkerState<S>,
+    worker_group: &GroupWorkerState<S, I>,
     crossing_idx: Count,
 ) -> CrossingScreen
 where
+    I: Instruments,
     S: Tables,
 {
     if partials.is_empty()
@@ -105,15 +106,16 @@ where
 }
 
 /// Stages one gathered crossing result (or records a shared empty) and updates `inputs_carried`.
-fn record_gathered_crossing<S, P, O, Loc>(
-    target: &RuleTarget<'_, S, P, O>,
+fn record_gathered_crossing<S, P, O, Loc, I>(
+    target: &RuleTarget<'_, S, P, O, I>,
     crossing: &Crossing,
     reg_out: Option<crate::scan::concepts::crossing_origins::types::CrossingOutput>,
     partials: &[PartialRead],
     gathered: Option<FilteredCrossing<S::Table>>,
-    muts: &mut RuleMutable<'_, S, Loc>,
+    muts: &mut RuleMutable<'_, S, Loc, I>,
 ) -> CarriedInput
 where
+    I: Instruments,
     S: Tables,
 {
     if let Some(FilteredCrossing {
@@ -167,13 +169,14 @@ where
 }
 
 /// Resolves `enabled`'s prepared group, worker group, layout, and dense binding ordinal.
-fn resolve_rule_group<'a, 's, S, H>(
+fn resolve_rule_group<'a, 's, S, H, I>(
     enabled: &EnabledRule,
     language: FileLanguage,
-    shared: &'s FrozenScan<'s, H>,
-    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
-) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
+    shared: &'s FrozenScan<'s, H, I>,
+    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
+) -> Result<ResolvedRuleGroup<'a, 's, S, I>, BindingRefusal>
 where
+    I: Instruments,
     S: Tables,
 {
     let spec = shared
@@ -205,16 +208,16 @@ where
 }
 
 /// Shared immutable context passed through crossing bound resolution and gathering.
-struct CrossingEvalCtx<'a, S, P, O>
+struct CrossingEvalCtx<'a, S, P, O, I>
 where
     S: Tables,
 {
     /// Target rule metadata and prepared group.
-    target: &'a RuleTarget<'a, S, P, O>,
+    target: &'a RuleTarget<'a, S, P, O, I>,
     /// Merged prepared operator graph.
     plan: &'a PreparedProgram,
     /// Per-file evaluation context.
-    eval_ctx: &'a NodeEvalContext<'a, S>,
+    eval_ctx: &'a NodeEvalContext<'a, S, I>,
 }
 
 /// Result of pre-evaluating a crossing's [`CrossingBound`] before gathering the crossing step.
@@ -272,13 +275,13 @@ where
         rule_idx: Count,
         enabled: &EnabledRule,
         loop_ctx: &RuleLoopContext<'_, S, P, O>,
-        lent: &mut Option<LentFile<'_, F>>,
-        state: &mut RuleDispatchState<'_, '_, S, H>,
+        lent: &mut Option<LentFile<'_, F, I>>,
+        state: &mut RuleDispatchState<'_, '_, S, H, I>,
         locate: &mut Loc,
     ) where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         let frame_start = self.instruments.enter(ScanPoint::RuleFrame.into());
@@ -408,9 +411,9 @@ where
     /// Attempts fast-path outcomes (syntax rejection, screen skip, or certified exact candidate).
     fn try_fast_path<S, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P, O>,
+        target: &RuleTarget<'_, S, P, O, I>,
         partials: Vec<PartialRead>,
-        muts: &mut RuleMutable<'_, S, Loc>,
+        muts: &mut RuleMutable<'_, S, Loc, I>,
     ) -> Result<RuleAnswer<S>, Vec<PartialRead>>
     where
         S: Tables,
@@ -479,7 +482,7 @@ where
     /// Publishes one screen-certified `ExactCandidate` rule directly from proved tree locations.
     fn evaluate_certified_candidate<S, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P, O>,
+        target: &RuleTarget<'_, S, P, O, I>,
         located: LocatedNodes<'_>,
         answer_words: &AnswerWords,
         buffers: &mut FileBuffers<S>,
@@ -533,15 +536,15 @@ where
     /// returning an empty local answer for project-only rules evaluated by `CrossFile`.
     fn run_rule_body<S, F, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P, O>,
+        target: &RuleTarget<'_, S, P, O, I>,
         partials: Vec<PartialRead>,
-        lent: &mut Option<LentFile<'_, F>>,
-        muts: &mut RuleMutable<'_, S, Loc>,
+        lent: &mut Option<LentFile<'_, F, I>>,
+        muts: &mut RuleMutable<'_, S, Loc, I>,
     ) -> RuleAnswer<S>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         inc_rule(&mut muts.counters.evaluated);
@@ -605,17 +608,17 @@ where
     /// Evaluates all crossing steps of one split cut rule, staging blocks and queueing its frontier.
     fn evaluate_cut_rule<S, F, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P, O>,
+        target: &RuleTarget<'_, S, P, O, I>,
         split_cut: &Cut,
         mut partials: Vec<PartialRead>,
-        eval_ctx: &NodeEvalContext<'_, S>,
-        lent: &mut Option<LentFile<'_, F>>,
-        muts: &mut RuleMutable<'_, S, Loc>,
+        eval_ctx: &NodeEvalContext<'_, S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
+        muts: &mut RuleMutable<'_, S, Loc, I>,
     ) -> RuleAnswer<S>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let plan = ryo_programs::bound_plan(&target.group.bound);
         let bound_crossings = ryo_programs::crossings(&target.group.bound, target.binding_num);
@@ -712,17 +715,17 @@ where
     /// whenever local coverage is complete.
     fn gather_crossing<S, F, P, O>(
         &self,
-        cx: &CrossingEvalCtx<'_, S, P, O>,
+        cx: &CrossingEvalCtx<'_, S, P, O, I>,
         crossing: &Crossing,
         bound_keys: &[BoundKey],
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S>,
-        lent: &mut Option<LentFile<'_, F>>,
+        worker_group: &mut GroupWorkerState<S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
     ) -> Result<Option<FilteredCrossing<S::Table>>, FileRefusal>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let node = ryo_programs::node(&cx.target.group.bound, cx.target.binding_num, crossing.step);
         if partials.is_empty()
@@ -791,17 +794,17 @@ where
     /// or an early `Empty` proof before evaluating the crossing step itself.
     fn resolve_crossing_bound<S, F, P, O>(
         &self,
-        cx: &CrossingEvalCtx<'_, S, P, O>,
+        cx: &CrossingEvalCtx<'_, S, P, O, I>,
         crossing_shape: &Shape,
         bound: &CrossingBound,
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S>,
-        lent: &mut Option<LentFile<'_, F>>,
+        worker_group: &mut GroupWorkerState<S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
     ) -> Result<ResolvedBound, FileRefusal>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         match bound {
             CrossingBound::All => Ok(ResolvedBound::Unfiltered),
@@ -890,16 +893,16 @@ where
     /// Evaluates a [`NodeDemand`] tree in the current file, returning sorted distinct node positions.
     fn eval_node_demand<S, F, P, O>(
         &self,
-        cx: &CrossingEvalCtx<'_, S, P, O>,
+        cx: &CrossingEvalCtx<'_, S, P, O, I>,
         demand: &NodeDemand,
         partials: &mut Vec<PartialRead>,
-        worker_group: &mut GroupWorkerState<S>,
-        lent: &mut Option<LentFile<'_, F>>,
+        worker_group: &mut GroupWorkerState<S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
     ) -> Result<Vec<Position>, FileRefusal>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
     {
         let mut out = match demand {
             NodeDemand::Column { step, column, keys } => {
@@ -996,16 +999,16 @@ where
     /// Evaluates and publishes one file-local rule emit node.
     fn evaluate_local_rule<S, F, P, O, Loc>(
         &self,
-        target: &RuleTarget<'_, S, P, O>,
+        target: &RuleTarget<'_, S, P, O, I>,
         partials: Vec<PartialRead>,
-        eval_ctx: &NodeEvalContext<'_, S>,
-        lent: &mut Option<LentFile<'_, F>>,
-        muts: &mut RuleMutable<'_, S, Loc>,
+        eval_ctx: &NodeEvalContext<'_, S, I>,
+        lent: &mut Option<LentFile<'_, F, I>>,
+        muts: &mut RuleMutable<'_, S, Loc, I>,
     ) -> RuleAnswer<S>
     where
         S: Tables,
         Runner: Run<S>,
-        F: FactAccess,
+        F: FactAccess<I>,
         Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     {
         let plan = ryo_programs::bound_plan(&target.group.bound);

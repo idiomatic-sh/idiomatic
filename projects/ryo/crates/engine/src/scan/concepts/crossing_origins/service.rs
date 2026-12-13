@@ -249,7 +249,10 @@ pub(crate) fn find_node_column(shape: &Shape, role: NodeColumnRole) -> Option<Co
 
 /// Exclusive upper bound on tree node positions visible under `extent`.
 #[must_use = "Use the returned upper bound to filter tree traversal positions."]
-pub(crate) fn extent_limit(tree: &FileTree, extent: NodeExtent) -> Position {
+pub(crate) fn extent_limit<I>(tree: &FileTree<I>, extent: NodeExtent) -> Position
+where
+    I: instrumentation::Instruments,
+{
     match extent {
         NodeExtent::Own => tree.own_end(),
         NodeExtent::Embedded => {
@@ -260,11 +263,14 @@ pub(crate) fn extent_limit(tree: &FileTree, extent: NodeExtent) -> Position {
 
 /// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
 #[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
-pub(crate) fn descendants_of(
-    tree: &FileTree,
+pub(crate) fn descendants_of<I>(
+    tree: &FileTree<I>,
     seeds: &[Position],
     limit: Position,
-) -> Vec<Position> {
+) -> Vec<Position>
+where
+    I: instrumentation::Instruments,
+{
     let limit_raw = u32::from(limit);
     let mut seen: FxHashSet<Position> = FxHashSet::default();
     let mut pending: Vec<Position> = seeds
@@ -286,7 +292,14 @@ pub(crate) fn descendants_of(
 
 /// Strict ancestors of `seeds` strictly below `limit`, returned sorted and distinct.
 #[must_use = "Use the sorted ancestor positions to restrict bounded crossings."]
-pub(crate) fn ancestors_of(tree: &FileTree, seeds: &[Position], limit: Position) -> Vec<Position> {
+pub(crate) fn ancestors_of<I>(
+    tree: &FileTree<I>,
+    seeds: &[Position],
+    limit: Position,
+) -> Vec<Position>
+where
+    I: instrumentation::Instruments,
+{
     let limit_raw = u32::from(limit);
     let mut seen: FxHashSet<Position> = FxHashSet::default();
     let mut pending: Vec<Position> = seeds

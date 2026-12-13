@@ -14,7 +14,7 @@ use ryo_tree::FileTree;
 ///
 /// Every table sink stays statically typed (`W: TableFill`) so `engine` never names `dyn TableFill`
 /// or `dyn FactSource`.
-pub trait FactAccess {
+pub trait FactAccess<I> {
     /// Reports syntax and lexical completeness of the walked file.
     fn completeness(&self) -> FileCompleteness;
 
@@ -23,7 +23,7 @@ pub trait FactAccess {
         &mut self,
         relation: Relation,
         demand: &Demand,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
         out: &mut W,
     ) -> FactAnswer
     where
@@ -35,14 +35,14 @@ pub trait FactAccess {
     /// Writes each requested named relation into its matching typed filler.
     fn named<W>(
         &mut self,
-        request: NamedRequest<'_, '_>,
+        request: NamedRequest<'_, '_, I>,
         fillers: &mut [W],
     ) -> Vec<Result<FileRows, WalkError>>
     where
         W: TableFill;
 
     /// Writes per-file notes into `out`.
-    fn notes(&mut self, tree: &FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
+    fn notes(&mut self, tree: &FileTree<I>, bytes: ByteSlice<'_>, out: &mut Bytes);
 
     /// Renders one requested node into `words`.
     ///
@@ -52,6 +52,6 @@ pub trait FactAccess {
     fn render(
         &mut self,
         request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError>;
 }

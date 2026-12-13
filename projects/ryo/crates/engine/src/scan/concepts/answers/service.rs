@@ -414,7 +414,7 @@ where
 }
 
 /// Context for direct publication of screen-certified [`LocatedNodes`].
-pub(crate) struct CertifiedLocationContext<'a> {
+pub(crate) struct CertifiedLocationContext<'a, I> {
     /// Proved tree positions and emitted location columns.
     pub located: LocatedNodes<'a>,
     /// Subject column ordinal in the emitted location shape.
@@ -428,7 +428,7 @@ pub(crate) struct CertifiedLocationContext<'a> {
     /// Run-wide repository paths.
     pub paths: &'a [SourcePath<'a>],
     /// Lent file syntax tree.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileTree<I>,
 }
 
 impl<S> AnswerTable<S>
@@ -565,7 +565,7 @@ where
         &self,
         words: &AnswerWords,
         buffers: &mut FileBuffers<S>,
-        ctx: &CertifiedLocationContext<'_>,
+        ctx: &CertifiedLocationContext<'_, I>,
         locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
     ) -> Result<S::Answers, FileRefusal>
     where
@@ -588,13 +588,14 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal::Answer`] if `ctx.file` has no source path in `ctx.paths`.
-fn publish_locations<S>(
+fn publish_locations<S, I>(
     words: &AnswerWords,
     buffers: &mut FileBuffers<S>,
-    ctx: &CertifiedLocationContext<'_>,
+    ctx: &CertifiedLocationContext<'_, I>,
     mut locate_span: impl FnMut(ByteSpan) -> AnswerPlace,
 ) -> Result<S::Answers, FileRefusal>
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let shape = location_shape(ctx.located.columns);

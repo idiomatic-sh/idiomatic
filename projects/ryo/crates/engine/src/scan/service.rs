@@ -44,6 +44,7 @@ pub trait ScanEnv: Sized + Send + Sync {
             Self::Host,
             Self::Project,
             ScanService<Self>,
+            Instruments = Self::Instruments,
         > + Send
         + Sync;
     /// Two-pass file screening driver invoked inside each file visit.
@@ -52,6 +53,7 @@ pub trait ScanEnv: Sized + Send + Sync {
             Self::Locate,
             Self::Host,
             Self::Project,
+            Self::Instruments,
         >;
     /// Operator graph runner.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
@@ -69,6 +71,10 @@ pub trait ScanEnv: Sized + Send + Sync {
     type Symbols: SymbolTable + Send + Sync;
     /// Measuring adapter for `execute.*` points and outcomes.
     type Instruments: Instruments;
+    /// Create writable dictionaries for worker groups.
+    type Dictionaries: ryo_symbols::Dictionaries<Instruments = Self::Instruments>;
+    /// Open worker-local file trees.
+    type Trees: ryo_tree::FileTrees<Instruments = Self::Instruments>;
 }
 
 /// Collaborator bundle passed to [`ScanService::new`].
@@ -100,6 +106,10 @@ where
     pub openers: E::Openers,
     /// Measuring adapter.
     pub instruments: E::Instruments,
+    /// Per-group dictionary factory.
+    pub dictionaries: E::Dictionaries,
+    /// Reusable tree factory.
+    pub trees: E::Trees,
 }
 
 impl<E> core::fmt::Debug for ScanParts<E>
@@ -120,6 +130,8 @@ type EnvFileVisitService<E> = FileVisitService<
     <E as ScanEnv>::Locate,
     <E as ScanEnv>::Catalog,
     <E as ScanEnv>::Terms,
+    <E as ScanEnv>::Dictionaries,
+    <E as ScanEnv>::Trees,
     <E as ScanEnv>::Instruments,
 >;
 
@@ -180,6 +192,8 @@ where
             symbols,
             openers,
             instruments,
+            dictionaries,
+            trees,
         }: ScanParts<E>,
     ) -> Self {
         let visit = FileVisitService::new(
@@ -189,6 +203,8 @@ where
             locate,
             catalog,
             terms,
+            dictionaries,
+            trees,
             instruments.clone(),
         );
         let lend = FileLendService::new(pass, run, operators, symbols, instruments.clone());
@@ -220,12 +236,18 @@ impl<E> ScanWorkers for ScanService<E>
 where
     E: ScanEnv,
 {
+    type Instruments = E::Instruments;
     type Locate = E::Locate;
     type Store = <E::Stores as StoreFactory>::Store;
     type Host = E::Host;
     type Project = E::Project;
     type Shared<'p>
-        = SharedScan<'p, E::Host, <<E::Stores as StoreFactory>::Store as PackTables>::Packed>
+        = SharedScan<
+        'p,
+        E::Host,
+        <<E::Stores as StoreFactory>::Store as PackTables>::Packed,
+        E::Instruments,
+    >
     where
         Self::Host: 'p;
     type Scratch<'s>
@@ -246,7 +268,7 @@ where
     where
         Self: 's;
 
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host, E::Instruments>) -> Self::Shared<'p>
     where
         Self::Host: 'p,
     {
@@ -348,13 +370,18 @@ where
             };
         }
 
-        let mut sink_fn = |event: SinkEvent<'_, '_, Self::Store>| forward_sink(cross_file, event);
+        let mut sink_fn =
+            |event: SinkEvent<'_, '_, Self::Store, E::Instruments>| forward_sink(cross_file, event);
         let is_available = matches!(file.read, FileRead::Available { .. });
+        if let Some(core) = split.core.as_mut() {
+            self.visit
+                .ensure_language_groups_opened(core, file.language);
+        }
         let mut pass_scratch = ScanScratch::from_parts(
             split.core.take(),
             split.open_counters,
             Vec::<Option<()>>::new(),
-            (),
+            self.instruments.clone(),
         );
 
         let result = match file.language {
@@ -394,12 +421,21 @@ where
 
     fn visit_file<O, R>(
         &self,
-        file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O>,
+        file: WorkerFile<
+            '_,
+            '_,
+            Self::Store,
+            Self::Locate,
+            Self::Host,
+            Self::Project,
+            O,
+            E::Instruments,
+        >,
         reader: &mut R,
     ) -> ScanResult
     where
         O: FileProject,
-        R: TypedReader,
+        R: TypedReader<Instruments = E::Instruments>,
     {
         self.lend.visit_with_reader(file, reader)
     }

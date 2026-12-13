@@ -21,18 +21,18 @@ use ryo_tree::{FileTree, Presence};
 use std::collections::BTreeMap;
 
 /// Lent numbered file and symbol arena passed into rule evaluation.
-pub(crate) struct LentFile<'a, F>
+pub(crate) struct LentFile<'a, F, I>
 where
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     /// Finished file tree written by the walk.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileTree<I>,
     /// Per-element token words (`NO_SYMBOL` for non-leaves or omitted kinds).
     pub words: &'a [Symbol],
     /// Per-file dictionary for catalog fills and concrete renders.
-    pub fact_words: &'a mut Dictionary,
+    pub fact_words: &'a mut Dictionary<I>,
     /// Independent per-file dictionary for named relation rows.
-    pub named_words: &'a mut Dictionary,
+    pub named_words: &'a mut Dictionary<I>,
     /// Field names of the language's tree vocabulary.
     pub fields: &'a FieldNames,
     /// Syntax and lexical completeness of the walk.
@@ -46,7 +46,7 @@ where
 }
 
 /// Bundled plan/node/restriction inputs for `RuleEvalService` execution helpers.
-pub(crate) struct EvalNodeSpec<'a, S>
+pub(crate) struct EvalNodeSpec<'a, S, I>
 where
     S: Tables,
 {
@@ -57,7 +57,7 @@ where
     /// Initial incomplete reads computed before running.
     pub incomplete: &'a [IncompleteRead],
     /// Borrowed per-rule evaluation context.
-    pub ctx: &'a NodeEvalContext<'a, S>,
+    pub ctx: &'a NodeEvalContext<'a, S, I>,
     /// Shared per-file catalog relation cache.
     pub cache: &'a FileFactCache<S>,
 }
@@ -71,7 +71,7 @@ pub(crate) struct MaterializedCut<T> {
 }
 
 /// Borrowed per-rule evaluation context shared between rule evaluation and emit publication.
-pub(crate) struct NodeEvalContext<'a, S>
+pub(crate) struct NodeEvalContext<'a, S, I>
 where
     S: Tables,
 {
@@ -82,7 +82,7 @@ where
     /// Raw file source bytes.
     pub source_bytes: FileBytes<'a>,
     /// Lent or empty syntax tree.
-    pub tree: &'a FileTree,
+    pub tree: &'a FileTree<I>,
     /// File extent bounds.
     pub bounds: ExtentBounds,
     /// Producing language name.
@@ -114,7 +114,7 @@ where
 }
 
 /// Bundled plan, node, and evaluation context for one operator node evaluation.
-pub(crate) struct NodeRunRequest<'a, S>
+pub(crate) struct NodeRunRequest<'a, S, I>
 where
     S: Tables,
 {
@@ -123,11 +123,11 @@ where
     /// Target plan node ordinal.
     pub node: PlanNodeId,
     /// Borrowed per-rule evaluation context.
-    pub ctx: &'a NodeEvalContext<'a, S>,
+    pub ctx: &'a NodeEvalContext<'a, S, I>,
 }
 
 /// Bundled immutable request for publishing one evaluated file-local emit node.
-pub(crate) struct LocalEmitRequest<'a, S>
+pub(crate) struct LocalEmitRequest<'a, S, I>
 where
     S: Tables,
 {
@@ -140,5 +140,5 @@ where
     /// Dependent partial reads observed while evaluating this rule.
     pub partials: Vec<PartialRead>,
     /// Borrowed per-rule evaluation context.
-    pub ctx: &'a NodeEvalContext<'a, S>,
+    pub ctx: &'a NodeEvalContext<'a, S, I>,
 }

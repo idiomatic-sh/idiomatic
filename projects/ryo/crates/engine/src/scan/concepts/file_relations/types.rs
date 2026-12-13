@@ -157,14 +157,14 @@ impl<T> Default for NamedReadResult<T> {
 }
 
 /// Mutable worker handles borrowed during [`super::service::read_named_tables`].
-pub(crate) struct NamedReadBuffers<'a, S>
+pub(crate) struct NamedReadBuffers<'a, S, I>
 where
     S: Tables,
 {
     /// Per-file named relation dictionary written by the language provider.
-    pub named_words: &'a mut Dictionary,
+    pub named_words: &'a mut Dictionary<I>,
     /// Worker run dictionary receiving interned symbols.
-    pub run_words: &'a mut Dictionary,
+    pub run_words: &'a mut Dictionary<I>,
     /// Reserved symbol-to-run translations for this group.
     pub reserved: &'a ReservedWords,
     /// Worker named-word translation cache.
@@ -196,7 +196,7 @@ pub(crate) struct CatalogFillMeta<'a> {
 }
 
 /// Borrowed source table, schema, and dictionary metadata for copying a filled table across groups.
-pub(crate) struct GroupTableCopy<'a, S>
+pub(crate) struct GroupTableCopy<'a, S, I>
 where
     S: Tables,
 {
@@ -207,7 +207,7 @@ where
     /// Table schema describing column cell kinds.
     pub shape: &'a Shape,
     /// Source group's run dictionary decoding `CellKind::Symbol` cells.
-    pub src_dict: &'a Dictionary,
+    pub src_dict: &'a Dictionary<I>,
     /// Source group's reserved absent word identity.
     pub src_absent: AbsentWord,
     /// Destination group's reserved absent word identity.
@@ -224,11 +224,11 @@ pub(crate) struct PackedHostTable<P> {
 }
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.
-pub(crate) struct FillWordState<'a> {
+pub(crate) struct FillWordState<'a, I> {
     /// Per-file source dictionary written by the provider.
-    pub file_dict: &'a Dictionary,
+    pub file_dict: &'a Dictionary<I>,
     /// Worker run dictionary receiving interned symbols.
-    pub run_dict: &'a mut Dictionary,
+    pub run_dict: &'a mut Dictionary<I>,
     /// Worker word translation cache.
     pub word_cache: &'a mut WordTranslationCache,
 }

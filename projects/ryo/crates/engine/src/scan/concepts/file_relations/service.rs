@@ -220,12 +220,15 @@ impl WordTranslationCache {
 
     /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
     /// snapshot for one validated fill slot.
-    pub(crate) fn snapshot(
+    pub(crate) fn snapshot<I>(
         &mut self,
-        file_dict: &Dictionary,
-        run_dict: &mut Dictionary,
+        file_dict: &Dictionary<I>,
+        run_dict: &mut Dictionary<I>,
         reserved: &ReservedWords,
-    ) -> WordMap {
+    ) -> WordMap
+    where
+        I: instrumentation::Instruments,
+    {
         let base = ryo_symbols::intern::service::base(file_dict);
         let base_len = u64::from(base.count());
         let same_base = match &self.base_snapshot {
@@ -270,12 +273,13 @@ impl WordTranslationCache {
 }
 
 /// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
-fn translate_symbol_cell<S>(
-    copy: &GroupTableCopy<'_, S>,
+fn translate_symbol_cell<S, I>(
+    copy: &GroupTableCopy<'_, S, I>,
     cell: CellWord,
-    dst_dict: &mut Dictionary,
+    dst_dict: &mut Dictionary<I>,
 ) -> CellWord
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let raw = u64::from(cell);
@@ -299,12 +303,13 @@ where
 /// Copies an already-filled table into another group's buffers, translating `Symbol` cells
 /// from the source group's dictionary into the destination group's dictionary without re-filling.
 #[must_use = "Store the translated table in the destination group's cache or named table map."]
-pub(crate) fn copy_table_across_groups<S>(
-    copy: &GroupTableCopy<'_, S>,
+pub(crate) fn copy_table_across_groups<S, I>(
+    copy: &GroupTableCopy<'_, S, I>,
     dst_buffers: &mut FileBuffers<S>,
-    dst_dict: &mut Dictionary,
+    dst_dict: &mut Dictionary<I>,
 ) -> S::Table
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let reader = copy.reader_store.read(copy.src_table);
@@ -427,14 +432,15 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal::Provider`] when any `Node`, `Span`, or `File` column violates `bounds`.
-pub(crate) fn validate_and_bind_catalog_fill<S>(
+pub(crate) fn validate_and_bind_catalog_fill<S, I>(
     catalog: &CatalogSnapshot,
     meta: &CatalogFillMeta<'_>,
     slot: &S::Validated,
-    words: &mut FillWordState<'_>,
+    words: &mut FillWordState<'_, I>,
     buffers: &mut FileBuffers<S>,
 ) -> Result<S::Table, FileRefusal>
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let Some(info) = catalog.info(meta.relation) else {
@@ -504,14 +510,15 @@ where
 }
 
 /// Populates the on-demand `filesystem.line` table for `bytes`, stripping LF and CRLF endings.
-fn fill_lines_table<S>(
+fn fill_lines_table<S, I>(
     file_word: CellWord,
     bytes: FileBytes<'_>,
     prepared: &S::Prepared,
     buffers: &mut FileBuffers<S>,
-    run_words: &mut Dictionary,
+    run_words: &mut Dictionary<I>,
 ) -> S::Table
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let raw: &[u8] = bytes.into();
@@ -568,13 +575,14 @@ where
 }
 
 /// Synthesizes one built-in engine filesystem relation for the visited file.
-pub(crate) fn fill_engine_relation<S>(
+pub(crate) fn fill_engine_relation<S, I>(
     catalog: &CatalogSnapshot,
     req: EngineFillRequest<'_>,
     buffers: &mut FileBuffers<S>,
-    run_words: &mut Dictionary,
+    run_words: &mut Dictionary<I>,
 ) -> EngineFillResult<S::Table>
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let empty_shape = Shape::from(Vec::new());
@@ -663,13 +671,14 @@ where
 /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
 /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
 /// cell buffers without repeating `HostTables::fill`.
-pub(crate) fn fill_shared_host_tables<S, H>(
+pub(crate) fn fill_shared_host_tables<S, H, I>(
     referenced: &[HostSource],
     suppliers: &[H],
     store: &mut S,
-    words: &mut Dictionary,
+    words: &mut Dictionary<I>,
 ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
 where
+    I: instrumentation::Instruments,
     S: Tables,
     H: HostTables,
 {
@@ -723,13 +732,14 @@ where
 /// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
 /// refusals for dependent bindings without aborting unrelated bindings.
 #[cfg(test)]
-pub(crate) fn fill_job_host_tables<S, H>(
+pub(crate) fn fill_job_host_tables<S, H, I>(
     referenced: &[HostSource],
     suppliers: &[H],
     buffers: &mut FileBuffers<S>,
-    words: &mut Dictionary,
+    words: &mut Dictionary<I>,
 ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>
 where
+    I: instrumentation::Instruments,
     S: Tables,
     H: HostTables,
 {
@@ -769,16 +779,17 @@ where
 }
 
 /// Validates one named relation filler against `ctx.bounds`, binding words on its first symbol column.
-fn finish_named_schema<S>(
+fn finish_named_schema<S, I>(
     schema: &FileRelation,
     rel_name: RelationName,
     filler: S::Filler,
     ctx: &NamedReadContext<'_>,
     reserved: &ReservedWords,
-    words: &mut FillWordState<'_>,
+    words: &mut FillWordState<'_, I>,
     buffers: &mut FileBuffers<S>,
 ) -> Result<S::Table, FileRefusal>
 where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let validated = ryo_operators::run::service::filled(buffers, filler).map_err(|table_err| {
@@ -816,14 +827,15 @@ where
 
 /// Reads all surviving language-declared named relations once in name order, retaining separate
 /// results, errors, and partials per schema.
-pub(crate) fn read_named_tables<S, F>(
+pub(crate) fn read_named_tables<S, F, I>(
     facts: &mut F,
     ctx: &NamedReadContext<'_>,
-    state: &mut NamedReadBuffers<'_, S>,
+    state: &mut NamedReadBuffers<'_, S, I>,
 ) -> NamedReadResult<S::Table>
 where
+    I: instrumentation::Instruments,
     S: Tables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     let mut out = NamedReadResult::default();
     if ctx.schemas.is_empty() {

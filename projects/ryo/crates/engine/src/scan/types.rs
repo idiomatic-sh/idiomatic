@@ -278,13 +278,13 @@ pub enum FileRead<'f> {
 }
 
 /// All call-wide immutable inputs passed once to `ScanWorkers::share`.
-pub struct ScanInputs<'p, H> {
+pub struct ScanInputs<'p, H, I> {
     /// Each declaration set and its own requirement cache.
     pub loads: &'p [ScanLoad<'p>],
     /// Canonical qualified bindings indexed by [`BindingPlace`].
     pub bindings: &'p [ScanBinding],
     /// Linked languages indexed by [`LanguageNumber`].
-    pub languages: &'p [ScanLanguage<'p>],
+    pub languages: &'p [ScanLanguage<'p, I>],
     /// Partition of canonical bindings per target language (including unclaimed files).
     pub targets: &'p [ScanTarget<'p>],
     /// Run-wide repository paths indexed by [`FileId`].
@@ -293,15 +293,21 @@ pub struct ScanInputs<'p, H> {
     pub hosted: &'p [H],
 }
 
-impl<H> Clone for ScanInputs<'_, H> {
+impl<H, I> Clone for ScanInputs<'_, H, I>
+where
+    I: instrumentation::Instruments,
+{
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<H> Copy for ScanInputs<'_, H> {}
+impl<H, I> Copy for ScanInputs<'_, H, I> where I: instrumentation::Instruments {}
 
-impl<H> fmt::Debug for ScanInputs<'_, H> {
+impl<H, I> fmt::Debug for ScanInputs<'_, H, I>
+where
+    I: instrumentation::Instruments,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(ScanInputs))
             .field(stringify!(loads), &self.loads.len())
@@ -369,9 +375,9 @@ pub struct ScanTarget<'p> {
 
 /// Language metadata pair supplied at its linked ordinal in `ScanInputs.languages`.
 #[derive(Clone, Copy, Debug)]
-pub struct ScanLanguage<'p> {
+pub struct ScanLanguage<'p, I> {
     /// Connection providing walk engine, naming, and declared schemas.
-    pub connection: &'p LanguageConnection,
+    pub connection: &'p LanguageConnection<I>,
     /// Programs' linked language metadata for binding.
     pub linked: &'p LinkedLanguage,
     /// Screen metadata (kinds, fields, extensions).

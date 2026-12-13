@@ -21,9 +21,10 @@ use std::collections::BTreeMap;
 
 /// Computes [`LendState`] from a borrowed [`FileLend`].
 #[must_use = "Use LendState to control contents screening, up-front filling, and checks."]
-pub(crate) fn lend_completeness<F>(lend: &FileLend<'_, '_, F>) -> LendState
+pub(crate) fn lend_completeness<F, I>(lend: &FileLend<'_, '_, F, I>) -> LendState
 where
-    F: FactAccess,
+    I: instrumentation::Instruments,
+    F: FactAccess<I>,
 {
     match lend {
         FileLend::Lent(file) => {
@@ -62,13 +63,14 @@ where
 }
 
 /// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
-pub(crate) fn refresh_file_fields<F>(
-    lend: &FileLend<'_, '_, F>,
+pub(crate) fn refresh_file_fields<F, I>(
+    lend: &FileLend<'_, '_, F, I>,
     vocab: FieldVocabulary,
-    dict: &mut Dictionary,
+    dict: &mut Dictionary<I>,
     buf: &mut WordSlice,
 ) where
-    F: FactAccess,
+    I: instrumentation::Instruments,
+    F: FactAccess<I>,
 {
     if vocab == FieldVocabulary::Fixed {
         return;
@@ -88,10 +90,13 @@ pub(crate) fn refresh_file_fields<F>(
 
 /// Groups active non-refused enabled bindings of `file` by `(load, language)`.
 #[must_use = "Iterate the grouped bindings to screen each target group."]
-pub(crate) fn group_entries_for_file<H, P, O>(
-    shared: &FrozenScan<'_, H>,
+pub(crate) fn group_entries_for_file<H, P, O, I>(
+    shared: &FrozenScan<'_, H, I>,
     file: &ScanFile<'_, P, O>,
-) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
+) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>>
+where
+    I: instrumentation::Instruments,
+{
     let mut by_group: BTreeMap<GroupKey, Vec<GroupRuleEntry>> = BTreeMap::new();
     for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
         let Some(spec) = shared.state().bindings.get(usize::from(enabled.binding.0)) else {
@@ -233,7 +238,7 @@ where
     /// Group admitted file entries by load and language before screening.
     pub(crate) fn group<H, P, O>(
         &self,
-        shared: &FrozenScan<'_, H>,
+        shared: &FrozenScan<'_, H, I>,
         file: &ScanFile<'_, P, O>,
     ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
         self.instruments.measure(

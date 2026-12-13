@@ -20,7 +20,7 @@ use ryo_relations::Relation;
 use ryo_symbols::{Dictionary, FrozenDictionary, TextId};
 use ryo_table::{Count, ReservedWords, Shape, Tables};
 use ryo_tree::{FileTree, Presence};
-use std::cell::Cell;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -176,14 +176,17 @@ impl<P> Default for SharedHostTables<P> {
 
 /// Shared immutable call preparation produced by `ScanWorkers::share`, pairing [`FrozenScan`] with
 /// once-materialized [`SharedHostTables`] lent across every worker.
-pub struct SharedScan<'p, H, P> {
+pub struct SharedScan<'p, H, P, I> {
     /// Core frozen scan preparation borrowed by worker passes.
-    pub(crate) frozen: FrozenScan<'p, H>,
+    pub(crate) frozen: FrozenScan<'p, H, I>,
     /// Host tables materialized once per load during `share`.
     pub(crate) host_tables: SharedHostTables<P>,
 }
 
-impl<H, P> fmt::Debug for SharedScan<'_, H, P> {
+impl<H, P, I> fmt::Debug for SharedScan<'_, H, P, I>
+where
+    I: instrumentation::Instruments,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(SharedScan))
             .field(stringify!(frozen), &self.frozen)
@@ -193,11 +196,11 @@ impl<H, P> fmt::Debug for SharedScan<'_, H, P> {
 }
 
 /// Shared immutable call preparation produced by `ScanWorkers::share` and borrowed by every worker.
-pub struct FrozenScan<'p, H> {
+pub struct FrozenScan<'p, H, I> {
     /// Canonical call bindings indexed by [`BindingPlace`].
     pub(crate) bindings: &'p [ScanBinding],
     /// Linked languages indexed by [`LanguageNumber`].
-    pub(crate) languages: &'p [ScanLanguage<'p>],
+    pub(crate) languages: &'p [ScanLanguage<'p, I>],
     /// Run-wide repository paths.
     pub(crate) paths: &'p [SourcePath<'p>],
     /// Request host table suppliers.
@@ -214,7 +217,10 @@ pub struct FrozenScan<'p, H> {
     pub(crate) open_counters: OpenCounters,
 }
 
-impl<H> fmt::Debug for FrozenScan<'_, H> {
+impl<H, I> fmt::Debug for FrozenScan<'_, H, I>
+where
+    I: instrumentation::Instruments,
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct(stringify!(FrozenScan))
             .field(stringify!(hosted), &self.hosted.len())
@@ -274,14 +280,14 @@ impl Default for FileDemand {
 }
 
 /// Per-group mutable worker state retained across files on one worker thread.
-pub(crate) struct GroupWorkerState<S>
+pub(crate) struct GroupWorkerState<S, I>
 where
     S: Tables,
 {
     /// Worker evaluator buffers bound to this group's merged `PreparedProgram`.
     pub buffers: FileBuffers<S>,
     /// Mutable run dictionary seeded from `PreparedGroup::dictionary`.
-    pub dictionary: Dictionary,
+    pub dictionary: Dictionary<I>,
     /// Reusable per-file fact cache sized to catalog length.
     pub fact_cache: FileFactCache<S>,
     /// Cached file-word to run-word translations for catalog fills.
@@ -317,12 +323,12 @@ where
 }
 
 /// Core per-worker state independent of the concrete language worker type `W`.
-pub(crate) struct ScanScratchCore<'s, S, L, H>
+pub(crate) struct ScanScratchCore<'s, S, L, H, I>
 where
     S: Tables,
 {
     /// Shared immutable call preparation.
-    pub shared: &'s FrozenScan<'s, H>,
+    pub shared: &'s FrozenScan<'s, H, I>,
     /// Cloned per-worker line locator.
     pub locator: WorkerLocator<L>,
     /// Lightweight store handle used for read-only `ScreenFile::facts` lending.
@@ -336,15 +342,13 @@ where
     /// Shared empty host-table map borrowed when a group references no host tables.
     pub empty_hosts: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Per-group mutable worker states (populated lazily per visited language in production).
-    pub groups: BTreeMap<GroupKey, GroupWorkerState<S>>,
-    /// Language of the next file recorded during `resolve_file_demand` for lazy group opening.
-    pub pending_language: Cell<Option<FileLanguage>>,
+    pub groups: BTreeMap<GroupKey, GroupWorkerState<S, I>>,
     /// Optional lazy group opener installed by `open_core_with_hosts`.
     pub lazy_opener: Option<LazyGroupOpener<'s, S>>,
     /// Reusable empty syntax tree for unclaimed files or failed reads.
-    pub empty_tree: FileTree,
+    pub empty_tree: FileTree<I>,
     /// Reusable syntax tree overwritten by each claimed file walk.
-    pub visit_tree: FileTree,
+    pub visit_tree: Option<FileTree<I>>,
     /// Reusable per-file symbol arena cleared at every file boundary.
     pub visit_symbols: Symbols,
     /// Reusable per-file field word buffer for non-fixed vocabularies.
@@ -360,12 +364,12 @@ where
 }
 
 /// Disjoint mutable views into [`ScanScratch`] so demand borrows stay live across visits.
-pub(crate) struct ScanScratchSplit<'a, 's, S, L, H, W>
+pub(crate) struct ScanScratchSplit<'a, 's, S, L, H, W, I>
 where
     S: Tables,
 {
     /// Core worker state slot moved into pass scratch during a visit.
-    pub core: &'a mut Option<ScanScratchCore<'s, S, L, H>>,
+    pub core: &'a mut Option<ScanScratchCore<'s, S, L, H, I>>,
     /// Worker-local interned demand cache borrowed immutably during the visit.
     pub common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
     /// Opened per-language typed workers.
@@ -375,12 +379,12 @@ where
 }
 
 /// Opaque per-worker state created by `ScanWorkers::open` and released by `close`.
-pub struct ScanScratch<'s, S, L, H, W = (), I = ()>
+pub struct ScanScratch<'s, S, L, H, W, I>
 where
     S: Tables,
 {
     /// Core worker state borrowed during visits and screening passes (`None` only while lent out).
-    pub(crate) core: Option<ScanScratchCore<'s, S, L, H>>,
+    pub(crate) core: Option<ScanScratchCore<'s, S, L, H, I>>,
     /// Cached demands keyed by `(FileLanguage, SelectionNumber)`, borrowed without cloning.
     pub(crate) common_demands: FxHashMap<SelectionKey, FileDemand>,
     /// Setup counters observed once after `open`.

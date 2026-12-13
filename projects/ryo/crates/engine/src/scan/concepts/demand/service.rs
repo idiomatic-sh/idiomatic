@@ -219,13 +219,16 @@ struct DemandAccumulator {
 }
 
 /// Accumulates one runnable binding's relation, named, and tree demands into `accum`.
-fn accumulate_binding_demand<H>(
-    shared: &FrozenScan<'_, H>,
+fn accumulate_binding_demand<H, I>(
+    shared: &FrozenScan<'_, H, I>,
     group: &PreparedGroup,
     binding_num: BindingNumber,
     lang_decls: &'static [FileRelation],
     accum: &mut DemandAccumulator,
-) -> Result<(), BindingRefusal> {
+) -> Result<(), BindingRefusal>
+where
+    I: instrumentation::Instruments,
+{
     let reads = ryo_programs::reads(&group.bound, binding_num)
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
@@ -287,12 +290,15 @@ struct ResolvedBinding<'s> {
 }
 
 /// Resolves one enabled binding into its [`ResolvedBinding`] or a [`FileRefusal`].
-fn resolve_binding_for_demand<'s, H>(
-    shared: &'s FrozenScan<'s, H>,
+fn resolve_binding_for_demand<'s, H, I>(
+    shared: &'s FrozenScan<'s, H, I>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     binding: BindingPlace,
-) -> Result<ResolvedBinding<'s>, FileRefusal> {
+) -> Result<ResolvedBinding<'s>, FileRefusal>
+where
+    I: instrumentation::Instruments,
+{
     let binding_spec = shared
         .state()
         .bindings
@@ -328,12 +334,15 @@ fn resolve_binding_for_demand<'s, H>(
 
 /// Computes the per-file [`FileDemand`] for one selection of enabled bindings against `shared`.
 #[must_use = "Inspect FileDemand to determine whether to lend the file and what relations to request."]
-pub(crate) fn compute_file_demand<H>(
-    shared: &FrozenScan<'_, H>,
+pub(crate) fn compute_file_demand<H, I>(
+    shared: &FrozenScan<'_, H, I>,
     host_refusals: &BTreeMap<HostSource, FileRefusal>,
     language: FileLanguage,
     rules: EnabledRules<'_>,
-) -> FileDemand {
+) -> FileDemand
+where
+    I: instrumentation::Instruments,
+{
     let mut accum = DemandAccumulator {
         named_by_name: BTreeMap::new(),
         absent_by_name: BTreeMap::new(),
@@ -400,7 +409,7 @@ where
     pub(crate) fn resolve_file_demand<'a, S, L, H>(
         &self,
         common_demands: &'a mut FxHashMap<SelectionKey, FileDemand>,
-        core: &ScanScratchCore<'_, S, L, H>,
+        core: &ScanScratchCore<'_, S, L, H, I>,
         language: FileLanguage,
         rules: EnabledRules<'_>,
     ) -> &'a FileDemand
@@ -409,7 +418,7 @@ where
     {
         let point = ScanPoint::ScanDemand.into();
         let start = self.instruments.enter(point);
-        core.pending_language.set(Some(language));
+
         let key = SelectionKey {
             language,
             selection: rules.selection,

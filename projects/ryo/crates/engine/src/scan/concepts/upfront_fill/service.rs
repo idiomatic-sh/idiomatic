@@ -204,13 +204,14 @@ pub(crate) fn collect_upfront_relations(
 }
 
 /// Populates one project-scope witness relation into `worker_group.fact_cache` if `Known`.
-fn fill_project_witness<S, P, O>(
+fn fill_project_witness<S, P, O, I>(
     catalog: &CatalogSnapshot,
     rel: Relation,
     entries: &[GroupRuleEntry],
     file: &ScanFile<'_, P, O>,
-    worker_group: &mut GroupWorkerState<S>,
+    worker_group: &mut GroupWorkerState<S, I>,
 ) where
+    I: instrumentation::Instruments,
     S: Tables,
     P: ProjectTables,
 {
@@ -264,13 +265,16 @@ fn fill_project_witness<S, P, O>(
 
 /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
 /// without under-filling any column required by `target_key`.
-fn peer_slot_covers_target<H, T>(
-    shared: &FrozenScan<'_, H>,
+fn peer_slot_covers_target<H, T, I>(
+    shared: &FrozenScan<'_, H, I>,
     target_key: GroupKey,
     peer_key: GroupKey,
     rel: Relation,
     peer_slot: &RelationSlot<T>,
-) -> Presence {
+) -> Presence
+where
+    I: instrumentation::Instruments,
+{
     if !matches!(peer_slot, RelationSlot::Table(_)) {
         return Presence::Present;
     }
@@ -288,12 +292,13 @@ fn peer_slot_covers_target<H, T>(
 
 /// Copies any already-filled catalog or engine relations from peer groups sharing the same
 /// `(file, language)` into `target_key`'s fact cache so no relation is filled twice per file.
-pub(crate) fn sync_group_fact_cache<S, H>(
+pub(crate) fn sync_group_fact_cache<S, H, I>(
     target_key: GroupKey,
-    shared: &FrozenScan<'_, H>,
+    shared: &FrozenScan<'_, H, I>,
     reader_store: &S,
-    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S, I>>,
 ) where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let peer_keys: Vec<GroupKey> = groups
@@ -397,12 +402,13 @@ pub(crate) fn sync_group_fact_cache<S, H>(
 }
 
 /// Populates one engine filesystem relation into `worker_group.fact_cache` if not already filled.
-fn fill_engine_if_absent<S, P, O>(
+fn fill_engine_if_absent<S, P, O, I>(
     ctx: &UpfrontFillContext<'_, P, O>,
     rel: Relation,
     engine_kind: EngineRelationKind,
-    worker_group: &mut GroupWorkerState<S>,
+    worker_group: &mut GroupWorkerState<S, I>,
 ) where
+    I: instrumentation::Instruments,
     S: Tables,
 {
     let ord = ctx.catalog.number_of(rel);
@@ -442,10 +448,11 @@ fn fill_engine_if_absent<S, P, O>(
 ///
 /// Language-provided catalog relations remain lazy inside `PlanInputs::fill` and are never
 /// filled here.
-pub(crate) fn fill_surviving_tail_engine_and_project<S, P, O>(
+pub(crate) fn fill_surviving_tail_engine_and_project<S, P, O, I>(
     ctx: &UpfrontFillContext<'_, P, O>,
-    worker_group: &mut GroupWorkerState<S>,
+    worker_group: &mut GroupWorkerState<S, I>,
 ) where
+    I: instrumentation::Instruments,
     S: Tables,
     P: ProjectTables,
 {
@@ -482,14 +489,15 @@ pub(crate) fn fill_surviving_tail_engine_and_project<S, P, O>(
 }
 
 /// Fills all up-front engine, project witness, and language-provided catalog relations for one group.
-pub(crate) fn fill_group_upfront<S, P, O, F>(
+pub(crate) fn fill_group_upfront<S, P, O, F, I>(
     ctx: &UpfrontFillContext<'_, P, O>,
-    lent_file: Option<&mut LentWalk<'_, '_, F>>,
-    worker_group: &mut GroupWorkerState<S>,
+    lent_file: Option<&mut LentWalk<'_, '_, F, I>>,
+    worker_group: &mut GroupWorkerState<S, I>,
 ) where
+    I: instrumentation::Instruments,
     S: Tables,
     P: ProjectTables,
-    F: FactAccess,
+    F: FactAccess<I>,
 {
     let upfront = collect_upfront_relations(ctx.catalog, ctx.group, ctx.binding_nums, ctx.verdicts);
     let mut provider_fills = Vec::new();
