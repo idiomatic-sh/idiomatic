@@ -14,23 +14,44 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`077c62365`](https://github.com/idiomatic-sh/idiomatic/commit/077c62365) has **2,699 findings across 22 crates**. Compared with `ae997b32f`, 289 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
+The workspace scan at [`977a7891e`](https://github.com/idiomatic-sh/idiomatic/commit/977a7891e) has **2,353 findings across 22 crates**. Compared with `077c62365`, 346 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 215 | 477 | 1,496 |
-| component-construction-at-root | 14 | 1,205 | 630 |
-| concrete-service-implementation | 16 | 40 | 214 |
-| no-collaborator-params | 0 | 167 | 58 |
-| service-constructor-kit | 8 | 71 | 103 |
-| no-operation-dependency-params | 0 | 132 | 59 |
-| role-construction-at-root | 35 | 115 | 71 |
+| service-operations-on-traits | 6 | 483 | 1,490 |
+| component-construction-at-root | 271 | 1,476 | 359 |
+| concrete-service-implementation | 2 | 42 | 212 |
+| no-collaborator-params | 18 | 185 | 40 |
+| service-constructor-kit | 24 | 95 | 79 |
+| no-operation-dependency-params | 18 | 150 | 41 |
+| role-construction-at-root | 7 | 122 | 64 |
 | no-ignored-port-params | 0 | 3 | 60 |
 | provider-fill-receivers | 0 | 25 | 0 |
-| no-unwrap-or-default | 1 | 1 | 8 |
+| no-unwrap-or-default | 0 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
 
-### Screen analysis, worker lifetimes, ordered operations and storage
+### Provider file readers and replay comparability
+
+| Scope | Before | Remaining | Removed |
+|---|---:|---:|---:|
+| languages/adapters/css | 88 | 23 | 65 |
+| languages/adapters/go | 189 | 188 | 1 |
+| languages/adapters/html | 88 | 11 | 77 |
+| languages/adapters/json | 54 | 6 | 48 |
+| languages/adapters/markdown | 74 | 6 | 68 |
+| languages/adapters/python | 235 | 234 | 1 |
+| languages/adapters/toml | 117 | 31 | 86 |
+
+- Walk and project are separate contracts. The same provider builders serve linking and registration. File operations, parsers and relation readers receive their implementations when the walk is built. Project readers receive their own dependencies. CSS, HTML, JSON, Markdown and TOML use the selected view to open files and read relations. Go receives a source reader alongside its existing grammar and ordering services.
+- CSS node and URL readers declare the syntax operations they need. The file view implements them. This removes the cycle between grammar definitions and file reading. JSON and TOML bind their output writers before traversing syntax. Python checks a try statement against the token buffer already stored on its walker.
+- Tests exercise substituted readers and paired measurements. Coverage includes JSON object and array floats, HTML base resolution, CSS URL forms, Markdown token recording and TOML project receipts. The numbered, point and route checks passed for all seven source-reader providers. In Python, both `linked_with_settings` and `register_with_settings` call `build_walk` and `build_project`. This batch moved one syntax check onto the walker. Python still has 234 findings. Stable point identities preserve comparability with previous captures.
+- The [original #800 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49090570283/job/151005974670) reported 214 timing failures. Appending six decoding rows to four existing lowering answers invalidated 204 comparisons. Isolating the decoding inputs and answers restored 204 of 204 comparisons across 621 scopes against #799. Four TypeScript npm timing reports remain open and the truncated log leaves six reports unidentified. The [new #800 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49095381202) was manually dispatched at `f3c4aa205` after the push showed no automatic check. A manual product run does not establish PR timing parity.
+- [PR #801](https://github.com/idiomatic-sh/idiomatic/pull/801) publishes the shared source-reader change on #800. Its parent-relative scan cleared eight findings with zero additions, leaving 4,739. The separate published branch passed 2,485 library tests, 26 compile cases, 17 contract tests and 1,777 replay captures with wrong-answer controls. Claude Opus reviewed the provider diff and the #800 correction.
+- Local verification passed formatting, strict workspace Clippy, 2,515 library tests across 26 packages, the language suite (241 unit, 30 compile cases, 17 contracts) and 1,784 replay captures with wrong-answer controls. Library totals include the language unit tests.
+- [Remote checks](https://github.com/idiomatic-sh/idiomatic/actions/runs/49095520889) at 2026-12-13 09:58 UTC on 67 linked PR heads show 33 successful, 32 failed and 2 still running. A pushed integration branch is separate from a reviewed PR and its CI verdict.
+- Next, address the remaining service operations and concrete service ownership violations. Of the 1,490 service operations in 254 files, 378 are in operators and 296 in the engine. Python and Go account for 227 of the 359 construction findings. Keep full-program profiling, Agy’s three experiments and performance comparisons on hold until the full architecture scan is clean. Shared behavioral contract enforcement remains tracked separately.
+
+### Screen analysis, worker lifetimes, ordered operations and storage at 077c62365
 
 | Scope | Before | Remaining | Removed |
 |---|---:|---:|---:|
