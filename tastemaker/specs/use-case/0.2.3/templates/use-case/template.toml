@@ -1,7 +1,8 @@
-description = "A workflow implementing its inbound contract over injected ports."
-why = "The composition root selects implementations and passes them and the selected instruments to new. The use case stores them privately and takes only call data on each operation."
+description = "A workflow coordinating the application operation and publication through separate contracts."
+why = "The edge binds the selected kit into each worker. The workflow runs the operation first and publishes only a successful result. Name these example roles for the actual work and keep only the ports the workflow uses."
 content = '''
-//! The `{{ part }}` workflow receives its ports and instruments at construction.
+//! The `{{ part }}` workflow coordinates ports bound to the edge’s selected instruments.
+{# Tastemaker renders list<table> parameters as canonical TOML text. #}
 {% set ns = namespace(contract=part | pascal ~ "UseCase") -%}
 {% if ('use_case = "' ~ part ~ '"') in implements -%}
 {% for entry in (implements | split("{") | list)[1:] %}
@@ -17,24 +18,25 @@ use super::interface::{{ part | pascal }}UseCase;
 
 {% if scaffold | default(false) -%}
 use crate::application::{{ part }}::interface::{{ part | pascal }}ServicePort;
+use crate::outbound::{{ part }}_publish::interface::{{ part | pascal }}PublishOutboundPort;
 
-pub struct {{ part | pascal }}UseCaseImpl<S: {{ part | pascal }}ServicePort, I: instrumentation::Instruments> {
+pub struct {{ part | pascal }}UseCaseImpl<S, P> {
     operation: S,
-    kit: I,
+    publisher: P,
 }
 
-impl<S: {{ part | pascal }}ServicePort, I: instrumentation::Instruments> {{ part | pascal }}UseCaseImpl<S, I> {
+impl<S: {{ part | pascal }}ServicePort, P: {{ part | pascal }}PublishOutboundPort> {{ part | pascal }}UseCaseImpl<S, P> {
     #[must_use]
-    pub fn new(operation: S, kit: I) -> Self {
-        Self { operation, kit }
+    pub fn new(operation: S, publisher: P) -> Self {
+        Self { operation, publisher }
     }
 }
 
-impl<S: {{ part | pascal }}ServicePort, I: instrumentation::Instruments> {{ ns.contract }} for {{ part | pascal }}UseCaseImpl<S, I> {
+impl<S: {{ part | pascal }}ServicePort, P: {{ part | pascal }}PublishOutboundPort> {{ ns.contract }} for {{ part | pascal }}UseCaseImpl<S, P> {
     fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
-        self.kit.measure(instrumentation::point_literal(b"workflow.{{ part }}"), || {
-            self.operation.{{ part }}(request)
-        })
+        let result = self.operation.{{ part }}(request)?;
+        self.publisher.{{ part }}_publish((&result).into())?;
+        Ok(result)
     }
 }
 {%- else -%}

@@ -1,7 +1,7 @@
-description = "A command: declares `<Part>Arguments` with `clap::Args` and executes the command through composed services and `crate::output`."
-why = "Keeps a command thin: it parses `<Part>Arguments`, checks inputs through `schemas.rs`, composes its service through `composition.rs`, and presents results through `crate::output`."
+description = "A command holding an injected workflow and the settings selected at the edge."
+why = "Composition builds the command. Its run method checks arguments through schemas, calls the inbound contract and presents the answer through output."
 content = '''
-//! `{{ resource }} {{ part }}`: parses, checks, composes, calls the service, presents.
+//! `{{ resource }} {{ part }}`: checks arguments, calls the workflow and presents the result.
 
 /// The arguments of `{{ resource }} {{ part }}`.
 #[derive(clap::Args)]
@@ -11,23 +11,21 @@ use {{ resource }}::inbound::use_cases::{{ part }}::interface::{{ part | pascal 
 
 pub struct {{ part | pascal }}Command<U: {{ part | pascal }}UseCase> {
     workflow: U,
-    root: ryo_language::RootPath,
-    machine: ryo_query::WorkerCount,
+    settings: crate::edge::CommandSettings,
     output: crate::output::FormatSwitch,
 }
 
 impl<U: {{ part | pascal }}UseCase> {{ part | pascal }}Command<U> {
     pub(crate) fn new(
         workflow: U,
-        root: ryo_language::RootPath,
-        machine: ryo_query::WorkerCount,
+        settings: crate::edge::CommandSettings,
         output: crate::output::FormatSwitch,
     ) -> Self {
-        Self { workflow, root, machine, output }
+        Self { workflow, settings, output }
     }
 
     pub(crate) fn run(&self, arguments: {{ part | pascal }}Arguments) -> crate::outcome::Outcome {
-        let request = match super::schemas::request(arguments, &self.root, self.machine) {
+        let request = match super::schemas::request(arguments, &self.settings) {
             Ok(request) => request,
             Err(error) => return crate::output::fail(&error, crate::outcome::Outcome::Failure),
         };
@@ -47,7 +45,7 @@ scenario = 'A command declaring pub(crate) or pub <Part>Arguments passes.'
 given.file = 'src/resources/greeting/show/command.rs'
 given.params = { resource = 'greeting', part = 'show' }
 given.files.'src/resources/greeting/show/command.rs' = '''
-//! `greeting show`: parses, checks, composes, calls the service, presents.
+//! `greeting show`: checks arguments, calls the workflow and presents the result.
 
 #[derive(clap::Args)]
 pub(crate) struct ShowArguments;

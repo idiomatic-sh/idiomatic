@@ -4,7 +4,7 @@ specs = [
   { spec = "idiomatic.arch/subconcept@0.1.2", include = ["concepts/{subconcept}"], count = { min = 0 }, description = "Optional single-level private sub-concepts of this application operation." },
 ]
 templates = [
-  { template = "interface", file = "interface.rs", count = { min = 0 }, description = "A local operation contract when the service does not implement an existing one." },
+  { alias = "interface", template = "idiomatic.arch/service-interface@0.1.0", file = "interface.rs", count = { min = 0 }, description = "A local operation contract when the service does not implement an existing one." },
   { template = "service", file = "service.rs", description = "One concrete operation holding injected ports and explicitly owned invocation state." },
   { alias = "service-test", template = "idiomatic.arch/service-test@0.1.1", file = "service_test.rs", params = { kind = "application" }, description = "Plain #[test] behavioral proofs using injected fakes." },
   { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "Only data owned by this operation." },

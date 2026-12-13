@@ -4,7 +4,19 @@ content = '''
 {% if fixture == "contract" -%}
 //! What every implementation of the `{{ part }}` use case's trait must pass.
 
+{# Tastemaker renders list<table> parameters as canonical TOML text. #}
+{% set ns = namespace(contract=part | pascal ~ "UseCase") -%}
+{% if ('use_case = "' ~ part ~ '"') in implements -%}
+{% for entry in (implements | split("{") | list)[1:] %}
+{%- if ('use_case = "' ~ part ~ '"') in entry %}
+{%- set crate = ((entry | split('crate = "') | list)[1] | split('"') | list)[0] %}
+{%- set interface = ((entry | split('interface = "') | list)[1] | split('"') | list)[0] %}
+{%- set ns.contract = crate ~ "::" ~ interface %}
+{%- endif %}
+{%- endfor %}
+{%- else %}
 use super::super::interface::{{ part | pascal }}UseCase;
+{%- endif %}
 use crate::cases::Case;
 
 /// What a row of the contract is given.
@@ -25,7 +37,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 {% endif %}];
 
 /// Runs the local cases against this crate's implementation.
-pub(crate) fn check(subject: &impl {{ part | pascal }}UseCase) {
+pub(crate) fn check(subject: &impl {{ ns.contract }}) {
     crate::cases::run(CASES, crate::cases::Word::Succeeds, |input| subject.{{ part }}(input));
 }
 {%- else -%}
@@ -34,6 +46,7 @@ pub(crate) fn check(subject: &impl {{ part | pascal }}UseCase) {
 '''
 
 [params]
+implements = { type = "list<table>", description = "Use cases implementing a contract defined in another crate." }
 part = { type = "identifier", from = "directory-name", description = "The part's directory name: the stem of every name in it." }
 fixture = { type = "string", description = "The file's path beneath `fixtures/` with its extension, captured from its path: `contract` holds the rows its own tests exercise, any other (`expected_rows/function.rs`, a file in a directory of its own, as much as `rows`) is the contract's own test support." }
 
@@ -41,7 +54,7 @@ fixture = { type = "string", description = "The file's path beneath `fixtures/` 
 id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.file = 'fixtures/contract.rs'
-given.params = { part = 'names', fixture = 'contract' }
+given.params = { implements = [], part = 'names', fixture = 'contract' }
 given.files.'fixtures/contract.rs' = '''
 //! What every implementation of the `names` use case's trait must pass.
 
@@ -68,7 +81,7 @@ pub(crate) fn check(subject: &impl NamesUseCase) {
 id = 'file-missing'
 scenario = 'The file is missing.'
 given.file = 'fixtures/contract.rs'
-given.params = { part = 'names', fixture = 'contract' }
+given.params = { implements = [], part = 'names', fixture = 'contract' }
 then.findings = [
   { rule = 'use-case-fixture#count', path = '.' },
 ]
@@ -77,7 +90,7 @@ then.findings = [
 id = 'support-file'
 scenario = 'A support file of the contract needs only its doc comment.'
 given.file = 'fixtures/rows.rs'
-given.params = { part = 'names', fixture = 'rows' }
+given.params = { implements = [], part = 'names', fixture = 'rows' }
 given.files.'fixtures/rows.rs' = '''
 //! A file of the `names` contract's test support.
 '''
@@ -86,7 +99,7 @@ given.files.'fixtures/rows.rs' = '''
 id = 'support-file-missing'
 scenario = 'A support file is missing.'
 given.file = 'fixtures/rows.rs'
-given.params = { part = 'names', fixture = 'rows' }
+given.params = { implements = [], part = 'names', fixture = 'rows' }
 then.findings = [
   { rule = 'use-case-fixture#count', path = '.' },
 ]
@@ -95,7 +108,7 @@ then.findings = [
 id = 'nested-support-file'
 scenario = 'A support file in a directory of fixtures needs only its doc comment.'
 given.file = 'fixtures/rows/detail.rs'
-given.params = { part = 'names', fixture = 'rows/detail.rs' }
+given.params = { implements = [], part = 'names', fixture = 'rows/detail.rs' }
 given.files.'fixtures/rows/detail.rs' = '''
 //! A file of the `names` contract's test support.
 '''

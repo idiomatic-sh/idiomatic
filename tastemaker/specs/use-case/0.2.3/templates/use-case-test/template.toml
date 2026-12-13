@@ -7,7 +7,7 @@ use super::use_case::{{ part | pascal }}UseCaseImpl;
 
 #[test]
 fn runs() {
-    let subject = {{ part | pascal }}UseCaseImpl::new(super::fixtures::operation(), instrumentation::Off);
+    let subject = {{ part | pascal }}UseCaseImpl::new(super::fixtures::operation(instrumentation::Off), super::fixtures::publisher(instrumentation::Off));
     super::fixtures::contract::check(&subject);
 }
 {% endif %}
@@ -29,7 +29,7 @@ use super::use_case::GreetUseCaseImpl;
 
 #[test]
 fn greets() {
-    let subject = GreetUseCaseImpl::new(super::fixtures::operation(), instrumentation::Off);
+    let subject = GreetUseCaseImpl::new(super::fixtures::operation(instrumentation::Off), super::fixtures::publisher(instrumentation::Off));
     super::fixtures::contract::check(&subject);
 }
 '''

@@ -5,7 +5,9 @@ content = '''
 //! an adapter and supplies its clients and settings (DI). Only the edge calls
 //! the factory. It builds only that adapter and makes no implementation choices.
 //! Port methods receive only the data for the call.
-{% for implementation in captures.implementation | default([]) %}
+{% set declared = captures.implementation | default([]) -%}
+{% set adapters = instances.adapter | default([]) | map(attribute="name") | list -%}
+{% for implementation in (declared + adapters) | unique %}
 /// The {{ implementation }} {{ port }} adapter, built from the clients the edge passes.
 {% if scaffold | default(false) %}#[must_use]
 {% endif %}pub fn {{ implementation }}{% if scaffold | default(false) %}<I: instrumentation::Instruments>(kit: I){% else %}(){% endif %} -> impl crate::outbound::{{ port }}::interface::{{ port | pascal }}OutboundPort {

@@ -57,9 +57,9 @@ impl<I: instrumentation::Instruments> ShortService<I> {
 }
 
 impl<I: instrumentation::Instruments> super::interface::ShortServicePort for ShortService<I> {
-    fn {{ concept }}(&self, request: {{ concept | pascal }}Request) -> Result<{{ concept | pascal }}Report, {{ concept | pascal }}Error> {
+    fn short(&self, request: ShortRequest) -> Result<ShortReport, ShortError> {
         // Define the pure operation on this concept’s own request and result types.
-        self.kit.measure(instrumentation::point_literal(b"service.{{ concept }}"), || evaluate(request))
+        self.kit.measure(instrumentation::point_literal(b"service.short"), || evaluate(request))
     }
 }
 '''

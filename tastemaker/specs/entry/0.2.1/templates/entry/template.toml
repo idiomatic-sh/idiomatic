@@ -1,5 +1,5 @@
-description = "An SDK entry module: defines either a public verb function `pub fn <part>(...)` or composed handle methods (`impl <Handle>`) / nominal handle selectors."
-why = "Keeps the SDK's surface thin and in the user's terms: each entry checks its request through its own schemas.rs, opens connections via connections.rs, composes its service once via composition.rs, and exposes either a verb function or a composed handle (`Linter`, `Runner`, `Validator`) without leaking internal wiring."
+description = "A thin SDK handle holding an injected inbound use case."
+why = "The SDK composition root wires the workflow once. Each handle method passes only the checked request and returns the result to the caller."
 content = '''
 //! `{{ resource }} {{ part }}`.
 {% if scaffold | default(false) %}

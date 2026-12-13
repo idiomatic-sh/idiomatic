@@ -4,9 +4,14 @@ content = '''
 {% if present["output-render"] | default(false) -%}
 //! The command edge injected into every resource dispatcher and command.
 
-pub(crate) struct Edge<I: instrumentation::Instruments> {
+{% if scaffold | default(false) %}
+pub(crate) struct CommandSettings {
     pub(crate) root: ryo_language::RootPath,
     pub(crate) machine: ryo_query::WorkerCount,
+}
+{% endif %}
+pub(crate) struct Edge<I: instrumentation::Instruments> {
+    pub(crate) settings: CommandSettings,
     pub(crate) output: crate::output::FormatSwitch,
     pub(crate) kit: I,
 }

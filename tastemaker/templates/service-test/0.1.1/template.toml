@@ -29,7 +29,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(input: Input) -> Result<Value, Failure> {
     {% if kind == "use-case" %}use crate::application::{{ part }}::interface::{{ part | pascal }}ServicePort;
     {% else %}use super::interface::{{ part | pascal }}ServicePort;
-    {% endif %}let service = super::service::{{ part | pascal }}Service::new(instrumentation::Off);
+    {% endif %}let service = super::service::{{ part | pascal }}Service::new({% if kind == "application" %}super::fixtures::source(instrumentation::Off), {% endif %}instrumentation::Off);
     service.{{ part }}(input)
 }
 

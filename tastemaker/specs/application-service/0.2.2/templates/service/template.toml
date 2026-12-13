@@ -1,24 +1,26 @@
-description = "A concrete cohesive application operation; fill in its injected contracts and explicitly owned state."
-why = "The operation owns its related structures and states invocation, worker or session lifetimes explicitly. It need not be shared or reusable. Ports are supplied at construction; domain behavior is accessed through service ports. Use cases may call application, domain and outbound directly and own workflow/publication."
+description = "An application service bound to its source port and the selected instruments."
+why = "The operation reads through an injected outbound contract. Only the local evaluation is measured here. The workflow owns publication."
 content = '''
-//! The `{{ part }}` service implements its consumer’s contract.
+//! The `{{ part }}` service reads its inputs and evaluates one request.
 {% if scaffold | default(false) %}
-// Bind the selected instruments and any additional ports once at the edge.
-pub struct {{ part | pascal }}Service<I: instrumentation::Instruments> {
+use crate::outbound::{{ part }}_source::interface::{{ part | pascal }}SourceOutboundPort;
+
+pub struct {{ part | pascal }}Service<S, I> {
+    source: S,
     kit: I,
 }
 
-impl<I: instrumentation::Instruments> {{ part | pascal }}Service<I> {
+impl<S: {{ part | pascal }}SourceOutboundPort, I: instrumentation::Instruments> {{ part | pascal }}Service<S, I> {
     #[must_use]
-    pub fn new(kit: I) -> Self {
-        Self { kit }
+    pub fn new(source: S, kit: I) -> Self {
+        Self { source, kit }
     }
 }
 
-impl<I: instrumentation::Instruments> super::interface::{{ part | pascal }}ServicePort for {{ part | pascal }}Service<I> {
+impl<S: {{ part | pascal }}SourceOutboundPort, I: instrumentation::Instruments> super::interface::{{ part | pascal }}ServicePort for {{ part | pascal }}Service<S, I> {
     fn {{ part }}(&self, request: {{ part | pascal }}Request) -> Result<{{ part | pascal }}Report, {{ part | pascal }}Error> {
-        // Define the pure operation on this concept’s own request and result types.
-        self.kit.measure(instrumentation::point_literal(b"service.{{ part }}"), || evaluate(request))
+        let input = self.source.{{ part }}_source((&request).into())?;
+        self.kit.measure(instrumentation::point_literal(b"service.{{ part }}"), || evaluate(request, input))
     }
 }
 {% endif %}

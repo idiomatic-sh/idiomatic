@@ -5,8 +5,8 @@ specs = [
   { spec = "idiomatic.arch/collection@0.1.5", include = ["collections/{collection}"], count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The collections of this concept: each a collection of items sharing one trait." },
 ]
 templates = [
-  { template = "concept-interface", file = "interface.rs", count = { when = { condition = "implements-foreign" }, then = 0, else = 1 }, description = "The concept's interface: one trait named for its directory, and the handles it names; a concept that implements another crate's interface has none." },
-  { template = "service", file = "service.rs", count = { when = { condition = "is-contract" }, then = 0, else = 1 }, description = "The implementation of the interface, for the concept's `<Concept>Service` or a value of it; a contract concept has none." },
+  { alias = "concept-interface", template = "idiomatic.arch/service-interface@0.1.0", file = "interface.rs", count = { when = { condition = "implements-foreign" }, then = 0, else = 1 }, description = "The concept's interface: one trait named for its directory, and the handles it names; a concept that implements another crate's interface has none." },
+  { alias = "service", template = "idiomatic.arch/service@0.1.1", file = "service.rs", count = { when = { condition = "is-contract" }, then = 0, else = 1 }, description = "The implementation of the interface, for the concept's `<Concept>Service` or a value of it; a contract concept has none." },
   { alias = "unit-test", template = "idiomatic.arch/service-test@0.1.1", file = "service_test.rs", params = { kind = "concept" }, count = { when = { condition = "has-service" }, then = 1, else = 0 }, description = "The proof of the concept's service, on values alone." },
   { alias = "flat-group-test", template = "idiomatic.arch/unit-test@0.1.0", file = "service_test/{group}_test.rs", count = { min = 0 }, params = { kind = "concept" }, description = "A declared behavioral group of the service's cases, with its own case rows and runners." },
   { alias = "group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{group:dir}.rs", exclude = ["service_test/*_test.rs"], count = { min = 0 }, description = "The module file of one group of the service's cases." },
@@ -315,7 +315,7 @@ pub(crate) fn check(subject: &impl PoliteServicePort) {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/concept/service#count', path = 'src/domain/polite' },
+  { rule = 'idiomatic.arch/service(service)#count', path = 'src/domain/polite' },
   { rule = 'idiomatic.arch/concept/concept-fixtures(contract-cases)#count', path = 'src/domain/polite' },
 ]
 
@@ -411,7 +411,7 @@ pub(crate) fn check(subject: &impl PoliteServicePort) {
 }
 '''
 then.findings = [
-  { rule = 'idiomatic.arch/concept/service#count', path = 'src/domain/polite' },
+  { rule = 'idiomatic.arch/service(service)#count', path = 'src/domain/polite' },
 ]
 
 [[scenarios]]
@@ -465,9 +465,9 @@ fn succeeds() {
     run(CASES, Word::Succeeds, subject);
 }
 '''
-then.only = ['idiomatic.arch/concept/concept-interface#count']
+then.only = ['idiomatic.arch/service-interface(concept-interface)#count']
 then.findings = [
-  { rule = 'idiomatic.arch/concept/concept-interface#count', path = 'src/domain/polite' },
+  { rule = 'idiomatic.arch/service-interface(concept-interface)#count', path = 'src/domain/polite' },
 ]
 
 [[scenarios]]
@@ -835,4 +835,4 @@ then.findings = [
 id = "passive-contract"
 scenario = "A marker with associated data can retain its plain name."
 given.files.'src/domain/polite/interface.rs' = 'pub trait Polite { type Salutation; }'
-then.only = ['idiomatic.arch/kind-suffix', 'idiomatic.arch/concept/concept-interface#template']
+then.only = ['idiomatic.arch/kind-suffix', 'idiomatic.arch/service-interface(concept-interface)#template']

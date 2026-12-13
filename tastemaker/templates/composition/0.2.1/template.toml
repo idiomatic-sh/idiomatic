@@ -1,5 +1,5 @@
-description = "An edge's wiring: `compose` takes the clients its connections opened and the parts its caller supplies, and builds the service the edge calls; it only constructs."
-why = "Composition is the edge's concern, one per command or function a user calls: its composition.rs takes the clients its connections.rs opened and the parts its caller supplies (the edge's `Parts`, declared in its composition.rs), chooses implementations, passes each shared client and typed partition binding to every adapter that uses it, and builds the use case, so no hex composes and no user wires the product. It only constructs, in a function named `compose` in every edge, so a test runs the real wiring over fake connections and substitute parts; opening a store is connections.rs's I/O."
+description = "The SDK composition root selects adapter factories and binds the application and workflow to an entry handle."
+why = "Only build selects production implementations. Compose accepts typed parts so a test can supply another workflow. Connections are opened outside composition."
 content = '''
 //! Composition root for `{{ resource }} {{ part }}`.
 {% if scaffold | default(false) %}
@@ -22,12 +22,14 @@ pub(crate) fn build<I: instrumentation::Instruments>(
     {% if present["connections"] | default(false) %}connections: {{ resource | pascal }}{{ part | pascal }}Connections,
     {% endif %}kit: I,
 ) -> {{ part | pascal }}Entry<impl {{ part | pascal }}UseCase> {
-    // Select implementations here and pass the caller's kit to every worker.
-    let operation = {{ resource }}::application::{{ part }}::service::{{ part | pascal }}Service::new(
+    // Select the actual adapter factories for this workflow here.
+    let source = {{ resource }}::outbound::{{ part }}_source::factory::memory(
         {% if present["connections"] | default(false) %}connections,
         {% endif %}kit.clone(),
     );
-    let workflow = {{ resource }}::inbound::use_cases::{{ part }}::use_case::{{ part | pascal }}UseCaseImpl::new(operation, kit);
+    let publisher = {{ resource }}::outbound::{{ part }}_publish::factory::memory(kit.clone());
+    let operation = {{ resource }}::application::{{ part }}::service::{{ part | pascal }}Service::new(source, kit);
+    let workflow = {{ resource }}::inbound::use_cases::{{ part }}::use_case::{{ part | pascal }}UseCaseImpl::new(operation, publisher);
     compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow })
 }
 {% else %}

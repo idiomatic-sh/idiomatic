@@ -1,5 +1,5 @@
-description = "A command's composition module: wires the command's adapters and services without performing I/O."
-why = "Keeps composition distinct from connections and command dispatch while supporting both function-based (`compose`) and composer-struct (`*Composer`) wiring."
+description = "A command composition root selecting adapter factories and injecting a workflow."
+why = "Only build selects implementations and supplies the kit. Compose wires the caller’s typed parts into a command without performing I/O."
 content = '''
 //! Composition root for `{{ resource }} {{ part }}`.
 {% if scaffold | default(false) %}
@@ -10,29 +10,30 @@ use super::connections::{{ resource | pascal }}{{ part | pascal }}Connections;
 {% endif %}
 pub(crate) struct {{ resource | pascal }}{{ part | pascal }}Parts<U: {{ part | pascal }}UseCase> {
     pub(crate) workflow: U,
-    pub(crate) root: ryo_language::RootPath,
-    pub(crate) machine: ryo_query::WorkerCount,
+    pub(crate) settings: crate::edge::CommandSettings,
     pub(crate) output: crate::output::FormatSwitch,
 }
 
 pub(crate) fn compose<U: {{ part | pascal }}UseCase>(
     parts: {{ resource | pascal }}{{ part | pascal }}Parts<U>,
 ) -> {{ part | pascal }}Command<U> {
-    {{ part | pascal }}Command::new(parts.workflow, parts.root, parts.machine, parts.output)
+    {{ part | pascal }}Command::new(parts.workflow, parts.settings, parts.output)
 }
 
 pub(crate) fn build<I: instrumentation::Instruments>(
     {% if present["connections"] | default(false) %}connections: {{ resource | pascal }}{{ part | pascal }}Connections,
     {% endif %}edge: crate::edge::Edge<I>,
 ) -> {{ part | pascal }}Command<impl {{ part | pascal }}UseCase> {
-    // Select implementations here and pass the caller's kit to every worker.
-    let crate::edge::Edge { root, machine, output, kit } = edge;
-    let operation = {{ resource }}::application::{{ part }}::service::{{ part | pascal }}Service::new(
+    let crate::edge::Edge { settings, output, kit } = edge;
+    // Select the actual adapter factories for this workflow here.
+    let source = {{ resource }}::outbound::{{ part }}_source::factory::memory(
         {% if present["connections"] | default(false) %}connections,
         {% endif %}kit.clone(),
     );
-    let workflow = {{ resource }}::inbound::use_cases::{{ part }}::use_case::{{ part | pascal }}UseCaseImpl::new(operation, kit);
-    compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow, root, machine, output })
+    let publisher = {{ resource }}::outbound::{{ part }}_publish::factory::memory(kit.clone());
+    let operation = {{ resource }}::application::{{ part }}::service::{{ part | pascal }}Service::new(source, kit);
+    let workflow = {{ resource }}::inbound::use_cases::{{ part }}::use_case::{{ part | pascal }}UseCaseImpl::new(operation, publisher);
+    compose({{ resource | pascal }}{{ part | pascal }}Parts { workflow, settings, output })
 }
 {% endif %}
 '''
@@ -56,8 +57,10 @@ pub(crate) fn compose<U: RunUseCase>(workflow: U) -> RunCommand<U> {
 }
 
 pub(crate) fn build<I: instrumentation::Instruments>(kit: I) -> RunCommand<impl RunUseCase> {
-    let operation = query::application::run::service::RunService::new(kit.clone());
-    compose(query::inbound::use_cases::run::use_case::RunUseCaseImpl::new(operation, kit))
+    let source = query::outbound::run_source::factory::memory(kit.clone());
+    let publisher = query::outbound::run_publish::factory::memory(kit.clone());
+    let operation = query::application::run::service::RunService::new(source, kit);
+    compose(query::inbound::use_cases::run::use_case::RunUseCaseImpl::new(operation, publisher))
 }
 '''
 
