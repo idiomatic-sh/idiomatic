@@ -63,6 +63,8 @@ enum ValidateVerdict {
         steps: u64,
         /// Whether `validate` point was recorded on the caller's kit.
         recorded_validate_point: bool,
+        /// Number of nested declaration resolutions observed by the SDK caller.
+        declaration_calls: usize,
     },
     /// `operator_word(Select)` returned `"select"`.
     WordMatches(&'static str),
@@ -113,6 +115,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(ValidateVerdict::InstrumentedValid {
             steps: 2_u64,
             recorded_validate_point: true,
+            declaration_calls: 1,
         }),
     },
     Case {
@@ -212,15 +215,16 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
             let validator = Validator::instrumented(languages, kit.clone());
             match validator.validate(request) {
                 Ok(report) => {
-                    let recorded = kit
-                        .points
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
+                    let points = kit.points.lock().unwrap_or_else(PoisonError::into_inner);
+                    let recorded = points.iter().any(|point| point == "validate.validate");
+                    let declaration_calls = points
                         .iter()
-                        .any(|point| point == "validate.validate");
+                        .filter(|point| *point == "validate.declarations")
+                        .count();
                     Ok(ValidateVerdict::InstrumentedValid {
                         steps: u64::from(report.steps),
                         recorded_validate_point: recorded,
+                        declaration_calls,
                     })
                 }
                 Err(ValidateError::Refused { error } | ValidateError::Uncompilable { error }) => {

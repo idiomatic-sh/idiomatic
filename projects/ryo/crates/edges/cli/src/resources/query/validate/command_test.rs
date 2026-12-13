@@ -1,6 +1,6 @@
 //! What `query validate` promises its caller, one row of `CASES` for each case it has.
 
-use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_language::RootPath;
 use ryo_query::WorkerCount;
 
@@ -79,13 +79,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(line: Input) -> Result<Value, Failure> {
     let parsed = <Line as clap::Parser>::try_parse_from(std::iter::once("ryo").chain(line))
         .map_err(|_refused| Outcome::Error)?;
+    let kit = Recorder::default();
     let quiet = render(
         Format::Quiet,
         ProgressSlot::default(),
         crate::output::render::types::Destination::Console,
-        Off,
+        kit.clone(),
     );
-    let registered = LanguageRegistry::new(Off)
+    let registered = LanguageRegistry::new(kit.clone())
         .connect()
         .expect("all nine languages link");
     let edge = Edge::new(
@@ -93,11 +94,15 @@ fn subject(line: Input) -> Result<Value, Failure> {
         WorkerCount::from(1_u32),
         registered,
         quiet,
-        Off,
+        kit.clone(),
     );
-    build(&edge)
-        .answer(parsed.arguments)
-        .map(|verdict| verdict.to_string().lines().count())
+    let answer = build(&edge).answer(parsed.arguments);
+    if !matches!(answer, Err(Outcome::Failure)) {
+        let snapshot = kit.snapshot().expect("balanced validation");
+        let worker = &snapshot.threads[&std::thread::current().id()];
+        assert_eq!(worker.points["validate.declarations"].calls, 1);
+    }
+    answer.map(|verdict| verdict.to_string().lines().count())
 }
 
 /// The `succeeds` rows: the command line is accepted and the printed answer has three lines.

@@ -274,6 +274,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value((0_usize, 0_usize)),
     },
     Case {
+        name: CaseName("query_run_records_refusal_declarations"),
+        word: Word::Succeeds,
+        input: || Input::Proof(query_run_records_refusal_declarations),
+        expect: Expect::Value((0_usize, 0_usize)),
+    },
+    Case {
         name: CaseName("query_run_composes_one_scheduler"),
         word: Word::Succeeds,
         input: || Input::Proof(query_run_composes_one_scheduler),
@@ -637,6 +643,29 @@ impl SchedulerPort for RecordingScheduler {
             .collect();
         Ok(Spread { values: results })
     }
+}
+
+/// The refusal path has its own validator, built separately from `query validate`.
+fn query_run_records_refusal_declarations() {
+    let kit = instrumentation::recording::Recorder::default();
+    let edge = edge_of(SAMPLE.to_owned(), Format::Quiet);
+    let ports = build_ports(
+        &RunSettings::from_edge(&edge, MemoryBudget::Machine),
+        &edge.registered,
+        Pool {
+            scheduler: Arc::new(RecordingScheduler),
+        },
+        kit.clone(),
+    )
+    .expect("compose the CLI run ports");
+    let query = RyoQlQuery::try_from(QueryView::from("let = ;")).expect("nonempty query");
+    assert!(matches!(
+        ports.refusal.refusal(&query, &[]),
+        Refusal::Spanned(_)
+    ));
+    let snapshot = kit.snapshot().expect("balanced refusal");
+    let worker = &snapshot.threads[&std::thread::current().id()];
+    assert_eq!(worker.points["validate.declarations"].calls, 1);
 }
 
 /// Proves `build_ports` places the exact injected `Arc<S>` scheduler into `RowsPorts`.
