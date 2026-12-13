@@ -13,8 +13,9 @@ use instrumentation::{Instruments, Off};
 use ryo_engine::{
     BindingLayout, BindingPlace, ClosedPopulations, ClosedRule, CrossFile as _, CrossFileAnswers,
     CrossFileEnv, CrossFileParts, CrossFileRequest, CrossFileRun, CrossFileService, FileBytes,
-    Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot,
-    RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread, UnboundedBudget,
+    Handover, Handovers, MissingContribution, ProjectAuthority, ProjectInputs, ProjectReach,
+    ProjectRoot, RequestFile, RequestPlace, RowKeeping, RuleAnswer, ScanBinding, SerialSpread,
+    UnboundedBudget,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -246,14 +247,13 @@ fn verify_join<const REQUESTS: usize>(
     Ok(())
 }
 
-/// Prepared state `(service, programs, present_word, files, inventory)` for `CrossFileReplay`.
+/// Real worker handovers prepared before timing population, receipt and evaluation.
 pub(crate) struct CrossFilePrepared<I>(
     CrossFileService<BenchCrossFileEnv<I>>,
     Programs,
-    String,
+    Vec<Handover<BenchStore, I>>,
     Vec<FixtureFile>,
     Vec<FilePath>,
-    I,
 )
 where
     I: Instruments + Clone;
@@ -264,7 +264,7 @@ fn build_cross_file_state<I>(
     files: Vec<FixtureFile>,
     memberships: Vec<(u32, u32)>,
     kit: I,
-) -> CrossFilePrepared<I>
+) -> Result<CrossFilePrepared<I>, ReplayError>
 where
     I: Instruments + Clone,
 {
@@ -294,11 +294,15 @@ where
         ),
         instruments: kit.clone(),
     });
-    CrossFilePrepared(svc, programs, present.to_owned(), files, inv, kit)
+    // The replay starts its clock after prepare. Worker scans supply this sample's inputs.
+    let handovers = carry_files_into_handovers(kit, present, &files, &programs, &svc)?;
+    Ok(CrossFilePrepared(svc, programs, handovers, files, inv))
 }
 
 /// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
-fn run_cross_file_pass<I, const REQUESTS: usize>(state: &CrossFilePrepared<I>) -> CrossFileObserved
+fn run_cross_file_pass<I, const REQUESTS: usize>(
+    state: &mut CrossFilePrepared<I>,
+) -> CrossFileObserved
 where
     I: Instruments + Clone,
 {
@@ -320,12 +324,7 @@ where
         .0
         .project_population(&state.1, &[RuleOrdinal::from(2)], mk_in());
     let reach = u64::from(pop.per_file(RuleOrdinal::from(2)) == ProjectReach::WholeProject);
-    let Ok(mut handovers) =
-        carry_files_into_handovers(state.5.clone(), &state.2, &state.3, &state.1, &state.0)
-    else {
-        return CrossFileObserved::default();
-    };
-    for handover in &mut handovers {
+    for handover in &mut state.2 {
         state.0.receive(handover);
     }
     let bindings = [ScanBinding {
@@ -371,7 +370,11 @@ where
         bindings: &bindings,
         registered_work: Count::from(REQUESTS),
     };
-    let Ok(answers) = state.0.cross_file(run, Handovers(handovers), &mut retained) else {
+    let Ok(answers) =
+        state
+            .0
+            .cross_file(run, Handovers(std::mem::take(&mut state.2)), &mut retained)
+    else {
         return CrossFileObserved::default();
     };
     let joined: u64 = answers
@@ -420,7 +423,7 @@ where
                 fixture.files,
                 fixture.memberships,
                 kit,
-            ),
+            )?,
             expected: ProjectionAnswers {
                 counts: if REQUESTS == 1 {
                     [
@@ -464,8 +467,11 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| synthetic_file(idx, "target"))
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
-    let state = build_cross_file_state("target", files, memberships, Off);
-    bencher.bench_local(|| {
-        let _observed = black_box(run_cross_file_pass::<_, 2>(&state));
-    });
+    bencher
+        .with_inputs(|| build_cross_file_state("target", files.clone(), memberships.clone(), Off))
+        .bench_local_refs(|prepared| {
+            if let Ok(state) = prepared {
+                let _observed = black_box(run_cross_file_pass::<_, 2>(state));
+            }
+        });
 }

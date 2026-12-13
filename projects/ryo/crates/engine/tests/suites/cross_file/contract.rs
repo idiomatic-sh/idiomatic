@@ -49,7 +49,6 @@ fn assert_cross_file_points(log: &PointLog) {
     log.assert_all_balanced();
     for point in [
         "cross_file.receive",
-        "tree.write.present",
         "cross_file.cross_file",
         "cross_file.carry.join",
         "cross_file.last_reader.count",
@@ -90,6 +89,32 @@ fn build_split_programs() -> ryo_programs::Programs {
 }
 
 #[test]
+fn one_recorder_observes_the_scan_tree_dictionary_and_handover() {
+    let log = PointLog::default();
+    let service = cross_file_service(
+        DemoLanguagePort::healthy(),
+        SerialSpread::new(log.clone()),
+        UnboundedBudget::new(log.clone()),
+        log.clone(),
+    );
+    let programs = build_split_programs();
+    let paths = [SourcePath::from("src/alpha.ext")];
+    let mut handover =
+        scan_file_into_handover(log.clone(), &service, &programs, &paths, 0_u32, b"fn_alpha");
+    service.receive(&mut handover);
+    log.assert_all_balanced();
+    for point in [
+        "execute.scan",
+        "tree.write.present",
+        "symbols.intern",
+        "cross_file.receive",
+    ] {
+        let (calls, _) = log.pair(point);
+        assert!(calls > 0, "shared recorder missed {point}");
+    }
+}
+
+#[test]
 fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
     let log = PointLog::default();
     let svc = cross_file_service(
@@ -104,18 +129,20 @@ fn cross_file_scan_handover_worker_transfer_deterministic_order_and_points() {
         SourcePath::from("src/beta.ext"),
     ];
 
-    let mut hand_beta_rev =
-        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 1_u32, b"fn_beta");
-    let mut hand_alpha_rev =
-        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 0_u32, b"fn_alpha");
-    assert_eq!(log.pair("symbols.intern"), (136, 136));
+    let scan_log = PointLog::default();
+    let scan = |index, bytes: &[u8]| {
+        scan_file_into_handover(scan_log.clone(), &svc, &programs, &paths, index, bytes)
+    };
+    let mut hand_beta_rev = scan(1_u32, b"fn_beta");
+    let mut hand_alpha_rev = scan(0_u32, b"fn_alpha");
+    assert_eq!(log.pair("execute.scan"), (0, 0));
+    assert_eq!(scan_log.pair("execute.scan"), (2, 2));
+    assert_eq!(log.pair("symbols.intern"), (2, 2));
     svc.receive(&mut hand_beta_rev);
     svc.receive(&mut hand_alpha_rev);
 
-    let mut hand_alpha_fwd =
-        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 0_u32, b"fn_alpha");
-    let mut hand_beta_fwd =
-        scan_file_into_handover(log.clone(), &svc, &programs, &paths, 1_u32, b"fn_beta");
+    let mut hand_alpha_fwd = scan(0_u32, b"fn_alpha");
+    let mut hand_beta_fwd = scan(1_u32, b"fn_beta");
     svc.receive(&mut hand_alpha_fwd);
     svc.receive(&mut hand_beta_fwd);
 
