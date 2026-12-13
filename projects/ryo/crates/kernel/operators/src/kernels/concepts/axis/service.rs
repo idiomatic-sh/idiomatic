@@ -126,7 +126,7 @@ fn visited_insert(seen: &mut VisitedNodes, node: NodeId) -> NodeEncounter {
 }
 
 /// The physical hierarchy used by this traversal. Materialized edges may have multiple parents.
-pub(crate) enum Links<'a, P, R> {
+pub(crate) enum AxisEdges<'a, P, R> {
     /// Read parents and children from the compact file tree up to the admitted extent.
     Tree(&'a P, NodeId),
     /// Use the supplied edge rows when the worker does not own their tree.
@@ -393,7 +393,7 @@ where
 }
 
 /// Borrow the admitted portion of the native hierarchy.
-pub(crate) fn tree_links<S, P, R>(inputs: &P, extent: NativeExtent) -> Links<'_, P, R>
+pub(crate) fn tree_links<S, P, R>(inputs: &P, extent: NativeExtent) -> AxisEdges<'_, P, R>
 where
     S: Tables,
     P: PlanInputs<S>,
@@ -404,15 +404,15 @@ where
         NativeExtent::Whole => u64::try_from(usize::from(tree.element_count())).unwrap_or(u64::MAX),
         NativeExtent::Filled => 0,
     };
-    Links::Tree(inputs, NodeId::from(limit))
+    AxisEdges::Tree(inputs, NodeId::from(limit))
 }
 
 /// Keep just the supplied reader and its two column ordinals. The store owns both postings.
 pub(crate) fn row_links<'t, P, R>(
     source: R,
     shape: &Shape,
-) -> Result<Links<'t, P, R>, OperatorFault> {
-    Ok(Links::Rows {
+) -> Result<AxisEdges<'t, P, R>, OperatorFault> {
+    Ok(AxisEdges::Rows {
         source,
         parent: shape.borrowed_ordinal(<&str>::from(ryo_relations::PARENT).into())?,
         child: shape.borrowed_ordinal(AXIS_CHILD)?,
@@ -421,7 +421,7 @@ pub(crate) fn row_links<'t, P, R>(
 
 /// Visit an adjacency list in original row order. A matched existential can stop before reading the tail.
 fn neighbors<S, P, R>(
-    links: &Links<'_, P, R>,
+    links: &AxisEdges<'_, P, R>,
     node: NodeId,
     direction: Direction,
     mut visit: impl FnMut(NodeId) -> ControlFlow<()>,
@@ -432,7 +432,7 @@ where
     R: TableRead,
 {
     match links {
-        Links::Rows {
+        AxisEdges::Rows {
             source,
             parent,
             child,
@@ -453,7 +453,7 @@ where
                 return ControlFlow::Break(());
             }
         }
-        Links::Tree(inputs, limit) => {
+        AxisEdges::Tree(inputs, limit) => {
             let tree = inputs.tree();
             let Ok(position) = u32::try_from(u64::from(node)) else {
                 return ControlFlow::Continue(());
@@ -480,7 +480,7 @@ where
 }
 
 /// Push children in reverse order so the next pop descends into the first child.
-fn descendants<S, P, R>(links: &Links<'_, P, R>, node: NodeId, stack: &mut Vec<NodeId>)
+fn descendants<S, P, R>(links: &AxisEdges<'_, P, R>, node: NodeId, stack: &mut Vec<NodeId>)
 where
     S: Tables,
     P: PlanInputs<S>,
@@ -496,7 +496,7 @@ where
 
 /// Walk parents breadth-first and emit the first admitted ancestor.
 fn nearest<S, P, R>(
-    links: &Links<'_, P, R>,
+    links: &AxisEdges<'_, P, R>,
     start: NodeId,
     seen: &mut VisitedNodes,
     queue: &mut VecDeque<NodeId>,
@@ -529,7 +529,7 @@ fn nearest<S, P, R>(
 
 /// Siblings belong to the source tree's ordered child list.
 fn sibling<S, P, R>(
-    links: &Links<'_, P, R>,
+    links: &AxisEdges<'_, P, R>,
     start: NodeId,
     direction: Direction,
 ) -> Result<Option<NodeId>, OperatorFault>
@@ -537,7 +537,7 @@ where
     S: Tables,
     P: PlanInputs<S>,
 {
-    let Links::Tree(inputs, limit) = links else {
+    let AxisEdges::Tree(inputs, limit) = links else {
         return Err(OperatorFault::WrongBinding);
     };
     let tree = inputs.tree();
@@ -575,7 +575,7 @@ pub(crate) fn axis_run<S, P, R>(
     shape: &Shape,
     domain: &impl TableRead,
     domain_shape: &Shape,
-    links: &Links<'_, P, R>,
+    links: &AxisEdges<'_, P, R>,
     writer: &mut impl RowWrite,
 ) -> Result<(), OperatorFault>
 where
@@ -624,7 +624,7 @@ fn axis_run_filtered<S, P, R>(
     args: &AxisArguments,
     input: &impl TableColumns,
     shape: &Shape,
-    links: &Links<'_, P, R>,
+    links: &AxisEdges<'_, P, R>,
     writer: &mut impl RowWrite,
     allowed: impl Fn(NodeId) -> Option<NodeId>,
 ) -> Result<(), OperatorFault>
@@ -664,7 +664,7 @@ where
                 nearest::<S, P, R>(links, start, &mut seen, &mut queue, &allowed, &mut emit);
             }
             Direction::Deep => {
-                let Links::Tree(inputs, _) = links else {
+                let AxisEdges::Tree(inputs, _) = links else {
                     return Err(OperatorFault::WrongOperation);
                 };
                 let tree = inputs.tree();
