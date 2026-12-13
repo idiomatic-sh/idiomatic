@@ -1,12 +1,9 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitor for exercising `WalkUseCase::walk`.
 
-use crate::domain::fields::{interface::Fields as _, service::FieldsService};
 use crate::domain::file_view::types::RustWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::notes::factory::postcard;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::Output;
 use crate::outbound::syntax::interface::SyntaxPort;
@@ -90,24 +87,22 @@ pub(crate) fn failing_walk_with<I>(
 where
     I: Instruments,
 {
+    let selected = crate::build_walk(instruments).ports;
     RustWalk {
         ports: WalkPorts {
-            builders: ryo_language::BuildersService,
-            expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
-            files: crate::domain::file_view::service::FileViewService,
-            connection: ryo_language::ConnectionService,
-            model: crate::domain::model::service::ModelService,
-            fields: FieldsService.classifier(instruments.clone()),
-            mentions: crate::mentions(instruments.clone()),
-            shapes: crate::rust_shapes(instruments.clone()),
-            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
+            language: selected.language,
+            builders: selected.builders,
+            expansion_marks: selected.expansion_marks,
+            roles: selected.roles,
+            files: selected.files,
+            connection: selected.connection,
+            model: selected.model,
+            fields: selected.fields,
+            mentions: selected.mentions,
+            shapes: selected.shapes,
             syntax: FailingSyntax,
-            notes: WalkNotes {
-                facts: crate::note_extractor(instruments.clone()),
-                codec: postcard(instruments.clone()),
-            },
-            instruments,
+            notes: selected.notes,
+            instruments: selected.instruments,
         },
     }
 }
@@ -129,26 +124,7 @@ impl SyntaxPort for FailingSyntax {
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
 pub(crate) fn failing_walk()
 -> RustWalk<crate::RustWalkPorts<FailingSyntax, impl NotesPort, QuietKit>> {
-    RustWalk {
-        ports: WalkPorts {
-            builders: ryo_language::BuildersService,
-            expansion_marks: ryo_language::ExpansionMarksService,
-            roles: FieldsService,
-            files: crate::domain::file_view::service::FileViewService,
-            connection: ryo_language::ConnectionService,
-            model: crate::domain::model::service::ModelService,
-            fields: FieldsService.classifier(QuietKit),
-            mentions: crate::mentions(QuietKit),
-            shapes: crate::rust_shapes(QuietKit),
-            language: crate::domain::language::service::LanguageService::new(QuietKit),
-            syntax: FailingSyntax,
-            notes: WalkNotes {
-                facts: crate::note_extractor(QuietKit),
-                codec: postcard(QuietKit),
-            },
-            instruments: QuietKit,
-        },
-    }
+    failing_walk_with(QuietKit)
 }
 
 /// Summary of one relation fill produced by `FillProbe`.

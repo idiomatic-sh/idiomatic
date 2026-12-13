@@ -14,7 +14,7 @@ pub(crate) struct ManifestsService<'i, I, F> {
 }
 
 impl<'i, I: Instruments, F: Files> ManifestsService<'i, I, F> {
-    /// Borrow the project reader's instruments.
+    /// Bind the project's measurements and the selected manifest file reader.
     pub(crate) const fn new(instruments: &'i I, files: F) -> Self {
         Self { instruments, files }
     }

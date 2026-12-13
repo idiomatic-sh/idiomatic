@@ -1,6 +1,5 @@
 //! The test support of the `project` cases.
 
-use crate::domain::conditions::service::ConditionsService;
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::links::service::LinksService;
@@ -53,7 +52,7 @@ pub(crate) struct FakeProjectPorts<M, P, C, N> {
     /// Package listing and identification.
     packages: PackagesService,
     /// Cargo platform batches.
-    platforms: ConditionsService,
+    platforms: crate::CargoPlatforms<QuietKit>,
     /// Project receipt construction.
     context: ProjectContextService,
     /// Serial project link merger.
@@ -140,7 +139,7 @@ where
     fn packages(&self) -> &Self::Packages {
         &self.packages
     }
-    type Platforms = ConditionsService;
+    type Platforms = crate::CargoPlatforms<QuietKit>;
     fn platforms(&self) -> &Self::Platforms {
         &self.platforms
     }
@@ -422,7 +421,7 @@ pub(crate) fn use_case(
         paths: PathsService,
         links: LinksService,
         packages: PackagesService,
-        platforms: ConditionsService,
+        platforms: crate::platform_batch(QuietKit),
         context: ProjectContextService,
         package_reader: crate::package_reader(QuietKit),
         merger: crate::link_merger(QuietKit),

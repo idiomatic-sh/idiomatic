@@ -3,7 +3,7 @@
 //! `ProjectPorts`, spreads parallel note analysis on the caller's worker pool, and answers every
 //! manifest relation of ryo's catalog.
 
-use crate::domain::conditions::interface::{Batch as _, Conditions as _};
+use crate::domain::conditions::interface::Batch as _;
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::domain::links::collections::links::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
@@ -88,7 +88,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Package listing and identification.
     fn packages(&self) -> &Self::Packages;
     /// Cargo platform batches.
-    type Platforms: crate::domain::conditions::interface::Conditions + Send + Sync;
+    type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
     /// Cargo platform batches.
     fn platforms(&self) -> &Self::Platforms;
     /// Project receipt construction.
@@ -332,7 +332,6 @@ impl<E: ProjectPorts> ProjectContract<E> {
                 });
             self.env
                 .platforms()
-                .batch(self.env.instruments())
                 .resolve(&mut looking.platforms, |platform| {
                     self.env.conditions().show(platform)
                 });

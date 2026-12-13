@@ -168,6 +168,18 @@ where
     )
 }
 
+/// Platform requests fulfilled on the project worker.
+type CargoPlatforms<I> =
+    <ConditionsService as domain::conditions::interface::Conditions>::Batch<I, PathsService>;
+/// Bind Cargo platform lookup to the project's path and measurement services.
+fn platform_batch<I>(kit: I) -> CargoPlatforms<I>
+where
+    I: Instruments,
+{
+    use domain::conditions::interface::Batch as _;
+    CargoPlatforms::new(PathsService, kit)
+}
+
 /// External dependency bindings for the project worker.
 type CargoBatch<I> = <domain::dependencies::service::DependenciesService as domain::dependencies::interface::Dependencies>::Batch<I,domain::rust_targets::service::RustTargetsService>;
 
@@ -226,7 +238,7 @@ where
     /// Package listing and identification.
     packages: PackagesService,
     /// Cargo platform batches.
-    platforms: ConditionsService,
+    platforms: CargoPlatforms<I>,
     /// Project receipt construction.
     context: ProjectContextService,
     /// Serial project link merger.
@@ -311,7 +323,7 @@ where
     fn packages(&self) -> &Self::Packages {
         &self.packages
     }
-    type Platforms = ConditionsService;
+    type Platforms = CargoPlatforms<I>;
     fn platforms(&self) -> &Self::Platforms {
         &self.platforms
     }
@@ -374,7 +386,7 @@ where
         paths: PathsService,
         links: LinksService,
         packages: PackagesService,
-        platforms: ConditionsService,
+        platforms: platform_batch(instruments.clone()),
         context: ProjectContextService,
         package_reader: package_reader(instruments.clone()),
         merger: link_merger(instruments.clone()),

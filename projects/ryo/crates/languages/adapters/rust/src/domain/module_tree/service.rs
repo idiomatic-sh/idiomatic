@@ -159,38 +159,6 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for Tre
         }
     }
 
-    /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
-    fn draw<'f>(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        package: &RepoPath,
-        root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-    ) -> ModuleTree {
-        let mut drawn = ModuleTree {
-            package: package.clone(),
-            modules: BTreeMap::new(),
-            files: BTreeMap::new(),
-            gaps: Vec::new(),
-            tests: BTreeSet::new(),
-            unexported: BTreeSet::new(),
-        };
-        declare(&mut drawn, ModulePath::default(), root);
-        let mut active = vec![root.clone()];
-        self.visit(
-            files,
-            &mut drawn,
-            &mut active,
-            root,
-            ModuleLocation {
-                module: &[],
-                base: &self.paths.directory_of(root),
-            },
-            facts_of,
-        );
-        drawn
-    }
-
     /// Follows every module `file` declares as module `module`, its children resolving under `base`. `active` is the chain of files
     /// being visited: a file declaring itself, directly or through `#[path]`, is a cycle; a file placed twice under different modules is not.
     fn visit<'f>(
@@ -310,8 +278,28 @@ impl<I: ryo_language::Instruments, P: Paths> super::interface::BuildTree for Tre
                 stringify!(::),
                 stringify!(TreeBuilder.tree)
             )));
-        let answer = self.draw(files, package, root, facts_of);
+        let mut drawn = ModuleTree {
+            package: package.clone(),
+            modules: BTreeMap::new(),
+            files: BTreeMap::new(),
+            gaps: Vec::new(),
+            tests: BTreeSet::new(),
+            unexported: BTreeSet::new(),
+        };
+        declare(&mut drawn, ModulePath::default(), root);
+        let mut active = vec![root.clone()];
+        self.visit(
+            files,
+            &mut drawn,
+            &mut active,
+            root,
+            ModuleLocation {
+                module: &[],
+                base: &self.paths.directory_of(root),
+            },
+            facts_of,
+        );
         self.instruments.leave(mark, &[]);
-        answer
+        drawn
     }
 }

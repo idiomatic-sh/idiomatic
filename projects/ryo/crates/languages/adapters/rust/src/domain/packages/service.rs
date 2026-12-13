@@ -308,8 +308,79 @@ impl<
         Ok(root)
     }
 
-    /// What the manifests of the repository declare. `manifests` are the paths of the files named `Cargo.toml`.
-    fn discover(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
+    /// Records targets, library, membership, and dependencies for one workspace `member`.
+    fn record_member(
+        &self,
+        looking: &mut Looking,
+        root: &RepoPath,
+        root_directory: &RepoPath,
+        root_manifest: &Manifest,
+        member: &RepoPath,
+        packages: &mut Packages,
+    ) {
+        let Ok(each) = self.workspaces.load(looking, member) else {
+            return;
+        };
+        let Section::Present(package) = &each.package else {
+            return;
+        };
+        let directory = self.paths.directory_of(member);
+        packages
+            .roots
+            .entry(directory.clone())
+            .or_default()
+            .extend(
+                self.targets
+                    .targets_of(&directory, &each, package, &mut looking.directories),
+            );
+        if let Some(lib_root) =
+            self.targets
+                .library_of(&directory, &each, package, &mut looking.directories)
+        {
+            drop(packages.libraries.insert(
+                member.clone(),
+                Library {
+                    root: lib_root,
+                    name: self.targets.library_name(&each, package),
+                },
+            ));
+        }
+        packages.members.push(WorkspacePackageMembership {
+            workspace: root.clone(),
+            package: member.clone(),
+        });
+        let shared = Shared {
+            directory: root_directory,
+            dependencies: match &root_manifest.workspace {
+                Section::Present(workspace) => &workspace.dependencies,
+                Section::Absent => &[],
+            },
+            patches: &root_manifest.patches,
+        };
+        for dependency in
+            self.dependencies
+                .declared_of(&directory, &each, shared, &mut looking.platforms)
+        {
+            packages
+                .dependencies
+                .push(dependency_of(member, dependency));
+        }
+    }
+    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
+        self.workspaces.candidates(supplied)
+    }
+    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement {
+        self.workspaces.settled(looking)
+    }
+
+    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
+        let start = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PackageReader.read)
+            )));
         let mut candidates: Vec<&RepoPath> = manifests
             .iter()
             .filter(|path| *self.paths.name_of(path).0 == *MANIFEST)
@@ -375,95 +446,8 @@ impl<
         packages.dependencies.sort();
         packages.dependencies.dedup();
         packages.refused.sort();
-        packages
-    }
-
-    /// Records targets, library, membership, and dependencies for one workspace `member`.
-    fn record_member(
-        &self,
-        looking: &mut Looking,
-        root: &RepoPath,
-        root_directory: &RepoPath,
-        root_manifest: &Manifest,
-        member: &RepoPath,
-        packages: &mut Packages,
-    ) {
-        let Ok(each) = self.workspaces.load(looking, member) else {
-            return;
-        };
-        let Section::Present(package) = &each.package else {
-            return;
-        };
-        let directory = self.paths.directory_of(member);
-        packages
-            .roots
-            .entry(directory.clone())
-            .or_default()
-            .extend(
-                self.targets
-                    .targets_of(&directory, &each, package, &mut looking.directories),
-            );
-        if let Some(lib_root) =
-            self.targets
-                .library_of(&directory, &each, package, &mut looking.directories)
-        {
-            drop(packages.libraries.insert(
-                member.clone(),
-                Library {
-                    root: lib_root,
-                    name: self.targets.library_name(&each, package),
-                },
-            ));
-        }
-        packages.members.push(WorkspacePackageMembership {
-            workspace: root.clone(),
-            package: member.clone(),
-        });
-        let shared = Shared {
-            directory: root_directory,
-            dependencies: match &root_manifest.workspace {
-                Section::Present(workspace) => &workspace.dependencies,
-                Section::Absent => &[],
-            },
-            patches: &root_manifest.patches,
-        };
-        for dependency in
-            self.dependencies
-                .declared_of(&directory, &each, shared, &mut looking.platforms)
-        {
-            packages
-                .dependencies
-                .push(dependency_of(member, dependency));
-        }
-    }
-    #[cfg(test)]
-    fn root_for(
-        &self,
-        looking: &mut Looking,
-        candidate: &RepoPath,
-        manifest: &Manifest,
-    ) -> Result<RepoPath, PackagesError> {
-        self.workspace_root(looking, candidate, manifest)
-    }
-
-    fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
-        self.workspaces.candidates(supplied)
-    }
-    fn settled(&self, looking: &Looking) -> crate::domain::paths::types::Settlement {
-        self.workspaces.settled(looking)
-    }
-
-    fn read(&self, manifests: &[RepoPath], looking: &mut Looking) -> Packages {
-        let start = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PackageReader.read)
-            )));
-        let answer = self.discover(manifests, looking);
         self.instruments.leave(start, &[]);
-        answer
+        packages
     }
 }
 

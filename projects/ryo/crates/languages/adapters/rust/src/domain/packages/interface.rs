@@ -12,11 +12,14 @@ use crate::domain::workspaces::types::Looking;
 /// Operations provided by the `packages` domain concept.
 pub(crate) trait Packages {
     /// The reader bound to the collaborators chosen for this provider.
-    type Reader<I: ryo_language::Instruments,
-    P: crate::domain::paths::interface::Paths,
-    W: crate::domain::workspaces::interface::Workspaces,
-    T: crate::domain::rust_targets::interface::DiscoverTargets,
-    D: crate::domain::dependencies::interface::ReadDeclarations>: ReadPackages;
+    type Reader<
+        I: ryo_language::Instruments,
+        P: crate::domain::paths::interface::Paths,
+        W: crate::domain::workspaces::interface::Workspaces,
+        T: crate::domain::rust_targets::interface::DiscoverTargets,
+        D: crate::domain::dependencies::interface::ReadDeclarations,
+    >: ReadPackages;
+
     /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
     fn named(
         &self,
@@ -94,9 +97,6 @@ pub(crate) trait ReadPackages {
         candidate: &RepoPath,
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
-    /// Discover all supplied packages and their workspace members.
-    #[must_use = "discarding the returned value drops computed data"]
-    fn discover(&self, manifests: &[RepoPath], looking: &mut Looking) -> super::types::Packages;
     /// Records targets, library, membership, and dependencies for one workspace `member`.
     fn record_member(
         &self,
@@ -107,15 +107,6 @@ pub(crate) trait ReadPackages {
         member: &RepoPath,
         packages: &mut super::types::Packages,
     );
-    /// The manifest of the workspace the package at `candidate` is in.
-    #[cfg(test)]
-    fn root_for(
-        &self,
-        looking: &mut Looking,
-        candidate: &RepoPath,
-        manifest: &Manifest,
-    ) -> Result<RepoPath, PackagesError>;
-
     /// Select supplied Cargo manifests in the caller's order.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
 

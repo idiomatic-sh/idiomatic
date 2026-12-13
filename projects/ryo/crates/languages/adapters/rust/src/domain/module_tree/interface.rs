@@ -43,14 +43,6 @@ pub(crate) trait BuildTree {
         module: &[ModuleSegment],
         base: &RepoPath,
     ) -> Placing;
-    /// The tree of the crate rooted at `root`, of the package in `package`, its module files found among `files`.
-    fn draw<'f>(
-        &self,
-        files: &BTreeSet<RepoPath>,
-        package: &RepoPath,
-        root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
-    ) -> super::types::ModuleTree;
     /// Follows every module `file` declares as module `module`, its children resolving under `base`. `active` is the chain of files
     /// being visited: a file declaring itself, directly or through `#[path]`, is a cycle; a file placed twice under different modules is not.
     fn visit<'f>(

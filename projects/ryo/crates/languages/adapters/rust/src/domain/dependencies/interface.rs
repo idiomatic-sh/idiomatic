@@ -12,9 +12,16 @@ use ryo_language::{Flag, NameText};
 /// Operations provided by the `dependencies` domain concept.
 pub(crate) trait Dependencies {
     /// The reader bound to the collaborators chosen for this provider.
-    type Reader<P: crate::domain::paths::interface::Paths, C: crate::domain::conditions::interface::Conditions>: ReadDeclarations;
+    type Reader<
+        P: crate::domain::paths::interface::Paths,
+        C: crate::domain::conditions::interface::Conditions,
+    >: ReadDeclarations;
+
     /// The batch operation bound to one worker.
-    type Batch<I:ryo_language::Instruments,T:crate::domain::rust_targets::interface::RustTargets>:Batch;
+    type Batch<
+        I: ryo_language::Instruments,
+        T: crate::domain::rust_targets::interface::RustTargets,
+    >: Batch;
 
     /// The version requirement as the manifest writes it, empty when it writes none.
     fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a>;

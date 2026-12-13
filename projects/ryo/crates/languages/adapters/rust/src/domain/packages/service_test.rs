@@ -139,7 +139,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
                 .load(looking, &path)
                 .unwrap_or_default();
             crate::package_reader(crate::fixtures::contract::QuietKit)
-                .root_for(looking, &path, &held)
+                .workspace_root(looking, &path, &held)
         })?;
         return Ok(Box::leak(root.0));
     }

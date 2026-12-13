@@ -314,39 +314,6 @@ impl<
         }
     }
 
-    /// The files a path written in a crate root of `role` names in the library of another package of the repository its package
-    /// depends on: the path's first segment is the name the package's code writes for that library, depended on as a kind the root may
-    /// name, and the rest is resolved from the library's crate root.
-    fn resolve_extern<'a>(
-        &self,
-        externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
-        role: TargetRole,
-        trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
-        written: &[ModuleSegment],
-    ) -> Option<&'a [RepoPath]> {
-        let (first, rest) = written.split_first()?;
-        // Cargo hands normal dependencies to every target but the build script, dev-dependencies to tests, benches and examples
-        // besides, and build-dependencies to the build script alone.
-        let library = externs?.get(first)?.iter().find(|each| {
-            matches!(
-                (role, each.kind),
-                (
-                    TargetRole::Ordinary | TargetRole::Test,
-                    ryo_language::DependencyKind::Normal
-                ) | (TargetRole::Test, ryo_language::DependencyKind::Dev)
-                    | (TargetRole::Build, ryo_language::DependencyKind::Build)
-            )
-        })?;
-        let tree = trees.get(&library.directory)?.iter().find(|tree| {
-            tree.modules
-                .get(&ModulePath::default())
-                .is_some_and(|roots| roots.contains(&library.root))
-        })?;
-        let mut from_root = Vec::with_capacity(written.len());
-        from_root.push(ModuleSegment(CRATE.into()));
-        from_root.extend(self.modules.exported(tree, rest).iter().cloned());
-        self.modules.resolve(tree, &[], &from_root)
-    }
     /// The dependencies of one file and whether it was analyzed. `files` are in the order of their places, and `facts` are the facts of
     /// each source file, by its place. A path resolves in the file's own crate first, then in the library of a package of the repository
     /// its package depends on (`externs`).
@@ -411,7 +378,12 @@ impl<
                 };
                 let segments = through_uses(&bindings, written);
                 let Some(targets) = self.modules.resolve(each, &current, &segments).or_else(|| {
-                    self.resolve_extern(externs.by_package.get(own), role, trees, &segments)
+                    let (first, rest) = segments.split_first()?;
+                    let tree = external_library(externs.by_package.get(own), role, trees, first)?;
+                    let mut from_root = Vec::with_capacity(segments.len());
+                    from_root.push(ModuleSegment(CRATE.into()));
+                    from_root.extend(self.modules.exported(tree, rest).iter().cloned());
+                    self.modules.resolve(tree, &[], &from_root)
                 }) else {
                     continue;
                 };
@@ -517,4 +489,31 @@ impl<
         self.instruments.leave(start, &[]);
         linked
     }
+}
+
+/// The external library tree made available by Cargo to a target of this role.
+fn external_library<'a>(
+    externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
+    role: TargetRole,
+    trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
+    first: &ModuleSegment,
+) -> Option<&'a ModuleTree> {
+    // Cargo hands normal dependencies to every target but the build script, dev-dependencies to tests, benches and examples
+    // besides, and build-dependencies to the build script alone.
+    let library = externs?.get(first)?.iter().find(|each| {
+        matches!(
+            (role, each.kind),
+            (
+                TargetRole::Ordinary | TargetRole::Test,
+                ryo_language::DependencyKind::Normal
+            ) | (TargetRole::Test, ryo_language::DependencyKind::Dev)
+                | (TargetRole::Build, ryo_language::DependencyKind::Build)
+        )
+    })?;
+    let tree = trees.get(&library.directory)?.iter().find(|tree| {
+        tree.modules
+            .get(&ModulePath::default())
+            .is_some_and(|roots| roots.contains(&library.root))
+    })?;
+    Some(tree)
 }

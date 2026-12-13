@@ -1,6 +1,5 @@
 //! Contract for the `links` domain concept.
 
-use super::types::{ExternCrate, TargetRole};
 use crate::domain::dependencies::interface::Batch;
 use crate::domain::fact_notes::interface::FactNotes;
 use crate::domain::module_tree::interface::{BuildTree, ModuleTree as ResolveModules};
@@ -20,13 +19,16 @@ use ryo_language::FilePath;
 /// Operations provided by the `links` domain concept.
 pub(crate) trait Links {
     /// The merger bound to the collaborators chosen for this provider.
-    type Merger<I: ryo_language::Instruments,
-    T: BuildTree,
-    N: FactNotes,
-    P: Paths,
-    D: Batch,
-    X: PackageIndex,
-    M: ResolveModules>: MergeLinks;
+    type Merger<
+        I: ryo_language::Instruments,
+        T: BuildTree,
+        N: FactNotes,
+        P: Paths,
+        D: Batch,
+        X: PackageIndex,
+        M: ResolveModules,
+    >: MergeLinks;
+
     /// The place of a file among the repository's, as the number the rows hold it by.
     fn file_id(&self, place: ListIndex) -> ryo_language::FileId;
 
@@ -77,16 +79,6 @@ pub(crate) trait MergeLinks {
         notes: Self::Notes,
         instruments: Self::Instruments,
     ) -> Self;
-    /// The files a path written in a crate root of `role` names in the library of another package of the repository its package
-    /// depends on: the path's first segment is the name the package's code writes for that library, depended on as a kind the root may
-    /// name, and the rest is resolved from the library's crate root.
-    fn resolve_extern<'a>(
-        &self,
-        externs: Option<&BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
-        role: TargetRole,
-        trees: &'a BTreeMap<RepoPath, Vec<ModuleTree>>,
-        written: &[ModuleSegment],
-    ) -> Option<&'a [RepoPath]>;
     /// The dependencies of one file and whether it was analyzed.
     fn examine(
         &self,
