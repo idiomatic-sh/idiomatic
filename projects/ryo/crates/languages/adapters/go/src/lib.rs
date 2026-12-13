@@ -131,16 +131,41 @@ where
     }
 }
 
-/// Builds the concrete Go project reader wired with its manifest reader and notes codec.
-fn build_project<I>(instruments: I) -> ProjectContract<impl ProjectPorts, I>
+/// The Go project implementation selected by this composition root.
+type GoProject<P, I> = ProjectContract<
+    P,
+    I,
+    domain::manifests::service::ManifestsService<I>,
+    domain::links::types::LinkResolver<I, LinksService>,
+    domain::modules::types::ModuleAssembler<I>,
+    ModulesService,
+    ryo_language::ProjectContextService,
+>;
+
+/// Compose the domain readers over the requested outbound ports.
+fn project_over<I, P>(instruments: I, ports: P) -> GoProject<P, I>
 where
     I: Instruments,
+    P: ProjectPorts,
 {
     ProjectContract::new(
         instruments.clone(),
         domain::manifests::service::ManifestsService::new(instruments.clone()),
         LinksService.resolver(instruments.clone()),
-        ModulesService.assembler(instruments.clone()),
+        ModulesService.assembler(instruments),
+        ModulesService,
+        ryo_language::ProjectContextService,
+        ports,
+    )
+}
+
+/// Builds the concrete Go project reader wired with its manifest reader and notes codec.
+fn build_project<I>(instruments: I) -> GoProject<impl ProjectPorts, I>
+where
+    I: Instruments,
+{
+    project_over(
+        instruments.clone(),
         GoProjectPorts {
             manifest: gomod(
                 instruments.clone(),

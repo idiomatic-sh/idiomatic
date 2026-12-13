@@ -50,13 +50,16 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
 }
 
 impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
+    type Resolver<I: ryo_language::Instruments> = LinkResolver<I, Self>;
 
     fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
     where
         I: ryo_language::Instruments,
     {
-        LinkResolver { instruments }
+        LinkResolver {
+            links: *self,
+            instruments,
+        }
     }
 
     fn file_id(&self, place: GoFileIndex) -> FileId {
@@ -161,7 +164,7 @@ impl Links for LinksService {
     }
 }
 
-impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
+impl<I: ryo_language::Instruments, L: Links> ResolveLinks for LinkResolver<I, L> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
         let start = self
             .instruments
@@ -172,13 +175,13 @@ impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
             )));
         let mut found = Linked::default();
         {
-            let layout = LinksService.layout_of(files, &modules);
+            let layout = self.links.layout_of(files, &modules);
             for (place, (file, note)) in files.iter().zip(notes).enumerate() {
                 let Some(note) = note else {
                     continue;
                 };
-                let source = LinksService.file_id(GoFileIndex(place));
-                let module = match LinksService.owner_of(&layout, directory(file)) {
+                let source = self.links.file_id(GoFileIndex(place));
+                let module = match self.links.owner_of(&layout, directory(file)) {
                     Owner::Module(module) => Some(module),
                     Owner::Refused(manifest) => {
                         found.unresolved.push(UnlinkedFile {
@@ -194,7 +197,7 @@ impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
                     continue;
                 };
                 for import in &note.imports {
-                    match LinksService.outcome(&layout, module, &import.path) {
+                    match self.links.outcome(&layout, module, &import.path) {
                         ImportOutcome::Files(targets) => {
                             found.dependencies.extend(
                                 targets

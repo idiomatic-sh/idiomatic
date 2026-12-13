@@ -3,21 +3,18 @@
 //! each declares, and answers every manifest relation of ryo's catalog for Go.
 
 use crate::domain::fact_notes::types::Note;
-use crate::domain::links::interface::ResolveLinks as _;
-use crate::domain::links::types::{LinkResolver, Linked};
+use crate::domain::links::interface::ResolveLinks;
+use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
 use crate::domain::manifests::collections::manifests::file_package::item::FilePackageItem;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use crate::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem;
 use crate::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem;
-use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
-use crate::domain::manifests::service::ManifestsService;
-use crate::domain::modules::interface::{AssembleModules as _, Modules as _};
-use crate::domain::modules::service::ModulesService;
+use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::modules::interface::{AssembleModules, Modules};
 use crate::domain::modules::types::{
-    GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, ModuleAssembler,
-    Reason as Said,
+    GoModules, Manifest, ManifestPath, ManifestRefusal, Manifestness, Reason as Said,
 };
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::notes::errors::NotesError;
@@ -26,9 +23,9 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files as _, FilesService,
     ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
-    PackageDependency, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
-    ProjectNamespaceMembership, ProjectRequest, Refused, Resolved, SourceDependency, SourcePath,
-    Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    PackageDependency, PrimaryFileRole, ProjectContext, ProjectError, ProjectNamespaceMembership,
+    ProjectRequest, Refused, Resolved, SourceDependency, SourcePath, Support, ToolMessage,
+    WorkspaceMember, absent, reads_manifests,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
@@ -46,36 +43,50 @@ pub(crate) trait ProjectPorts: Send + Sync {
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
 #[derive(Debug)]
-pub(crate) struct ProjectContract<P, I> {
+pub(crate) struct ProjectContract<P, I, D, L, A, M, C> {
     /// Source link demand and declared project basenames.
-    manifests: ManifestsService<I>,
+    manifests: D,
     /// Project link resolution over decoded notes.
-    links: LinkResolver<I>,
+    links: L,
     /// Assembly of ordered manifest lists.
-    assembler: ModuleAssembler<I>,
+    assembler: A,
+    /// Identify module and workspace paths.
+    modules: M,
+    /// Preserve the ordered receipt for observed entries.
+    context: C,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and per-file notes decoding.
     ports: P,
 }
 
-impl<P, I: ryo_language::Instruments> ProjectContract<P, I>
+impl<P, I, D, L, A, M, C> ProjectContract<P, I, D, L, A, M, C>
 where
     P: ProjectPorts,
+    I: ryo_language::Instruments,
+    D: Manifests + Send + Sync,
+    L: ResolveLinks + Send + Sync,
+    A: AssembleModules + Send + Sync,
+    M: Modules + Send + Sync,
+    C: ProjectContext + Send + Sync,
 {
     /// Builds `ProjectContract` over the injected `ports`.
     #[must_use = "returns the constructed Go ProjectContract"]
     pub(crate) const fn new(
         instruments: I,
-        manifests: ManifestsService<I>,
-        links: LinkResolver<I>,
-        assembler: ModuleAssembler<I>,
+        manifests: D,
+        links: L,
+        assembler: A,
+        modules: M,
+        context: C,
         ports: P,
     ) -> Self {
         Self {
             manifests,
             links,
             assembler,
+            modules,
+            context,
             instruments,
             ports,
         }
@@ -104,7 +115,7 @@ where
         let mut found = Vec::new();
         let mut refused = Vec::new();
         for manifest in request.manifests {
-            let kind = ModulesService.manifestness_of(&manifest.path);
+            let kind = self.modules.manifestness_of(&manifest.path);
             if kind == Manifestness::Other {
                 continue;
             }
@@ -124,9 +135,15 @@ where
     }
 }
 
-impl<P, I: ryo_language::Instruments> ProjectUseCase for ProjectContract<P, I>
+impl<P, I, D, L, A, M, C> ProjectUseCase for ProjectContract<P, I, D, L, A, M, C>
 where
     P: ProjectPorts,
+    I: ryo_language::Instruments,
+    D: Manifests + Send + Sync,
+    L: ResolveLinks + Send + Sync,
+    A: AssembleModules + Send + Sync,
+    M: Modules + Send + Sync,
+    C: ProjectContext + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
@@ -177,7 +194,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(request.observed_entries),
+            observed_entries: self.context.receipt(request.observed_entries),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -252,10 +269,16 @@ where
 /// Compile each manifest dispatch against the Go project model.
 pub(crate) struct GoManifests;
 
-impl<P, I> ryo_language::ManifestPlan<ProjectContract<P, I>> for GoManifests
+impl<P, I, D, L, A, M, C> ryo_language::ManifestPlan<ProjectContract<P, I, D, L, A, M, C>>
+    for GoManifests
 where
     P: ProjectPorts,
     I: ryo_language::Instruments,
+    D: Manifests + Send + Sync,
+    L: ResolveLinks + Send + Sync,
+    A: AssembleModules + Send + Sync,
+    M: Modules + Send + Sync,
+    C: ProjectContext + Send + Sync,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

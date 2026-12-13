@@ -106,7 +106,9 @@ pub(crate) struct Rest<'a>(pub &'a str);
 
 /// Resolves all imports in one project with the provider's measuring kit.
 #[derive(Debug)]
-pub(crate) struct LinkResolver<I> {
+pub(crate) struct LinkResolver<I, L> {
+    /// Package lookup and ownership rules chosen at provider construction.
+    pub(super) links: L,
     /// Instruments supplied by the composition root.
     pub(crate) instruments: I,
 }

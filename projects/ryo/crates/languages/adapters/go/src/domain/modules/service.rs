@@ -52,13 +52,6 @@ fn causes_of(modules: &GoModules) -> Vec<Cause> {
         .collect()
 }
 
-/// The module whose manifest is in `directory`.
-fn module_in<'a>(modules: &'a GoModules, directory: Directory<'_>) -> Option<&'a Manifest> {
-    modules.manifests.iter().find(|each| {
-        each.declared.module.is_some() && ModulesService.directory_of(&each.manifest) == directory
-    })
-}
-
 /// The words of the `go.mod` element at `at`, in order: its children that are words.
 fn words<'a>(
     tree: &'a WalkedTree<'_, impl ryo_language::Instruments>,
@@ -67,18 +60,30 @@ fn words<'a>(
     children(tree, at).filter(move |each| kind(tree, *each) == Kind::Extra(Extra::ModWord))
 }
 
-/// Whether the `go.mod` element at `at` starts with the verb that requires a module.
-fn verb_of(tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Verb {
-    if words(tree, at)
-        .next()
-        .is_some_and(|verb| ModulesService.word_text(tree, verb).0 == REQUIRE_VERB)
-    {
-        Verb::Require
-    } else {
-        Verb::Other
+impl ModulesService {
+    /// The module whose manifest is in `directory`.
+    fn module_in<'a>(
+        self,
+        modules: &'a GoModules,
+        directory: Directory<'_>,
+    ) -> Option<&'a Manifest> {
+        modules.manifests.iter().find(|each| {
+            each.declared.module.is_some() && self.directory_of(&each.manifest) == directory
+        })
+    }
+
+    /// Whether the `go.mod` element at `at` starts with the verb that requires a module.
+    fn verb_of(self, tree: &WalkedTree<'_, impl ryo_language::Instruments>, at: Position) -> Verb {
+        if words(tree, at)
+            .next()
+            .is_some_and(|verb| self.word_text(tree, verb).0 == REQUIRE_VERB)
+        {
+            Verb::Require
+        } else {
+            Verb::Other
+        }
     }
 }
-
 impl Modules for ModulesService {
     fn manifestness_of(&self, path: &FilePath) -> Manifestness {
         match path.as_ref().rsplit(SEPARATOR).next() {
@@ -186,7 +191,7 @@ impl Modules for ModulesService {
                     .and_then(|each| {
                         self.resolve(self.directory_of(&manifest.manifest), Relative(&each.to.0))
                     })
-                    .and_then(|directory| module_in(modules, Directory(&directory.0)));
+                    .and_then(|directory| self.module_in(modules, Directory(&directory.0)));
                 let named = modules.manifests.iter().find(|each| {
                     each.declared.module.as_ref() == Some(&requirement.path)
                         && each.manifest != manifest.manifest
@@ -239,7 +244,7 @@ impl Modules for ModulesService {
             for used in &workspace.declared.uses {
                 if let Some(member) = self
                     .resolve(self.directory_of(&workspace.manifest), Relative(&used.0))
-                    .and_then(|directory| module_in(modules, Directory(&directory.0)))
+                    .and_then(|directory| self.module_in(modules, Directory(&directory.0)))
                     && let (Some(workspace), Some(module)) = (
                         self.file_of(files, &workspace.manifest),
                         self.file_of(files, &member.manifest),
@@ -261,7 +266,7 @@ impl Modules for ModulesService {
             let path = ManifestPath(file.as_ref().into());
             let mut directory = self.directory_of(&path);
             let owner = loop {
-                if let Some(module) = module_in(modules, directory) {
+                if let Some(module) = self.module_in(modules, directory) {
                     break Some(module);
                 }
                 if directory.0.is_empty() {
@@ -309,10 +314,10 @@ impl Modules for ModulesService {
         }
         let owner = parent(tree, at);
         let in_block = kind(tree, owner) == Kind::Extra(Extra::ModLineBlock);
-        if in_block && verb_of(tree, owner) != Verb::Require {
+        if in_block && self.verb_of(tree, owner) != Verb::Require {
             return None;
         }
-        if !in_block && verb_of(tree, at) != Verb::Require {
+        if !in_block && self.verb_of(tree, at) != Verb::Require {
             return None;
         }
         let skipped = usize::from(!in_block);
@@ -323,7 +328,7 @@ impl Modules for ModulesService {
             .take_while(|each| *each != at)
             .filter(|each| {
                 kind(tree, *each) == Kind::Extra(Extra::ModLine)
-                    && (in_block || verb_of(tree, *each) == Verb::Require)
+                    && (in_block || self.verb_of(tree, *each) == Verb::Require)
             })
             .count();
         Some(RequiredLine {
@@ -345,7 +350,9 @@ impl Modules for ModulesService {
                 kind: MappingKind::Implicit,
                 owner: at,
             })
-        } else if found == Kind::Extra(Extra::ModLineBlock) && verb_of(tree, at) == Verb::Require {
+        } else if found == Kind::Extra(Extra::ModLineBlock)
+            && self.verb_of(tree, at) == Verb::Require
+        {
             Some(ModuleMapping {
                 kind: MappingKind::Standard,
                 owner: parent(tree, at),
