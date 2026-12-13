@@ -1,7 +1,7 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
 
 use super::concepts::clauses::interface::Clauses;
-use super::concepts::clauses::service::{bind_clause_atoms, run_contents_pass_unmeasured};
+use super::concepts::clauses::service::bind_clause_atoms;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::service::WitnessCompiler;
 use super::concepts::compile::types::{
@@ -625,18 +625,5 @@ impl Screens {
     #[must_use = "Read the certified_roots count into owner preparation bound_proofs counters."]
     pub fn certified_roots(&self) -> Count {
         Count::from(self.program.exact.len())
-    }
-
-    /// Runs the built-in contents pass directly so external `Clauses` strategies can delegate to it.
-    pub fn contents<F>(
-        &self,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
-        run_contents_pass_unmeasured(self, bindings, file, scratch, verdicts);
     }
 }

@@ -356,7 +356,7 @@ where
 /// Evaluates `ScreenNeed::FactColumnMatches` via `any_word` first, caching distinct words per
 /// `(slot, column)` across rules in the same file.
 #[must_use = "Inspect NeedMemoAnswer to decide whether any fact column cell matches."]
-pub(crate) fn eval_fact_column_need<F>(
+fn eval_fact_column_need<F>(
     program: &WitnessProgram,
     slot: FactSlot,
     column: ColumnNumber,
@@ -436,36 +436,6 @@ impl<I: instrumentation::Instruments> FactWordProbe<I> {
     }
 }
 
-/// Direct matching for the unmeasured witness pass.
-#[derive(Clone, Copy, Debug)]
-pub struct DirectFactWords;
-
-impl MatchFactWords for DirectFactWords {
-    /// Search one column, using distinct words cached from prior predicates when available.
-    fn evaluate<F>(
-        &self,
-        program: &WitnessProgram,
-        slot: FactSlot,
-        column: ColumnNumber,
-        check: PatternCheck,
-        file: &F,
-        eval: &mut WitnessEvalState,
-    ) -> NeedMemoAnswer
-    where
-        F: ScreenFile,
-    {
-        eval_fact_column_need(
-            program,
-            slot,
-            column,
-            check.slot,
-            check.polarity,
-            file,
-            eval,
-        )
-    }
-}
-
 impl<I> MatchFactWords for FactWordProbe<I>
 where
     I: instrumentation::Instruments,
@@ -484,7 +454,15 @@ where
         F: ScreenFile,
     {
         let start = self.instruments.enter(ScreenPoint::ChecksFactWords.into());
-        let answer = DirectFactWords.evaluate(program, slot, column, check, file, eval);
+        let answer = eval_fact_column_need(
+            program,
+            slot,
+            column,
+            check.slot,
+            check.polarity,
+            file,
+            eval,
+        );
         // Count the surviving predicate here, before independent domain checks can reject it.
         self.instruments.leave(
             start,

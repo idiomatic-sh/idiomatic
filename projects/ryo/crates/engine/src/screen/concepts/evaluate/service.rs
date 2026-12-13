@@ -28,11 +28,9 @@ use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet;
 use crate::screen::concepts::probe::service::{
     CompiledWordMatcher, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
-    eval_syntax_matches, evaluate_binding_guard, for_each_position, match_compiled_word_in_cache,
-    probe_fact_exists,
+    eval_syntax_matches, for_each_position, match_compiled_word_in_cache, probe_fact_exists,
 };
 use crate::screen::concepts::probe::types::PatternCheck;
-use crate::screen::concepts::probe::types::{GuardContext, GuardDecision};
 use crate::screen::concepts::tag_probe::interface::TagProbe;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch;
 use crate::screen::interface::ScreenFile;
@@ -1343,7 +1341,7 @@ struct UncutRootOutcome {
 
 /// Recursively evaluate live roots using the column matcher bound at construction.
 #[derive(Clone, Debug)]
-pub struct WitnessEvaluator<M> {
+pub(super) struct WitnessEvaluator<M> {
     /// Evaluates word predicates on demand after checking the need cache.
     words: M,
 }
@@ -1463,9 +1461,8 @@ impl<M: MatchFactWords> EvaluateNeed for WitnessEvaluator<M> {
 }
 
 impl<M> WitnessEvaluator<M> {
-    /// Bind a direct or recorded column matcher for the entire checks pass.
-    #[must_use = "Bind this evaluator to an unmeasured witness pass."]
-    pub const fn new(words: M) -> Self {
+    /// Bind a column matcher for the entire checks pass.
+    pub(super) const fn new(words: M) -> Self {
         Self { words }
     }
 
@@ -1626,63 +1623,6 @@ impl<M> WitnessEvaluator<M> {
                 Presence::Absent
             },
             alive_roots: Count::from(alive_roots),
-        }
-    }
-}
-
-impl<M: MatchFactWords + Send + Sync> WitnessRun for WitnessEvaluator<M> {
-    /// Executes the unmeasured post-fill checks pass with the bound word matcher.
-    fn checks<F>(
-        &self,
-        screens: &Screens,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
-        reset_checks_scratch(screens, scratch);
-
-        for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
-            let partials_cow = file.read_in_part();
-            let guard_ctx = GuardContext {
-                partials: partials_cow.as_ref(),
-                parse: file.parse(),
-            };
-            let plan = match evaluate_binding_guard(screens, binding, *verdict, &guard_ctx, scratch)
-            {
-                GuardDecision::Resolved(resolved) => {
-                    *verdict = resolved;
-                    continue;
-                }
-                GuardDecision::Evaluate(plan) => plan,
-            };
-            let prev_pairs = usize::from(scratch.eval.distinct_pairs);
-            scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
-
-            if usize::from(plan.crossing_count) > 0_usize {
-                let outcome = self.evaluate_cut_binding(screens, binding, plan, file, scratch);
-                *verdict = outcome.verdict;
-                continue;
-            }
-            let outcome = self.evaluate_uncut_roots(screens, plan, file, scratch);
-            if outcome.all_empty == Presence::Present {
-                *verdict = if plan.has_late_reads == Presence::Present {
-                    Verdict::DeferredEmpty
-                } else {
-                    Verdict::Skip
-                };
-                continue;
-            }
-            if exact_preconditions_met(plan, file) == Presence::Present
-                && self.certify_exact_nodes(screens, binding, plan, file, scratch)
-                    == Presence::Present
-            {
-                *verdict = Verdict::ExactCandidate;
-            } else {
-                *verdict = Verdict::Run;
-            }
         }
     }
 }

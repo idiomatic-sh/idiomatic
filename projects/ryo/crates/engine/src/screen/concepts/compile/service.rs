@@ -667,7 +667,7 @@ struct SplitBindingInput<'a> {
 pub(crate) struct WitnessCompiler<C, A, Desc, I> {
     /// Owned pattern compiler and shared pattern memo.
     patterns: PatternCompiler<C, I>,
-    /// Owned catalog-backed provenance analyzer.
+    /// Provenance analysis selected by the screen composition root.
     exact: A,
     /// Owned relation description lookup.
     description: Desc,
