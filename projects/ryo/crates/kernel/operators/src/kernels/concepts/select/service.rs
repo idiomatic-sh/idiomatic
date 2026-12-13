@@ -4,10 +4,9 @@ use crate::operator_catalog::collections::operators::select::types::{
     ProjectedColumn, SelectArguments, Selection,
 };
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    PredicateFacts, SeedBinding as _,
-};
+use crate::operator_catalog::concepts::seed_binding::interface::SeedBinding as _;
 use crate::operator_catalog::concepts::select_execution::types::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;

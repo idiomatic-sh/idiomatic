@@ -45,11 +45,10 @@ use crate::operator_catalog::concepts::arguments::types::ProbeMark;
 use crate::operator_catalog::concepts::columns::interface::RowWrite as _;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::read_columns::interface::ReadColumns;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    CandidateRows as _, SelectExecution,
-};
+use crate::operator_catalog::concepts::select_execution::interface::CandidateRows as _;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecution;
 use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;

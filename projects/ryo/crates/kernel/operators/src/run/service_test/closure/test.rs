@@ -54,7 +54,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     use crate::kernels::concepts::traversal::service::{graph_fault, index_reachable};
     use crate::kernels::schema::{Endpoints, GraphScratch};
     use crate::kernels::service::KernelsService;
-    use crate::operator_catalog::concepts::select_execution::interface::SeedBinding as _;
+    use crate::operator_catalog::concepts::seed_binding::interface::SeedBinding as _;
     use crate::test_tables::{PORTS, PortCall, Store};
     use ryo_table::Tables as _;
     let mut work = joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;

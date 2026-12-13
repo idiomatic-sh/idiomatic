@@ -2,7 +2,7 @@
 //! syntax-filtered producers run before unfiltered trees, heavy traversals, or unfilled relations.
 
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{

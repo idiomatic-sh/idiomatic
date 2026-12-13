@@ -12,8 +12,8 @@ use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::arguments::types::ProbeMark;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::select_execution::types::{
     Fallibility, PairDirection, SourceMask,
 };

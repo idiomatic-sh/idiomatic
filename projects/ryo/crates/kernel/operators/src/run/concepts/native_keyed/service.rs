@@ -2,8 +2,8 @@
 use super::schema::{BucketedReader, BucketedScan};
 use crate::compare::types::Comparator;
 use crate::compare::types::Scalar;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::Producer;

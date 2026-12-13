@@ -1,7 +1,7 @@
 //! Static per-file key-uniqueness and join-witness analysis for `Select` multiplicity elision.
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
-use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::demands::service::plan_index;

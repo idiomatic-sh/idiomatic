@@ -1,7 +1,6 @@
 //! Verify select shape derivation, candidate scanning, and seed projection matching.
-use super::interface::{
-    CandidateRows as _, ProjectionShape as _, SeedBinding as _, SelectExecution as _,
-};
+use super::interface::CandidateRows as _;
+use super::interface::SelectExecution as _;
 use super::service::open_candidates;
 use crate::compare::service::CompareService;
 use crate::compare::types::{
@@ -11,6 +10,8 @@ use crate::kernels::concepts::binding::interface::KernelPrepare as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::service::KernelsService;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, SelectArguments};
+use crate::operator_catalog::concepts::projection_shape::interface::ProjectionShape as _;
+use crate::operator_catalog::concepts::seed_binding::interface::SeedBinding as _;
 use crate::operator_catalog::types::{
     CountMark, OperatorCall, ProbeMark, RowCondition, SelectSource, SelectedColumns,
 };
@@ -234,6 +235,11 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
 struct UnavailableScan;
 
 impl super::interface::SelectExecution for UnavailableScan {
+    type Scan<'a, S>
+        = super::types::CandidateScan<'a, S>
+    where
+        S: ryo_table::TableRead + 'a;
+
     fn plan_candidates(
         &self,
         condition: &crate::compare::types::Scalar,

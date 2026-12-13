@@ -2,9 +2,8 @@
 use super::types::{SelectArguments, Selection};
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::arguments::types::StepInputs;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    PredicateFacts as _, ProjectionShape as _,
-};
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::projection_shape::interface::ProjectionShape as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{ColumnNumber, Shape};
 

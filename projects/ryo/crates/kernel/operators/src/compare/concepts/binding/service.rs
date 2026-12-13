@@ -5,7 +5,7 @@ use crate::compare::service::ScalarFunctions;
 use crate::compare::types::{
     ExpressionColumn, LiteralText, PlanConstant, PlanExpression, Scalar, SourceAlias,
 };
-use crate::operator_catalog::concepts::select_execution::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::Intern;
 use ryo_table::{CellKind, Shape};

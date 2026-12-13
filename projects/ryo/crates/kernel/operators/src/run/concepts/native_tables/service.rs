@@ -1,8 +1,7 @@
 //! Read a projected relation directly from the current file's native syntax data.
 use super::schema::Projection;
-use crate::operator_catalog::concepts::select_execution::interface::{
-    PredicateFacts as _, SymbolConstraints as _,
-};
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts as _;
+use crate::operator_catalog::concepts::symbol_constraints::interface::SymbolConstraints as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::TreeForm;
 use crate::run::concepts::resources::interface::Resources;

@@ -1,8 +1,7 @@
 // ignore: idiomatic.arch/file-length - select_execution::service holds candidate planning, postings/pair/cartesian scanners, and projection shape binding as one cohesive select-planning module
 //! Bind projected shapes, scan candidate rows, and recognize closure-seeded selects.
-use super::interface::{
-    CandidateRows, PredicateFacts, ProjectionShape, SeedBinding, SelectExecution, SymbolConstraints,
-};
+use super::interface::CandidateRows;
+use super::interface::SelectExecution;
 use super::types::{
     CandidateScan, ColumnWordsMatch, Fallibility, KeyPriority, PairDirection, ProbeMode, ScanPhase,
     ScoredCandidate, SeedProjection, SourceMask,
@@ -16,6 +15,10 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::operator_catalog::concepts::arguments::types::{CountMark, ProbeMark, SelectedColumns};
 use crate::operator_catalog::concepts::column_field::interface::ColumnField as _;
+use crate::operator_catalog::concepts::predicate_facts::interface::PredicateFacts;
+use crate::operator_catalog::concepts::projection_shape::interface::ProjectionShape;
+use crate::operator_catalog::concepts::seed_binding::interface::SeedBinding;
+use crate::operator_catalog::concepts::symbol_constraints::interface::SymbolConstraints;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{
     CellKind, ColumnNumber, ColumnRead as _, Count, RowCount, RowHit, RowNumber, Shape, TableRead,
@@ -1323,6 +1326,11 @@ impl<I: instrumentation::Instruments> SelectExecutionService<I> {
 }
 
 impl<I: instrumentation::Instruments> SelectExecution for SelectExecutionService<I> {
+    type Scan<'a, S>
+        = CandidateScan<'a, S>
+    where
+        S: TableRead + 'a;
+
     fn plan_candidates(&self, condition: &Scalar, sources: Count) -> Candidates {
         let kit = &self.instruments;
         let point = concat!(module_path!(), stringify!(::plan_candidates)).into();
@@ -1435,12 +1443,15 @@ impl PredicateFacts for Scalar {
     fn fallibility(&self) -> Fallibility {
         has_fallible(self)
     }
-    fn single_source_candidate(&self, source: crate::SourceOrdinal) -> Option<ScoredCandidate> {
+    fn single_source_candidate(
+        &self,
+        source: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
+    ) -> Option<ScoredCandidate> {
         single_source_candidate(self, source)
     }
     fn column_symbol_constraint(
         &self,
-        source_ordinal: crate::SourceOrdinal,
+        source_ordinal: crate::operator_catalog::concepts::tokens::types::SourceOrdinal,
         column: ColumnNumber,
     ) -> ColumnWordsMatch {
         let mut scratch = Vec::new();
