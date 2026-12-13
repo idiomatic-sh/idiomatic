@@ -1,5 +1,12 @@
 //! Select parsed annotation expressions using lexical typing context, never lint rules.
-//! Historical writer point identifiers are fixed for replay compatibility.
+
+/// Stable replay identifier retained when the writer moved into the service.
+const POINT_EMBEDDED_ROWS: &str = concat!(
+    module_path!(),
+    stringify!(::),
+    stringify!(EmbeddedExpressionWriter.embedded_rows)
+);
+
 use super::constants::{
     ANNOTATED, CAST, LITERAL, NEW_TYPE, TYPE_ALIAS, TYPE_VAR, TYPING, TYPING_EXTENSIONS,
 };
@@ -249,11 +256,7 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeIdentity, W: ModelNames>
         type Row = <ryo_language::EmbeddedExpression as ryo_language::RelationsItem>::Row;
         let mark = self
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(EmbeddedExpressionWriter.embedded_rows)
-            )));
+            .enter(ryo_language::PointName::from(POINT_EMBEDDED_ROWS));
         let segments = syntax.tree.segments;
         for segment in segments {
             let span = (syntax.table).span_of(segment.root);

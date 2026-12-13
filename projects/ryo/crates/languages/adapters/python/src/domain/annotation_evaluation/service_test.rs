@@ -141,7 +141,10 @@ const CHECKS: &[Case<fn(), (), ()>] = &[Case {
 fn module_flag_metadata() {
     use crate::domain::nodes::types::Node;
     use crate::domain::syntax::{
-        constants::MODULE_FUTURE_ANNOTATIONS,
+        constants::{
+            MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
+            MODULE_FUTURE_ANNOTATIONS_ENABLED,
+        },
         service::{kind_bits, kinds},
         types::Kind,
     };
@@ -152,8 +155,11 @@ fn module_flag_metadata() {
     for (property, expected) in [
         (None, None),
         (Some("mistyped"), None),
-        (Some("enabled"), Some(Flag::Raised)),
-        (Some("disabled"), Some(Flag::Lowered)),
+        (Some(MODULE_FUTURE_ANNOTATIONS_ENABLED), Some(Flag::Raised)),
+        (
+            Some(MODULE_FUTURE_ANNOTATIONS_DISABLED),
+            Some(Flag::Lowered),
+        ),
     ] {
         let mut table = ryo_language::FileTreeFactory::new(QuietKit).empty();
         let mut tree = ryo_language::writer(&mut table, Count::from(kinds().count()));

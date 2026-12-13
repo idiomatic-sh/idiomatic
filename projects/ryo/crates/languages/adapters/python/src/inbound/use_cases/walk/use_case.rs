@@ -101,7 +101,7 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, W, J> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, Q, J> {
     /// Catalog dispatch bound to the worker's recording kit.
     pub(crate) fills: D,
     /// Lazy semantic stages selected by the provider.
@@ -112,8 +112,6 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, W, 
     pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
     /// Expression child selection.
     pub(crate) children: <PythonSemantics as SemanticProvider<I>>::Children,
-    /// Fixed relation labels.
-    pub(crate) names: W,
     /// Unknown syntax values.
     pub(crate) unresolved: <PythonSemantics as SemanticProvider<I>>::Unresolved,
     /// Lexical tree navigation.
@@ -129,7 +127,7 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E, W, 
     /// Identifier writer.
     pub(crate) identifiers: <PythonSemantics as SemanticProvider<I>>::Identifiers,
     /// Format specification projection.
-    pub(crate) format_spec: <PythonSemantics as SemanticProvider<I>>::FormatSpec,
+    pub(crate) format_spec: Q,
     /// Numeric literal writer.
     pub(crate) numbers: <PythonSemantics as SemanticProvider<I>>::Numbers,
     /// Bound literals reader.
@@ -290,10 +288,10 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J> WalkUseCase
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J> WalkUseCase
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
 where
-    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
@@ -587,10 +585,10 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J>
-    PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>
+    PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
 where
-    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing

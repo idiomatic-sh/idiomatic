@@ -1,6 +1,6 @@
 //! Unit tests for the `keyed_rows` service.
 
-use super::interface::KeyedRows as _;
+use super::interface::ReadKeys as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_names::interface::{FindName, InternNames, ModelNames};
 use crate::domain::model_names::service::ModelNamesService;
@@ -362,6 +362,8 @@ fn check_selected_projection_names() {
     )
     .expect("linked Python provider");
     for (relation, label) in [
+        (Relation::FormatSpecification, "brace-string"),
+        (Relation::FormatSpecification, "fstring"),
         (Relation::FormatParse, "decoded-string"),
         (Relation::FormatField, "positional"),
         (Relation::RawFormatField, "positional"),
@@ -378,7 +380,7 @@ fn check_selected_projection_names() {
             &language,
             QuietKit,
             ryo_language::SourcePath::from("input.py"),
-            SampleText("from __future__ import annotations\nx: 'Widget'\nname = '%s' % value\ndef show(value: int): pass\n"),
+            SampleText("from __future__ import annotations\nx: 'Widget'\nname = '%s' % value\ns = '{:>4}'.format(x)\nt = f'{x:>6}'\ndef show(value: int): pass\n"),
             relation,
         )
         .expect("syntax rows");
@@ -427,9 +429,16 @@ fn annotation_cells() {
         let host = CellWord::from(u64::from(CellsService.node_id(file.file_id, segment.host)));
         let mut words = crate::fixtures::walking::walk_words(&walk).expect("fixed vocabulary");
         let before = file.built;
-        for (relation, expected) in [
-            (Relation::EmbeddedExpression, [root, host]),
-            (Relation::AnnotationEvaluation, [host, host]),
+        // The native annotation comprises the string, its literal part and its physical token.
+        let native = [3_u32, 4, 8].map(|id| {
+            CellWord::from(u64::from(
+                CellsService.node_id(file.file_id, Position::from(id)),
+            ))
+        });
+        assert_eq!(native.first(), Some(&host));
+        for (relation, ids, roots) in [
+            (Relation::EmbeddedExpression, &[root][..], &[host][..]),
+            (Relation::AnnotationEvaluation, &native[..], &[host; 3][..]),
         ] {
             let mut sink = ColumnSink::default();
             let answer = WalkFiles::new(&walk, &QuietKit).file_source(file).fill(
@@ -442,8 +451,8 @@ fn annotation_cells() {
             let [first, second, ..] = sink.columns.as_slice() else {
                 panic!("missing identity columns")
             };
-            assert_eq!(first.as_slice(), &expected[..1], "{relation:?}");
-            assert_eq!(second.as_slice(), &expected[1..], "{relation:?}");
+            assert_eq!(first.as_slice(), ids, "{relation:?}");
+            assert_eq!(second.as_slice(), roots, "{relation:?}");
             assert_eq!(file.built, before);
         }
     });

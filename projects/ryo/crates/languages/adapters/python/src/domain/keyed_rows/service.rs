@@ -9,7 +9,7 @@ use crate::domain::binding_facts::interface::BindingFacts;
 use crate::domain::layout_facts::interface::LayoutFacts;
 use crate::domain::lexical_facts::interface::LexicalFacts;
 use crate::domain::model_flow::interface::FlowIndex as _;
-use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::interface::{FindName, ModelNames};
 use crate::domain::node::interface::NodeIdentity;
 use crate::domain::semantic_syntax::interface::WriteSemanticSyntax;
 
@@ -91,7 +91,20 @@ impl<
             instruments,
         }
     }
+}
 
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    B: BindingFacts,
+    N: FindName,
+    T: NodeIdentity,
+    D,
+    L,
+    E,
+    I: ryo_language::Instruments,
+> KeyedRowsService<V, F, B, N, T, D, L, E, I>
+{
     /// The node of the file's own tree a key cell names, by its place; none for a cell that names no node of it. The relations
     /// that state the file's own names have no row on a node of an embedded expression.
     fn own_place(
@@ -115,6 +128,20 @@ impl<
     E: WriteSemanticSyntax,
     I: ryo_language::Instruments,
 > KeyedRows for KeyedRowsService<V, F, B, N, T, D, L, E, I>
+{
+}
+
+impl<
+    V: crate::domain::model_view::interface::ReadModel,
+    F: LexicalFacts,
+    B: BindingFacts,
+    N: FindName,
+    T: NodeIdentity,
+    D,
+    L,
+    E,
+    I: ryo_language::Instruments,
+> super::interface::ReadKeys for KeyedRowsService<V, F, B, N, T, D, L, E, I>
 {
     fn scope_rows_of<K>(
         &self,

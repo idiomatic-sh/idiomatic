@@ -94,11 +94,6 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
     type Indexer: crate::domain::node::interface::IndexAst + Send + Sync + 'static;
     /// File identifier projection.
     type Identifiers: crate::domain::node::interface::WriteNode + Send + Sync + 'static;
-    /// Format specification projection.
-    type FormatSpec: crate::domain::standard_format_spec::interface::StandardFormatSpec
-        + Send
-        + Sync
-        + 'static;
     /// Worker for numeric literals.
     type Numbers: crate::domain::numeric_literals::interface::NumericLiterals
         + Send

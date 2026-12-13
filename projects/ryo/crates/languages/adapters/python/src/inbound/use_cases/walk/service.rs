@@ -3,6 +3,7 @@
 
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::indent_region::constants::INDENT_REGION;
+use crate::domain::keyed_rows::interface::ReadNames;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
@@ -384,11 +385,11 @@ fn vocabulary_of(
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
 where
-    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
@@ -396,6 +397,7 @@ where
         + Sync
         + 'static,
     P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
+    D::Readers: ReadNames,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -421,10 +423,10 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P, C, E, W, J> Fillers
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, W, J>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E, Q, J> Fillers
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E, Q, J>>
 where
-    W: crate::domain::model_names::interface::ModelNames + Send + Sync + 'static,
+    Q: crate::domain::standard_format_spec::interface::StandardFormatSpec + Send + Sync + 'static,
     J: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static,
     C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
     E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
@@ -432,6 +434,7 @@ where
         + Sync
         + 'static,
     P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
+    D::Readers: ReadNames,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -471,7 +474,7 @@ where
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
-                names: &self.ports.names,
+                names: self.ports.fills.readers().names(),
             }
             .fill_parse(target, words, rows);
         });
@@ -491,7 +494,7 @@ where
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
-                names: &self.ports.names,
+                names: self.ports.fills.readers().names(),
             }
             .fill_field(target, words, rows);
         });
@@ -544,7 +547,7 @@ where
         rows: &mut impl Rows<<ryo_language::FormatSpecification as RelationsItem>::Row>,
     ) -> Fill {
         let reader = FormatSpecificationReader {
-            names: &self.ports.names,
+            names: self.ports.fills.readers().names(),
             port: &self.ports.brace_format,
             writer: &self.ports.format_spec,
         };
@@ -588,7 +591,7 @@ where
                 port,
                 literals: target.literals,
                 nodes: target.nodes,
-                names: &self.ports.names,
+                names: self.ports.fills.readers().names(),
             }
             .fill_segment(target, words, demand, rows)
         })
@@ -602,7 +605,7 @@ where
         rows: &mut impl Rows<<ryo_language::RawFormatField as RelationsItem>::Row>,
     ) -> Fill {
         let reader = RawFieldReader {
-            names: &self.ports.names,
+            names: self.ports.fills.readers().names(),
             policy: &self.ports.raw_format,
             port: &self.ports.format_syntax,
         };

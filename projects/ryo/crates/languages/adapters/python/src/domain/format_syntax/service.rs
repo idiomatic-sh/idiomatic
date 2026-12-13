@@ -1,5 +1,18 @@
 //! Grammar vocabulary and whole-file projection of decoded percent-format outcomes.
-//! Historical writer point identifiers are fixed for replay compatibility.
+
+/// Stable replay identifier retained when the writer moved into the service.
+const POINT_PARSE_ROWS: &str = concat!(
+    module_path!(),
+    stringify!(::),
+    stringify!(PercentWriter.parse_rows)
+);
+/// Stable replay identifier retained when the writer moved into the service.
+const POINT_FIELD_ROWS: &str = concat!(
+    module_path!(),
+    stringify!(::),
+    stringify!(PercentWriter.field_rows)
+);
+
 use super::constants::INCOMPLETE;
 use super::constants::{
     DECODED_PERCENT_STRING, DOT_QUANTITY, FIXED_QUANTITY, INCOMPLETE_FORMAT, MAPPING, NO_CHARACTER,
@@ -158,11 +171,7 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
     ) {
         let mark = self
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PercentWriter.parse_rows)
-            )));
+            .enter(ryo_language::PointName::from(POINT_PARSE_ROWS));
         let mut whole = read_whole(syntax);
         for PercentOutcome { id, parsed } in outcomes {
             let parsed = parsed.as_ref();
@@ -229,11 +238,7 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
     ) {
         let mark = self
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(PercentWriter.field_rows)
-            )));
+            .enter(ryo_language::PointName::from(POINT_FIELD_ROWS));
         let mut whole = read_whole(syntax);
         for PercentOutcome { id, parsed } in outcomes {
             let parsed = parsed.as_ref();

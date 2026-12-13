@@ -1,5 +1,12 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
-//! The `RawFieldWriter` point is a stable replay identifier.
+
+/// Stable replay identifier retained when the writer moved into the service.
+const POINT_FIELD_ROWS: &str = concat!(
+    module_path!(),
+    stringify!(::),
+    stringify!(RawFieldWriter.field_rows)
+);
+
 use super::constants::INCOMPLETE;
 use super::interface::{RawFormat, SegmentStream};
 use super::types::RawSegments;
@@ -110,11 +117,7 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames, F: Fo
     ) {
         let mark = self
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(RawFieldWriter.field_rows)
-            )));
+            .enter(ryo_language::PointName::from(POINT_FIELD_ROWS));
         let source = self.source_whole(syntax);
         let mut whole = source;
         while let Some(RawSegments { id, tokens, parses }) = strings.next_segments() {

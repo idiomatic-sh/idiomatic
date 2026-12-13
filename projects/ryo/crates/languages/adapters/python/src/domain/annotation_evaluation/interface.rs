@@ -7,6 +7,7 @@ use ryo_language::{FileTree, Flag, Position};
 /// The `annotation_evaluation` concept interface.
 pub(crate) trait AnnotationEvaluation {
     /// Read the explicit future import from the module, preserving missing or malformed metadata.
+    #[must_use = "unknown module metadata must remain distinct from an explicit negative"]
     fn future_annotations(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Option<Flag>;
 
     /// Returns whether `tree` contains any annotation or return-annotation element.

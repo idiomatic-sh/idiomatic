@@ -7,14 +7,16 @@ use ryo_language::{
     ResolvesRow, Rows, ScopeRow,
 };
 
-/// The `keyed_rows` concept interface.
+/// Capabilities of the worker selected for the catalog. Each item borrows only its required reader.
 pub(crate) trait KeyedRows:
+    ReadKeys + ReadDiagnostics + ReadLayout + ReadEmbedded + ReadNames
+{
+}
+
+/// Semantic model reads shared by whole and keyed dispatch.
+pub(crate) trait ReadKeys:
     crate::domain::binding_facts::interface::WriteBindingFacts
     + crate::domain::lexical_facts::interface::WriteLexicalFacts
-    + ReadDiagnostics
-    + ReadLayout
-    + ReadEmbedded
-    + ReadNames
 {
     /// Writes the row of the scope `key` names: one read of the scope's column.
     fn scope_rows_of<K>(

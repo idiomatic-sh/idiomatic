@@ -1,5 +1,12 @@
 //! Reconstruct preserved logical string carriers and cache only syntactic outcomes.
-//! Historical writer point identifiers are fixed for replay compatibility.
+
+/// Stable replay identifier retained when the writer moved into the service.
+const POINT_PARSE_ROWS: &str = concat!(
+    module_path!(),
+    stringify!(::),
+    stringify!(LiteralParseWriter.parse_rows)
+);
+
 use super::constants;
 use super::interface::LiteralExpressionParsing;
 use super::types::{LiteralAnswer, LiteralParseOutcome};
@@ -58,11 +65,7 @@ impl<I: ryo_language::Instruments, N: NodeRows, W: ModelNames>
     ) {
         let mark = self
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(LiteralParseWriter.parse_rows)
-            )));
+            .enter(ryo_language::PointName::from(POINT_PARSE_ROWS));
         let mut whole =
             if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
                 ryo_language::SyntaxCompleteness::Incomplete

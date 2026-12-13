@@ -1,13 +1,13 @@
 //! The `resolves` relation of the language: lexical resolution of references to definitions.
 
-use crate::domain::keyed_rows::interface::KeyedRows;
+use crate::domain::keyed_rows::interface::ReadKeys;
 use crate::domain::relations::types::PythonFile;
 
 /// Reads the `resolves` rows of one Python file from its syntax tree.
 pub(crate) struct ResolvesItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    ResolvesItem<I> => ryo_language::Resolves, file('f, PythonFile<'f, I>) readers(readers: KeyedRows) |file, words, rows| {
+    ResolvesItem<I> => ryo_language::Resolves, file('f, PythonFile<'f, I>) readers(readers: ReadKeys) |file, words, rows| {
         readers.resolves_rows(file.into(), words, rows);
     }
     key(ryo_language::Column::Resolves(ryo_language::ResolvesColumn::Occurrence)) |file, words, key, rows| {

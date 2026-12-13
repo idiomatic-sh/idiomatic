@@ -1,5 +1,12 @@
 //! Linear links over the completed native token prefix, never a second lexer.
-//! Historical scanner point identifiers are fixed for replay compatibility.
+
+/// Stable replay identifier retained when the scanner moved into the service.
+const POINT_SCAN: &str = concat!(
+    module_path!(),
+    stringify!(::),
+    stringify!(TokenScanner.scan)
+);
+
 use super::constants;
 use super::interface::TokenLinks;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
@@ -92,11 +99,7 @@ impl<I: ryo_language::Instruments, N, W> super::interface::ScanLinks
     {
         let mark = self
             .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TokenScanner.scan)
-            )));
+            .enter(ryo_language::PointName::from(POINT_SCAN));
         stack.clear();
         let mut pairing = Pairing::Whole;
         let mut previous: Option<Position> = None;

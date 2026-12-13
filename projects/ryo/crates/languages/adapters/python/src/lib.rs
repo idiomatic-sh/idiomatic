@@ -314,8 +314,18 @@ where
     )
 }
 
+/// Formatting projection selected with the walk vocabulary.
+type FormatSpec<I, W> = domain::standard_format_spec::service::StandardFormatSpecService<
+    I,
+    NodeService,
+    SpecFactsService<I, NodeService>,
+    <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
+    W,
+    UnresolvedNamesService,
+>;
+
 /// Select the grammar projection for brace and interpolated strings.
-fn format_spec<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::FormatSpec
+fn format_spec<I, W>(names: W, instruments: I) -> FormatSpec<I, W>
 where
     I: Instruments,
 {
@@ -323,7 +333,7 @@ where
         NodeService,
         SpecFactsService::new(NodeService, instruments.clone()),
         literal_facts(instruments.clone()),
-        ModelNamesService,
+        names,
         UnresolvedNamesService,
         instruments,
     )
@@ -375,7 +385,7 @@ type ProviderWalk<I, S, N, B, F, L, R, A, W> = PythonWalk<
             NodeService,
             W,
         >,
-        W,
+        FormatSpec<I, W>,
         Indentation<I, W>,
     >,
 >;
@@ -439,7 +449,6 @@ where
             children: domain::node_categories::service::NodeCategoriesService::new(
                 instruments.clone(),
             ),
-            names: names.clone(),
             unresolved: UnresolvedNamesService,
             lexical: ModelLexicalService,
             shape_rows: shape_rows(instruments.clone()),
@@ -451,7 +460,7 @@ where
                 nodes: NodeService,
                 instruments: instruments.clone(),
             },
-            format_spec: format_spec(instruments.clone()),
+            format_spec: format_spec(names.clone(), instruments.clone()),
             numbers: numeric_literals(instruments.clone()),
             literals: literal_facts(instruments.clone()),
             evaluations: AnnotationEvaluationService::new(NodeService, instruments.clone()),
@@ -667,14 +676,6 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type StandardLibrary = StandardLibraryService<I, NodeService, Self::NameFacts>;
     type Indexer = NodeService;
     type Identifiers = <NodeService as domain::node::interface::Node>::Writer<I>;
-    type FormatSpec = domain::standard_format_spec::service::StandardFormatSpecService<
-        I,
-        NodeService,
-        SpecFactsService<I, NodeService>,
-        Self::LiteralFacts,
-        ModelNamesService,
-        UnresolvedNamesService,
-    >;
     type Language = domain::language::service::LanguageService<I, ryo_language::FilesService<I>>;
     type Numbers =
         NumericLiteralsService<I, NodeService, ModelNamesService, ryo_language::DecodedService>;
