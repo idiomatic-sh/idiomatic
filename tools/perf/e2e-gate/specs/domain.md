@@ -9,6 +9,7 @@ The example uses an existing crate named `engine` with `idiomatic.arch/domain` a
 ```sh
 tm scaffold interface --at engine/src/ledger
 tm scaffold service --at engine/src/ledger
+tm scaffold component-construction --at engine/src/ledger
 tm scaffold service-test --at engine/src/ledger
 tm scaffold concept-module --at engine --set concept=ledger
 ```
@@ -17,27 +18,35 @@ tm scaffold concept-module --at engine --set concept=ledger
 engine/src/
 ├── lib.rs                  existing crate root
 ├── factory.rs              public construction
-├── ledger.rs               declares interface, service and test
+├── ledger.rs               declares the concept modules
 └── ledger/
     ├── errors.rs           LedgerError
-    ├── types.rs            LedgerRequest and LedgerReport
+    ├── types.rs            Debit, Balance, LedgerRequest and LedgerReport
     ├── interface.rs        LedgerServicePort
+    ├── factory.rs          crate-private construction
     ├── service.rs          LedgerService<I>
     └── service_test.rs     compiled under cfg(test)
 ```
 
-These four commands add the concept and its three roles. The fixture already has a library root and the shared crate factory. Declare `pub mod factory;` and `pub mod ledger;` in `src/lib.rs`. As in every crate, put public constructors in `src/factory.rs`. The edge passes the amount and instruments to `factory::ledger`. Repeat for a second name without adding a manifest entry.
+The commands add the concept module, interface, component factory, service and test. Add the public types and error below. Each crate has one public constructor, `factory::new`. Add further concepts to the same crate without adding another constructor or manifest entry.
 
 ## Filled example
 
-The ledger owns its public request, result and failure. The amount and instruments are fixed for the lifetime of the service. The caller supplies only the available balance per operation. The following excerpts show the ledger files and its constructor in the shared factory.
+The caller chooses a `Debit` and an instrumentation kit once. Each request supplies a `Balance`. The two quantities have distinct Rust types so the compiler catches a balance passed as a debit. Only the contract, values and error cross the crate boundary.
+
+```rust
+// src/lib.rs
+pub mod factory;
+pub mod ledger;
+```
 
 ```rust
 // src/ledger.rs
 //! The `ledger` concept.
 pub mod errors;
 pub mod interface;
-pub(crate) mod service;
+pub(crate) mod factory;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;
@@ -46,10 +55,16 @@ pub mod types;
 ```rust
 // src/ledger/types.rs
 #[derive(Debug, PartialEq, Eq)]
-pub struct LedgerRequest { pub available: usize }
+pub struct Debit(pub usize);
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct LedgerReport { pub remaining: usize }
+pub struct Balance(pub usize);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LedgerRequest { pub available: Balance }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LedgerReport { pub remaining: Balance }
 ```
 
 ```rust
@@ -72,16 +87,16 @@ pub trait LedgerServicePort {
 
 ```rust
 // src/ledger/service.rs
-use super::{errors::LedgerError, interface::LedgerServicePort, types::{LedgerReport, LedgerRequest}};
+use super::{errors::LedgerError, interface::LedgerServicePort, types::{Balance, Debit, LedgerReport, LedgerRequest}};
 use instrumentation::Instruments;
 
-pub(crate) struct LedgerService<I: Instruments> {
-    amount: usize,
+pub(super) struct LedgerService<I: Instruments> {
+    amount: Debit,
     kit: I,
 }
 
 impl<I: Instruments> LedgerService<I> {
-    pub(crate) fn new(amount: usize, kit: I) -> Self {
+    pub(super) fn new(amount: Debit, kit: I) -> Self {
         Self { amount, kit }
     }
 }
@@ -89,111 +104,161 @@ impl<I: Instruments> LedgerService<I> {
 impl<I: Instruments> LedgerServicePort for LedgerService<I> {
     fn ledger(&self, request: LedgerRequest) -> Result<LedgerReport, LedgerError> {
         self.kit.measure(instrumentation::point_literal(b"ledger.debit"), || {
-            request.available.checked_sub(self.amount)
-                .map(|remaining| LedgerReport { remaining })
+            request.available.0.checked_sub(self.amount.0)
+                .map(|remaining| LedgerReport { remaining: Balance(remaining) })
                 .ok_or(LedgerError::Insufficient)
         })
     }
 }
 ```
 
+The component factory can name its sibling service. The public crate factory sees only the component constructor and its contract.
+
 ```rust
-// src/factory.rs
-pub fn ledger(amount: usize, kit: impl instrumentation::Instruments)
-    -> impl crate::ledger::interface::LedgerServicePort
-{
-    crate::ledger::service::LedgerService::new(amount, kit)
+// src/ledger/factory.rs
+use super::{interface::LedgerServicePort, service::LedgerService, types::Debit};
+use instrumentation::Instruments;
+
+pub(crate) fn new(amount: Debit, kit: impl Instruments) -> impl LedgerServicePort {
+    LedgerService::new(amount, kit)
 }
 ```
 
-A separate caller can use the contract and match its failure. This example illustrates usage. It adds no required caller file.
+```rust
+// src/factory.rs
+pub fn new(amount: crate::ledger::types::Debit, kit: impl instrumentation::Instruments)
+    -> impl crate::ledger::interface::LedgerServicePort
+{
+    crate::ledger::factory::new(amount, kit)
+}
+```
+
+The service tests cover the two sides of the balance check and the exact boundary.
 
 ```rust
-use engine::ledger::{errors::LedgerError, interface::LedgerServicePort, types::LedgerRequest};
+// src/ledger/service_test.rs
+use super::{
+    errors::LedgerError,
+    interface::LedgerServicePort,
+    types::{Balance, Debit, LedgerReport, LedgerRequest},
+};
+
+#[test]
+fn subtracts_the_configured_debit() {
+    let ledger = crate::factory::new(Debit(3), instrumentation::Off);
+    let result = ledger.ledger(LedgerRequest { available: Balance(4) });
+    assert_eq!(result, Ok(LedgerReport { remaining: Balance(1) }));
+}
+
+#[test]
+fn allows_the_exact_balance() {
+    let ledger = crate::factory::new(Debit(3), instrumentation::Off);
+    let result = ledger.ledger(LedgerRequest { available: Balance(3) });
+    assert_eq!(result, Ok(LedgerReport { remaining: Balance(0) }));
+}
+
+#[test]
+fn refuses_an_overdraft() {
+    let ledger = crate::factory::new(Debit(3), instrumentation::Off);
+    let result = ledger.ledger(LedgerRequest { available: Balance(2) });
+    assert_eq!(result, Err(LedgerError::Insufficient));
+}
+```
+
+A separate caller can reuse the opaque service through its public trait.
+
+```rust
+use engine::ledger::{
+    errors::LedgerError,
+    interface::LedgerServicePort,
+    types::{Balance, Debit, LedgerReport, LedgerRequest},
+};
 
 fn main() {
-    let ledger = engine::factory::ledger(3, instrumentation::Off);
-    assert_eq!(ledger.ledger(LedgerRequest { available: 10 }).unwrap().remaining, 7);
-    assert_eq!(ledger.ledger(LedgerRequest { available: 1 }), Err(LedgerError::Insufficient));
+    let ledger = engine::factory::new(Debit(3), instrumentation::Off);
+    let result = ledger.ledger(LedgerRequest { available: Balance(10) });
+    assert_eq!(result, Ok(LedgerReport { remaining: Balance(7) }));
+    let result = ledger.ledger(LedgerRequest { available: Balance(1) });
+    assert_eq!(result, Err(LedgerError::Insufficient));
+
+    let other = engine::factory::new(Debit(6), instrumentation::Off);
+    let result = other.ledger(LedgerRequest { available: Balance(10) });
+    assert_eq!(result, Ok(LedgerReport { remaining: Balance(4) }));
 }
 ```
 
 ## Factory verification
 
-The filled example passed TM 0.1.4 with zero suppressions. All 3 tests passed. The external caller above ran successfully. Rust rejected a direct import of `ledger::service::LedgerService` with E0603.
+All three tests passed. The external caller ran successfully with both debits. Rust rejected direct access to the service from the crate factory and from the external caller. It also rejected an external call to the component constructor and a `Balance` supplied instead of a `Debit`. The seven `no-bare-*` rules passed for both the library and the caller. The isolated Tastemaker role check passed with zero findings and zero suppressions.
 
-## Earlier service verification
+## Nested services
 
-These results predate the shared crate factory.
+For a debit policy owned by Ledger, add `pub(crate) mod concepts;` in `ledger.rs` and `pub(crate) mod policy;` in `ledger/concepts.rs`. The policy has the same boundary as Ledger.
 
-- TM and Rust rejected each of the six open inputs individually. They cover request, report, error, contract binding, behavior and test. Use a Rust test build to include the last one.
-- The filled `ledger` and `quota` examples passed `tm check` with zero suppressions. Their tests check both successful subtraction and underflow. Repeating the scaffold preserved every file.
-- An external crate called each constructor through its public contract. Direct imports of both private service modules failed with Rust error E0603.
-- These results cover the reusable service design. Production crate migration and remote CI remain open.
-
-## Nested collections in a domain or domain adapter
-
-Register the owning domain or adapter once. The concept owns the private collection list and each collection’s module. The nested `domain-collection` spec discovers its own interface, entries, item implementations and proofs.
-
-```sh
-tm scaffold idiomatic.arch/domain --at domain --set concept=pricing --set collection=fees --set entry=flat
-tm scaffold idiomatic.arch/domain-collection --at domain/src/pricing/collections/fees --set entry=flat
-
-tm scaffold idiomatic.arch/domain-adapter --at adapter --set concept=palette --set collection=colors --set entry=red
-tm scaffold idiomatic.arch/domain-collection --at adapter/src/palette/collections/colors --set entry=red
+```rust
+// src/ledger/concepts/policy.rs
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+#[cfg(test)]
+mod service_test;
 ```
 
-The collection paths are shown below. The parent scaffolds also offer optional concept roles.
+```rust
+// src/ledger/concepts/policy/factory.rs
+use super::{interface::PolicyServicePort, service::PolicyService};
+use crate::ledger::types::Debit;
 
-```text
-domain/src/
-├── pricing.rs
-└── pricing/
-    ├── collections.rs
-    └── collections/
-        ├── fees.rs
-        └── fees/
-            ├── errors.rs           LedgerError
-    ├── types.rs            LedgerRequest and LedgerReport
-    ├── interface.rs
-            ├── flat.rs
-            └── flat/
-                ├── item.rs
-                └── item_test.rs
-adapter/src/
-├── palette.rs
-└── palette/
-    ├── collections.rs
-    └── collections/
-        ├── colors.rs
-        └── colors/
-            ├── errors.rs           LedgerError
-    ├── types.rs            LedgerRequest and LedgerReport
-    ├── interface.rs
-            ├── red.rs
-            └── red/
-                ├── item.rs
-                └── item_test.rs
+pub(crate) fn new(amount: Debit) -> impl PolicyServicePort {
+    PolicyService::new(amount)
+}
 ```
 
-Define the associated data and operations on the collection interface. Existing interfaces stay intact. The examples use a request, an output and an operation called `apply`. The member template leaves these and the actual test call open. `FlatItem<D>::new(dependencies)` retains the dependencies privately. Only the request enters `apply(&self, request)`. The test supplies the dependencies, a request and an independently expected answer. Declarative members can supply associated data without a constructor.
+This optional variant replaces the original component factory body and service implementation. The public constructor still takes a debit and a kit. The private constructor now accepts a policy instead of a debit. The policy contract exposes `fn amount(&self) -> &Debit`.
 
-Two disposable Rust crates isolated the nested roles, with minimal Cargo manifests and library roots and unused optional concept files removed. Both `tm check` and Rust rejected all seven blanks per collection. After filling the flat fee and red-channel extraction, both tests passed and TM reported zero findings. Rescaffolding preserved the completed files.
+```rust
+// src/ledger/factory.rs
+use super::{concepts::policy, interface::LedgerServicePort, service::LedgerService, types::Debit};
+use instrumentation::Instruments;
 
-```sh
-tm scaffold idiomatic.arch/domain-collection --at adapter/src/palette/collections/colors --set entry=blue
+pub(crate) fn new(amount: Debit, kit: impl Instruments) -> impl LedgerServicePort {
+    let policy = policy::factory::new(amount);
+    LedgerService::new(policy, kit)
+}
 ```
 
-A sibling needs no manifest change. The existing `colors.rs` is preserved, so add `pub(crate) mod blue;` there. TM reported the unlinked files and all six new member blanks. After linking and filling the sibling, `tm check` passed and `cargo test --offline --workspace --lib` passed all three tests.
+```rust
+// src/ledger/service.rs
+use super::{
+    concepts::policy::interface::PolicyServicePort, errors::LedgerError,
+    interface::LedgerServicePort, types::{Balance, LedgerReport, LedgerRequest},
+};
+use instrumentation::Instruments;
 
-For a declarative member implemented through a generator, supply the declaration name while scaffolding the member. For example, the following command leaves the declaration, generator call and independent proof open. It creates no service constructor.
+pub(super) struct LedgerService<P, I> {
+    policy: P,
+    kit: I,
+}
 
-```sh
-tm scaffold idiomatic.arch/domain-collection --at domain/src/catalog/collections/records --set entry=event --set declaration=event
+impl<P: PolicyServicePort, I: Instruments> LedgerService<P, I> {
+    pub(super) fn new(policy: P, kit: I) -> Self {
+        Self { policy, kit }
+    }
+}
+
+impl<P: PolicyServicePort, I: Instruments> LedgerServicePort for LedgerService<P, I> {
+    fn ledger(&self, request: LedgerRequest) -> Result<LedgerReport, LedgerError> {
+        self.kit.measure(instrumentation::point_literal(b"ledger.debit"), || {
+            request.available.0.checked_sub(self.policy.amount().0)
+                .map(|remaining| LedgerReport { remaining: Balance(remaining) })
+                .ok_or(LedgerError::Insufficient)
+        })
+    }
+}
 ```
 
-An additional two-member exercise checked both renderings. TM and Rust rejected twelve named blanks, then TM and all five filled tests passed. Scaffolding beside pre-existing member constants and types declared both modules. An existing parent file is always preserved. Add the new module declaration there to complete the link.
+The policy implementation and its test are omitted. The verification above covers the original Ledger example only.
 
-A separate check filled a fresh `DiscountsItem` contract using `reduce(&self, amount: u16)`. TM and Rust rejected all seven blanks. With a discount of seven, the injected operation reduced twelve to five. TM passed without suppressions, the four tests in the isolated workspace passed and a second render preserved the hashes of all four files.
+## Nested collections
 
-The module template distinguishes a concept’s data files from its child collection’s files. Tests with and without existing collection data confirmed that only the collection’s own modules were linked. TM rejects inherent methods in collection interfaces and data files. Traits in the data files are also findings.
+See [Collections](collections.md) for entry contracts, local factories and tests.

@@ -14,6 +14,8 @@ description: Write or revise Tastemaker specs, templates and rules. Automate mis
 
 ## Writing Tastemaker specs, templates and rules
 
+Use a closed design with required primitives by default. For each zero minimum or condition, name a valid domain instance that omits the feature. Allow variation only at that feature boundary, such as zero collections. Discover each present instance and require its complete shape, contracts and proofs. Reject alternate layouts. Prove absence is valid, then delete a required child and verify TM rejects it. Check the scaffold against the full composed workspace.
+
 Generalize by default. Write each asset for every instance of the design, even when one crate exposed the gap. Tailor an asset to a particular project, crate or domain concept only when the user explicitly requests it.
 
 - **Spec** — Own one design. Register its instance once and discover nested roles from the tree. Attach the obligations directly. Keep relationships between specs in their composition. For example, the same Rust CLI spec must serve any product without branching on its identity.

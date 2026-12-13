@@ -1,141 +1,141 @@
 # Domain adapter proposal
 
-An adapter implements a service contract and keeps its representation private. Return opaque handles when callers need to retain state. A concept with an independent contract can publish that contract. Keep nested collections and their item implementations private.
+The `store` crate records the last successful ledger balance in memory. It imports the contract, request, report, and error from [the engine domain](domain.md#filled-example). The caller supplies the ledger implementation, a storage slot and the instrumentation kit. The returned handle exposes only `engine::ledger::interface::LedgerServicePort`.
 
 ## Scaffold a service
 
-The example uses an existing crate named `store` with `idiomatic.arch/domain-adapter` assigned once at the crate directory. Its Ryo integration is `idiomatic.ryo/domain-adapter-crate`. The fresh scaffold has no Rust dependencies. The filled example binds the instrumentation interface and `thiserror`.
+Register `idiomatic.arch/domain-adapter` at the existing `store` crate. Its Ryo integration is `idiomatic.ryo/domain-adapter-crate`. Add dependencies on `engine` and `instrumentation`. The contract already has an owner, so omit the local interface scaffold.
 
 ```sh
-tm scaffold interface --at store/src/ledger
 tm scaffold service --at store/src/ledger
+tm scaffold component-construction --at store/src/ledger
 tm scaffold service-test --at store/src/ledger
 tm scaffold concept-module --at store --set concept=ledger
 ```
 
-```text
-store/src/
-├── lib.rs                  existing crate root
-├── factory.rs              public construction
-├── ledger.rs               declares interface, service and test
-└── ledger/
-    ├── errors.rs           LedgerError
-    ├── types.rs            LedgerRequest and LedgerReport
-    ├── interface.rs        LedgerServicePort
-    ├── service.rs          LedgerService<I>
-    └── service_test.rs     compiled under cfg(test)
-```
-
-These four commands add the concept and its three roles. The fixture already has a library root and the shared crate factory. Declare `pub mod factory;` and `pub mod ledger;` in `src/lib.rs`. As in every crate, put public constructors in `src/factory.rs`. The edge passes the amount and instruments to `factory::ledger`. Repeat for a second name without adding a manifest entry.
-
 ## Filled example
 
-The ledger owns its public request, result and failure. The amount and instruments are fixed for the lifetime of the service. The caller supplies only the available balance per operation. The following excerpts show the ledger files and its constructor in the shared factory.
+```rust
+// src/lib.rs
+pub mod factory;
+mod ledger;
+```
 
 ```rust
 // src/ledger.rs
-//! The `ledger` concept.
-pub mod errors;
-pub mod interface;
-pub(crate) mod service;
+pub(crate) mod factory;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub mod types;
 ```
 
 ```rust
-// src/ledger/types.rs
-#[derive(Debug, PartialEq, Eq)]
-pub struct LedgerRequest { pub available: usize }
+// src/factory.rs
+use engine::ledger::{interface::LedgerServicePort, types::Balance};
+use instrumentation::Instruments;
+use std::cell::Cell;
 
-#[derive(Debug, PartialEq, Eq)]
-pub struct LedgerReport { pub remaining: usize }
-```
-
-```rust
-// src/ledger/errors.rs
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum LedgerError {
-    #[error("insufficient balance")]
-    Insufficient,
+pub fn new(
+    ledger: impl LedgerServicePort,
+    last: &Cell<Option<Balance>>,
+    kit: impl Instruments,
+) -> impl LedgerServicePort {
+    crate::ledger::factory::new(ledger, last, kit)
 }
 ```
 
 ```rust
-// src/ledger/interface.rs
-use super::{errors::LedgerError, types::{LedgerRequest, LedgerReport}};
+// src/ledger/factory.rs
+use super::service::RecordingService;
+use engine::ledger::{interface::LedgerServicePort, types::Balance};
+use instrumentation::Instruments;
+use std::cell::Cell;
 
-pub trait LedgerServicePort {
-    fn ledger(&self, request: LedgerRequest) -> Result<LedgerReport, LedgerError>;
+pub(crate) fn new(
+    ledger: impl LedgerServicePort,
+    last: &Cell<Option<Balance>>,
+    kit: impl Instruments,
+) -> impl LedgerServicePort {
+    RecordingService::new(ledger, last, kit)
 }
 ```
 
 ```rust
 // src/ledger/service.rs
-use super::{errors::LedgerError, interface::LedgerServicePort, types::{LedgerReport, LedgerRequest}};
+use engine::ledger::{
+    errors::LedgerError, interface::LedgerServicePort,
+    types::{Balance, LedgerReport, LedgerRequest},
+};
 use instrumentation::Instruments;
+use std::cell::Cell;
 
-pub(crate) struct LedgerService<I: Instruments> {
-    amount: usize,
+pub(super) struct RecordingService<'a, L, I> {
+    ledger: L,
+    last: &'a Cell<Option<Balance>>,
     kit: I,
 }
 
-impl<I: Instruments> LedgerService<I> {
-    pub(crate) fn new(amount: usize, kit: I) -> Self {
-        Self { amount, kit }
+impl<'a, L: LedgerServicePort, I: Instruments> RecordingService<'a, L, I> {
+    pub(super) fn new(ledger: L, last: &'a Cell<Option<Balance>>, kit: I) -> Self {
+        Self { ledger, last, kit }
     }
 }
 
-impl<I: Instruments> LedgerServicePort for LedgerService<I> {
+impl<L: LedgerServicePort, I: Instruments> LedgerServicePort for RecordingService<'_, L, I> {
     fn ledger(&self, request: LedgerRequest) -> Result<LedgerReport, LedgerError> {
-        self.kit.measure(instrumentation::point_literal(b"ledger.debit"), || {
-            request.available.checked_sub(self.amount)
-                .map(|remaining| LedgerReport { remaining })
-                .ok_or(LedgerError::Insufficient)
+        self.kit.measure(instrumentation::point_literal(b"ledger.record"), || {
+            let report = self.ledger.ledger(request)?;
+            self.last.set(Some(Balance(report.remaining.0)));
+            Ok(report)
         })
     }
 }
 ```
 
+A refusal preserves the prior stored balance. The caller owns the single-threaded slot and can retrieve the value with `take()`, which clears the slot.
+
 ```rust
-// src/factory.rs
-pub fn ledger(amount: usize, kit: impl instrumentation::Instruments)
-    -> impl crate::ledger::interface::LedgerServicePort
-{
-    crate::ledger::service::LedgerService::new(amount, kit)
+// src/ledger/service_test.rs
+use engine::ledger::{
+    errors::LedgerError, interface::LedgerServicePort,
+    types::{Balance, Debit, LedgerReport, LedgerRequest},
+};
+use std::cell::Cell;
+
+#[test]
+fn refusal_preserves_the_last_success() {
+    let last = Cell::new(None);
+    let engine = engine::factory::new(Debit(3), instrumentation::Off);
+    let store = crate::factory::new(engine, &last, instrumentation::Off);
+    assert_eq!(store.ledger(LedgerRequest { available: Balance(10) }),
+               Ok(LedgerReport { remaining: Balance(7) }));
+    assert_eq!(store.ledger(LedgerRequest { available: Balance(1) }),
+               Err(LedgerError::Insufficient));
+    assert_eq!(last.take(), Some(Balance(7)));
 }
 ```
 
-A separate caller can use the contract and match its failure. This example illustrates usage. It adds no required caller file.
+The external caller can use the domain and the adapter through the same trait.
 
 ```rust
-use store::ledger::{errors::LedgerError, interface::LedgerServicePort, types::LedgerRequest};
+use engine::ledger::{
+    interface::LedgerServicePort, types::{Balance, Debit, LedgerRequest},
+};
+use std::cell::Cell;
 
 fn main() {
-    let ledger = store::factory::ledger(3, instrumentation::Off);
-    assert_eq!(ledger.ledger(LedgerRequest { available: 10 }).unwrap().remaining, 7);
-    assert_eq!(ledger.ledger(LedgerRequest { available: 1 }), Err(LedgerError::Insufficient));
+    let last = Cell::new(None);
+    let engine = engine::factory::new(Debit(6), instrumentation::Off);
+    let store = store::factory::new(engine, &last, instrumentation::Off);
+    let report = store.ledger(LedgerRequest { available: Balance(10) }).unwrap();
+    assert_eq!(last.take(), Some(report.remaining));
 }
 ```
 
 ## Factory verification
 
-The filled example passed TM 0.1.4 with zero suppressions. All 5 tests passed. The external caller above ran successfully. Rust rejected a direct import of `ledger::service::LedgerService` with E0603.
-
-## Earlier service verification
-
-These results predate the shared crate factory.
-
-- TM and Rust rejected each of the six open inputs individually. They cover request, report, error, contract binding, behavior and test. Use a Rust test build to include the last one.
-- The filled `ledger` and `quota` examples passed `tm check` with zero suppressions. Their tests check both successful subtraction and underflow. Repeating the scaffold preserved every file.
-- An external crate called each constructor through its public contract. Direct imports of both private service modules failed with Rust error E0603.
-- These results cover the reusable service design. Production crate migration and remote CI remain open.
+This standalone Rust 2024 example uses the filled `engine` crate above. The unit test and separate caller ran successfully. The storage is volatile and single-threaded. Rust compiled both libraries, tests and callers with warnings denied. With the workspace dependency locks present, isolated Tastemaker checks of both the domain and the adapter reported zero findings and zero suppressions.
 
 ## Nested collections
 
-The adapter uses the [same collection template and constructor rules as the domain](domain.md#nested-collections-in-a-domain-or-domain-adapter). The adapter example in that proposal generates `palette/collections/colors/red`, injects its dependencies at construction and tests the result through its interface. A second entry named `blue` required no new spec registration. Keep the collection module private.
-
-```sh
-tm scaffold idiomatic.arch/domain-adapter --at adapter --set concept=palette --set collection=colors --set entry=red
-tm scaffold idiomatic.arch/domain-collection --at adapter/src/palette/collections/colors --set entry=red
-```
+See [Collections](collections.md) for entry contracts, local factories and tests.

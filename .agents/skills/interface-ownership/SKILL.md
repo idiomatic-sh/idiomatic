@@ -22,7 +22,7 @@ Borrow call data or move buffers. Prefer producing the public result directly. T
 
 ## Wire at the edge
 
-Each CLI or SDK composition root selects implementations, settings, lifetimes and instruments in `composition.rs`. Pass these choices to the crate’s public `src/factory.rs`. Return a contract from the factory. Each constructor receives its direct collaborators. The application service can own the outbound port while the inbound use case owns only the application service and its instruments.
+Each CLI or SDK composition root selects implementations, settings, lifetimes and instruments in `composition.rs`. Pass these choices to the crate’s sole public `factory::new`. Each injectable component exposes a crate-private `factory::new` returning its contract. Keep the implementation module private. A factory may bind the caller’s choices and may never substitute its own. Use static dispatch and nominal settings. Each constructor receives its direct collaborators. The application service can own the outbound port while the inbound use case owns only the application service and its instruments.
 
 Use dependency injection (DI) through constructors or typed parts. Store collaborators privately. Operations use `self` and take only call data. Never resolve dependencies through globals or service locators. Require the selected kit, even `Off`, through nested components or their bound workers. Never substitute a default, `None` or a fresh recorder.
 

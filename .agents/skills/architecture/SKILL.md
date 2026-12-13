@@ -14,7 +14,9 @@ Start in the workspace that owns the change. Read its `tastemaker.toml` and run 
 | Tastemaker or Asymptote | In `projects/<product>`, use `crate` for packaging, `nu-hex` for core and values, `pipeline` for staged use cases and `cli` for the edge. |
 | Ryo | In `projects/ryo`, use `idiomatic.ryo/workspace` and the matching `domain-crate`, `domain-adapter-crate`, `workflow-crate`, `language-crate`, `cli-crate` or `sdk-crate`. Follow the composed specs for nested roles, collections, tests and replays. |
 
-All six crate designs declare `pub mod factory;` in `src/lib.rs`. Scaffold `src/factory.rs` with the crate. The edge selects dependencies and instruments. The factory binds them to private implementations and returns public contracts. Keep command and SDK entry composition private. A nested outbound factory only constructs its own adapter.
+**Keep designs canonical and closed.** Only domain needs determine which features exist. A crate may have no collections. Once a collection exists its contract, items and proofs follow the spec. Never offer a choice of architecture, wiring path or test obligation.
+
+All six designs require exactly one public `factory::new(...)` in `src/factory.rs`. Declare `pub mod factory;` in `src/lib.rs`. The composition root selects typed dependencies, settings and instruments. Production, tests, replay and profiling use the same graph. Only the injected instances change. Each injectable component exposes its contract and a crate-private `factory::new` returning that contract. Only that component can name its implementation. Pass edge choices through unchanged. Forbid alternate constructors and factories on grouping directories.
 
 Before editing assets, follow [Writing Tastemaker specs, templates and rules](../enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules). Keep templates local when designs can evolve independently. Share a template only when every consumer must change together. Compose common rules across specs. Prove overlapping generators and wiring outside the composition root are rejected.
 

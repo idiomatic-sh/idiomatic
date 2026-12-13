@@ -4,6 +4,15 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Component factory review
+
+| Area | Verified locally | Published evidence and next gate |
+|---|---|---|
+| [Design review](specs/README.md) | Six crate proposals, collection items and an [audit of 47 resolved spec versions](specs/placements.md). Atlas, Ledger and storage ran in isolation. The language trial used stand-ins. CLI and SDK examples ran as single files. | Proposal only. Integrate the TM definitions, simplify the manifest after review, then scan all crates with the hosted release. |
+| Factory cost | Atlas produced identical optimized assembly. Median paired library compilation cost increased by 0.96 ms across 40 pairs. | No Ryo-wide timing claim. The one- and ten-worker baselines remain open. |
+| Static dispatch | The 7,310 baseline omitted 59 suppressed `no-dyn-trait` diagnostics. 17 match the upstream TOML event trait, 17 are in language interfaces, 15 in CLI, eight in SDK and two in the engine. | Remove the bypasses, check CLI presentation too, and validate the replacement parser integration before declaring a clean scan. |
+| Ryo 0.2.1 | The tagged maintenance commit changes no Rust sources relative to 0.2.0. | [All 15 checks passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49152699334). Verify [publication](https://github.com/idiomatic-sh/idiomatic/actions/runs/49163352878), then run fresh SDK resolution before releasing TM. |
+
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
 **Active work is the TM release and boundary design. Ryo migration, profiling and optimization are paused.**

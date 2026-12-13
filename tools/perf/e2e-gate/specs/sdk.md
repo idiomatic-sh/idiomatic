@@ -7,8 +7,11 @@ tm scaffold sdk --at api --set resource=maps --set entry=locate
 tm scaffold idiomatic.arch/entry --at api/src/resources/maps/locate
 ```
 
+The proposed target tree includes the private component factory and interface. The current generator still needs those two placements.
+
 ```text
 api/src/
+├── lib.rs
 ├── factory.rs
 ├── resources.rs
 └── resources/
@@ -17,6 +20,8 @@ api/src/
         ├── locate.rs
         └── locate/
             ├── composition.rs
+            ├── factory.rs
+            ├── interface.rs
             ├── entry.rs
             ├── entry_test.rs
             ├── errors.rs
@@ -24,80 +29,114 @@ api/src/
             └── schemas_test.rs
 ```
 
-Declare `pub mod factory;` in `src/lib.rs`. As in every crate, `src/factory.rs` exposes public constructors that return opaque contracts. For example, `factory::locator(inputs)` can bind a configured operation and return a callable accepting `LocateRequest`. The entry’s private `composition.rs` chooses the workflow and passes its configuration to the workflow’s factory.
+Declare `pub mod factory;` in `src/lib.rs`. The only public constructor is `factory::new`. The caller selects the workflow and settings. The private entry factory binds them once, and the SDK returns an opaque contract. Each call takes a fresh request. With several resources, the one public constructor returns an SDK facade implementing the resource contracts. Each private entry factory still returns its own contract.
 
-The SDK owns `resources.rs`, `maps.rs` and `locate.rs`. The nested entry owns the six files under `locate/`. Crate packaging and the library root remain with the crate spec.
-
-`maps.rs` keeps the operation module private and exports `locate`, `LocateInputs`, `LocateEntry` and `LocateError`. Fill two named blanks to export the public `LocateRequest` and `LocateReport`. The handle takes its workflow through `LocateEntry::new(workflow)`. Each call receives only request data. Bind the real workflow in the operation’s composition module.
+The SDK owns `resources.rs`, `maps.rs` and `locate.rs`. The nested entry owns the files under `locate/`. Crate packaging and the library root remain with the crate spec. Keep the operation module private. Publish the request, report and error through the resource module.
 
 ## How the caller keeps a configured operation
 
-This abridged proposal uses the coordinates workflow from the example below. The SDK publishes the request, report and error through `maps`. The workflow owns `LocateUseCase` and the checked input. Imports, schema conversion and error conversion implementations are omitted.
+This single-file example groups the entry files under the resource name. Save it as `maps.rs` and run `rustc --edition=2024 maps.rs && ./maps`. Here the caller supplies a checked addition workflow. In a workspace, pass an operation built by the workflow crate’s own `factory::new`.
 
 ```rust
-// src/lib.rs
-pub mod factory;
-mod resources;
-pub use resources::maps;
+// The workflow owns these types. It imports nothing from the SDK.
+pub mod workflow {
+    pub struct Location(pub u32);
+    pub struct FindRequest { pub start: Location }
+    pub struct Overflow;
+    pub trait LocateUseCase {
+        fn locate(&self, request: FindRequest) -> Result<Location, Overflow>;
+    }
+}
+
+// SDK vocabulary from src/resources/maps.rs
+pub mod maps {
+    use super::workflow::{FindRequest, LocateUseCase, Location, Overflow};
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Coordinate(pub u32);
+    pub struct LocateInputs { pub minimum: Coordinate }
+    pub struct LocateRequest { pub input: Coordinate }
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct LocateReport { pub output: Coordinate }
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum LocateError { BelowMinimum, Overflow }
+
+    // interface.rs
+    pub trait LocateEntryServicePort {
+        fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError>;
+    }
+
+    mod entry {
+        use super::*;
+        pub(super) struct LocateEntry<U> {
+            workflow: U,
+            inputs: LocateInputs,
+        }
+
+        impl<U: LocateUseCase> LocateEntry<U> {
+            pub(super) fn new(workflow: U, inputs: LocateInputs) -> Self {
+                Self { workflow, inputs }
+            }
+
+        }
+
+        impl<U: LocateUseCase> LocateEntryServicePort for LocateEntry<U> {
+            fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError> {
+                if request.input.0 < self.inputs.minimum.0 {
+                    return Err(LocateError::BelowMinimum);
+                }
+                self.workflow.locate(FindRequest { start: Location(request.input.0) })
+                    .map(|location| LocateReport { output: Coordinate(location.0) })
+                    .map_err(|Overflow| LocateError::Overflow)
+            }
+        }
+    }
+
+    pub(crate) mod factory {
+        use super::*;
+
+        pub(crate) fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+            entry::LocateEntry::new(workflow, inputs)
+        }
+    }
+}
 
 // src/factory.rs
-pub fn locator(
-    inputs: LocateInputs,
-) -> impl Fn(LocateRequest) -> Result<LocateReport, LocateError> {
-    let entry = crate::maps::locate(inputs);
-    move |request| entry.locate(request)
-}
+pub mod factory {
+    use super::maps::*;
+    use super::workflow::LocateUseCase;
 
-// resources/maps/locate/entry.rs
-pub struct LocateInputs { pub configuration: u32 }
-
-pub fn locate(inputs: LocateInputs) -> LocateEntry<impl LocateUseCase> {
-    super::composition::build(inputs)
-}
-
-pub struct LocateEntry<U: LocateUseCase> {
-    workflow: U,
-}
-
-impl<U: LocateUseCase> LocateEntry<U> {
-    pub(crate) fn new(workflow: U) -> Self {
-        Self { workflow }
-    }
-
-    pub fn locate(&self, request: LocateRequest) -> Result<LocateReport, LocateError> {
-        let checked = CheckedRequest::try_from(LocateSchema { input: request.input })?;
-        self.workflow.locate(checked).map_err(Into::into)
+    pub fn new(workflow: impl LocateUseCase, inputs: LocateInputs) -> impl LocateEntryServicePort {
+        super::maps::factory::new(workflow, inputs)
     }
 }
 
-// resources/maps/locate/composition.rs
-pub(crate) fn build(inputs: LocateInputs) -> LocateEntry<impl LocateUseCase> {
-    let workflow = coordinates::factory::locate(inputs.configuration);
-    compose(MapsLocateParts { workflow })
+// Caller
+use maps::{LocateEntryServicePort, Coordinate, LocateError, LocateInputs, LocateReport, LocateRequest};
+use workflow::{FindRequest, LocateUseCase, Location, Overflow};
+
+struct Offset(u32);
+
+struct Add { offset: Offset }
+impl LocateUseCase for Add {
+    fn locate(&self, request: FindRequest) -> Result<Location, Overflow> {
+        request.start.0.checked_add(self.offset.0).map(Location).ok_or(Overflow)
+    }
 }
 
-pub(crate) fn compose<U: LocateUseCase>(parts: MapsLocateParts<U>) -> LocateEntry<U> {
-    LocateEntry::new(parts.workflow)
+fn main() {
+    let workflow = Add { offset: Offset(9) };
+    let locate = factory::new(workflow, LocateInputs { minimum: Coordinate(1) });
+    let request = LocateRequest { input: Coordinate(4) };
+    assert_eq!(locate.locate(request), Ok(LocateReport { output: Coordinate(13) }));
+    assert_eq!(locate.locate(LocateRequest { input: Coordinate(0) }), Err(LocateError::BelowMinimum));
+    assert_eq!(locate.locate(LocateRequest { input: Coordinate(4_294_967_295) }), Err(LocateError::Overflow));
+
+    let other = factory::new(Add { offset: Offset(2) }, LocateInputs { minimum: Coordinate(1) });
+    let request = LocateRequest { input: Coordinate(4) };
+    assert_eq!(other.locate(request), Ok(LocateReport { output: Coordinate(6) }));
 }
 ```
 
-The caller can reuse the returned function. It owns the entry, which owns the workflow. Each invocation borrows the same workflow and takes a fresh request.
+## Verification
 
-```rust
-let locate = api::factory::locator(api::maps::LocateInputs { configuration: 9 });
-let report = locate(api::maps::LocateRequest { input: 4 })?;
-```
-
-Only the private `build` chooses the coordinates implementation. A test can inject a substitute through `compose` and exercise the same validation and error mapping.
-
-The SDK checks module declarations, reachable operations, public exports, type ownership and composition boundaries. Each owner reports its own unfilled slots. Before the shared crate factory, the isolated example produced 32 slot diagnostics in both `tm check` and a Rust test build with a minimal module root. Other structural checks remain active, including missing crate registration. The completed integration still needs a product build and tests.
-
-To add a sibling, run `tm scaffold idiomatic.arch/entry --at api/src/resources/maps/orient`. Declare and export it in the existing resource module. Scaffolding preserves authored files.
-
-## Earlier filled example
-
-These results predate the shared crate factory.
-
-The public selector `maps::locate(LocateInputs { configuration: 9 })` delegates to the private builder. The injected workflow returns 13 for input 4. A replacement through the same composition path returned 12. Changing its multiplier made it return 16 and the assertion failed.
-
-The isolated SDK and coordinates workflow passed TM with zero suppressions. Three unit tests and two doctests passed offline, including zero refusal, overflow conversion and a compile failure for private builder access. The example case runner warned about two unused variants. TM rejected making composition public and calling the builder from the shared injection path. Repeating both scaffold commands preserved all nine filled files. The real product build remains outstanding.
+The single-file example compiled with warnings denied and passed the caller assertions. Importing the private entry from the caller failed with E0603. This checks Rust visibility and execution. The generated multi-file layout and the complete product build still need verification.

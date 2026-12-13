@@ -1,6 +1,6 @@
 # nu-hex workflow proposal
 
-The workflow crate composes `idiomatic.arch/nu-hex`. In an isolated workspace with the spec registered at `workflows/{workflow}`, name the inbound operation and the application service independently. Generate the optional parts explicitly.
+The workflow crate composes `idiomatic.arch/nu-hex`. In an isolated workspace with the spec registered at `workflows/{workflow}`, name the inbound operation and the application service independently. Select the domain features and generate their complete roles. The filled tree includes the application’s own types and errors.
 
 ```sh
 tm scaffold idiomatic.arch/nu-hex --at workflows/atlas --set application=weigh --set use-case=plan --set port=archive
@@ -13,6 +13,9 @@ workflows/atlas
 └── src
     ├── application
     │   ├── weigh
+    │   │   ├── errors.rs
+    │   │   ├── factory.rs
+    │   │   ├── types.rs
     │   │   ├── interface.rs
     │   │   ├── service.rs
     │   │   └── service_test.rs
@@ -25,12 +28,11 @@ workflows/atlas
     │   │   │   ├── acceptance.feature
     │   │   │   ├── acceptance.rs
     │   │   │   ├── errors.rs
+    │   │   │   ├── factory.rs
     │   │   │   ├── fixtures
     │   │   │   │   └── contract.rs
     │   │   │   ├── fixtures.rs
     │   │   │   ├── interface.rs
-    │   │   │   ├── service.rs
-    │   │   │   ├── service_test.rs
     │   │   │   ├── types.rs
     │   │   │   ├── use_case.rs
     │   │   │   └── use_case_test.rs
@@ -43,22 +45,37 @@ workflows/atlas
         └── archive/
 ```
 
-Declare `pub mod factory;` and `pub mod inbound;` in `src/lib.rs`. Keep application and outbound modules private. As in every crate, `src/factory.rs` exposes public constructors. The edge chooses the dependencies and instruments. The factory binds them and returns `impl PlanUseCase`. The port’s own `outbound/archive/factory.rs` constructs the private adapter.
+The entry point is `atlas::factory::new`. The caller supplies an archive client implementing `Read + Seek`, its starting offset and an instrumentation kit. The public factory calls three component factories in order. The positional adapter receives the client, converted offset and kit. Weigh receives the archive port and kit. Plan receives the weighing operation and kit. Each factory returns an opaque implementation of its contract. The instrumentation contract requires `Clone`, so the first two constructors receive clones of the caller’s kit. The caller keeps the returned `impl PlanUseCase` and supplies a record identifier on each call.
 
-**Application service.** `WeighService::new(dependency, kit)` retains the collaborator and instruments. Bind the collaborator trait and the operation’s actual request, report and error types. Implement the service contract with a request-only method. Supply the behavioral proof through that contract.
+The application and inbound operation can have different names. Add `pub(crate) mod types;`, `pub(crate) mod errors;` and `pub(crate) mod interface;` to `src/application/weigh.rs`. Keep `application` and `outbound` private in the library root.
 
-**Inbound use case.** `PlanUseCaseImpl::new(operation, kit)` binds the operation and instruments once. `PlanUseCase::plan(&self, request)` accepts only caller data. Define `PlanRequest`, `PlanReport` and `PlanError`, implement orchestration and translate the result into the inbound vocabulary. Select implementations at composition. No name links `plan` to `weigh` automatically. Keep the optional local service and its proof only for an implementation private to this use case.
+Compile the fixture trees only in test builds. The inbound cases depend on the shared runner, and the archive fixtures use the development dependency `tempfile`.
 
-**Evidence.** Supply accepted and refused cases in `fixtures/contract.rs`, exercise the injected subject, supply the acceptance steps and populate the feature examples. Check each remaining slot with `tm check`. After filling and wiring the crate, run the owning crate’s tests. To verify independent discovery, repeat the commands under `workflows/stream` with `pace` and `order`. Omitting `--set application=…` skips the application namespace.
+```rust
+// src/lib.rs
+#[cfg(test)]
+mod cases;
+
+// src/inbound/use_cases/plan.rs
+#[cfg(test)]
+pub(crate) mod fixtures;
+
+// src/inbound/use_cases/plan/fixtures.rs
+pub(crate) mod contract;
+
+// src/outbound/archive.rs
+#[cfg(test)]
+pub(crate) mod fixtures;
+```
 
 ## Outbound port and adapter
 
-The owning workflow discovers the port and its adapters by directory. Run these commands from the workspace root. Scaffold the implementation before generating the factory so it can name the constructor.
+The workflow discovers ports and adapters from their directories. Run these commands from the workspace root.
 
 ```sh
 tm scaffold idiomatic.arch/port/interface --at workflows/atlas/src/outbound/archive
-tm scaffold idiomatic.arch/adapter --at workflows/atlas/src/outbound/archive/adapters/disk
-tm scaffold adapter-module --at workflows/atlas/src/outbound/archive --set implementation=disk
+tm scaffold idiomatic.arch/adapter --at workflows/atlas/src/outbound/archive/adapters/positional
+tm scaffold adapter-module --at workflows/atlas/src/outbound/archive --set implementation=positional
 tm scaffold idiomatic.arch/port/adapters --at workflows/atlas/src/outbound/archive
 tm scaffold port --at workflows/atlas/src/outbound/archive
 tm scaffold port-module --at workflows/atlas --set port=archive
@@ -69,13 +86,13 @@ tm scaffold outbound --at workflows/atlas --set port=archive
 src/outbound/archive/
 ├── adapters.rs
 ├── adapters/
-│   ├── disk.rs
-│   └── disk/
+│   ├── positional.rs
+│   └── positional/
 │       ├── adapter.rs
 │       ├── adapter_test.rs
+│       ├── factory.rs
 │       └── settings.rs
 ├── errors.rs
-├── factory.rs
 ├── fixtures.rs
 ├── fixtures/
 │   ├── contract.rs
@@ -85,199 +102,380 @@ src/outbound/archive/
 └── types.rs
 ```
 
-`ArchiveOutboundPort::archive(&self, request: ArchiveRequest)` returns `Result<ArchiveReport, ArchiveError>`. Fill the public data fields and typed failures. The composition root supplies settings, a client and instruments to `factory::disk`, which calls `ArchiveDiskAdapter::new` and returns `impl ArchiveOutboundPort`. Bind the owner’s data and error types, implement the operation and map failures into the port error.
-
-The fake and real adapter both call the port's `fixtures::contract::check` in tests. Supply independent success and failure expectations, implement the fake and bind the real test dependencies. Register the modules in the owning crate. Run `tm check` and `cargo test` there. TM checks the owner binding, factory shape, plain data, error declaration, contract calls and each open slot. The existing filled error declaration requires `thiserror::Error`.
+Declare `pub(crate) mod archive;` in `outbound.rs`, `pub(crate) mod adapters;` in `archive.rs` and `pub(crate) mod positional;` in `adapters.rs`. Within each component, declare `pub(crate) mod factory;`. Keep `mod adapter;` and `mod settings;` private to `positional`, `mod service;` private to `weigh` and `mod use_case;` private to `plan`. The owning component’s factory can call its implementation’s `pub(super)` constructor. Other components cannot name the implementation.
 
 ## Atlas from the caller’s side
 
-The edge opens a file and chooses the offset, instruments and constructor. A request supplies just a record number. At offset one the first record contains 42, so the disk-backed operation returns 84. The embedded implementation answers the same request with 61.
+This example uses `instrumentation` (the `idiomatic-instrumentation` package), `thiserror` and the test dependency `tempfile`. The caller first opens a temporary file and starts at byte one to double 42. It then injects an in-memory cursor starting at byte zero to double 30. The same factory and adapter serve both clients. The missing record and overflowing address produce distinct failures.
 
 ```rust
 use atlas::factory;
 use atlas::inbound::use_cases::plan::{
-    errors::PlanError, interface::PlanUseCase, types::{PlanReport, PlanRequest},
+    errors::PlanError, interface::PlanUseCase,
+    types::{ArchiveOffset, PlanReport, PlanRequest, RecordId, Weight},
 };
 use std::io::Write;
+
 let mut file = tempfile::tempfile().unwrap();
-file.write_all(&[0, 42]).unwrap();
-let operation = factory::build(file, 1, instrumentation::Off);
-assert_eq!(operation.plan(PlanRequest { input: 0 }), Ok(PlanReport { output: 84 }));
-assert_eq!(operation.plan(PlanRequest { input: 1 }), Err(PlanError::Missing));
-assert_eq!(
-    operation.plan(PlanRequest { input: u64::MAX }),
-    Err(PlanError::Unavailable(std::io::ErrorKind::InvalidInput)),
-);
-let embedded = factory::embedded(instrumentation::Off);
-assert_eq!(embedded.plan(PlanRequest { input: 0 }), Ok(PlanReport { output: 61 }));
+file.write_all(&[17, 42]).unwrap();
+let plan = factory::new(file, ArchiveOffset(1), instrumentation::Off);
+let first = || PlanRequest { record: RecordId(0) };
+assert_eq!(plan.plan(first()), Ok(PlanReport { weight: Weight(84) }));
+assert_eq!(plan.plan(PlanRequest { record: RecordId(1) }), Err(PlanError::Missing));
+let overflow = PlanRequest { record: RecordId(u64::MAX) };
+assert_eq!(plan.plan(overflow), Err(PlanError::Unavailable(std::io::ErrorKind::InvalidInput)));
+
+let other = std::io::Cursor::new([30]);
+let second = factory::new(other, ArchiveOffset(0), instrumentation::Off);
+assert_eq!(second.plan(first()), Ok(PlanReport { weight: Weight(60) }));
 ```
 
-### Public interface and factory
+A record identifier and a starting offset have different meanings. Swapping them fails to compile even though both store an unsigned integer.
 
-Paths below are relative to `workflows/atlas`. The excerpts combine adjacent files and omit some imports, attributes and comments. A `pub` item under the private `application` or `outbound` module stays internal to Atlas.
+```compile_fail,E0308
+use atlas::{factory, inbound::use_cases::plan::types::RecordId};
+let file = tempfile::tempfile().unwrap();
+let plan = factory::new(file, RecordId(1), instrumentation::Off);
+```
+
+## Public contract and construction
+
+The library exposes only the factory and inbound modules. The operation owns its request, report and errors. The factory binds every collaborator once.
 
 ```rust
 // src/lib.rs
+#![deny(private_interfaces, private_bounds, unnameable_types)]
 mod application;
+#[cfg(test)]
+mod cases;
 pub mod factory;
 pub mod inbound;
 mod outbound;
+```
 
+```rust
 // src/inbound/use_cases/plan/types.rs
-pub struct PlanRequest { pub input: u64 }
-pub struct PlanReport { pub output: u16 }
+//! Configuration, request and report for the plan operation.
+#[derive(Debug)]
+pub struct ArchiveOffset(pub u64);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecordId(pub u64);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Weight(pub u16);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlanRequest {
+    pub record: RecordId,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct PlanReport {
+    pub weight: Weight,
+}
 
 // src/inbound/use_cases/plan/errors.rs
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
+    #[error("location has no weight")]
     Missing,
+    #[error("cannot read archive: {0}")]
     Unavailable(std::io::ErrorKind),
 }
 
 // src/inbound/use_cases/plan/interface.rs
+//! What `plan` offers its callers.
+
+use super::errors::PlanError;
+use super::types::{PlanReport, PlanRequest};
+
+/// Runs `plan` with dependencies bound at construction.
 pub trait PlanUseCase {
+    /// # Errors
+    ///
+    /// Returns the reason the operation failed.
     fn plan(&self, request: PlanRequest) -> Result<PlanReport, PlanError>;
 }
 ```
 
-Both constructors return `impl PlanUseCase`. The disk path gives the archive to `WeighService`. The embedded path supplies the use case’s local `PlanService` instead.
-
 ```rust
 // src/factory.rs
-use crate::application::weigh::service::WeighService;
-use crate::inbound::use_cases::plan::{
-    interface::PlanUseCase, service::PlanService, use_case::PlanUseCaseImpl,
-};
+use crate::application::weigh;
+use crate::inbound::use_cases::plan::{self, interface::PlanUseCase, types::ArchiveOffset};
+use crate::outbound::archive::{adapters::positional, types::ArchivePosition};
 use instrumentation::Instruments;
 
-pub fn build(client: std::fs::File, offset: u64, kit: impl Instruments) -> impl PlanUseCase {
-    let archive = crate::outbound::archive::factory::disk(
-        offset,
-        crate::outbound::archive::factory::Connection(client),
-        kit.clone(),
-    );
-    let operation = WeighService::new(archive, kit.clone());
-    PlanUseCaseImpl::new(operation, kit)
-}
-
-pub fn embedded(kit: impl Instruments) -> impl PlanUseCase {
-    PlanUseCaseImpl::new(PlanService::new(kit.clone()), kit)
+pub fn new(
+    client: impl std::io::Read + std::io::Seek,
+    offset: ArchiveOffset,
+    kit: impl Instruments,
+) -> impl PlanUseCase {
+    let archive = positional::factory::new(client, ArchivePosition(offset.0), kit.clone());
+    let operation = weigh::factory::new(archive, kit.clone());
+    plan::factory::new(operation, kit)
 }
 ```
 
-### Reading a record
+## What each component constructs
 
-The private port factory wraps the settings and calls `ArchiveDiskAdapter::new`. The disk adapter retains the client, settings and instruments. Its Unix positional read reports overflow and I/O failures in the port’s own vocabulary.
+The positional factory binds the reader and starting position. It accepts any reader that can seek, so the edge controls storage. The application factory sees only an archive port. The plan factory sees only a weighing service. These three constructors are crate-visible. The public factory above is the only path available to another crate.
+
+```rust
+// src/outbound/archive/adapters/positional/factory.rs
+use super::{adapter::ArchivePositionalAdapter, settings::ArchivePositionalSettings};
+use crate::outbound::archive::{interface::ArchiveOutboundPort, types::ArchivePosition};
+use instrumentation::Instruments;
+
+pub(crate) fn new(
+    client: impl std::io::Read + std::io::Seek,
+    start: ArchivePosition,
+    kit: impl Instruments,
+) -> impl ArchiveOutboundPort {
+    ArchivePositionalAdapter::new(ArchivePositionalSettings { start }, client, kit)
+}
+```
+
+```rust
+// src/application/weigh/factory.rs
+use super::{interface::WeighServicePort, service::WeighService};
+use crate::outbound::archive::interface::ArchiveOutboundPort;
+use instrumentation::Instruments;
+
+pub(crate) fn new(
+    archive: impl ArchiveOutboundPort,
+    kit: impl Instruments,
+) -> impl WeighServicePort {
+    WeighService::new(archive, kit)
+}
+```
+
+```rust
+// src/inbound/use_cases/plan/factory.rs
+use super::{interface::PlanUseCase, use_case::PlanUseCaseImpl};
+use crate::application::weigh::interface::WeighServicePort;
+use instrumentation::Instruments;
+
+pub(crate) fn new(operation: impl WeighServicePort, kit: impl Instruments) -> impl PlanUseCase {
+    PlanUseCaseImpl::new(operation, kit)
+}
+```
+
+## Reading one record
+
+The port owns its request and result. The adapter checks the sum of its fixed starting offset and the requested index. A mutex keeps each seek and read together. Each request seeks from the beginning, independently of the previous cursor position. The adapter maps an I/O failure to the port’s error.
 
 ```rust
 // src/outbound/archive/types.rs
-pub struct ArchiveRequest { pub input: u64 }
-pub struct ArchiveReport { pub output: u8 }
+//! One record read through the archive port.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArchivePosition(pub u64);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArchiveRequest(pub u64);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ArchiveReport(pub u8);
 
 // src/outbound/archive/errors.rs
-pub enum ArchiveError { Failure(std::io::ErrorKind) }
+//! Failures of archive.
 
-// src/outbound/archive/interface.rs
-pub trait ArchiveOutboundPort {
-    fn archive(&self, request: ArchiveRequest) -> Result<ArchiveReport, ArchiveError>;
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum ArchiveError {
+    #[error("archive unavailable: {0}")]
+    Failure(std::io::ErrorKind),
 }
 
-// src/outbound/archive/adapters/disk/settings.rs
-pub(crate) struct ArchiveDiskSettings { pub(crate) value: u64 }
+// src/outbound/archive/interface.rs
+//! The archive port.
 
-// src/outbound/archive/adapters/disk/connection.rs
-pub(crate) struct Connection(pub(crate) std::fs::File);
+use super::errors::ArchiveError;
+use super::types::{ArchiveReport, ArchiveRequest};
 
-// src/outbound/archive/factory.rs
-pub(crate) use super::adapters::disk::connection::Connection;
-/// The disk archive adapter, built from the clients the edge passes.
-#[must_use]
-pub fn disk(
-    settings: u64,
-    client: Connection,
-    kit: impl instrumentation::Instruments,
-) -> impl crate::outbound::archive::interface::ArchiveOutboundPort {
-    super::adapters::disk::adapter::ArchiveDiskAdapter::new(
-        super::adapters::disk::settings::ArchiveDiskSettings { value: settings },
-        client,
-        kit,
-    )
+pub trait ArchiveOutboundPort {
+    fn archive(&self, request: ArchiveRequest) -> Result<ArchiveReport, ArchiveError>;
 }
 ```
 
 ```rust
-// src/outbound/archive/adapters/disk/adapter.rs
-use super::connection::Connection as Client;
-use super::settings::ArchiveDiskSettings;
+// src/outbound/archive/adapters/positional/settings.rs
+//! Starting byte of the first archive record.
+use crate::outbound::archive::types::ArchivePosition;
 
-pub(crate) struct ArchiveDiskAdapter<I: Instruments> {
+#[derive(Debug)]
+pub(super) struct ArchivePositionalSettings {
+    pub(super) start: ArchivePosition,
+}
+```
+
+```rust
+// src/outbound/archive/adapters/positional/adapter.rs
+//! The archive port, implemented with positional.
+
+use super::settings::ArchivePositionalSettings;
+use crate::outbound::archive::interface::ArchiveOutboundPort;
+use crate::outbound::archive::{
+    errors::ArchiveError,
+    types::{ArchiveReport, ArchiveRequest},
+};
+use instrumentation::Instruments;
+
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::Mutex;
+
+#[derive(Debug)]
+pub(super) struct ArchivePositionalAdapter<C: Read + Seek, I: Instruments> {
     kit: I,
-    settings: ArchiveDiskSettings,
-    client: Client,
+    settings: ArchivePositionalSettings,
+    client: Mutex<C>,
 }
 
-impl<I: Instruments> ArchiveDiskAdapter<I> {
-    pub(crate) fn new(settings: ArchiveDiskSettings, client: Client, kit: I) -> Self {
+impl<C: Read + Seek, I: Instruments> ArchivePositionalAdapter<C, I> {
+    pub(super) fn new(settings: ArchivePositionalSettings, client: C, kit: I) -> Self {
         Self {
             settings,
-            client,
+            client: Mutex::new(client),
             kit,
         }
     }
 }
 
-impl<I: Instruments> ArchiveOutboundPort for ArchiveDiskAdapter<I> {
+impl<C: Read + Seek, I: Instruments> ArchiveOutboundPort for ArchivePositionalAdapter<C, I> {
     fn archive(&self, request: ArchiveRequest) -> Result<ArchiveReport, ArchiveError> {
         self.kit
             .measure(instrumentation::point_literal(b"archive.read"), || {
-                use std::os::unix::fs::FileExt;
                 let offset = self
                     .settings
-                    .value
-                    .checked_add(request.input)
+                    .start
+                    .0
+                    .checked_add(request.0)
                     .ok_or(ArchiveError::Failure(std::io::ErrorKind::InvalidInput))?;
                 let mut bytes = [0];
-                self.client
-                    .0
-                    .read_exact_at(&mut bytes, offset)
+                let mut client = self
+                    .client
+                    .lock()
+                    .map_err(|_| ArchiveError::Failure(std::io::ErrorKind::Other))?;
+                client
+                    .seek(SeekFrom::Start(offset))
+                    .and_then(|_| client.read_exact(&mut bytes))
                     .map_err(|err| ArchiveError::Failure(err.kind()))?;
-                Ok(ArchiveReport { output: bytes[0] })
+                Ok(ArchiveReport(bytes[0]))
             })
     }
 }
 ```
 
-### Weighing a record
-
-Add `pub(crate) mod errors;` to `src/application/weigh.rs` for the application’s own error. The service doubles the byte after widening it to `u16`. An unexpected end of file means the weight is missing. Other failures retain the error kind.
+The archive fixture writes the test file and checks a successful read and an unexpected end of file. Both client types and the fake run these assertions.
 
 ```rust
+// src/outbound/archive/fixtures.rs
+//! The test support of the `archive` port: its contract and its fake.
+
+pub(crate) mod contract;
+pub(crate) mod fake;
+
+pub(crate) fn sample() -> std::fs::File {
+    use std::io::Write;
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(&[17, 42]).unwrap();
+    file
+}
+
+// src/outbound/archive/fixtures/contract.rs
+//! What every archive adapter must pass.
+
+use super::super::interface::ArchiveOutboundPort;
+
+/// Runs the shared behavioral contract against any `ArchiveOutboundPort` implementation.
+pub(crate) fn check(adapter: &impl ArchiveOutboundPort) {
+    let request = super::super::types::ArchiveRequest(0);
+    let expected = super::super::types::ArchiveReport(42);
+    assert_eq!(adapter.archive(request), Ok(expected));
+
+    let failing = super::super::types::ArchiveRequest(1);
+    let error = super::super::errors::ArchiveError::Failure(std::io::ErrorKind::UnexpectedEof);
+    assert_eq!(adapter.archive(failing), Err(error));
+}
+```
+
+The adapter test runs the shared contract once for each client.
+
+```rust
+// src/outbound/archive/adapters/positional/adapter_test.rs
+//! The positional adapter of the archive port.
+
+use crate::outbound::archive::fixtures::contract::check;
+
+#[test]
+fn passes_contract() {
+    let adapter = super::factory::new(
+        crate::outbound::archive::fixtures::sample(),
+        crate::outbound::archive::types::ArchivePosition(1),
+        instrumentation::Off,
+    );
+    check(&adapter);
+    let memory = super::factory::new(
+        std::io::Cursor::new([42]),
+        crate::outbound::archive::types::ArchivePosition(0),
+        instrumentation::Off,
+    );
+    check(&memory);
+}
+```
+
+## Computing a weight
+
+The service receives an archive through its port. It widens a byte before doubling it. Only an unexpected end of file means that the requested record is missing. Other failures retain their error kind.
+
+```rust
+// src/application/weigh/types.rs
+//! The application owns its record index and computed weight.
+#[derive(Debug)]
+pub struct WeighRequest(pub u64);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct WeighReport(pub u16);
+
 // src/application/weigh/errors.rs
+//! Failures of the weigh operation.
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WeighError {
+    #[error("weight missing")]
     Missing,
+    #[error("weight unavailable: {0}")]
     Unavailable(std::io::ErrorKind),
 }
 
 // src/application/weigh/interface.rs
-pub trait WeighServicePort {
-    fn weigh(&self, request: u64) -> Result<u16, super::errors::WeighError>;
-}
+//! The `weigh` contract.
 
+use super::types::{WeighReport, WeighRequest};
+pub trait WeighServicePort {
+    fn weigh(&self, request: WeighRequest) -> Result<WeighReport, super::errors::WeighError>;
+}
+```
+
+```rust
 // src/application/weigh/service.rs
+//! The `weigh` application operation.
+
 use super::errors::WeighError;
 use super::interface::WeighServicePort;
+use super::types::{WeighReport, WeighRequest};
 use crate::outbound::archive::errors::ArchiveError;
 use crate::outbound::archive::interface::ArchiveOutboundPort as DependencyPort;
+use crate::outbound::archive::types::ArchiveRequest;
 use instrumentation::Instruments;
-use std::primitive::{u16 as WeighReport, u64 as WeighRequest};
 
-pub struct WeighService<D: DependencyPort, I: Instruments> {
+pub(super) struct WeighService<D: DependencyPort, I: Instruments> {
     dependency: D,
     kit: I,
 }
 
 impl<D: DependencyPort, I: Instruments> WeighService<D, I> {
-    #[must_use]
-    pub fn new(dependency: D, kit: I) -> Self {
+    #[must_use = "retain the configured operation to weigh records"]
+    pub(super) fn new(dependency: D, kit: I) -> Self {
         Self { dependency, kit }
     }
 }
@@ -287,8 +485,8 @@ impl<D: DependencyPort, I: Instruments> WeighServicePort for WeighService<D, I> 
         self.kit
             .measure(instrumentation::point_literal(b"archive.weigh"), || {
                 self.dependency
-                    .archive(crate::outbound::archive::types::ArchiveRequest { input: request })
-                    .map(|report| u16::from(report.output) * 2)
+                    .archive(ArchiveRequest(request.0))
+                    .map(|report| WeighReport(u16::from(report.0) * 2))
                     .map_err(|error| match error {
                         ArchiveError::Failure(std::io::ErrorKind::UnexpectedEof) => {
                             WeighError::Missing
@@ -300,28 +498,30 @@ impl<D: DependencyPort, I: Instruments> WeighServicePort for WeighService<D, I> 
 }
 ```
 
-### Returning the plan
+## Returning the plan
 
-The use case calls the injected operation through `WeighServicePort`. It translates `WeighError` into the public `PlanError` without importing the archive contract.
+The use case borrows the configured service for each request. It converts the service report and failures into the public vocabulary. Changes to the archive representation stay behind the application contract.
 
 ```rust
 // src/inbound/use_cases/plan/use_case.rs
+//! The `plan` workflow coordinates ports bound to the edge’s selected instruments.
 use super::errors::PlanError;
 use super::interface::PlanUseCase;
-use super::types::{PlanReport, PlanRequest};
+use super::types::{PlanReport, PlanRequest, Weight};
+use crate::application::weigh::types::WeighRequest;
 
 use crate::application::weigh::errors::WeighError;
 use crate::application::weigh::interface::WeighServicePort as OperationServicePort;
 use instrumentation::Instruments;
 
-pub(crate) struct PlanUseCaseImpl<S: OperationServicePort, I: Instruments> {
+pub(super) struct PlanUseCaseImpl<S: OperationServicePort, I: Instruments> {
     operation: S,
     kit: I,
 }
 
 impl<S: OperationServicePort, I: Instruments> PlanUseCaseImpl<S, I> {
-    #[must_use]
-    pub(crate) fn new(operation: S, kit: I) -> Self {
+    #[must_use = "retain the configured workflow to process requests"]
+    pub(super) fn new(operation: S, kit: I) -> Self {
         Self { operation, kit }
     }
 }
@@ -331,10 +531,12 @@ impl<S: OperationServicePort, I: Instruments> PlanUseCase for PlanUseCaseImpl<S,
         let result = self
             .kit
             .measure(instrumentation::point_literal(b"archive.plan"), || {
-                self.operation.weigh(request.input)
+                self.operation.weigh(WeighRequest(request.record.0))
             });
         match result {
-            Ok(output) => Ok(PlanReport { output }),
+            Ok(report) => Ok(PlanReport {
+                weight: Weight(report.0),
+            }),
             Err(WeighError::Missing) => Err(PlanError::Missing),
             Err(WeighError::Unavailable(kind)) => Err(PlanError::Unavailable(kind)),
         }
@@ -342,61 +544,75 @@ impl<S: OperationServicePort, I: Instruments> PlanUseCase for PlanUseCaseImpl<S,
 }
 ```
 
-The alternative service lives beside this use case. It implements the same application contract and needs only the instruments.
+## Contract and verification
+
+The inbound case table specifies a successful result and a missing record. Its subject goes through the same public constructor as the caller. The internal fake and positional adapter separately run `outbound::archive::fixtures::contract::check`, so the fake must meet the same port behavior as the real client.
 
 ```rust
-// src/inbound/use_cases/plan/service.rs
-use crate::application::weigh::errors::WeighError as Error;
-use crate::application::weigh::interface::WeighServicePort as OperationServicePort;
-use instrumentation::Instruments;
-use std::primitive::{u16 as Report, u64 as Request};
+// src/inbound/use_cases/plan/fixtures/contract.rs
+//! Shared success and refusal cases.
+use super::super::errors::PlanError;
+use super::super::interface::PlanUseCase;
+use super::super::types::{PlanReport, PlanRequest, RecordId, Weight};
+use crate::cases::{Case, CaseName, Expect, Word};
 
-pub(crate) struct PlanService<I: Instruments> {
-    kit: I,
+pub(crate) type Input = PlanRequest;
+pub(crate) type Value = PlanReport;
+pub(crate) type Failure = PlanError;
+
+pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("doubles_the_first_byte"),
+        word: Word::Succeeds,
+        input: || PlanRequest {
+            record: RecordId(0),
+        },
+        expect: Expect::Value(PlanReport { weight: Weight(84) }),
+    },
+    Case {
+        name: CaseName("missing_record"),
+        word: Word::Refuses,
+        input: || PlanRequest {
+            record: RecordId(1),
+        },
+        expect: Expect::Error(PlanError::Missing),
+    },
+];
+
+pub(crate) fn check(subject: &impl PlanUseCase, request: Input) -> Result<Value, Failure> {
+    subject.plan(request)
 }
 
-impl<I: Instruments> PlanService<I> {
-    #[must_use]
-    pub(crate) fn new(kit: I) -> Self {
-        Self { kit }
-    }
+// src/inbound/use_cases/plan/use_case_test.rs
+//! Exercise the complete plan through the public factory.
+use super::fixtures::contract::{self, CASES};
+use super::types::ArchiveOffset;
+use crate::cases::{Word, run};
+
+fn subject(request: contract::Input) -> Result<contract::Value, contract::Failure> {
+    let file = crate::outbound::archive::fixtures::sample();
+    let plan = crate::factory::new(file, ArchiveOffset(1), instrumentation::Off);
+    contract::check(&plan, request)
 }
 
-impl<I: Instruments> OperationServicePort for PlanService<I> {
-    fn weigh(&self, request: Request) -> Result<Report, Error> {
-        self.kit.measure(
-            instrumentation::point_literal(b"embedded.weigh"),
-            || match request {
-                0 => Ok(61),
-                _ => Err(Error::Missing),
-            },
-        )
-    }
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+
+#[test]
+fn refuses() {
+    run(CASES, Word::Refuses, subject);
 }
 ```
 
-### Rust verification
+For the acceptance test, supply the Cucumber feature and steps, with `cucumber` and `tokio` as development dependencies. Run these checks from the isolated workspace root.
 
-The isolated Atlas example passed seven tests, including the shared fake and disk contract and a three-step Cucumber scenario. The caller doctest above passed. Five compile-fail doctests checked that callers cannot import either service, `WeighError`, the use case implementation or the disk adapter. The case runner warned about two unused variants.
+```sh
+tm check
+cargo test --offline --manifest-path workflows/atlas/Cargo.toml
+```
 
-## Factory verification
+The isolated `nu-hex` check reported zero findings. Seven Rust tests passed. They exercised the same archive contract with the fake, a file and a cursor. The Cucumber scenario passed all three steps. The public caller doctest passed. Six compile-fail doctests checked the offset type and privacy of the plan factory, inbound implementation, application service, application error and positional adapter. The shared runner warned about its unused `Fails` and `Rejects` variants.
 
-The filled Atlas example passed TM 0.1.4 without suppressions. Seven Rust tests, three acceptance steps and the public caller doctest passed. Five compile-fail doctests covered the inbound implementation, its local service, the application service, the application error and the disk adapter. The case runner warned about two unused variants. No inbound module refers to `ArchiveError`.
-
-## Earlier workflow verification
-
-The following historical results predate the shared crate factory.
-
-Two independent workflows generated 35 files each. After adding a library root declaring private application and outbound modules and public inbound and composition modules, both TM and a Rust test build rejected all 53 named blanks in each workflow. A second scaffold preserved the file hashes. The test build caught a missing link to the acceptance module during development. The generated module now includes that test.
-
-The first render has no third-party imports. Filled error declarations still require a binding for the error derive. Production integration remains open.
-
-### Earlier filled example
-
-An isolated workflow filled all 35 files and added an optional connection wrapper for a caller-supplied file. The composition root supplied the same instruments to the disk adapter, application service and inbound operation. The optional local service implements the application contract’s `weigh` method. Its name must match that contract when filling the scaffold.
-
-TM passed with zero suppressions. Seven Rust tests, a public caller doctest and four compile-fail doctests passed. The tests included the fake and real disk adapter through the same contract and a three-step Cucumber scenario. Scaffolding again preserved every source file hash.
-
-A separate caller read the byte 42 through the public operation and received a weight of 84. Reading past the end returned `PlanError::Missing`. The alternate implementation returned 61 for the same request. Importing either service, the inbound implementation or the disk adapter failed with E0603.
-
-Changing the multiplier from two to three failed the application test, inbound contract and acceptance scenario with 126 instead of 84. Restoring it returned the suite to green. This example used Unix positional reads. The shared case runner warned about two unused variants.
+In a separate mutation, importing the service, adapter and use-case implementations from the public factory produced three Rust privacy errors (E0603). Passing a `RecordId` instead of an `ArchiveOffset` produced E0308. The seven `idiomatic-rust/no-bare-*` rules passed against every Atlas Rust source with no path exemptions. Replacing the record field’s `RecordId` with a bare integer triggered `no-bare-integers`.
