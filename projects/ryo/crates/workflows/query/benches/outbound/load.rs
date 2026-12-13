@@ -60,6 +60,7 @@ impl LoadEnv for ReplayLoadEnv {
 use crate::load_queries::real_ryoql_for_rule;
 
 /// The captured rules, independent of the input text passed to the real loader.
+#[derive(Eq, PartialEq)]
 pub(crate) struct LoadExpected {
     /// Descriptor order determines the original rule ordinals.
     queries: Vec<String>,

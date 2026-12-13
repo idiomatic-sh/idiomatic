@@ -140,6 +140,7 @@ pub(crate) struct BindState<I: Instruments> {
 }
 
 /// Expected oracle rows and binding metadata for [`BindReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct BindExpected {
     /// Expected `BIND_SUMMARY` lines.
     summary: Vec<String>,

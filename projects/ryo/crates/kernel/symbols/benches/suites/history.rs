@@ -27,6 +27,7 @@ pub(crate) struct Input {
 }
 
 /// Expected starting vocabulary size, per-call results, and first-insert count.
+#[derive(Eq, PartialEq)]
 pub(crate) struct ExpectedHistory {
     /// Original byte spellings and observed numeric results, kept out of the measured state.
     calls: Vec<Call>,

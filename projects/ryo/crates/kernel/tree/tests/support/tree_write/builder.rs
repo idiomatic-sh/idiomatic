@@ -51,7 +51,7 @@ pub(crate) enum Event {
 }
 
 /// Fields captured independently by interrogating build 139's finished `NodeTable`.
-#[derive(Deserialize)]
+#[derive(Deserialize, Eq, PartialEq)]
 pub(crate) struct Element(
     pub u16,
     pub u16,

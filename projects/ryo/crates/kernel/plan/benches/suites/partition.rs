@@ -95,16 +95,17 @@ where
 {
     /// Partition service bound to the active recording kit.
     partition: PartitionService<I>,
+    /// Restored corpus inputs used outside timing to unpack typed cut fields.
+    inputs: CorpusInputs,
     /// Marked per-rule steps captured during preparation.
     rule_steps: Vec<(RuleOrdinal, Steps)>,
 }
 
-/// Expected oracle lines and unpacking inputs for [`PartitionReplay`].
+/// Expected oracle lines for [`PartitionReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct PartitionExpected {
     /// Expected `PARTITION` lines.
     rows: Vec<String>,
-    /// Restored corpus inputs used outside timing to unpack typed cut fields.
-    inputs: CorpusInputs,
 }
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for PartitionExpected {
@@ -156,28 +157,30 @@ where
         prepared: PartitionInput {
             partition: PartitionService::new(kit),
             rule_steps,
+            inputs,
         },
-        expected: PartitionExpected { rows, inputs },
+        expected: PartitionExpected { rows },
     })
 }
 
 /// Execute [`PartitionService::cut`] across all captured rules.
-fn run_partition<I>(state: &mut PartitionInput<I>) -> Vec<PartitionedRule>
+fn run_partition<I>(state: &mut PartitionInput<I>) -> (&CorpusInputs, Vec<PartitionedRule>)
 where
     I: Instruments,
 {
-    state
+    let results = state
         .rule_steps
         .iter()
         .map(|(ordinal, steps)| state.partition.cut(steps, *ordinal))
-        .collect()
+        .collect();
+    (&state.inputs, results)
 }
 
 /// Verify unpacked partition cuts, slices, and scopes against captured `PARTITION` oracle rows.
 fn verify_partition(
     check_name: &str,
     expected: &PartitionExpected,
-    actual: Vec<PartitionedRule>,
+    (inputs, actual): (&CorpusInputs, Vec<PartitionedRule>),
     checks: &mut OracleChecks,
 ) {
     if actual.len() != expected.rows.len() {
@@ -189,8 +192,8 @@ fn verify_partition(
         );
         return;
     }
-    let unpacked = unpack_partitions(&expected.inputs, actual);
-    let found = partition_rows(&unpacked, &expected.inputs.rule_ids);
+    let unpacked = unpack_partitions(inputs, actual);
+    let found = partition_rows(&unpacked, &inputs.rule_ids);
     matches_rows(checks, check_name, &expected.rows, &found);
 }
 
@@ -202,7 +205,7 @@ where
     type Prepared = PartitionInput<I>;
     type Expected = PartitionExpected;
     type Output<'a>
-        = Vec<PartitionedRule>
+        = (&'a CorpusInputs, Vec<PartitionedRule>)
     where
         Self::Prepared: 'a;
 
@@ -596,7 +599,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for TopologicalReplay {
     const OPERATION: OperationId = OperationId::new("plan.classify-steps");
     type Prepared = PartitionInput<ryo_replay::ComponentKit>;
     type Expected = PartitionExpected;
-    type Output<'a> = Vec<PartitionedRule>;
+    type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
 
     fn prepare(
         capture: &Capture,
@@ -628,12 +631,12 @@ impl ReplayCase<ryo_replay::RecordingKit> for TopologicalReplay {
 fn verify_class(
     prefix: &str,
     expected: &PartitionExpected,
-    actual: Vec<PartitionedRule>,
+    (inputs, actual): (&CorpusInputs, Vec<PartitionedRule>),
     checks: &mut OracleChecks,
 ) {
     let mut found = Vec::new();
     if actual.len() == 1 {
-        let plan = unpack_partitions(&expected.inputs, actual);
+        let plan = unpack_partitions(inputs, actual);
         if let [rule] = plan.rules.as_slice() {
             for (call, scope) in rule.steps.iter().zip(&rule.scopes) {
                 if matches!(call, ryo_operators::OperatorCall::SubtreeClass(_)) {
@@ -654,7 +657,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ConfinedClassReplay {
     const OPERATION: OperationId = OperationId::new("plan.class-local");
     type Prepared = PartitionInput<ryo_replay::ComponentKit>;
     type Expected = PartitionExpected;
-    type Output<'a> = Vec<PartitionedRule>;
+    type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
@@ -685,7 +688,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for EscapedClassReplay {
     const OPERATION: OperationId = OperationId::new("plan.class-escaped");
     type Prepared = PartitionInput<ryo_replay::ComponentKit>;
     type Expected = PartitionExpected;
-    type Output<'a> = Vec<PartitionedRule>;
+    type Output<'a> = (&'a CorpusInputs, Vec<PartitionedRule>);
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,

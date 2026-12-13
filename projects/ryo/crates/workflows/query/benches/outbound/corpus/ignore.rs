@@ -14,6 +14,8 @@ use tempfile::TempDir;
 pub(crate) struct IgnoreState<I> {
     /// Materialized repository directory.
     repo_dir: TempDir,
+    /// Native file identities captured before the walk in expected path order.
+    metadata: Vec<std::fs::Metadata>,
     /// Recording measurement kit.
     kit: I,
 }
@@ -29,7 +31,7 @@ where
     type Prepared = IgnoreState<I>;
     type Expected = ExpectedWalk;
     type Output<'a>
-        = Result<Walk, ReplayError>
+        = (Result<Walk, ReplayError>, &'a [std::fs::Metadata])
     where
         Self::Prepared: 'a;
 
@@ -45,22 +47,27 @@ where
             .to_string();
         let mut files = Vec::with_capacity(fixture.files.len());
         for file in &fixture.files {
-            let metadata = std::fs::metadata(repo_dir.path().join(&file.path))
-                .map_err(|error| ReplayError::new(error.to_string()))?;
             files.push(ExpectedFile {
                 path: file.path.clone(),
                 bytes: file.bytes(),
-                metadata: Some(metadata),
             });
         }
         files.sort_by(|left, right| left.path.cmp(&right.path));
+        let metadata = files
+            .iter()
+            .map(|file| std::fs::metadata(repo_dir.path().join(&file.path)))
+            .collect::<std::io::Result<Vec<_>>>()?;
         let expected = ExpectedWalk {
             files,
             summary: expected,
             missing,
         };
         Ok(Preparation {
-            prepared: IgnoreState { repo_dir, kit },
+            prepared: IgnoreState {
+                repo_dir,
+                metadata,
+                kit,
+            },
             expected,
         })
     }
@@ -73,13 +80,13 @@ where
             SkippedDirectories::default(),
             state.kit.clone(),
         );
-        walk(&adapter, root)
+        (walk(&adapter, root), &state.metadata)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        verify_walk(expected, actual, Source::Disk, checks);
+        verify_walk(expected, actual.0, Source::Disk(actual.1), checks);
     }
 }

@@ -221,6 +221,7 @@ pub(crate) fn synthetic_file(idx: u32, present_word: &str) -> FixtureFile {
 }
 
 /// Captured totals and the file identity of each scan or join projection.
+#[derive(Eq, PartialEq)]
 pub(crate) struct ProjectionAnswers<T, const N: usize> {
     /// Aggregate counts checked separately from the projected values.
     pub(crate) counts: [u64; N],

@@ -38,6 +38,7 @@ pub(crate) struct LoadState<I: Instruments> {
 }
 
 /// Expected oracle rows and rule names for [`LoadReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct LoadExpected {
     /// Expected `LOAD_SUMMARY` lines.
     summary: Vec<String>,

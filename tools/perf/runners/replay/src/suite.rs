@@ -258,8 +258,8 @@ impl<W: Write> ReplaySuite<W> {
         }
         if matches!(self.options.mode, OutputMode::Audit) {
             let mut audit = OracleChecks::default();
-            let result =
-                guarded(|| crate::audit::challenge::<C>(capture)).and_then(std::convert::identity);
+            let result = guarded(|| crate::audit::challenge::<C>(capture, &expected))
+                .and_then(std::convert::identity);
             audit.record(String::from("audit.wrong-answer"), result);
             return Ok(report.points(audit)?);
         }

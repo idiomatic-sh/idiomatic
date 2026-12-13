@@ -10,21 +10,34 @@ const OMIT: u8 = 2;
 const DUPLICATE: u8 = 3;
 const PANIC: u8 = 4;
 const WRONG_RESULT: u8 = 5;
+const NO_CHANGE: u8 = 6;
+
+#[derive(Eq, PartialEq)]
+struct Answer(Vec<u8>);
+
+impl<const MODE: u8> crate::Counterexample<Reader<MODE>> for Answer {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        if MODE == NO_CHANGE {
+            return Ok(());
+        }
+        crate::Counterexample::<Reader<MODE>>::change(&mut self.0)
+    }
+}
 
 impl<const MODE: u8> ReplayCase<RecordingKit> for Reader<MODE> {
     const OPERATION: OperationId = OperationId::new("later");
     type Prepared = Vec<u8>;
-    type Expected = Vec<u8>;
+    type Expected = Answer;
     type Output<'a> = &'a [u8];
 
     fn prepare(
         capture: &Capture,
         _kit: RecordingKit,
-    ) -> Result<Preparation<Vec<u8>, Vec<u8>>, ReplayError> {
+    ) -> Result<Preparation<Vec<u8>, Answer>, ReplayError> {
         let bytes = capture.only_input()?;
         Ok(Preparation {
             prepared: bytes.to_vec(),
-            expected: bytes.to_vec(),
+            expected: Answer(bytes.to_vec()),
         })
     }
     fn run(state: &mut Vec<u8>) -> &[u8] {
@@ -33,7 +46,7 @@ impl<const MODE: u8> ReplayCase<RecordingKit> for Reader<MODE> {
         }
         state
     }
-    fn verify<'a>(expected: &Vec<u8>, actual: &'a [u8], checks: &mut OracleChecks)
+    fn verify<'a>(Answer(expected): &Answer, actual: &'a [u8], checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
@@ -73,6 +86,32 @@ fn one_value_change_proves_comparison_without_emitting_performance_data() {
     );
     assert!(!output.contains("REPLAY\t"));
     assert_eq!(output.matches("audit.wrong-answer").count(), 1);
+}
+
+#[test]
+fn successful_no_op_change_cannot_challenge_a_verifier() {
+    let (passed, output) = audit::<NO_CHANGE>();
+    assert!(!passed);
+    assert!(
+        output.contains("counterexample left the verified answer unchanged"),
+        "{output}"
+    );
+}
+
+#[test]
+fn a_different_reference_on_restoration_cannot_supply_negative_evidence() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/typed-point/case.toml");
+    let capture = Capture::load(&path).expect("reference");
+    let earlier = Answer(b"previous reference".to_vec());
+    let error = crate::audit::challenge::<Reader<EXACT>>(&capture, &earlier)
+        .expect_err("the restored answer must match the earlier reference");
+    assert!(
+        error
+            .to_string()
+            .contains("prepared reference differs from the verified baseline"),
+        "{error}"
+    );
 }
 
 #[test]

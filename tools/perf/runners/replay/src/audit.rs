@@ -126,7 +126,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for () {
 }
 
 /// Restore clean inputs independently. Only the verifier receives the edited value.
-pub(crate) fn challenge<C>(capture: &Capture) -> Result<String, ReplayError>
+pub(crate) fn challenge<C>(capture: &Capture, baseline: &C::Expected) -> Result<String, ReplayError>
 where
     C: ReplayCase<RecordingKit>,
 {
@@ -135,10 +135,20 @@ where
         mut prepared,
         mut expected,
     } = C::prepare(capture, kit.clone())?;
+    if &expected != baseline {
+        return Err(ReplayError::new(
+            "prepared reference differs from the verified baseline",
+        ));
+    }
     kit.begin_sample();
     let output = C::run(&mut prepared);
     kit.observations()?.checks(capture, C::OPERATION).finish()?;
     expected.change()?;
+    if &expected == baseline {
+        return Err(ReplayError::new(
+            "counterexample left the verified answer unchanged",
+        ));
+    }
     let mut checks = OracleChecks::default();
     C::verify(&expected, output, &mut checks);
     let contract = capture

@@ -339,7 +339,6 @@ where
                     .map(|file| ExpectedFile {
                         path: file.path.clone(),
                         bytes: file.bytes(),
-                        metadata: None,
                     })
                     .collect(),
                 missing: "file not found in memory corpus".to_owned(),

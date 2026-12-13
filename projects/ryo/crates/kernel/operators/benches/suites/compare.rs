@@ -65,6 +65,7 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 pub(crate) struct CompareReplay;
 
 /// A scalar verdict has a stable check name even when its answer changes.
+#[derive(Eq, PartialEq)]
 pub(crate) struct NamedVerdict {
     /// Original comparison label.
     name: String,

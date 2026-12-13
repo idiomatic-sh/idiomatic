@@ -38,6 +38,7 @@ pub(crate) struct TablesObserved {
 }
 
 /// Expected oracle outputs for `TablesReplay`.
+#[derive(Eq, PartialEq)]
 pub(crate) struct TablesExpected {
     /// Expected row count.
     rows: RowCount,

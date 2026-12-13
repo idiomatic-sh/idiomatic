@@ -186,6 +186,8 @@ impl<L: Load> Load for Counted<L> {
 
 /// Materialized request and cache location.
 struct Request<I> {
+    /// Temporary cache kept alive until verification completes.
+    root: TempDir,
     /// Captured query.
     text: RuleText,
     /// Location passed to the ordinary cache factory.
@@ -197,15 +199,12 @@ struct Request<I> {
 }
 
 /// Independent reference retained across the measured load.
+#[derive(Eq, PartialEq)]
 struct Expected {
-    /// Temporary cache kept alive until verification completes.
-    root: TempDir,
     /// Pinned cache filename.
     filename: String,
     /// Complete frame from the reference build.
     frame: Vec<u8>,
-    /// Number of compilations.
-    calls: Arc<AtomicUsize>,
 }
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Expected {
@@ -216,15 +215,15 @@ impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for Expected {
 
 impl Expected {
     /// Verify the persisted effect even when a load returns the correct in-memory program.
-    fn persisted(&self, start: Start) -> Result<(), ReplayError> {
+    fn persisted<I>(&self, start: Start, request: &Request<I>) -> Result<(), ReplayError> {
         let expected_calls = match start {
             Start::Cold => 1,
             Start::Warm => 0,
         };
-        if self.calls.load(Ordering::Relaxed) != expected_calls {
+        if request.calls.load(Ordering::Relaxed) != expected_calls {
             return Err(ReplayError::new("wrong number of real compiler calls"));
         }
-        let mut entries = std::fs::read_dir(self.root.path().join("packs"))?;
+        let mut entries = std::fs::read_dir(request.root.path().join("packs"))?;
         let file = entries
             .next()
             .transpose()?
@@ -323,13 +322,70 @@ fn check_program(groups: &[LoadedRules]) -> Result<(), ReplayError> {
     Ok(())
 }
 
+/// Run a single load from the materialized request.
+fn load<I>(state: &Request<I>) -> Result<Vec<LoadedRules>, ReplayError>
+where
+    I: Instruments,
+{
+    let adapter = programs_with_cache(
+        Counted {
+            loader: real_loader(),
+            calls: Arc::clone(&state.calls),
+        },
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: state.directory.clone(),
+            build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),
+        }),
+        state.kit.clone(),
+    );
+    let catalog = query_module_catalog_try_new(Vec::new())
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    let id = RuleId::try_from(WrittenText::from("rule_a".to_owned()))
+        .map_err(|err| ReplayError::new(format!("{err:?}")))?;
+    let rules = [LoadRule {
+        rule: &id,
+        role: RuleRole::Emits,
+        text: &state.text,
+        parameters: &[],
+        observes: &[],
+        ordinal: RuleOrdinal::from(0_u32),
+        tables: &[],
+    }];
+    let packs = [LoadPack {
+        modules: &catalog,
+        rules: &rules,
+    }];
+    let languages = [LinkedLanguage {
+        vocabulary: KindVocabulary {
+            language: LanguageName::from("sample".to_owned()),
+            kinds: vec![
+                KindWord::from("entry".to_owned()),
+                KindWord::from("comment".to_owned()),
+            ],
+            fields: Vec::new(),
+            fixed: Vec::new(),
+        },
+        supplies: vec![RelationSupply {
+            relation: Relation::SyntaxTree,
+            supply: Supply::Tree,
+        }],
+        declares: Vec::new(),
+    }];
+    let groups = [LoadGroup {
+        packs: &packs,
+        hosted: &[],
+        languages: &languages,
+    }];
+    Ok(adapter.load(LoadGroups { groups: &groups }))
+}
+
 /// Reuse one historical pack across separately timed owners.
 struct PackReplay<T>(PhantomData<T>);
 impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = Request<T::Kit>;
     type Expected = Expected;
-    type Output<'a> = Result<Vec<LoadedRules>, ReplayError>;
+    type Output<'a> = (Result<Vec<LoadedRules>, ReplayError>, &'a Request<T::Kit>);
 
     fn prepare(
         capture: &Capture,
@@ -352,73 +408,19 @@ impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
             std::fs::create_dir_all(&packs)?;
             std::fs::write(packs.join(&filename), &frame)?;
         }
-        let calls = Arc::new(AtomicUsize::new(0));
         Ok(Preparation {
             prepared: Request {
                 text,
                 directory: PackCacheDirectory::from(root.path().to_path_buf()),
-                calls: Arc::clone(&calls),
+                root,
+                calls: Arc::new(AtomicUsize::new(0)),
                 kit: T::kit(kit),
             },
-            expected: Expected {
-                root,
-                filename,
-                frame,
-                calls,
-            },
+            expected: Expected { filename, frame },
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let adapter = programs_with_cache(
-            Counted {
-                loader: real_loader(),
-                calls: Arc::clone(&state.calls),
-            },
-            PackCachePolicy::Enabled(PackCacheLocation {
-                directory: state.directory.clone(),
-                build: PackBuild::Explicit(PackBuildIdentity::from("build-v1")),
-            }),
-            state.kit.clone(),
-        );
-        let catalog = query_module_catalog_try_new(Vec::new())
-            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        let id = RuleId::try_from(WrittenText::from("rule_a".to_owned()))
-            .map_err(|err| ReplayError::new(format!("{err:?}")))?;
-        let rules = [LoadRule {
-            rule: &id,
-            role: RuleRole::Emits,
-            text: &state.text,
-            parameters: &[],
-            observes: &[],
-            ordinal: RuleOrdinal::from(0_u32),
-            tables: &[],
-        }];
-        let packs = [LoadPack {
-            modules: &catalog,
-            rules: &rules,
-        }];
-        let languages = [LinkedLanguage {
-            vocabulary: KindVocabulary {
-                language: LanguageName::from("sample".to_owned()),
-                kinds: vec![
-                    KindWord::from("entry".to_owned()),
-                    KindWord::from("comment".to_owned()),
-                ],
-                fields: Vec::new(),
-                fixed: Vec::new(),
-            },
-            supplies: vec![RelationSupply {
-                relation: Relation::SyntaxTree,
-                supply: Supply::Tree,
-            }],
-            declares: Vec::new(),
-        }];
-        let groups = [LoadGroup {
-            packs: &packs,
-            hosted: &[],
-            languages: &languages,
-        }];
-        Ok(adapter.load(LoadGroups { groups: &groups }))
+        (load(state), state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -426,11 +428,11 @@ impl<T: Target> ReplayCase<RecordingKit> for PackReplay<T> {
     {
         checks.check(
             "persisted frame and compiler calls",
-            expected.persisted(T::START),
+            expected.persisted(T::START, actual.1),
         );
         checks.check(
             "prepared syntax selection",
-            actual.and_then(|groups| check_program(&groups)),
+            actual.0.and_then(|groups| check_program(&groups)),
         );
     }
 }

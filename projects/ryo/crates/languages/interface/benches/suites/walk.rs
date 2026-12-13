@@ -652,6 +652,7 @@ impl ReplayCase<RecordingKit> for TokenWordsReplay {
 /// Freeze a linked grammar's base and observe the exact slots exposed to a real file visit.
 pub(crate) struct VocabularyReplay;
 /// Slot zero is the empty symbol. Challenge a real spelling without shifting the slots.
+#[derive(Eq, PartialEq)]
 pub(crate) struct FrozenSlots(Vec<Vec<u8>>);
 
 impl ryo_replay::Counterexample<VocabularyReplay> for FrozenSlots {

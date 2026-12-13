@@ -8,6 +8,7 @@ use crate::suites::kind_check::{
 use crate::suites::typing::check_queries;
 use instrumentation::{Instruments, Off};
 use ryo_operators::PlanNodeId;
+use ryo_plan::expansion::{service::calls, types::Steps};
 use ryo_plan::lower::service::step_nodes_map;
 use ryo_plan::{
     BindingNumber, JudgedQuery, Lower as _, LowerRequest, LowerService, Plan, PlanError, StepNodes,
@@ -39,6 +40,7 @@ where
 }
 
 /// Expected oracle lines and rule labels for [`LowerReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct LowerExpected {
     /// Complete expected capture text.
     capture: String,
@@ -137,6 +139,7 @@ where
 }
 
 /// Expected oracle lines and per-binding step counts for [`LogicalReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct LogicalExpected {
     /// Expected `LOGICAL` lines.
     rows: Vec<String>,
@@ -272,6 +275,7 @@ where
 }
 
 /// Expected oracle lines and rule labels for [`JudgeReplay`].
+#[derive(Eq, PartialEq)]
 pub(crate) struct JudgeExpected {
     /// Expected `JUDGE` lines.
     rows: Vec<String>,
@@ -425,6 +429,7 @@ pub(crate) fn judge(
 }
 
 /// The archive contains both the emitted rule and its partition decision.
+#[derive(Eq, PartialEq)]
 pub(crate) struct PrimaryExpected {
     /// Root identities in pack order.
     rule_ids: Vec<String>,
@@ -744,10 +749,10 @@ pub(crate) struct NormalizeSelectReplay;
 
 impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
     const OPERATION: OperationId = OperationId::new("plan.normalize-select");
-    type Prepared = LowerInput<ryo_replay::ComponentKit>;
+    type Prepared = (LowerInput<ryo_replay::ComponentKit>, Steps);
     // Challenge the normalized answer. The pre-pass graph is supporting evidence.
-    type Expected = (Vec<String>, Vec<String>, ryo_plan::expansion::types::Steps);
-    type Output<'a> = Plan;
+    type Expected = (Vec<String>, Vec<String>);
+    type Output<'a> = (Plan, &'a Steps);
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
@@ -757,38 +762,35 @@ impl ReplayCase<ryo_replay::RecordingKit> for NormalizeSelectReplay {
         let mut before = crate::suites::passes::capture_steps(&inputs)?.pack;
         ryo_plan::passes::service::PassesService::new(Off).mark(&mut before);
         Ok(Preparation {
-            prepared: LowerInput {
-                inputs,
-                service: service(
-                    kit.at_point("ryo_plan::lower::concepts::canonical::service::normalize_select"),
-                ),
-            },
+            prepared: (
+                LowerInput {
+                    inputs,
+                    service: service(kit.at_point(
+                        "ryo_plan::lower::concepts::canonical::service::normalize_select",
+                    )),
+                },
+                before,
+            ),
             expected: (
                 expected_lines(capture, "DIRECT-OUTPUT\t")?,
                 expected_lines(capture, "DIRECT-INPUT\t")?,
-                before,
             ),
         })
     }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        LowerReplay::<ryo_replay::ComponentKit>::run(state)
+    fn run((input, before): &mut Self::Prepared) -> Self::Output<'_> {
+        (LowerReplay::<ryo_replay::ComponentKit>::run(input), before)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let steps = match actual.rules.as_slice() {
+        let (plan, before) = actual;
+        let steps = match plan.rules.as_slice() {
             [rule] => rule.steps.as_slice(),
             _ => &[],
         };
-        let (output, input, before) = expected;
-        verify_scan(
-            "written-scan",
-            "DIRECT-INPUT",
-            input,
-            ryo_plan::expansion::service::calls(before),
-            checks,
-        );
+        let (output, input) = expected;
+        verify_scan("written-scan", "DIRECT-INPUT", input, calls(before), checks);
         verify_scan("normalized-scan", "DIRECT-OUTPUT", output, steps, checks);
     }
 }

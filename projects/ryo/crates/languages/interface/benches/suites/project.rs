@@ -320,6 +320,7 @@ pub(crate) struct PerFileInput {
 }
 
 /// Keep every member row and its manifest observation together.
+#[derive(Eq, PartialEq)]
 pub(crate) struct FileReceipt {
     /// Ordered workspace membership from the independent capture.
     rows: ProjectFileRows,

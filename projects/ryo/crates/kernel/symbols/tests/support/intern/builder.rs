@@ -14,6 +14,7 @@ pub(crate) const MANIFEST: &str = concat!(
 );
 
 /// One production input and the ID returned by the reference execution.
+#[derive(Eq, PartialEq)]
 pub(crate) struct Call {
     /// Input spelling at the reference boundary.
     pub spelling: Box<[u8]>,

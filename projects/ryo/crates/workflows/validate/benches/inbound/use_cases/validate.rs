@@ -570,6 +570,7 @@ pub(crate) struct ValidateInput<I: Instruments> {
 }
 
 /// One independently captured output row per requested validation rule.
+#[derive(Eq, PartialEq)]
 pub(crate) struct RuleAnswers {
     /// Ordered rows for the current validation stage.
     pub(crate) rows: Vec<String>,

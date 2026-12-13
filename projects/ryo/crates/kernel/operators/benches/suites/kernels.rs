@@ -366,7 +366,7 @@ struct CaptureExpectedRow {
 }
 
 /// Independently captured expected output for the 1-to-many `Capture` replay.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Eq, PartialEq)]
 pub(crate) struct CaptureExpected {
     /// Expected column names in physical order.
     names: Vec<String>,

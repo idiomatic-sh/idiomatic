@@ -88,7 +88,7 @@ pub(crate) fn validate_oracle(oracle: Oracle) -> Result<Oracle, ReplayError> {
 }
 
 /// Physical answer from the original executor.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Eq, PartialEq)]
 pub(crate) struct Oracle {
     /// Column names in physical order.
     pub names: Vec<String>,

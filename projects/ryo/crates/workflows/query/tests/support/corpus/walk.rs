@@ -10,16 +10,16 @@ use ryo_replay::{OracleChecks, ReplayError};
 use std::path::{Path, PathBuf};
 
 /// Original file before any observed adapter calls.
+#[derive(Eq, PartialEq)]
 pub(crate) struct ExpectedFile {
     /// Path within this fixture.
     pub(crate) path: String,
     /// Untouched fixture bytes.
     pub(crate) bytes: Vec<u8>,
-    /// Independent metadata snapshot for a disk file.
-    pub(crate) metadata: Option<std::fs::Metadata>,
 }
 
 /// Independent answers derived from the pinned input before running the adapter.
+#[derive(Eq, PartialEq)]
 pub(crate) struct ExpectedWalk {
     /// Paths in walk order and their original contents.
     pub(crate) files: Vec<ExpectedFile>,
@@ -112,9 +112,9 @@ pub(crate) fn walk(adapter: &impl CorpusPort, root: RootPath) -> Result<Walk, Re
 
 /// Origin determines inventory ordering, executable semantics and retained observations.
 #[derive(Clone, Copy)]
-pub(crate) enum Source {
+pub(crate) enum Source<'a> {
     /// Walk a materialized repository.
-    Disk,
+    Disk(&'a [std::fs::Metadata]),
     /// Read the supplied files in their original order.
     Memory,
 }
@@ -165,16 +165,17 @@ fn matches_native(origin: FileOrigin, metadata: &std::fs::Metadata) -> bool {
 }
 
 /// Require one coherent snapshot for the original bytes at this exact path.
-fn valid_file(file: &ReadFile, expected: &ExpectedFile, source: Source) -> bool {
+fn valid_file(file: &ReadFile, expected: &ExpectedFile, index: usize, source: Source<'_>) -> bool {
     let stamp = file.entry.stamp;
     let executable = match source {
-        Source::Disk if !cfg!(unix) => FileExecutable::Unsupported,
-        Source::Disk | Source::Memory => FileExecutable::PosixNotExecutable,
+        Source::Disk(_) if !cfg!(unix) => FileExecutable::Unsupported,
+        Source::Disk(_) | Source::Memory => FileExecutable::PosixNotExecutable,
     };
-    let correct_origin = match (source, &expected.metadata) {
-        (Source::Disk, Some(metadata)) => matches_native(stamp.origin, metadata),
-        (Source::Memory, None) => stamp.origin == FileOrigin::Given,
-        _ => false,
+    let correct_origin = match source {
+        Source::Disk(stamps) => stamps
+            .get(index)
+            .is_some_and(|metadata| matches_native(stamp.origin, metadata)),
+        Source::Memory => stamp.origin == FileOrigin::Given,
     };
     correct_origin
         && file.entry.path.as_ref() == expected.path
@@ -189,9 +190,9 @@ fn valid_file(file: &ReadFile, expected: &ExpectedFile, source: Source) -> bool 
 
 impl Walk {
     /// Reproduce the historical summary in addition to checking per-file answers.
-    fn summary(&self, source: Source, count: usize) -> String {
+    fn summary(&self, source: Source<'_>, count: usize) -> String {
         let (prefix, suffix) = match source {
-            Source::Disk => (
+            Source::Disk(_) => (
                 "query.corpus.ignore\troot_ok",
                 format!("\texpected_files={count}"),
             ),
@@ -231,7 +232,7 @@ impl Walk {
 pub(crate) fn verify_walk(
     expected: &ExpectedWalk,
     actual: Result<Walk, ReplayError>,
-    source: Source,
+    source: Source<'_>,
     checks: &mut OracleChecks,
 ) {
     let walk = match actual {
@@ -272,7 +273,7 @@ pub(crate) fn verify_walk(
             if walk
                 .files
                 .get(index)
-                .is_some_and(|file| valid_file(file, reference, source))
+                .is_some_and(|file| valid_file(file, reference, index, source))
             {
                 Ok(())
             } else {
@@ -283,7 +284,7 @@ pub(crate) fn verify_walk(
         );
     }
     let mut observed = Vec::new();
-    if matches!(source, Source::Disk) {
+    if matches!(source, Source::Disk(_)) {
         observed.extend(
             expected
                 .files

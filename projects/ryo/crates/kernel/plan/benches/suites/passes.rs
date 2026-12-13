@@ -309,6 +309,7 @@ pub(crate) fn passes_mark(
 }
 
 /// Archived mark counts and probe sides derived from the unmarked graph.
+#[derive(Eq, PartialEq)]
 pub(crate) struct ProbeExpected {
     /// Captured pass counters.
     summary: Vec<String>,

@@ -210,7 +210,7 @@ fn prepare_file(
 }
 
 /// Observed totals `(files, run, skip, exact, asked_first)` from one [`ScreenReplay`] run.
-#[derive(Default)]
+#[derive(Default, Eq, PartialEq)]
 pub(crate) struct ScreenObserved([u64; 5], Vec<[Verdict; 2]>, Vec<Relation>);
 
 impl<Owner: ?Sized> ryo_replay::Counterexample<Owner> for ScreenObserved {

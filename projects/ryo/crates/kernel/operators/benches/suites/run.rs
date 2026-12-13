@@ -231,7 +231,7 @@ struct WorkerInput {
     tables: Vec<crate::suites::CapturedTable>,
 }
 /// Full returned relation and dictionary from the original worker.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Eq, PartialEq)]
 pub(crate) struct WorkerAnswer {
     /// All column names in order.
     names: Vec<String>,

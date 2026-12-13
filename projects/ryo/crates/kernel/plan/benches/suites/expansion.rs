@@ -92,6 +92,7 @@ pub(crate) struct PackInput<I> {
 }
 
 /// The archives describe the ordered declarations and each query's output.
+#[derive(Eq, PartialEq)]
 pub(crate) struct PackExpected {
     /// Admitted and refused root counts.
     summary: Vec<String>,

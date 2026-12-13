@@ -18,8 +18,9 @@ pub trait ReplayCase<I: Instruments> {
     const OPERATION: OperationId;
     /// Inputs and mutable state restored before each sample.
     type Prepared;
-    /// Independent observations from the reference.
-    type Expected: crate::Counterexample<Self>;
+    /// Independent observations that must agree across fresh preparations.
+    /// Keep run-specific verification context in `Prepared` and borrow it through `Output`.
+    type Expected: crate::Counterexample<Self> + PartialEq;
     /// Completed output, possibly borrowed from prepared state.
     type Output<'a>
     where
