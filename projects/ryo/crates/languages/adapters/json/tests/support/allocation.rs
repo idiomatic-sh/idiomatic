@@ -13,13 +13,14 @@ use jsonc_parser::ast::Value;
 use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, ParseOptions, Scanner, ScannerOptions, parse_to_ast,
 };
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileTree, HeapBytes, LanguageConnection, LanguageNaming, NoteRequest, NumberedReader,
     ParseMemoryMultiplier, ParseMemorySample, Relation, ScratchShrinkSample, SourcePath, Symbols,
-    TableFill, VisitRequest, WalkRequest, WordRequest, check_naming_routing,
-    check_parse_memory_multiplier,
+    TableFill, VisitRequest, WalkRequest, WordRequest,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -689,9 +690,12 @@ fn check_parse_memory_budget() -> Result<(), String> {
         ryo_json::linked(QuietKit).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
-        check_parse_memory_multiplier(
-            &linked,
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::ParseMemoryService::new(
+            linked.walk(),
+            ryo_language::FileTreeFactory::new(QuietKit),
+            &QuietKit,
+        )
+        .check_multiplier(
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.jsonc"),
                 source: ByteSlice::from(source.as_bytes()),
@@ -717,22 +721,22 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let tiny_source = b"{\"name\": \"ryo\", \"count\": 1, \"ok\": true}\n";
     let linked =
         ryo_json::linked(QuietKit).map_err(|err| format!("ryo_json::linked failed: {err}"))?;
-    check_naming_routing(
-        &linked,
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        SourcePath::from("routing.json"),
-        SourcePath::from("routing.unknown"),
-        ByteSlice::from(tiny_source.as_slice()),
-    )
-    .map_err(|err| format!("json naming routing contract failed: {err}"))?;
+    linked
+        .check_naming_routing(
+            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+            SourcePath::from("routing.json"),
+            SourcePath::from("routing.unknown"),
+            ByteSlice::from(tiny_source.as_slice()),
+        )
+        .map_err(|err| format!("json naming routing contract failed: {err}"))?;
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
+            linked.walk(),
             ryo_language::FileTreeFactory::new(QuietKit),
             &QuietKit,
         )
         .check_scratch_high_water_shrink(
-            &linked,
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.json"),
                 large_source: ByteSlice::from(large_source.as_bytes()),

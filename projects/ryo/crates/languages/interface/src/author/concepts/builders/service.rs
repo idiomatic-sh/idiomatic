@@ -3,7 +3,7 @@
 use super::interface::Builders;
 use super::types::{DecodedBuffer, ElementPlacement, Parent};
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
-use crate::author::concepts::diagnostics::service::record;
+use crate::author::concepts::diagnostics::interface::RetainedDiagnostics as _;
 use crate::author::concepts::element_reads::interface::ElementReads as _;
 use crate::author::concepts::element_reads::service::{
     ElementReadsService, clear_elements, set_number,
@@ -349,13 +349,12 @@ pub(crate) fn diagnose_with_metadata(
     if engine.writing != TableWriting::Writes {
         return;
     }
-    record(
-        &mut engine.elements.inner_mut().engine.diagnostics,
-        metadata,
-        message,
-        start,
-        end,
-    );
+    engine
+        .elements
+        .inner_mut()
+        .engine
+        .diagnostics
+        .record(metadata, message, start, end);
 }
 
 /// Opens a discarding builder that ignores all writes for parser-cost tests.

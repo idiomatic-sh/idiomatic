@@ -1,10 +1,7 @@
 //! Unit tests for diagnostic recording, tree-text completeness, and vocabulary names.
 
 use super::constants::UNSPECIFIED_CODE;
-use super::service::{
-    clear, count, impact_name, incomplete_lexical_stream, incomplete_syntax, listed, phase_name,
-    record,
-};
+use super::interface::{DiagnosticName as _, RetainedDiagnostics as _};
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::{Dictionaries as _, DictionaryFactory};
 use crate::{FileTreeFactory, FileTrees as _};
@@ -42,8 +39,7 @@ fn incomplete_lexical_stream_of_tree(tree: &impl TreeText) -> SyntaxCompleteness
 
 /// Records one validation diagnostic with a fixture code and the chosen impact.
 fn record_fixture(found: &mut Diagnostics, impact: TreeImpact, message: &str) {
-    record(
-        found,
+    found.record(
         DiagnosticMetadata {
             phase: DiagnosticPhase::Validation,
             impact,
@@ -60,7 +56,7 @@ fn reports_are_listed_in_order_and_cleared() {
     let mut found = Diagnostics::default();
     record_fixture(&mut found, TreeImpact::Preserved, "first");
     record_fixture(&mut found, TreeImpact::Incomplete, "second");
-    let listing: Vec<_> = listed(&found).collect();
+    let listing: Vec<_> = found.listed().collect();
     assert_eq!(listing.len(), 2_usize, "two diagnostics should be recorded");
     assert_eq!(
         listing.first().map(|entry| <&str>::from(entry.message)),
@@ -77,15 +73,15 @@ fn reports_are_listed_in_order_and_cleared() {
         Some(DiagnosticCode::from("fixture.code")),
         "diagnostic code should be retained"
     );
-    assert_eq!(count(&found), Count::from(2_usize), "count should match");
-    clear(&mut found);
+    assert_eq!(found.count(), Count::from(2_usize), "count should match");
+    found.clear();
     assert_eq!(
-        count(&found),
+        found.count(),
         Count::from(0_usize),
         "clearing should reset count"
     );
     assert!(
-        listed(&found).next().is_none(),
+        found.listed().next().is_none(),
         "clearing should leave no diagnostics"
     );
 }
@@ -94,35 +90,35 @@ fn reports_are_listed_in_order_and_cleared() {
 fn completeness_follows_the_impact_of_the_reports() {
     let mut found = Diagnostics::default();
     assert_eq!(
-        incomplete_syntax(&found),
+        found.incomplete_syntax(),
         SyntaxCompleteness::Complete,
         "empty diagnostics leave syntax complete"
     );
     record_fixture(&mut found, TreeImpact::Preserved, "kept");
     assert_eq!(
-        incomplete_syntax(&found),
+        found.incomplete_syntax(),
         SyntaxCompleteness::Complete,
         "preserved impact leaves syntax complete"
     );
     assert_eq!(
-        incomplete_lexical_stream(&found),
+        found.incomplete_lexical_stream(),
         SyntaxCompleteness::Complete,
         "preserved impact leaves lexical stream complete"
     );
     record_fixture(&mut found, TreeImpact::LexicallyComplete, "recovered");
     assert_eq!(
-        incomplete_syntax(&found),
+        found.incomplete_syntax(),
         SyntaxCompleteness::Incomplete,
         "lexically-complete impact makes syntax incomplete"
     );
     assert_eq!(
-        incomplete_lexical_stream(&found),
+        found.incomplete_lexical_stream(),
         SyntaxCompleteness::Complete,
         "lexically-complete impact leaves lexical stream complete"
     );
     record_fixture(&mut found, TreeImpact::Incomplete, "lost");
     assert_eq!(
-        incomplete_lexical_stream(&found),
+        found.incomplete_lexical_stream(),
         SyntaxCompleteness::Incomplete,
         "incomplete impact makes lexical stream incomplete"
     );
@@ -158,27 +154,27 @@ fn completeness_follows_the_impact_of_the_reports() {
 #[test]
 fn phases_and_impacts_have_their_query_names() {
     assert_eq!(
-        <&str>::from(phase_name(DiagnosticPhase::Parse)),
+        <&str>::from(DiagnosticPhase::Parse.diagnostic_name()),
         "parse",
         "parse phase query name"
     );
     assert_eq!(
-        <&str>::from(phase_name(DiagnosticPhase::Validation)),
+        <&str>::from(DiagnosticPhase::Validation.diagnostic_name()),
         "validation",
         "validation phase query name"
     );
     assert_eq!(
-        <&str>::from(impact_name(TreeImpact::Preserved)),
+        <&str>::from(TreeImpact::Preserved.diagnostic_name()),
         "preserved",
         "preserved impact query name"
     );
     assert_eq!(
-        <&str>::from(impact_name(TreeImpact::LexicallyComplete)),
+        <&str>::from(TreeImpact::LexicallyComplete.diagnostic_name()),
         "lexically-complete",
         "lexically-complete impact query name"
     );
     assert_eq!(
-        <&str>::from(impact_name(TreeImpact::Incomplete)),
+        <&str>::from(TreeImpact::Incomplete.diagnostic_name()),
         "incomplete",
         "incomplete impact query name"
     );
@@ -368,4 +364,39 @@ fn diagnostic_ids_follow_the_selected_cell_encoding() {
             .collect::<Vec<_>>(),
         [700, 701]
     );
+}
+
+#[test]
+fn diagnostic_reuse_resets_all_columns_after_a_large_file() {
+    let mut found = Diagnostics::default();
+    for _ in 0..300 {
+        record_fixture(
+            &mut found,
+            TreeImpact::Incomplete,
+            "oversized fixture message",
+        );
+    }
+    found.clear();
+    let metadata = DiagnosticMetadata {
+        phase: DiagnosticPhase::Parse,
+        impact: TreeImpact::Preserved,
+        code: DiagnosticCode::from("new.file"),
+    };
+    found.record(
+        metadata,
+        ReportText::from("échec"),
+        Offset::from(7),
+        Offset::from(12),
+    );
+    assert_eq!(found.count(), Count::from(1_usize));
+    assert_eq!(found.incomplete_syntax(), SyntaxCompleteness::Complete);
+    assert_eq!(
+        found.incomplete_lexical_stream(),
+        SyntaxCompleteness::Complete
+    );
+    let entry = found.listed().next().expect("one diagnostic after reuse");
+    assert_eq!(entry.metadata, metadata);
+    assert_eq!(entry.start, Offset::from(7));
+    assert_eq!(entry.end, Offset::from(12));
+    assert_eq!(<&str>::from(entry.message), "échec");
 }

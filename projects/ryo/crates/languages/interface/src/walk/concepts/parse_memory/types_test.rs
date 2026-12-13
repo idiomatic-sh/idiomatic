@@ -1,5 +1,6 @@
 //! Unit tests for parse-memory value types and report calculations.
 
+use super::interface::ParseMemoryMetrics as _;
 use super::types::{HeapBytes, ParseMemoryMultiplier, ParseMemoryReport};
 use ryo_table::Count;
 
@@ -32,4 +33,15 @@ fn report_computes_budget_and_multiplier_hundredths() {
         max_multiplier: ParseMemoryMultiplier::from(10_u32),
     };
     assert_eq!(zero_source.multiplier_hundredths(), Count::from(0_usize));
+}
+
+#[test]
+fn report_saturates_an_overflowing_budget() {
+    let report = ParseMemoryReport {
+        source_bytes: Count::from(usize::MAX),
+        peak_heap_bytes: HeapBytes::from(1_usize),
+        element_count: Count::from(1_usize),
+        max_multiplier: ParseMemoryMultiplier::from(2_u32),
+    };
+    assert_eq!(report.budget_bytes(), HeapBytes::from(usize::MAX));
 }

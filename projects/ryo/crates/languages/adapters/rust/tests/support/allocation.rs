@@ -10,13 +10,14 @@ use super::contract::{QuietKit, all_columns};
 use super::growth::generated_module;
 use super::tables_fake::ColumnSink;
 use ra_ap_syntax::{Edition, NodeOrToken, SourceFile, SyntaxNode};
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileRows, FileTree, HeapBytes, LanguageConnection, LanguageNaming, NamedRequest, NoteRequest,
     NumberedReader, ParseMemoryMultiplier, ParseMemorySample, ParseMemoryService, Relation,
     ScratchShrinkSample, SourcePath, Symbols, TableFill, VisitRequest, WalkRequest, WordRequest,
-    check_naming_routing,
 };
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -703,15 +704,15 @@ fn check_parse_memory_budget() -> Result<(), String> {
     let linked = ryo_rust::linked(kit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
-        ParseMemoryService::new(ryo_language::FileTreeFactory::new(kit), &kit).check_multiplier(
-            &linked,
-            ParseMemorySample {
-                path: SourcePath::from("parse_memory.rs"),
-                source: ByteSlice::from(source.as_bytes()),
-                max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
-            },
-            || HeapBytes::from(dhat::HeapStats::get().max_bytes),
-        )
+        ParseMemoryService::new(linked.walk(), ryo_language::FileTreeFactory::new(kit), &kit)
+            .check_multiplier(
+                ParseMemorySample {
+                    path: SourcePath::from("parse_memory.rs"),
+                    source: ByteSlice::from(source.as_bytes()),
+                    max_multiplier: ParseMemoryMultiplier::from(PARSE_MEMORY_MAX_MULTIPLIER),
+                },
+                || HeapBytes::from(dhat::HeapStats::get().max_bytes),
+            )
     }
     .map_err(|err| format!("rust parse-memory multiplier contract failed: {err}"))?;
     assert!(
@@ -730,27 +731,30 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let tiny_source = b"pub fn add(a: i32, b: i32) -> i32 { a + b }\n";
     let linked =
         ryo_rust::linked(QuietKit).map_err(|err| format!("ryo_rust::linked failed: {err}"))?;
-    check_naming_routing(
-        &linked,
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        SourcePath::from("routing.rs"),
-        SourcePath::from("routing.unknown"),
-        ByteSlice::from(tiny_source.as_slice()),
-    )
-    .map_err(|err| format!("rust naming routing contract failed: {err}"))?;
+    linked
+        .check_naming_routing(
+            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+            SourcePath::from("routing.rs"),
+            SourcePath::from("routing.unknown"),
+            ByteSlice::from(tiny_source.as_slice()),
+        )
+        .map_err(|err| format!("rust naming routing contract failed: {err}"))?;
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
-        ParseMemoryService::new(ryo_language::FileTreeFactory::new(QuietKit), &QuietKit)
-            .check_scratch_high_water_shrink(
-                &linked,
-                ScratchShrinkSample {
-                    path: SourcePath::from("shrink.rs"),
-                    large_source: ByteSlice::from(large_source.as_bytes()),
-                    tiny_source: ByteSlice::from(tiny_source.as_slice()),
-                    max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
-                },
-                || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
-            )
+        ParseMemoryService::new(
+            linked.walk(),
+            ryo_language::FileTreeFactory::new(QuietKit),
+            &QuietKit,
+        )
+        .check_scratch_high_water_shrink(
+            ScratchShrinkSample {
+                path: SourcePath::from("shrink.rs"),
+                large_source: ByteSlice::from(large_source.as_bytes()),
+                tiny_source: ByteSlice::from(tiny_source.as_slice()),
+                max_retained_bytes: HeapBytes::from(SCRATCH_SHRINK_MAX_RETAINED_BYTES),
+            },
+            || HeapBytes::from(dhat::HeapStats::get().curr_bytes),
+        )
     }
     .map_err(|err| format!("rust scratch high-water shrink contract failed: {err}"))?;
     assert!(

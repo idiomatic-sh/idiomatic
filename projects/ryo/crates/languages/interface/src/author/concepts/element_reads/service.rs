@@ -7,9 +7,7 @@ use super::types::{
 };
 #[cfg(test)]
 use super::types::{CompletionEngine, ElementCompletion};
-use crate::author::concepts::diagnostics::service::{
-    clear as clear_diagnostics, count as diagnostic_count_of, incomplete_syntax, listed,
-};
+use crate::author::concepts::diagnostics::interface::RetainedDiagnostics as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::flow::service::clear_flow;
 use ryo_relations::{NO_SYMBOL, Symbol};
@@ -139,11 +137,11 @@ impl ElementReads for ElementReadsService {
     }
 
     fn diagnostic_count(&self, elements: &Elements) -> Count {
-        diagnostic_count_of(&elements.inner().engine.diagnostics)
+        elements.inner().engine.diagnostics.count()
     }
 
     fn diagnostics<'e>(&self, elements: &'e Elements) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        listed(&elements.inner().engine.diagnostics)
+        elements.inner().engine.diagnostics.listed()
     }
 
     fn end_at(&self, elements: &Elements, position: Position) -> Offset {
@@ -229,7 +227,7 @@ pub(crate) fn real_count(elements: &Elements) -> Count {
 /// Whether any recorded diagnostic marks syntax as incomplete.
 #[must_use = "discarding completeness drops the syntax diagnostic verdict"]
 pub(crate) fn has_incomplete_syntax(elements: &Elements) -> SyntaxCompleteness {
-    incomplete_syntax(&elements.inner().engine.diagnostics)
+    elements.inner().engine.diagnostics.incomplete_syntax()
 }
 
 /// Element capacity above which `Elements` columns shrink back to `RETAIN_ELEMENTS` (hysteresis).
@@ -307,7 +305,7 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
     );
     clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
     clear_and_shrink_vec(inner.engine.notes.as_mut_vec(), trigger_bytes, retain_bytes);
-    clear_diagnostics(&mut inner.engine.diagnostics);
+    inner.engine.diagnostics.clear();
     inner.engine.expanded_from = None;
     inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
 }

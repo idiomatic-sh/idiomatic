@@ -15,6 +15,9 @@ use super::contract::{
 };
 use super::relations::{catalog_fixtures, indent_region_expected};
 use super::table_fill::ColumnSink;
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
+use ryo_language::ProjectRows as _;
 use ryo_language::{
     AnalyzedSourceRow, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, ColumnNumber,
     ColumnSet, Coverage, Demand, EntryObservation, FactAnswer, FieldRequest, FileId,
@@ -1142,8 +1145,7 @@ pub(crate) fn conformance(
     check_catalog_relation_fixtures(language, &relations_dir);
     check_indent_region_fixture(language, &relations_dir);
     check_manifest_fixtures(language, &fixtures);
-    let wanted_gate = ryo_language::check_project_wanted_gate(
-        language,
+    let wanted_gate = language.check_project_wanted_gate(
         ryo_language::BrokenManifestProbe::Broken {
             path: SourcePath::from("pyproject.toml"),
             text: ByteSlice::from(b"[project\nbroken".as_slice()),
@@ -1154,8 +1156,7 @@ pub(crate) fn conformance(
         wanted_gate.is_ok(),
         "python project wanted-gate contract failed: {wanted_gate:?}"
     );
-    let render_cap = ryo_language::check_render_capability(
-        language,
+    let render_cap = language.check_render_capability(
         language.tree(),
         SourcePath::from("probe.py"),
         ByteSlice::from(b"x = 1\n".as_slice()),

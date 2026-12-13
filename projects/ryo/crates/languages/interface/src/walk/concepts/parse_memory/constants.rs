@@ -1,6 +1,6 @@
 //! Parse-memory multiplier contract constants.
 
-/// Minimum synthetic sample size in bytes enforced by `check_parse_memory_multiplier`.
+/// Minimum synthetic sample size in bytes enforced by `ParseMemory::check_multiplier`.
 ///
 /// Every language adapter supplies a realistic ~200-300 KB source file so fixed parser
 /// startup overhead cannot dominate or mask per-byte parse-memory amplification.

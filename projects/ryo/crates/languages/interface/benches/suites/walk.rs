@@ -6,6 +6,7 @@ use crate::language_capture::{
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
     FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
@@ -735,9 +736,8 @@ impl crate::walk_requests::ParseMemoryReplay {
         (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
+        let result = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(kit.clone()), kit)
             .check_multiplier(
-                linked,
                 ParseMemorySample {
                     path: SourcePath::from("contract.fixture"),
                     source: ByteSlice::from(source.as_slice()),
@@ -759,9 +759,8 @@ impl crate::walk_requests::ScratchReplay {
         (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
+        let result = ParseMemoryService::new(linked.walk(), FileTreeFactory::new(kit.clone()), kit)
             .check_scratch_high_water_shrink(
-                linked,
                 ScratchShrinkSample {
                     path: SourcePath::from("contract.fixture"),
                     large_source: ByteSlice::from(large.as_slice()),

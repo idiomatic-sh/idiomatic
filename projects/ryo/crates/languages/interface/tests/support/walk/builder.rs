@@ -2,11 +2,11 @@
 use crate::connection_fake::ConnProject;
 use crate::language_capture::{FixtureEvent, FixtureFile, check_operation_count};
 use crate::numbered_fake::BatchWalk;
-use ryo_language::FillService;
 use ryo_language::{
     Column, Count, HeapBytes, LanguageConnection, ParseMemoryError, ParseMemoryMultiplier,
     ParseMemoryReport, ScratchShrinkError, ScratchShrinkReport, TokenLinkColumn,
 };
+use ryo_language::{FillService, ParseMemoryMetrics as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,

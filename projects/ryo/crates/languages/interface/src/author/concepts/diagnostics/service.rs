@@ -4,7 +4,7 @@ use super::constants::UNSPECIFIED_CODE;
 use super::constants::{
     INCOMPLETE_IMPACT, LEXICALLY_COMPLETE_IMPACT, PARSE_PHASE, PRESERVED_IMPACT, VALIDATION_PHASE,
 };
-use super::interface::DiagnosticRows;
+use super::interface::{DiagnosticName, DiagnosticRows, RetainedDiagnostics};
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -30,127 +30,117 @@ fn shrink_diag_vec<T>(vec: &mut Vec<T>) {
     }
 }
 
-/// Empties recorded diagnostics and shrinks oversized buffers back to soft caps.
-pub(crate) fn clear(found: &mut Diagnostics) {
-    found.text.0.clear();
-    if found.text.0.capacity() > SOFT_CAP_DIAGNOSTIC_TEXT_BYTES {
-        found.text.0.shrink_to(SOFT_CAP_DIAGNOSTIC_TEXT_BYTES);
+impl RetainedDiagnostics for Diagnostics {
+    fn clear(&mut self) {
+        self.text.0.clear();
+        if self.text.0.capacity() > SOFT_CAP_DIAGNOSTIC_TEXT_BYTES {
+            self.text.0.shrink_to(SOFT_CAP_DIAGNOSTIC_TEXT_BYTES);
+        }
+        shrink_diag_vec(&mut self.from);
+        shrink_diag_vec(&mut self.to);
+        shrink_diag_vec(&mut self.start);
+        shrink_diag_vec(&mut self.end);
+        shrink_diag_vec(&mut self.code);
+        shrink_diag_vec(&mut self.phase);
+        shrink_diag_vec(&mut self.impact);
     }
-    shrink_diag_vec(&mut found.from);
-    shrink_diag_vec(&mut found.to);
-    shrink_diag_vec(&mut found.start);
-    shrink_diag_vec(&mut found.end);
-    shrink_diag_vec(&mut found.code);
-    shrink_diag_vec(&mut found.phase);
-    shrink_diag_vec(&mut found.impact);
+
+    fn record(
+        &mut self,
+        metadata: DiagnosticMetadata,
+        message: ReportText<'_>,
+        start: Offset,
+        end: Offset,
+    ) {
+        let from = Offset::from(u32::try_from(self.text.0.len()).unwrap_or(u32::MAX));
+        self.from.push(from);
+        self.text.0.push_str(<&str>::from(message));
+        let to = Offset::from(u32::try_from(self.text.0.len()).unwrap_or(u32::MAX));
+        self.to.push(to);
+        self.start.push(start);
+        self.end.push(end);
+        self.code.push(metadata.code);
+        self.phase.push(metadata.phase);
+        self.impact.push(metadata.impact);
+    }
+
+    fn listed(&self) -> impl Iterator<Item = Diagnostic<'_>> {
+        self.from
+            .iter()
+            .zip(&self.to)
+            .enumerate()
+            .map(|(number, (from, to))| {
+                let from_index = usize::try_from(u32::from(*from)).unwrap_or(usize::MAX);
+                let to_index = usize::try_from(u32::from(*to)).unwrap_or(usize::MAX);
+                let message = self.text.0.get(from_index..to_index).unwrap_or_default();
+                Diagnostic {
+                    start: self.start.get(number).copied().unwrap_or_default(),
+                    end: self.end.get(number).copied().unwrap_or_default(),
+                    message: NameText::from(message),
+                    metadata: DiagnosticMetadata {
+                        phase: self
+                            .phase
+                            .get(number)
+                            .copied()
+                            .unwrap_or(DiagnosticPhase::Parse),
+                        impact: self
+                            .impact
+                            .get(number)
+                            .copied()
+                            .unwrap_or(TreeImpact::Incomplete),
+                        code: self.code.get(number).copied().unwrap_or(UNSPECIFIED_CODE),
+                    },
+                }
+            })
+    }
+
+    fn incomplete_syntax(&self) -> SyntaxCompleteness {
+        if self.from.iter().enumerate().any(|(index, _)| {
+            self.impact
+                .get(index)
+                .is_none_or(|impact| *impact != TreeImpact::Preserved)
+        }) {
+            SyntaxCompleteness::Incomplete
+        } else {
+            SyntaxCompleteness::Complete
+        }
+    }
+
+    #[cfg(test)]
+    fn incomplete_lexical_stream(&self) -> SyntaxCompleteness {
+        if self.from.iter().enumerate().any(|(index, _)| {
+            self.impact
+                .get(index)
+                .is_none_or(|impact| *impact == TreeImpact::Incomplete)
+        }) {
+            SyntaxCompleteness::Incomplete
+        } else {
+            SyntaxCompleteness::Complete
+        }
+    }
+
+    fn count(&self) -> Count {
+        Count::from(self.from.len())
+    }
 }
 
-/// Records one diagnostic with its producer stage, stable code, and tree impact.
-pub(crate) fn record(
-    found: &mut Diagnostics,
-    metadata: DiagnosticMetadata,
-    message: ReportText<'_>,
-    start: Offset,
-    end: Offset,
-) {
-    let from = Offset::from(u32::try_from(found.text.0.len()).unwrap_or(u32::MAX));
-    found.from.push(from);
-    found.text.0.push_str(<&str>::from(message));
-    let to = Offset::from(u32::try_from(found.text.0.len()).unwrap_or(u32::MAX));
-    found.to.push(to);
-    found.start.push(start);
-    found.end.push(end);
-    found.code.push(metadata.code);
-    found.phase.push(metadata.phase);
-    found.impact.push(metadata.impact);
-}
-
-/// Iterates over every recorded diagnostic in insertion order.
-pub(crate) fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
-    found
-        .from
-        .iter()
-        .zip(&found.to)
-        .enumerate()
-        .map(|(number, (from, to))| {
-            let from_index = usize::try_from(u32::from(*from)).unwrap_or(usize::MAX);
-            let to_index = usize::try_from(u32::from(*to)).unwrap_or(usize::MAX);
-            let message = found.text.0.get(from_index..to_index).unwrap_or_default();
-            Diagnostic {
-                start: found.start.get(number).copied().unwrap_or_default(),
-                end: found.end.get(number).copied().unwrap_or_default(),
-                message: NameText::from(message),
-                metadata: DiagnosticMetadata {
-                    phase: found
-                        .phase
-                        .get(number)
-                        .copied()
-                        .unwrap_or(DiagnosticPhase::Parse),
-                    impact: found
-                        .impact
-                        .get(number)
-                        .copied()
-                        .unwrap_or(TreeImpact::Incomplete),
-                    code: found.code.get(number).copied().unwrap_or(UNSPECIFIED_CODE),
-                },
-            }
+impl DiagnosticName for DiagnosticPhase {
+    fn diagnostic_name(self) -> NameText<'static> {
+        NameText::from(match self {
+            Self::Parse => PARSE_PHASE,
+            Self::Validation => VALIDATION_PHASE,
         })
-}
-
-/// Whether any recorded diagnostic indicates missing or recovered syntax.
-#[must_use = "discarding syntax completeness drops the diagnostic verdict"]
-pub(crate) fn incomplete_syntax(found: &Diagnostics) -> SyntaxCompleteness {
-    if found.from.iter().enumerate().any(|(index, _)| {
-        found
-            .impact
-            .get(index)
-            .is_none_or(|impact| *impact != TreeImpact::Preserved)
-    }) {
-        SyntaxCompleteness::Incomplete
-    } else {
-        SyntaxCompleteness::Complete
     }
 }
 
-/// Whether lexical facts may be incomplete because tokenization stopped early.
-#[cfg(test)]
-#[must_use = "discarding lexical completeness drops the tokenization verdict"]
-pub(crate) fn incomplete_lexical_stream(found: &Diagnostics) -> SyntaxCompleteness {
-    if found.from.iter().enumerate().any(|(index, _)| {
-        found
-            .impact
-            .get(index)
-            .is_none_or(|impact| *impact == TreeImpact::Incomplete)
-    }) {
-        SyntaxCompleteness::Incomplete
-    } else {
-        SyntaxCompleteness::Complete
+impl DiagnosticName for TreeImpact {
+    fn diagnostic_name(self) -> NameText<'static> {
+        NameText::from(match self {
+            Self::Preserved => PRESERVED_IMPACT,
+            Self::LexicallyComplete => LEXICALLY_COMPLETE_IMPACT,
+            Self::Incomplete => INCOMPLETE_IMPACT,
+        })
     }
-}
-
-/// Number of diagnostics recorded for the current file.
-#[must_use = "discarding the diagnostic count drops the recorded total"]
-pub(crate) fn count(found: &Diagnostics) -> Count {
-    Count::from(found.from.len())
-}
-
-/// Stable query vocabulary name for a diagnostic phase.
-#[must_use = "discarding the phase name drops the query vocabulary label"]
-pub(crate) fn phase_name(phase: DiagnosticPhase) -> NameText<'static> {
-    NameText::from(match phase {
-        DiagnosticPhase::Parse => PARSE_PHASE,
-        DiagnosticPhase::Validation => VALIDATION_PHASE,
-    })
-}
-
-/// Stable query vocabulary name for a diagnostic tree impact.
-#[must_use = "discarding the impact name drops the query vocabulary label"]
-pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
-    NameText::from(match impact {
-        TreeImpact::Preserved => PRESERVED_IMPACT,
-        TreeImpact::LexicallyComplete => LEXICALLY_COMPLETE_IMPACT,
-        TreeImpact::Incomplete => INCOMPLETE_IMPACT,
-    })
 }
 
 /// Writes diagnostic batches with the observing kit selected by the worker's root.
@@ -195,12 +185,14 @@ impl<C: Cells, I: Instruments> DiagnosticRows for DiagnosticRowsService<C, I> {
                 ),
                 phase: intern_symbol(
                     words,
-                    TextBytes::from(<&str>::from(phase_name(diagnostic.metadata.phase)).as_bytes()),
+                    TextBytes::from(
+                        <&str>::from(diagnostic.metadata.phase.diagnostic_name()).as_bytes(),
+                    ),
                 ),
                 impact: intern_symbol(
                     words,
                     TextBytes::from(
-                        <&str>::from(impact_name(diagnostic.metadata.impact)).as_bytes(),
+                        <&str>::from(diagnostic.metadata.impact.diagnostic_name()).as_bytes(),
                     ),
                 ),
                 code: intern_symbol(

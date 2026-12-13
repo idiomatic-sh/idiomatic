@@ -11,13 +11,15 @@
 use super::contract::{QuietKit, all_columns};
 use super::growth::{generated_go_mod, generated_module};
 use super::tables_fake::ColumnSink;
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Coverage, FactAnswer, FieldRequest, FileId,
     FileTree, FileTreeWriter, HeapBytes, KindBits, LanguageConnection, LanguageNaming, NO_FIELD,
     NoteRequest, NumberedReader, Offset, ParseMemoryMultiplier, ParseMemorySample, Relation,
     ScratchShrinkSample, SourcePath, Symbols, TableFill, TreeWrite as _, VisitRequest, WalkRequest,
-    WordRequest, check_naming_routing, check_parse_memory_multiplier, finished, writer,
+    WordRequest, finished, writer,
 };
 use std::path::{Path, PathBuf};
 use tree_sitter::Parser;
@@ -604,9 +606,12 @@ fn check_parse_memory_budget() -> Result<(), String> {
     let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
-        check_parse_memory_multiplier(
-            &linked,
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::ParseMemoryService::new(
+            linked.walk(),
+            ryo_language::FileTreeFactory::new(QuietKit),
+            &QuietKit,
+        )
+        .check_multiplier(
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.go"),
                 source: ByteSlice::from(source.as_bytes()),
@@ -631,22 +636,22 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let large_source = generated_module(550);
     let tiny_source = b"package main\nfunc main() { _ = 1 }\n";
     let linked = ryo_go::linked(QuietKit).map_err(|err| format!("ryo_go::linked failed: {err}"))?;
-    check_naming_routing(
-        &linked,
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        SourcePath::from("routing.go"),
-        SourcePath::from("routing.unknown"),
-        ByteSlice::from(tiny_source.as_slice()),
-    )
-    .map_err(|err| format!("go naming routing contract failed: {err}"))?;
+    linked
+        .check_naming_routing(
+            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+            SourcePath::from("routing.go"),
+            SourcePath::from("routing.unknown"),
+            ByteSlice::from(tiny_source.as_slice()),
+        )
+        .map_err(|err| format!("go naming routing contract failed: {err}"))?;
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
+            linked.walk(),
             ryo_language::FileTreeFactory::new(QuietKit),
             &QuietKit,
         )
         .check_scratch_high_water_shrink(
-            &linked,
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.go"),
                 large_source: ByteSlice::from(large_source.as_bytes()),

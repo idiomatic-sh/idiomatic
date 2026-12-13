@@ -14,14 +14,15 @@ use cssparser::{
     AtRuleParser, CowRcStr, DeclarationParser, ParseError, Parser, ParserState,
     QualifiedRuleParser, RuleBodyItemParser, RuleBodyParser, StyleSheetParser, Token,
 };
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
 use ryo_language::ParseMemory as _;
 use ryo_language::{
     ByteSlice, Catalog as _, CatalogService, CellWord, Count, Coverage, FactAnswer, FieldCode,
     FieldRequest, FileId, FileTree, FileTreeWriter, HeapBytes, KindBits, LanguageConnection,
     LanguageNaming, NoteRequest, NumberedReader, Offset, ParseMemoryMultiplier, ParseMemorySample,
     Relation, ScratchShrinkSample, SourcePath, Symbols, TableFill, TreeWrite as _, VisitRequest,
-    WalkRequest, WordRequest, check_naming_routing, check_parse_memory_multiplier, finished,
-    writer,
+    WalkRequest, WordRequest, finished, writer,
 };
 use std::path::{Path, PathBuf};
 
@@ -742,9 +743,12 @@ fn check_parse_memory_budget() -> Result<(), String> {
         ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
     let report = {
         let _peak_profiler = dhat::Profiler::builder().testing().build();
-        check_parse_memory_multiplier(
-            &linked,
-            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+        ryo_language::ParseMemoryService::new(
+            linked.walk(),
+            ryo_language::FileTreeFactory::new(QuietKit),
+            &QuietKit,
+        )
+        .check_multiplier(
             ParseMemorySample {
                 path: SourcePath::from("parse_memory.css"),
                 source: ByteSlice::from(source.as_bytes()),
@@ -770,22 +774,22 @@ fn check_scratch_shrink_and_naming() -> Result<(), String> {
     let tiny_source = b"body { color: red; margin: 0; padding: 1px; }\n";
     let linked =
         ryo_css::linked(QuietKit).map_err(|err| format!("ryo_css::linked failed: {err}"))?;
-    check_naming_routing(
-        &linked,
-        ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
-        SourcePath::from("routing.css"),
-        SourcePath::from("routing.unknown"),
-        ByteSlice::from(tiny_source.as_slice()),
-    )
-    .map_err(|err| format!("css naming routing contract failed: {err}"))?;
+    linked
+        .check_naming_routing(
+            ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit)),
+            SourcePath::from("routing.css"),
+            SourcePath::from("routing.unknown"),
+            ByteSlice::from(tiny_source.as_slice()),
+        )
+        .map_err(|err| format!("css naming routing contract failed: {err}"))?;
     let report = {
         let _shrink_profiler = dhat::Profiler::builder().testing().build();
         ryo_language::ParseMemoryService::new(
+            linked.walk(),
             ryo_language::FileTreeFactory::new(QuietKit),
             &QuietKit,
         )
         .check_scratch_high_water_shrink(
-            &linked,
             ScratchShrinkSample {
                 path: SourcePath::from("shrink.css"),
                 large_source: ByteSlice::from(large_source.as_bytes()),

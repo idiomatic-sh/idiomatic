@@ -12,6 +12,8 @@ use super::contract::{
 };
 use super::relations::catalog_fixtures;
 use super::tables_fake::{Collect, ColumnSink};
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, Coverage, FieldRequest, FileId,
     FilePath, FileTree, GivenProjectInventory, Integer, LanguageNaming, ManifestFile, ManifestText,
@@ -899,23 +901,23 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     check_corpus_suite_and_spelled(&linked, &fixtures_root, &mut seen_spelled)?;
     let unreachable = load_unreachable_kinds(&fixtures_root)?;
     verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
-    ryo_language::check_project_wanted_gate(
-        &linked,
-        ryo_language::BrokenManifestProbe::Broken {
-            path: SourcePath::from("go.mod"),
-            text: ByteSlice::from(b"module [broken\n".as_slice()),
-        },
-        ryo_language::PerFileSupport::Unsupported,
-    )
-    .map_err(|err| format!("go project wanted-gate contract failed: {err}"))?;
-    ryo_language::check_render_capability(
-        &linked,
-        linked.tree(),
-        SourcePath::from("probe.go"),
-        ByteSlice::from(b"package main\n".as_slice()),
-        ryo_language::RenderSupport::Unsupported,
-    )
-    .map_err(|err| format!("go render capability contract failed: {err}"))?;
+    linked
+        .check_project_wanted_gate(
+            ryo_language::BrokenManifestProbe::Broken {
+                path: SourcePath::from("go.mod"),
+                text: ByteSlice::from(b"module [broken\n".as_slice()),
+            },
+            ryo_language::PerFileSupport::Unsupported,
+        )
+        .map_err(|err| format!("go project wanted-gate contract failed: {err}"))?;
+    linked
+        .check_render_capability(
+            linked.tree(),
+            SourcePath::from("probe.go"),
+            ByteSlice::from(b"package main\n".as_slice()),
+            ryo_language::RenderSupport::Unsupported,
+        )
+        .map_err(|err| format!("go render capability contract failed: {err}"))?;
     Ok(())
 }
 

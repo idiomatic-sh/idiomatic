@@ -10,6 +10,8 @@ use super::contract::{
 };
 use super::relations::{catalog_fixtures, mention_expected};
 use super::tables_fake::{Collect, ColumnSink};
+use ryo_language::Connected as _;
+use ryo_language::LanguageChecks as _;
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Catalog as _, CatalogService, CellKind, Coverage, FieldRequest,
     FileId, FilePath, FileTree, GivenProjectInventory, Integer, LanguageNaming, ManifestFile,
@@ -1110,23 +1112,23 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
     check_suite_and_corpus(&linked, &fixtures_root, &mut seen_spelled)?;
     let unreachable = load_unreachable_kinds(&fixtures_root)?;
     verify_spelled_kind_coverage(&linked, &seen_spelled, &unreachable)?;
-    ryo_language::check_project_wanted_gate(
-        &linked,
-        ryo_language::BrokenManifestProbe::Broken {
-            path: SourcePath::from("Cargo.toml"),
-            text: ByteSlice::from(b"[package\nbroken".as_slice()),
-        },
-        ryo_language::PerFileSupport::Unsupported,
-    )
-    .map_err(|err| format!("rust project wanted-gate contract failed: {err}"))?;
-    ryo_language::check_render_capability(
-        &linked,
-        linked.tree(),
-        SourcePath::from("probe.rs"),
-        ByteSlice::from(b"fn main() {}\n".as_slice()),
-        ryo_language::RenderSupport::Unsupported,
-    )
-    .map_err(|err| format!("rust render capability contract failed: {err}"))?;
+    linked
+        .check_project_wanted_gate(
+            ryo_language::BrokenManifestProbe::Broken {
+                path: SourcePath::from("Cargo.toml"),
+                text: ByteSlice::from(b"[package\nbroken".as_slice()),
+            },
+            ryo_language::PerFileSupport::Unsupported,
+        )
+        .map_err(|err| format!("rust project wanted-gate contract failed: {err}"))?;
+    linked
+        .check_render_capability(
+            linked.tree(),
+            SourcePath::from("probe.rs"),
+            ByteSlice::from(b"fn main() {}\n".as_slice()),
+            ryo_language::RenderSupport::Unsupported,
+        )
+        .map_err(|err| format!("rust render capability contract failed: {err}"))?;
     Ok(())
 }
 
