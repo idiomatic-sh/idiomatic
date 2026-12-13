@@ -1,7 +1,7 @@
 //! Prepare shared typed nodes over immutable source shapes.
 use divan::Bencher;
 use instrumentation::Off;
-use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
+use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _, PreparedSnapshots as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::hint::black_box;
 
@@ -441,7 +441,11 @@ impl SelectionPlanTarget for Partitions {
 pub(crate) struct SelectionPlanReplay<T>(std::marker::PhantomData<T>);
 impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionPlanReplay<T> {
     const OPERATION: OperationId = T::OPERATION;
-    type Prepared = (crate::kernels::SelectGraph, ryo_replay::ComponentKit);
+    type Prepared = (
+        crate::kernels::SelectGraph,
+        ryo_replay::ComponentKit,
+        PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+    );
     type Expected = crate::suites::Oracle;
     type Output<'a> = Result<
         (
@@ -455,14 +459,15 @@ impl<T: SelectionPlanTarget> ReplayCase<ryo_replay::RecordingKit> for SelectionP
         kit: ryo_replay::RecordingKit,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (graph, expected) = crate::kernels::SelectGraph::decode(capture, Self::OPERATION)?;
+        let observer = kit.at_point(T::POINT);
         Ok(Preparation {
-            prepared: (graph, kit.at_point(T::POINT)),
+            prepared: (graph, observer.clone(), prepared_snapshots(observer)),
             expected,
         })
     }
-    fn run((graph, kit): &mut Self::Prepared) -> Self::Output<'_> {
+    fn run((graph, kit, snapshots): &mut Self::Prepared) -> Self::Output<'_> {
         let mut work = graph.bind(kit.clone(), T::nodes())?;
-        let snapshot = ops::PreparedSnapshots::new(kit.clone()).snapshot_prepared(&work.plan);
+        let snapshot = snapshots.snapshot_prepared(&work.plan);
         crate::builder::execute(&mut work).map(|table| (snapshot, table))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -714,7 +719,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
     const OPERATION: OperationId = T::OPERATION;
     type Prepared = (
         crate::builder::Work<ryo_replay::ComponentKit>,
-        ops::PreparedSnapshots<ryo_replay::ComponentKit>,
+        PreparedSnapshotGraph<ryo_replay::ComponentKit>,
         ops::prefix::PrefixService<ryo_replay::ComponentKit>,
     );
     type Expected = crate::suites::Oracle;
@@ -732,7 +737,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
         Ok(Preparation {
             prepared: (
                 work,
-                ops::PreparedSnapshots::new(observer.clone()),
+                prepared_snapshots(observer.clone()),
                 ops::prefix::PrefixService::new(observer),
             ),
             expected,
@@ -740,7 +745,7 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
     }
     fn run((work, snapshots, scan): &mut Self::Prepared) -> Self::Output<'_> {
         let snapshot = snapshots.snapshot_prepared(&work.plan);
-        work.plan = ops::restore_prepared(snapshot)?;
+        work.plan = snapshots.restore_prepared(snapshot)?;
         activate_prefix(work, scan);
         Ok(crate::builder::execute(work))
     }
@@ -754,3 +759,26 @@ impl<T: PrefixTarget> ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay<T>
         }
     }
 }
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+fn prepared_snapshots<I>(kit: I) -> PreparedSnapshotGraph<I>
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
+}
+
+/// Concrete graph retained by roots that use the standard format.
+type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
+    ryo_operators::StepSnapshotService<I>,
+    ryo_operators::PrefixSnapshotService<
+        ryo_operators::StepSnapshotService<I>,
+        ryo_operators::PatternSnapshotService<I>,
+        I,
+    >,
+    I,
+>;

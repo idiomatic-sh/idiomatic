@@ -14,7 +14,7 @@ use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsServic
 use ryo_plan::{PlanError, PlanLoweringError, RuleCut, RuleId, RuleRole, WrittenText};
 use ryo_programs::load::service::{LoadEnv, LoadService};
 use ryo_programs::{
-    LoadedRules, ProgramSnapshots, ProgramsSnapshotFault, RuleRefusal, bases, program_cut,
+    LoadedRules, ProgramSnapshots as _, ProgramsSnapshotFault, RuleRefusal, bases, program_cut,
     program_emit,
 };
 use ryo_query::outbound::load::factory::programs as programs_load;
@@ -150,7 +150,9 @@ fn verify_programs(expected: &LoadExpected, loaded: &[LoadedRules]) -> Result<St
     if refused.next().is_some() {
         return Err(ReplayError::new("unexpected additional refusal"));
     }
-    match ProgramSnapshots::new(InnerOff).snapshot_programs(&group.programs) {
+    match ryo_programs::ProgramSnapshotService::new(prepared_snapshots(InnerOff), InnerOff)
+        .snapshot_programs(&group.programs)
+    {
         Ok(snapshot)
             if group.refused.is_empty()
                 && snapshot
@@ -337,4 +339,18 @@ pub(crate) fn real_loader() -> impl ryo_programs::Load {
         ryo_symbols::DictionaryFactory::new(InnerOff),
         InnerOff,
     )
+}
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+pub(crate) fn prepared_snapshots<I>(
+    kit: I,
+) -> impl ryo_operators::PreparedSnapshots + Clone + Send + Sync
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

@@ -80,6 +80,10 @@ fn load_group(bencher: divan::Bencher<'_, '_>, variant: Variant) {
             let adapter = programs_with_blake3_cache(
                 EmptyLoader,
                 ryo_relations::CatalogService,
+                ryo_programs::ProgramSnapshotService::new(
+                    crate::outbound::load::prepared_snapshots(InnerOff),
+                    InnerOff,
+                ),
                 PackCachePolicy::Enabled(PackCacheLocation {
                     directory: PackCacheDirectory::from(dir.path().to_path_buf()),
                     build: PackBuild::Explicit(PackBuildIdentity::from("bench-load-pack")),

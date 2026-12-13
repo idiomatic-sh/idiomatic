@@ -31,19 +31,7 @@ use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;
 use super::super::prepared_codec::service::PreparedCodec;
 
-/// Extract a portable snapshot before writing a compiled group.
-pub(in crate::outbound::load) trait SnapshotPrograms:
-    Send + Sync
-{
-    /// Recorder shared with the payload codec.
-    type Instruments: instrumentation::Instruments;
-    /// Snapshot only persistable programs.
-    fn snapshot_programs(
-        &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
-}
-
+use ryo_programs::ProgramSnapshots as SnapshotPrograms;
 /// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
 pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
     /// Recorder selected by the load factory.
@@ -85,7 +73,7 @@ impl<
     O: OperatorCodec<Instruments = I>,
     L: CallCodec<Instruments = I>,
     D: PreparedCodec<Instruments = I>,
-    X: SnapshotPrograms<Instruments = I>,
+    X: SnapshotPrograms<Instruments = I> + Send + Sync,
     I: instrumentation::Instruments,
 > ProgramCodecService<W, O, L, D, X, I>
 {
@@ -612,7 +600,7 @@ impl<
     O: OperatorCodec<Instruments = I>,
     L: CallCodec<Instruments = I>,
     D: PreparedCodec<Instruments = I>,
-    X: SnapshotPrograms<Instruments = I>,
+    X: SnapshotPrograms<Instruments = I> + Send + Sync,
     I: instrumentation::Instruments,
 > ProgramCodec for ProgramCodecService<W, O, L, D, X, I>
 {

@@ -7,6 +7,7 @@ use super::{
 use instrumentation::{Instruments, Off};
 use ryo_operators::RuleOrdinal;
 use ryo_plan::BindingSlice;
+use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::load::service::{
     LoadService, absent_word, admission, bases, coverage, cut as load_cut, emit as load_emit,
     hosted,
@@ -186,18 +187,22 @@ fn load_case(
     Ok((inputs, expected))
 }
 
+/// The same format checks the captured plan outside the measured operation.
+type ReplaySnapshots = ryo_programs::ProgramSnapshotService<
+    PreparedSnapshotGraph<ryo_replay::ComponentKit>,
+    ryo_replay::ComponentKit,
+>;
 /// Extract the refusal-free program pool and verify the restored rule projections.
 pub(crate) struct SnapshotReplay;
 
 impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
     const OPERATION: OperationId = OperationId::new("programs.snapshot");
-    type Prepared = (
-        ryo_programs::Programs,
-        ryo_programs::ProgramSnapshots<ryo_replay::ComponentKit>,
-    );
+    type Prepared = (ryo_programs::Programs, ReplaySnapshots);
     type Expected = LoadExpected;
-    type Output<'a> = Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
-
+    type Output<'a> = (
+        Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>,
+        &'a ReplaySnapshots,
+    );
     fn prepare(
         capture: &Capture,
         kit: ryo_replay::RecordingKit,
@@ -209,9 +214,10 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
                 "captured rules must all load before snapshot",
             ));
         }
-        let service = ryo_programs::ProgramSnapshots::new(
-            kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs"),
-        );
+        let kit =
+            kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
+        let service =
+            ryo_programs::ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit);
         Ok(Preparation {
             prepared: (loaded.programs, service),
             expected,
@@ -219,14 +225,15 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
     }
 
     fn run((programs, encoder): &mut Self::Prepared) -> Self::Output<'_> {
-        encoder.snapshot_programs(programs)
+        (encoder.snapshot_programs(programs), encoder)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        let snapshot = match actual {
+        let (result, snapshots) = actual;
+        let snapshot = match result {
             Ok(snapshot) => snapshot,
             Err(fault) => {
                 return checks.check(
@@ -248,7 +255,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for SnapshotReplay {
                 )),
             );
         }
-        let programs = match ryo_programs::restore_programs(snapshot) {
+        let programs = match snapshots.restore_programs(snapshot) {
             Ok(programs) => programs,
             Err(fault) => {
                 return checks.check(
@@ -330,3 +337,26 @@ impl LoadTarget for AdmitCandidates {
     const POINT: &'static str =
         "ryo_programs::load::concepts::admission::service::classify_load_candidates";
 }
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+fn prepared_snapshots<I>(kit: I) -> PreparedSnapshotGraph<I>
+where
+    I: Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
+}
+
+/// Concrete graph retained by roots that use the standard format.
+type PreparedSnapshotGraph<I> = ryo_operators::PreparedSnapshotService<
+    ryo_operators::StepSnapshotService<I>,
+    ryo_operators::PrefixSnapshotService<
+        ryo_operators::StepSnapshotService<I>,
+        ryo_operators::PatternSnapshotService<I>,
+        I,
+    >,
+    I,
+>;

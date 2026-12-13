@@ -18,6 +18,7 @@ use ryo_plan::{
     ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
     TypingService, WrittenText,
 };
+use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::{
     LinkedLanguage, Load as _, LoadEnv, LoadRequest, LoadService, PackSource, Programs,
     RelationSupply, RuleSource, Supply,
@@ -214,7 +215,13 @@ fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     FrameCodecService::new(
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
-        ryo_programs::restore_programs,
+        {
+            let snapshots = ryo_programs::ProgramSnapshotService::new(
+                crate::outbound::load::fixtures::contract::prepared_snapshots(Off),
+                Off,
+            );
+            move |snapshot| snapshots.restore_programs(snapshot)
+        },
         Off,
     )
     .encode_pack(build, key, &programs)
@@ -374,7 +381,13 @@ fn subject(input: Input) -> Result<Value, Failure> {
     let programs = FrameCodecService::new(
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
-        ryo_programs::restore_programs,
+        {
+            let snapshots = ryo_programs::ProgramSnapshotService::new(
+                crate::outbound::load::fixtures::contract::prepared_snapshots(Off),
+                Off,
+            );
+            move |snapshot| snapshots.restore_programs(snapshot)
+        },
         Off,
     )
     .decode_pack(EncodedPack(bytes), &build, key)?;

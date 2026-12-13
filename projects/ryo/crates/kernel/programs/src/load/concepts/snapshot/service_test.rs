@@ -1,6 +1,5 @@
 //! Round-trip parity, shared-plan reuse, and fail-closed restore tests for [`ProgramsSnapshot`].
 
-use super::service::ProgramSnapshots;
 use super::types::{PlanLocationSnapshot, PlanPoolId, ProgramsRestoreFault, ProgramsSnapshotFault};
 use crate::bind::interface::Bind as _;
 use crate::bind::service::{BindEnv, BindService};
@@ -8,10 +7,10 @@ use crate::bind::types::{BindLanguage, BindRequest};
 use crate::cases::{TestEnv, rule_id, sample_language};
 use crate::load::interface::Load as _;
 use crate::load::service::{
-    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan,
-    restore_programs, symbols,
+    LoadEnv, LoadService, absent_word, admission, bases, coverage, cut, emit, hosted, plan, symbols,
 };
 use crate::load::types::{LoadRequest, PackSource, RuleSource};
+use crate::{ProgramSnapshotService, ProgramSnapshots as _};
 use instrumentation::Off;
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RuleOrdinal,
@@ -169,7 +168,9 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
     let original = load_two_sample_rules(&loader, &language);
 
     let kit = instrumentation::recording::Recorder::default();
-    let snap = ProgramSnapshots::new(kit.clone())
+    let plan_kit = instrumentation::recording::Recorder::default();
+    let selected = ProgramSnapshotService::new(prepared_snapshots(plan_kit.clone()), kit.clone());
+    let snap = selected
         .snapshot_programs(&original)
         .expect("snapshot succeeds");
     let recording = kit.snapshot().unwrap();
@@ -178,9 +179,9 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
         points["ryo_programs::load::concepts::snapshot::service::snapshot_programs"].outcomes["Succeeded"],
         1
     );
-    assert_eq!(
-        points["ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"].calls,
-        1
+    assert!(
+        !points
+            .contains_key("ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared")
     );
     assert_eq!(
         snap.plans.len(),
@@ -188,7 +189,18 @@ fn snapshot_and_restore_round_trips_shared_plan_and_hits_try_reuse_shared_plan()
         "shared plan deduplicated to a single PreparedSnapshot"
     );
 
-    let restored = restore_programs(snap).expect("restore succeeds");
+    let restored = selected.restore_programs(snap).expect("restore succeeds");
+    let plan_recording = plan_kit.snapshot().unwrap();
+    let plan_points = &plan_recording.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        plan_points["ryo_operators::prepare::concepts::snapshot::service::snapshot_prepared"].calls,
+        1
+    );
+    assert_eq!(
+        plan_points["ryo_operators::prepare::concepts::snapshot::service::restore_prepared"]
+            .outcomes["Succeeded"],
+        1
+    );
     assert_eq!(absent_word(&restored), absent_word(&original));
     assert_eq!(symbols(&restored).count(), symbols(&original).count());
 
@@ -280,7 +292,7 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
     assert!(!refused_load.refused.is_empty());
     let kit = instrumentation::recording::Recorder::default();
     assert_eq!(
-        ProgramSnapshots::new(kit.clone())
+        ProgramSnapshotService::new(prepared_snapshots(kit.clone()), kit.clone())
             .snapshot_programs(&refused_load.programs)
             .unwrap_err(),
         ProgramsSnapshotFault::HasRefusals
@@ -317,21 +329,25 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         hosted: &[],
         languages: &languages,
     });
-    let valid = ProgramSnapshots::new(Off)
+    let valid = ProgramSnapshotService::new(prepared_snapshots(Off), Off)
         .snapshot_programs(&ok_load.programs)
         .expect("valid snapshot");
 
     let mut bad_absent = valid.clone();
     bad_absent.absent = ryo_symbols::TextId::from(u32::MAX);
     assert_eq!(
-        restore_programs(bad_absent).unwrap_err(),
+        ProgramSnapshotService::new(prepared_snapshots(Off), Off)
+            .restore_programs(bad_absent)
+            .unwrap_err(),
         ProgramsRestoreFault::InvalidAbsentWord
     );
 
     let mut bad_plan_idx = valid.clone();
     bad_plan_idx.admitted[0].plan_id = PlanPoolId(99_u32);
     assert_eq!(
-        restore_programs(bad_plan_idx).unwrap_err(),
+        ProgramSnapshotService::new(prepared_snapshots(Off), Off)
+            .restore_programs(bad_plan_idx)
+            .unwrap_err(),
         ProgramsRestoreFault::InvalidPlanIndex
     );
 
@@ -342,7 +358,21 @@ fn snapshot_rejects_refused_load_and_restore_rejects_corrupted_indices() {
         planned_index: Count::from(0_usize),
     }];
     assert_eq!(
-        restore_programs(bad_loc).unwrap_err(),
+        ProgramSnapshotService::new(prepared_snapshots(Off), Off)
+            .restore_programs(bad_loc)
+            .unwrap_err(),
         ProgramsRestoreFault::InvalidIndexTable
     );
+}
+
+/// Bind node and prefix conversion to the same format and recorder.
+#[must_use = "keep the configured graph"]
+fn prepared_snapshots<I>(kit: I) -> impl ryo_operators::PreparedSnapshots
+where
+    I: instrumentation::Instruments,
+{
+    let steps = ryo_operators::StepSnapshotService::new(kit.clone());
+    let patterns = ryo_operators::PatternSnapshotService::new(kit.clone());
+    let prefixes = ryo_operators::PrefixSnapshotService::new(steps.clone(), patterns, kit.clone());
+    ryo_operators::PreparedSnapshotService::new(steps, prefixes, kit)
 }

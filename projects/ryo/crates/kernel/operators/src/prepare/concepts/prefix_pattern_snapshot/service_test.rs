@@ -1,7 +1,7 @@
 //! Unit proofs for [`super::service`] tree-pattern snapshot and bounds checks.
 
 use super::interface::PatternSnapshots as _;
-use super::service::{restore_condition, restore_tree_pattern, snap_condition};
+use super::service::PatternSnapshotService;
 use crate::prepare::concepts::prefix_snapshot::types::{
     AnchorPlanSnapshot, BranchWeight, FieldConditionSnapshot, NodeCheckFlags, NodeCheckSnapshot,
     OptionalSeed, PatternDemandSnapshot, PatternRegIndex, PredicateIndex, PrefixAtomSnapshot,
@@ -13,11 +13,17 @@ use ryo_tree::Presence;
 
 #[test]
 fn tree_pattern_snapshot_round_trips_and_rejects_bad_registers() {
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = PatternSnapshotService::new(kit.clone());
     let cond = PrefixConditionSnapshot::All(vec![PrefixAtomSnapshot::Text(PredicateIndex(0_u32))]);
-    let restored_cond = restore_condition(cond.clone(), Count::from(1_usize)).expect("valid cond");
-    assert_eq!(snap_condition(&restored_cond), cond);
+    let restored_cond = owner
+        .restore_condition(cond.clone(), Count::from(1_usize))
+        .expect("valid cond");
+    assert_eq!(owner.snap_condition(&restored_cond), cond);
     assert_eq!(
-        restore_condition(cond, Count::from(0_usize)).unwrap_err(),
+        owner
+            .restore_condition(cond, Count::from(0_usize))
+            .unwrap_err(),
         PreparedRestoreFault::InvalidPrefixIndex
     );
 
@@ -56,10 +62,10 @@ fn tree_pattern_snapshot_round_trips_and_rejects_bad_registers() {
             rhs_all_spans: Presence::Absent,
         },
     };
-    let restored = restore_tree_pattern(pat.clone(), Count::from(0_usize), Count::from(0_usize))
+    let restored = owner
+        .restore_tree_pattern(pat.clone(), Count::from(0_usize), Count::from(0_usize))
         .expect("valid pattern");
-    let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PreparedSnapshots::new(kit.clone());
+
     assert_eq!(owner.snap_tree_pattern(&restored), pat);
     let recorded = kit.snapshot().unwrap();
     let points = &recorded.threads[&std::thread::current().id()].points;
@@ -68,7 +74,9 @@ fn tree_pattern_snapshot_round_trips_and_rejects_bad_registers() {
     let mut bad = pat;
     bad.emitted_regs = vec![PatternRegIndex(7_u8)];
     assert_eq!(
-        restore_tree_pattern(bad, Count::from(0_usize), Count::from(0_usize)).unwrap_err(),
+        owner
+            .restore_tree_pattern(bad, Count::from(0_usize), Count::from(0_usize))
+            .unwrap_err(),
         PreparedRestoreFault::InvalidPrefixRegister
     );
 }

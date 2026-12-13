@@ -36,10 +36,12 @@ use ryo_plan::{
     ExpansionService, KindCheckService, LowerEnv, LowerParts, LowerService, RuleId, RuleRole,
     TypingService, WrittenText,
 };
+use ryo_programs::ProgramSnapshots as _;
 use ryo_programs::{
     LinkedLanguage, Load, LoadEnv, LoadRequest, LoadService, LoadedRules, RelationSupply, Supply,
     admission, bases, program_emit,
 };
+
 use ryo_relations::{
     CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
     HostedRelation, KindVocabulary, KindWord, LanguageName, Relation, TermsService,
@@ -285,6 +287,7 @@ fn passes_contract() {
     let cached = programs_with_blake3_cache(
         MockLoad::default(),
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("test-build"))),
@@ -562,6 +565,10 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let restores = AtomicUsize::new(0);
     let recorder = Recorder::default();
     let loader = MockLoad::default();
+    let snapshots = ryo_programs::ProgramSnapshotService::new(
+        crate::outbound::load::fixtures::contract::prepared_snapshots(recorder.clone()),
+        recorder.clone(),
+    );
     let adapter = LoadProgramsAdapter::with_cache(
         loader.clone(),
         PackCachePolicy::Enabled(PackCacheLocation {
@@ -578,7 +585,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
             |snapshot| {
                 let _previous = restores.fetch_add(1, Ordering::SeqCst);
-                ryo_programs::restore_programs(snapshot)
+                snapshots.restore_programs(snapshot)
             },
             recorder.clone(),
         )),
@@ -633,8 +640,13 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
     ] {
         let recorder = Recorder::default();
         let loader = MockLoad::default();
-        let adapter =
-            programs_with_blake3_cache(loader.clone(), CatalogService, policy, recorder.clone());
+        let adapter = programs_with_blake3_cache(
+            loader.clone(),
+            CatalogService,
+            snapshots_for(recorder.clone()),
+            policy,
+            recorder.clone(),
+        );
         assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
         assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
         assert_eq!(key_calls(&recorder), None);
@@ -727,6 +739,7 @@ where
     let recorder = Recorder::default();
     let adapter = PackFormat::new(catalog, recorder.clone()).cached(
         loader,
+        snapshots_for(recorder.clone()),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: PackCacheDirectory::from(dir.path().to_path_buf()),
             build: PackBuild::Explicit(build.clone()),
@@ -763,6 +776,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let (loader, calls) = CountingRealLoad::new();
     let adapter = PackFormat::new(OffsetRelations::<32768>, Off).cached(
         loader,
+        snapshots_for(Off),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: directory.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -779,7 +793,13 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let ordinary = FrameCodecService::new(
         crate::outbound::load::adapters::programs::types::PostcardEnvelope,
         PackFormat::new(CatalogService, Off).program_codec(),
-        ryo_programs::restore_programs,
+        {
+            let snapshots = ryo_programs::ProgramSnapshotService::new(
+                crate::outbound::load::fixtures::contract::prepared_snapshots(Off),
+                Off,
+            );
+            move |snapshot| snapshots.restore_programs(snapshot)
+        },
         Off,
     );
     assert!(matches!(
@@ -823,6 +843,14 @@ fn assert_single_snapshot(recorder: &Recorder, lookups: u64) {
         calls("ryo_programs::load::concepts::snapshot::service::snapshot_programs"),
         1
     );
+    for restore in [
+        "ryo_programs::load::concepts::snapshot::service::restore_programs",
+        "ryo_operators::prepare::concepts::snapshot::service::restore_prepared",
+        "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
+        "ryo_operators::prepare::concepts::prefix_snapshot::service::restore_prefix",
+    ] {
+        assert_eq!(calls(restore), lookups - 1, "{restore}");
+    }
 }
 
 /// One good hit and a corrupt frame must be distinguishable in the same recording.
@@ -860,6 +888,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(recorder.clone()),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -952,6 +981,7 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let other_adapter = programs_with_blake3_cache(
         other_loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir,
             build: PackBuild::Explicit(PackBuildIdentity::from(String::from("build-v2"))),
@@ -971,6 +1001,7 @@ fn refused_rules_are_never_cached() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1034,6 +1065,7 @@ fn eviction_caps_packs_dir() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1117,6 +1149,7 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
+        snapshots_for(NoopInstruments),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -1178,4 +1211,17 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         calls.load(Ordering::SeqCst) > before_flips,
         "mutated payload offsets should trigger fail-closed recompilation"
     );
+}
+
+/// Select a matched reader and writer for this test cache.
+fn snapshots_for<I>(
+    kit: I,
+) -> impl ryo_programs::ProgramSnapshots<Instruments = I> + Send + Sync + Clone
+where
+    I: instrumentation::Instruments,
+{
+    ryo_programs::ProgramSnapshotService::new(
+        crate::outbound::load::fixtures::contract::prepared_snapshots(kit.clone()),
+        kit,
+    )
 }

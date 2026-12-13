@@ -134,7 +134,7 @@ fn restore_expr(
 }
 
 /// Convert a [`PrefixCondition`] into its snapshot form.
-pub(crate) fn snap_condition(cond: &PrefixCondition) -> PrefixConditionSnapshot {
+fn snap_condition(cond: &PrefixCondition) -> PrefixConditionSnapshot {
     match cond {
         PrefixCondition::Always => PrefixConditionSnapshot::Always,
         PrefixCondition::All(atoms) => {
@@ -145,7 +145,7 @@ pub(crate) fn snap_condition(cond: &PrefixCondition) -> PrefixConditionSnapshot 
 }
 
 /// Restore and bounds-check a [`PrefixConditionSnapshot`].
-pub(crate) fn restore_condition(
+fn restore_condition(
     cond: PrefixConditionSnapshot,
     pred_count: Count,
 ) -> Result<PrefixCondition, PreparedRestoreFault> {
@@ -343,12 +343,45 @@ fn snap_anchors(anchors: &[AnchorPlan]) -> Vec<AnchorPlanSnapshot> {
         .collect()
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::PatternSnapshots for Owner
+/// Convert compiled data and validate it on restore.
+#[derive(Clone, Debug)]
+pub struct PatternSnapshotService<I> {
+    /// Recorder chosen by the owner.
+    instruments: I,
+}
+impl<I: instrumentation::Instruments> PatternSnapshotService<I> {
+    /// Bind dependencies once for encoding and restoration.
+    #[must_use = "use the configured service"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: instrumentation::Instruments> super::interface::PatternSnapshots
+    for PatternSnapshotService<I>
 {
+    fn snap_condition(&self, cond: &PrefixCondition) -> PrefixConditionSnapshot {
+        snap_condition(cond)
+    }
+    fn restore_condition(
+        &self,
+        cond: PrefixConditionSnapshot,
+        pred_count: Count,
+    ) -> Result<PrefixCondition, PreparedRestoreFault> {
+        restore_condition(cond, pred_count)
+    }
+    fn restore_tree_pattern(
+        &self,
+        pat: TreePatternSnapshot,
+        pred_count: Count,
+        matcher_count: Count,
+    ) -> Result<TreePattern, PreparedRestoreFault> {
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::restore_tree_pattern)).into(),
+            || restore_tree_pattern(pat, pred_count, matcher_count),
+        )
+    }
     fn snap_tree_pattern(&self, pat: &TreePattern) -> TreePatternSnapshot {
-        use instrumentation::Instruments as _;
-        self.operation_observer().measure(
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::snap_tree_pattern)).into(),
             || TreePatternSnapshot {
                 reg_nodes: pat.nodes.iter().map(snap_node_check).collect(),
@@ -599,7 +632,7 @@ fn restore_anchors(
 }
 
 /// Restore and validate a [`TreePatternSnapshot`].
-pub(crate) fn restore_tree_pattern(
+fn restore_tree_pattern(
     pat: TreePatternSnapshot,
     pred_count: Count,
     matcher_count: Count,

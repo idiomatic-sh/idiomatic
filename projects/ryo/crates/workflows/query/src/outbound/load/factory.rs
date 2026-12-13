@@ -10,7 +10,6 @@
 use super::adapters::programs::adapter::LoadProgramsAdapter;
 use super::adapters::programs::concepts::operator_codec::service::PackRelations;
 use super::adapters::programs::concepts::pack_key::service::PackKeyService;
-use super::adapters::programs::concepts::program_codec::service::SnapshotPrograms;
 use super::adapters::programs::concepts::{
     call_args_codec::service::CallArgsCodecService,
     call_codec::service::CallCodecService,
@@ -28,6 +27,7 @@ use super::interface::LoadPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
 use ryo_programs::Load;
+
 use ryo_relations::Catalog;
 
 /// Wraps a `ryo_programs::Load` service as the `load` port without on-disk pack caching.
@@ -42,18 +42,20 @@ where
 
 /// Wraps a `ryo_programs::Load` service with canonical BLAKE3 keys and a fail-closed on-disk `.ryopack` cache.
 #[must_use = "use the constructed cached programs load adapter as a LoadPort"]
-pub fn programs_with_blake3_cache<L, C, I>(
+pub fn programs_with_blake3_cache<L, C, X, I>(
     loader: L,
     catalog: C,
+    snapshots: X,
     cache: PackCachePolicy,
     kit: I,
 ) -> impl LoadPort
 where
     L: Load + 'static,
     C: Catalog + Clone + Send + Sync,
+    X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     I: Instruments,
 {
-    PackFormat::new(catalog, kit).cached(loader, cache)
+    PackFormat::new(catalog, kit).cached(loader, snapshots, cache)
 }
 
 /// Catalog and recorder that determine the cache's binary representation.
@@ -75,9 +77,15 @@ where
     }
 
     /// Select one numbering policy for addressing and interpreting cached programs.
-    pub(super) fn cached<L>(self, loader: L, cache: PackCachePolicy) -> impl LoadPort
+    pub(super) fn cached<L, X>(
+        self,
+        loader: L,
+        snapshots: X,
+        cache: PackCachePolicy,
+    ) -> impl LoadPort
     where
         L: Load,
+        X: ryo_programs::ProgramSnapshots<Instruments = I> + Clone + Send + Sync,
     {
         let kit = self.kit.clone();
         LoadProgramsAdapter::with_cache(
@@ -90,16 +98,28 @@ where
             ),
             FrameCodecService::new(
                 super::adapters::programs::types::PostcardEnvelope,
-                self.program_codec(),
-                ryo_programs::restore_programs,
+                self.codec_with(snapshots.clone()),
+                move |snapshot| snapshots.restore_programs(snapshot),
                 kit.clone(),
             ),
             kit,
         )
     }
 
+    #[cfg(test)]
     /// Build the graph for the selected binary payload format.
     pub(super) fn program_codec(self) -> impl ProgramCodec<Instruments = I> {
+        let kit = self.kit.clone();
+        self.codec_with(ryo_programs::ProgramSnapshotService::new(
+            super::fixtures::contract::prepared_snapshots(kit.clone()),
+            kit,
+        ))
+    }
+    /// Use the same plan format as the frame restorer.
+    fn codec_with<X>(self, snapshots: X) -> impl ProgramCodec<Instruments = I>
+    where
+        X: ryo_programs::ProgramSnapshots<Instruments = I> + Send + Sync,
+    {
         let Self { catalog, kit } = self;
         let wire = PackWireService::new(kit.clone());
         let operators = OperatorCodecService::new(wire.clone(), catalog, kit.clone());
@@ -121,23 +141,6 @@ where
             prefixes,
             kit.clone(),
         );
-        ProgramCodecService::new(
-            wire,
-            operators,
-            calls,
-            plans,
-            ryo_programs::ProgramSnapshots::new(kit.clone()),
-            kit,
-        )
-    }
-}
-
-impl<I: Instruments> SnapshotPrograms for ryo_programs::ProgramSnapshots<I> {
-    type Instruments = I;
-    fn snapshot_programs(
-        &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
-        ryo_programs::ProgramSnapshots::snapshot_programs(self, programs)
+        ProgramCodecService::new(wire, operators, calls, plans, snapshots, kit)
     }
 }

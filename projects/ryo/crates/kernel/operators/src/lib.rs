@@ -70,6 +70,8 @@ pub use kernels::interface::{KernelPrepare, Kernels};
 pub use kernels::service::KernelsService;
 pub use kernels::types::{KernelRun, PreparedStep, Swapped};
 pub use operator_catalog::service::{OperatorCatalogService, OperatorItems};
+pub use prepare::concepts::prefix_pattern_snapshot::service::PatternSnapshotService;
+pub use prepare::concepts::prefix_snapshot::service::PrefixSnapshotService;
 pub use prepare::concepts::prefix_snapshot::types::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, BytePredicateSnapshot,
     CheckPolaritySnapshot, ChildCountIndex, ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot,
@@ -83,7 +85,8 @@ pub use prepare::concepts::prefix_snapshot::types::{
     ProbeStepSnapshot, RegexPoolId, SignedCount, SnapshotBytes, SnapshotWord, SyntaxPrefixSnapshot,
     TreePatternSnapshot, UnionBranchSnapshot,
 };
-pub use prepare::concepts::snapshot::service::PreparedSnapshots;
+pub use prepare::concepts::snapshot::interface::PreparedSnapshots;
+pub use prepare::concepts::snapshot::service::PreparedSnapshotService;
 pub use prepare::concepts::snapshot::types::{
     BoundNodeSnapshot, BoundOperationSnapshot, BoundPredicateSnapshot, CallPoolId,
     CandidatesSnapshot, ConsumersSnapshot, EmissionModeSnapshot, FaultRiskSnapshot,
@@ -97,7 +100,9 @@ pub use prepare::concepts::snapshot::types::{
     StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue, SuccessorValue, SymbolSetPoolId,
     TraversalCostSnapshot, WordList,
 };
-pub use prepare::service::{PrepareService, emit, input, logical_program, node, restore_prepared};
+pub use prepare::concepts::step_snapshot::service::StepSnapshotService;
+
+pub use prepare::service::{PrepareService, emit, input, logical_program, node};
 pub use run::concepts::prefix::service as prefix;
 pub use run::concepts::resources::service::{bytes, capture_path};
 pub use run::service::RunService;

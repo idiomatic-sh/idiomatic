@@ -1,7 +1,7 @@
 //! Unit tests for [`SyntaxPrefixProgram`] snapshot and validated restore.
 
 use super::interface::PrefixSnapshots as _;
-use super::service::restore_prefix;
+use super::service::PrefixSnapshotService;
 use super::types::{
     BytePredicateSnapshot, MatcherIndex, MatcherPlanSnapshot, OptionalEdges, OptionalMatcherIndex,
     OptionalNodeBinding, PatternRegIndex, PrefixConditionSnapshot, PrefixDedupSnapshot,
@@ -12,6 +12,10 @@ use super::types::{
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::snapshot::types::PreparedRestoreFault;
 use crate::prepare::concepts::step_snapshot::types::PoolEncoder;
+use crate::prepare::concepts::{
+    prefix_pattern_snapshot::service::PatternSnapshotService,
+    step_snapshot::service::StepSnapshotService,
+};
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RelationInput, RowFailure, StepScope, StepSummary,
     StopDeps, StopFlags, SubjectScope,
@@ -77,16 +81,23 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
     };
 
     let nodes = [dummy_bound_node()];
-    let restored = restore_prefix(snap.clone(), &[], &[], &nodes).expect("valid prefix restores");
+    let kit = instrumentation::recording::Recorder::default();
+    let owner = PrefixSnapshotService::new(
+        StepSnapshotService::new(kit.clone()),
+        PatternSnapshotService::new(kit.clone()),
+        kit.clone(),
+    );
+    let restored = owner
+        .restore_prefix(snap.clone(), &[], &[], &nodes)
+        .expect("valid prefix restores");
     assert_eq!(restored.kind_offsets.len(), 2_usize);
     assert_eq!(restored.kind_entries.len(), 1_usize);
     assert_ne!(restored.fingerprint.0, 0_u64);
     assert_ne!(restored.fingerprint.0, 42_u64);
 
     let mut pools = PoolEncoder::default();
-    let kit = instrumentation::recording::Recorder::default();
-    let round_tripped =
-        crate::PreparedSnapshots::new(kit.clone()).snapshot_prefix(&restored, &mut pools);
+
+    let round_tripped = owner.snapshot_prefix(&restored, &mut pools);
     snap.prefix_fingerprint = PrefixFingerprintValue(restored.fingerprint.0);
     assert_eq!(round_tripped, snap);
     let recorded = kit.snapshot().unwrap();
@@ -104,7 +115,7 @@ fn prefix_snapshot_rebuilds_dispatch_and_rejects_bad_bindings() {
         bound_mode: PrefixMaterializeModeSnapshot::Direct,
     })];
     assert_eq!(
-        restore_prefix(bad, &[], &[], &nodes).unwrap_err(),
+        owner.restore_prefix(bad, &[], &[], &nodes).unwrap_err(),
         PreparedRestoreFault::InvalidPrefixIndex
     );
 }
