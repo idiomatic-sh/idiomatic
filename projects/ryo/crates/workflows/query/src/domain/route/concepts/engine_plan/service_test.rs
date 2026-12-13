@@ -723,23 +723,6 @@ type FullProjectPopulation = ProjectPopulation<
 >;
 type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
-pub(crate) struct FullWorker<'s> {
-    walk: &'s NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>,
-}
-
-impl ryo_language::TypedReader for FullWorker<'_> {
-    type Instruments = Off;
-    fn visit(
-        &mut self,
-        visit: ryo_language::VisitRequest<'_>,
-        tree: &mut FileTree<Off>,
-        symbols: &mut ryo_language::Symbols,
-        consume: &mut impl ryo_language::NumberedConsumer<Instruments = Off>,
-    ) -> Result<(), WalkError> {
-        self.walk.open_typed().visit(visit, tree, symbols, consume)
-    }
-}
-
 pub(crate) struct FullOpeners {
     walk: Arc<NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>>,
 }
@@ -757,10 +740,11 @@ impl FullOpeners {
 
 impl WholeFileOpeners for FullOpeners {
     type Instruments = Off;
-    type Reader<'s> = FullWorker<'s>;
+    type Reader<'s> =
+        ryo_language::TypedWalkReader<'s, ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        FullWorker { walk: &self.walk }
+        self.walk.open_typed()
     }
 }
 

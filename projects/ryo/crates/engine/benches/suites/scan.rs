@@ -45,7 +45,7 @@ type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
-/// Benchmark reader opening a fresh typed walk per visit.
+/// The replay fixtures include the cost of opening a fresh typed walk per captured file.
 struct TypedScanWorker<'s, I: Instruments>(
     &'s NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
 );
@@ -58,7 +58,7 @@ impl<I: Instruments> ryo_language::TypedReader for TypedScanWorker<'_, I> {
         symbols: &mut ryo_language::Symbols,
         consume: &mut impl ryo_language::NumberedConsumer<Instruments = I>,
     ) -> Result<(), ryo_language::WalkError> {
-        self.0.open_typed().visit(visit, tree, symbols, consume)
+        ryo_language::TypedReader::visit(&mut self.0.open_typed(), visit, tree, symbols, consume)
     }
 }
 /// Opener creating a [`TypedScanWorker`] backed by [`NumberedWalk<ScanWalk<I>, I,ryo_symbols::DictionaryFactory<I>>`].

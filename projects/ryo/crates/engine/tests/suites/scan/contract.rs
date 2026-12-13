@@ -143,6 +143,9 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
     };
     with_scan_worker(&log, &spec, |session| {
         assert_eq!(session.places.len(), 4_usize);
+        assert_eq!(log.pair("language.open"), (1, 1));
+        assert_eq!(log.pair("language.open.layer"), (1, 1));
+        assert_eq!(log.pair("language.walk"), (0, 0));
         let places = [
             session.places[0],
             session.places[1],
@@ -217,6 +220,10 @@ fn scan_local_answers_row_keeping_exact_fast_path_and_balanced_points() {
             ProjectNotes::Unwanted,
         );
         res_dup.status.expect("dup scan ok");
+        // Both files must visit the same opened reader and reuse its two dictionary layers.
+        assert_eq!(log.pair("language.walk"), (2, 2));
+        assert_eq!(log.pair("language.open"), (1, 1));
+        assert_eq!(log.pair("language.open.layer"), (1, 1));
         // Both row policies share one provider fill on the second file.
         assert_eq!(log.pair("execute.facts.fill"), (2, 2));
         assert_rows(&answers_dup.rules[0].answer, 2_usize, "EveryRow keeps both");

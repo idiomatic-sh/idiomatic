@@ -83,24 +83,7 @@ impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
     }
 }
 
-/// Test reader opening a fresh demo walk per visit.
-pub(crate) struct DemoWorker<'s, I: Instruments>(
-    pub(crate) &'s NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
-);
-impl<I: Instruments> ryo_language::TypedReader for DemoWorker<'_, I> {
-    type Instruments = I;
-    fn visit(
-        &mut self,
-        visit: ryo_language::VisitRequest<'_>,
-        tree: &mut ryo_tree::FileTree<I>,
-        symbols: &mut ryo_language::Symbols,
-        consume: &mut impl ryo_language::NumberedConsumer<Instruments = I>,
-    ) -> Result<(), ryo_language::WalkError> {
-        self.0.open_typed().visit(visit, tree, symbols, consume)
-    }
-}
-
-/// `WholeFileOpeners` spawning `DemoWorker` instances over `NumberedWalk<DemoWalk>`.
+/// Open the demo walk once for each scan worker.
 pub(crate) struct DemoOpeners<I: Instruments> {
     walk: Arc<NumberedWalk<DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
 }
@@ -124,12 +107,12 @@ impl<I: Instruments> DemoOpeners<I> {
 impl<I: Instruments> WholeFileOpeners for DemoOpeners<I> {
     type Instruments = I;
     type Reader<'s>
-        = DemoWorker<'s, I>
+        = ryo_language::TypedWalkReader<'s, DemoWalk<I>, I, ryo_symbols::DictionaryFactory<I>>
     where
         Self: 's;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        DemoWorker(&self.walk)
+        self.walk.open_typed()
     }
 }
 

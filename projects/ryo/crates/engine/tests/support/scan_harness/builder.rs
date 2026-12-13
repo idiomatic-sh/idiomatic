@@ -246,10 +246,15 @@ pub(crate) struct HostOpeners {
 
 impl crate::subject::WholeFileOpeners for HostOpeners {
     type Instruments = instrumentation::Off;
-    type Reader<'s> = crate::scan_builder::DemoWorker<'s, instrumentation::Off>;
+    type Reader<'s> = ryo_language::TypedWalkReader<
+        's,
+        crate::walk_fixture::DemoWalk<instrumentation::Off>,
+        instrumentation::Off,
+        ryo_symbols::DictionaryFactory<instrumentation::Off>,
+    >;
 
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        crate::scan_builder::DemoWorker(&self.walk)
+        self.walk.open_typed()
     }
 }
 
