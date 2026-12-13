@@ -2,6 +2,8 @@
 
 ## 0.1.6
 
+Resolve bare and `self::` parameter types against data structs in the same Rust module as the function, trait or implementation. A collaborator trait in another crate can share the name. Require an unconditional declaration as evidence. An import alone, a conditional struct or a declaration outside a nested function’s block cannot establish a local match. Keep explicit trait paths, bounds, collaborator-holding structs and unresolved names subject to the check.
+
 Follow qualified associated types returned directly or exposed to callbacks, matching both the trait and the associated type. The spec includes composition and factory files as evidence while leaving root functions free to wire dependencies.
 
 Read Cargo manifests alongside Rust sources to resolve worker types by their library name, explicit dependency alias or public library reexport. Follow public fields, accessor returns and forwarded associated types together, including inherited slots and implementation aliases. Distinguish references to `Self` from another type’s projections, and check `where Self` supertraits. A known generic trait that uses a slot solely for incoming data can constrain a helper without providing that type to it.
