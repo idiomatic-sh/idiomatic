@@ -13,12 +13,3 @@ pub trait ProjectContext {
     /// Looks up the unique observed state of `path`, returning `Unknown` for duplicates or absent paths.
     fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState;
 }
-
-/// Compare a provider's observations and return the accepted receipt.
-pub trait ProjectReceiptServicePort {
-    /// The provider must preserve the complete sequence, including duplicate paths.
-    fn entries<'o>(&self, entries: &'o ObservedEntries) -> &'o [EntryObservation];
-
-    /// Copy the receipt into the project answer.
-    fn receipt(&self, entries: &ObservedEntries) -> Vec<EntryObservation>;
-}

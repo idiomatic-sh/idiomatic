@@ -3,6 +3,7 @@
 pub mod builders;
 pub mod candidate_inventory;
 pub mod decoded;
+pub mod derived_symbol;
 pub mod diagnostics;
 pub mod element_reads;
 pub mod expansion_marks;

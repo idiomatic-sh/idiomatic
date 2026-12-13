@@ -352,7 +352,8 @@ impl<S: SymbolTable, I: instrumentation::Instruments> DerivedSymbolService<S, I>
     }
 }
 
-impl<S: SymbolTable, I: instrumentation::Instruments> super::interface::DerivedSymbolServicePort
+impl<S: SymbolTable, I: instrumentation::Instruments>
+    crate::author::concepts::derived_symbol::interface::DerivedSymbolServicePort
     for DerivedSymbolService<S, I>
 {
     fn intern_derived(

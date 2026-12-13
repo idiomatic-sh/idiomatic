@@ -369,3 +369,23 @@ fn intern_returns_no_symbol_for_invalid_or_out_of_bounds_ranges() {
         "invalid spans allocate no symbols"
     );
 }
+
+#[test]
+fn derived_token_reuses_the_original_handle_without_appending_another_spelling() {
+    use super::service::DerivedSymbolService;
+    use crate::author::concepts::derived_symbol::interface::DerivedSymbolServicePort as _;
+
+    let worker = DerivedSymbolService::new(SymbolTableService, instrumentation::Off);
+    let mut symbols = Symbols::default();
+    let source = ByteSlice::from(SOURCE_BYTES);
+    let word = NameText::from("module.Δ");
+    let first = worker.intern_derived(&mut symbols, source, word);
+    let other = worker.intern_derived(&mut symbols, source, NameText::from("tail"));
+    assert_ne!(first, other);
+    assert_eq!(worker.intern_derived(&mut symbols, source, word), first);
+    assert_eq!(usize::from(NamesService.name_count(&symbols)), 2);
+    assert_eq!(
+        <&[u8]>::from(NamesService.derived_of(&symbols).as_slice()),
+        "module.Δtail".as_bytes()
+    );
+}

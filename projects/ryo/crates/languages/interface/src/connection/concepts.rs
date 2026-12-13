@@ -14,6 +14,7 @@ pub mod manifest;
 pub mod manifest_demand;
 pub mod points;
 pub mod project_delivery;
+pub mod project_receipt;
 pub mod project_rows;
 pub mod source_words;
 pub mod token_source;

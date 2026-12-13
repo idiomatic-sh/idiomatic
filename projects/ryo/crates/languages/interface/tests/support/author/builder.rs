@@ -1,5 +1,12 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
 use crate::language_capture::check_operation_count;
+use ryo_language::author::concepts::derived_symbol::interface::DerivedSymbolServicePort as _;
+use ryo_language::author::concepts::project_context::service::ProjectReceiptService;
+use ryo_language::author::concepts::symbol_table::service::DerivedSymbolService;
+use ryo_language::connection::concepts::project_receipt::interface::ProjectReceiptServicePort as _;
+use ryo_language::{
+    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextService,
+};
 use ryo_language::{FirstTokens as _, NameCompletion as _};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -365,7 +372,14 @@ impl ReplayCase<RecordingKit> for CompleteNameReplay {
     where
         Self::Prepared: 'a,
     {
-        verify_symbol(expected, actual, checks);
+        verify_symbol(
+            expected,
+            actual,
+            checks,
+            "duplicate spelling must reuse the second symbol",
+            "wrong spelling after completion",
+            "staging bytes not restored",
+        );
     }
 }
 
@@ -374,6 +388,9 @@ fn verify_symbol(
     (state, expected, retained): &([u8; 2], Vec<u8>, Vec<u8>),
     (symbol, symbols, source): (Symbol, &Symbols, &[u8]),
     checks: &mut OracleChecks,
+    handle_error: &str,
+    spelling_error: &str,
+    arena_error: &str,
 ) {
     let [slot, count] = *state;
     checks.check(
@@ -381,20 +398,20 @@ fn verify_symbol(
         (symbol == Symbol::from(u32::from(slot))
             && usize::from(NamesService.name_count(symbols)) == usize::from(count))
         .then_some(())
-        .ok_or_else(|| ReplayError::new("wrong symbol handle or table size")),
+        .ok_or_else(|| ReplayError::new(handle_error)),
     );
     let spelling = SymbolTableService.text_of(symbols, ByteSlice::from(source), symbol);
     checks.check(
         "spelling",
         matches!(spelling,SymbolText::Text(text) if <&str>::from(text).as_bytes()==expected)
             .then_some(())
-            .ok_or_else(|| ReplayError::new("wrong symbol spelling")),
+            .ok_or_else(|| ReplayError::new(spelling_error)),
     );
     checks.check(
         "retained-bytes",
         (<&[u8]>::from(NamesService.derived_of(symbols).as_slice()) == retained)
             .then_some(())
-            .ok_or_else(|| ReplayError::new("wrong derived arena bytes")),
+            .ok_or_else(|| ReplayError::new(arena_error)),
     );
 }
 
@@ -651,16 +668,6 @@ impl ReplayCase<RecordingKit> for Binary64Replay {
     }
 }
 
-use ryo_language::author::concepts::project_context::{
-    interface::ProjectReceiptServicePort as _, service::ProjectReceiptService,
-};
-use ryo_language::author::concepts::symbol_table::{
-    interface::DerivedSymbolServicePort as _, service::DerivedSymbolService,
-};
-use ryo_language::{
-    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContextService,
-};
-
 /// Copy a stably sorted observation receipt, preserving contradictory observations.
 pub(crate) struct ReceiptReplay;
 
@@ -803,6 +810,13 @@ impl ReplayCase<RecordingKit> for DerivedSymbolReplay {
     where
         Self::Prepared: 'a,
     {
-        verify_symbol(expected, actual, checks);
+        verify_symbol(
+            expected,
+            actual,
+            checks,
+            "new spelling must occupy the second symbol",
+            "wrong spelling after insertion",
+            "insertion must append the new spelling after the seed",
+        );
     }
 }

@@ -69,55 +69,27 @@ fn replay() -> Result<(), ReplayError> {
     let roles = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/file_roles");
     suite.run::<file_roles::FileRoleReplay<true>>(roles.join("manifest/case.toml"))?;
     suite.run::<file_roles::FileRoleReplay<false>>(roles.join("suffix/case.toml"))?;
-    suite.run::<kind_requests::KindReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/kind_names/case.toml"),
-    )?;
+    let author_cases =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author");
+    suite.run::<kind_requests::KindReplay>(author_cases.join("kind_names/case.toml"))?;
     suite.run_corpus_matrix::<author::DiagnosticsReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::ShapeReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<author::KeyReplay>(&subject_dir)?;
-    let author_cases =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author");
     suite.run::<author_requests::ReceiptReplay>(author_cases.join("ordered_receipt/case.toml"))?;
     suite.run::<author_requests::DerivedSymbolReplay>(
         author_cases.join("derived_symbol/case.toml"),
     )?;
-    suite.run::<author_requests::TargetReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/relative_target/case.toml"),
-    )?;
-    suite.run::<author_requests::NoteReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/indexed_note/case.toml"),
-    )?;
-    suite.run::<author_requests::ReopenReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/reopen_table/case.toml"),
-    )?;
-    suite.run::<author_requests::Binary64Replay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/negative_zero/case.toml"),
-    )?;
+    suite.run::<author_requests::TargetReplay>(author_cases.join("relative_target/case.toml"))?;
+    suite.run::<author_requests::NoteReplay>(author_cases.join("indexed_note/case.toml"))?;
+    suite.run::<author_requests::ReopenReplay>(author_cases.join("reopen_table/case.toml"))?;
+    suite.run::<author_requests::Binary64Replay>(author_cases.join("negative_zero/case.toml"))?;
     suite.run::<author_requests::CompleteNameReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/duplicate_name/case.toml"),
+        author_cases.join("duplicate_name/case.toml"),
     )?;
-    suite.run::<author_requests::AdoptionReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/adoption/case.toml"),
-    )?;
-    suite.run::<author_requests::TokenReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/direct_token/case.toml"),
-    )?;
-    suite.run::<author_requests::FlowStepReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/flow_step/case.toml"),
-    )?;
-    suite.run::<author_requests::FlowEdgeReplay>(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/author/flow_edge/case.toml"),
-    )?;
+    suite.run::<author_requests::AdoptionReplay>(author_cases.join("adoption/case.toml"))?;
+    suite.run::<author_requests::TokenReplay>(author_cases.join("direct_token/case.toml"))?;
+    suite.run::<author_requests::FlowStepReplay>(author_cases.join("flow_step/case.toml"))?;
+    suite.run::<author_requests::FlowEdgeReplay>(author_cases.join("flow_edge/case.toml"))?;
     let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/utf8");
     suite.run::<author::PrefixReplay<0>>(sources.join("complete/case.toml"))?;
     suite.run::<author::PrefixReplay<1>>(sources.join("invalid/case.toml"))?;

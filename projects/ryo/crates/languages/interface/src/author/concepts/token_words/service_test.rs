@@ -44,3 +44,29 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
     worker.collect_words(&mut symbols, source, std::iter::empty(), &mut words);
     assert_eq!(words.len(), 0);
 }
+
+#[test]
+fn ordinary_recording_opens_one_batch_span_without_per_token_clocks() {
+    use crate::author::concepts::symbol_table::service::DerivedSymbolService;
+    use instrumentation::recording::Recorder;
+
+    let kit = Recorder::default();
+    let worker = TokenWordsService::new(
+        kit.clone(),
+        DerivedSymbolService::new(SymbolTableService, kit.clone()),
+    );
+    let mut words = Vec::new();
+    worker.collect_words(
+        &mut Symbols::default(),
+        ByteSlice::from(&b"source"[..]),
+        ["one", "two", "one"]
+            .into_iter()
+            .map(|word| SymbolText::Text(NameText::from(word))),
+        &mut words,
+    );
+    assert_eq!(words.len(), 3);
+    let snapshot = kit.snapshot().expect("all spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points.len(), 1);
+    assert_eq!(points["language.token_words"].calls, 1);
+}

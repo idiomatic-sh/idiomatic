@@ -57,7 +57,8 @@ impl<C: ProjectContext, I: instrumentation::Instruments> ProjectReceiptService<C
     }
 }
 
-impl<C: ProjectContext, I: instrumentation::Instruments> super::interface::ProjectReceiptServicePort
+impl<C: ProjectContext, I: instrumentation::Instruments>
+    crate::connection::concepts::project_receipt::interface::ProjectReceiptServicePort
     for ProjectReceiptService<C, I>
 {
     fn entries<'o>(&self, entries: &'o ObservedEntries) -> &'o [EntryObservation] {
