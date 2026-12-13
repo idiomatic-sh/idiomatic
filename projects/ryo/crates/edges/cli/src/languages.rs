@@ -103,7 +103,7 @@ impl<I: Instruments> LanguageRegistry<I> {
     }
 }
 
-/// Standalone links in the same discovery order as the production registry.
+/// Standalone links from the same provider list as the production registry.
 #[cfg(test)]
 pub(crate) fn standalone_links()
 -> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {
