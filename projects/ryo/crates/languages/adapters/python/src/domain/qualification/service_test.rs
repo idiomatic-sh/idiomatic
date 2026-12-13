@@ -1,6 +1,6 @@
 //! The `qualification` service's cases: the builtin catalog answers for builtins only.
 
-use super::interface::Qualification as _;
+use super::interface::BuiltinCatalog as _;
 use super::service::QualificationService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::NameText;

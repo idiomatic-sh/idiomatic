@@ -6,7 +6,7 @@ use super::types::{
     FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
     NameWords, TextPlace,
 };
-use crate::domain::qualification::interface::Qualification as _;
+use crate::domain::qualification::interface::BuiltinCatalog as _;
 use crate::domain::qualification::service::QualificationService;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;

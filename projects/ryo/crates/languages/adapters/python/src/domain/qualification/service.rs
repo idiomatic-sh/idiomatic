@@ -1,6 +1,6 @@
 //! Classify Python builtin provenance and emit the versioned names of the builtin catalog.
 use super::constants::{ADDED_BUILTINS, BUILTIN_NAMES, PYTHON_THREE};
-use super::interface::{BuiltinNames, Qualification};
+use super::interface::{BuiltinCatalog, BuiltinNames};
 use super::types::Version;
 use ryo_language::NameText;
 
@@ -21,7 +21,7 @@ fn is_builtin(name: NameText<'_>) -> ryo_language::Flag {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct QualificationService;
 
-impl Qualification for QualificationService {
+impl BuiltinCatalog for QualificationService {
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version> {
         if is_builtin(name) == ryo_language::Flag::Lowered {
             return None;
@@ -34,14 +34,14 @@ impl Qualification for QualificationService {
     }
 }
 
-impl<S: Qualification, N, I> Qualification for super::types::BuiltinWriter<S, N, I> {
+impl<S: BuiltinCatalog, N, I> BuiltinCatalog for super::types::BuiltinWriter<S, N, I> {
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version> {
         self.qualification.builtin_named(name)
     }
 }
 
-impl<S: Qualification, N: BuiltinNames, I: ryo_language::Instruments>
-    super::interface::WriteQualification for super::types::BuiltinWriter<S, N, I>
+impl<S: BuiltinCatalog, N: BuiltinNames, I: ryo_language::Instruments>
+    super::interface::Qualification for super::types::BuiltinWriter<S, N, I>
 {
     type Names = N;
     fn builtin_rows(

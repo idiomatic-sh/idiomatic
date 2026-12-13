@@ -3,8 +3,8 @@
 use super::types::Version;
 use ryo_language::NameText;
 
-/// The `qualification` concept interface.
-pub(crate) trait Qualification {
+/// Look up the version of an individual builtin.
+pub(crate) trait BuiltinCatalog {
     /// Returns the first Python version providing builtin `name`, if it is a known builtin.
     #[must_use = "returns a value that should be used by the caller"]
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version>;
@@ -25,7 +25,7 @@ pub(crate) trait BuiltinNames {
 }
 
 /// The measured projection of Python's builtin catalog.
-pub(crate) trait WriteQualification: Qualification {
+pub(crate) trait Qualification: BuiltinCatalog {
     /// The name policy selected by the linked worker.
     type Names: BuiltinNames;
 

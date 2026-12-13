@@ -15,7 +15,7 @@ use crate::domain::model_resolution::interface::ModelResolution;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::name_facts::constants as refinements;
 use crate::domain::node::interface::NodeIdentity;
-use crate::domain::qualification::interface::WriteQualification;
+use crate::domain::qualification::interface::Qualification;
 use crate::domain::unresolved_names::interface::UnresolvedOrigins;
 
 use crate::domain::model_lexical::constants::MODULE;
@@ -98,7 +98,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification<Names = N>,
+    Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -252,7 +252,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification<Names = N>,
+    Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > LexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -386,7 +386,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification<Names = N>,
+    Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > QualifyName for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
@@ -449,7 +449,7 @@ impl<
     T: NodeIdentity,
     C: Cells,
     B: BatchNames,
-    Q: WriteQualification<Names = N>,
+    Q: Qualification<Names = N>,
     U: UnresolvedOrigins,
     I: ryo_language::Instruments,
 > super::interface::WriteLexicalFacts for LexicalFactsService<L, N, R, T, C, B, Q, U, I>
