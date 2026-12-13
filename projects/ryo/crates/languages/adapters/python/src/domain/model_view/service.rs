@@ -37,11 +37,10 @@ impl<M: BuildModel> ModelViewService<M> {
 }
 
 impl<M: BuildModel> ModelView for ModelViewService<M> {
-    fn read<'v, I: ryo_language::Instruments>(
-        &self,
-        input: ModelInput<'v, I>,
-        part: ModelPart,
-    ) -> ModelRead<'v, I> {
+    fn read<'v, I>(&self, input: ModelInput<'v, I>, part: ModelPart) -> ModelRead<'v, I>
+    where
+        I: ryo_language::Instruments,
+    {
         self.builder
             .built(input.model, input.built, part, input.tree);
         ModelRead {

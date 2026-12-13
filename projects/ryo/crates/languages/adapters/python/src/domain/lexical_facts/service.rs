@@ -95,11 +95,10 @@ pub(crate) struct LexicalFactsService<L, N, R, T, C, B, Q, U, M, I> {
 impl<L, N, R, T, C, B, Q, U, M: ModelView, I> ModelView
     for LexicalFactsService<L, N, R, T, C, B, Q, U, M, I>
 {
-    fn read<'v, K: ryo_language::Instruments>(
-        &self,
-        input: ModelInput<'v, K>,
-        part: ModelPart,
-    ) -> ModelRead<'v, K> {
+    fn read<'v, K>(&self, input: ModelInput<'v, K>, part: ModelPart) -> ModelRead<'v, K>
+    where
+        K: ryo_language::Instruments,
+    {
         self.ports.view.read(input, part)
     }
 }

@@ -80,12 +80,14 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
 impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_language::Instruments>
     KeyedRows for KeyedRowsService<F, B, N, T, I>
 {
-    fn scope_rows_of<K: ryo_language::Instruments>(
+    fn scope_rows_of<K>(
         &self,
         input: ModelInput<'_, K>,
         key: CellWord,
         rows: &mut impl Rows<ScopeRow>,
-    ) {
+    ) where
+        K: ryo_language::Instruments,
+    {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -102,13 +104,15 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
         self.instruments.leave(start, &[]);
     }
 
-    fn reference_rows_of<K: ryo_language::Instruments>(
+    fn reference_rows_of<K>(
         &self,
         input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ReferenceRow>,
-    ) {
+    ) where
+        K: ryo_language::Instruments,
+    {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -128,13 +132,15 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
         self.instruments.leave(start, &[]);
     }
 
-    fn resolves_rows_of<K: ryo_language::Instruments>(
+    fn resolves_rows_of<K>(
         &self,
         input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<ResolvesRow>,
-    ) {
+    ) where
+        K: ryo_language::Instruments,
+    {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -152,13 +158,15 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
         self.instruments.leave(start, &[]);
     }
 
-    fn binding_read_rows_of<K: ryo_language::Instruments>(
+    fn binding_read_rows_of<K>(
         &self,
         input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingReadRow>,
-    ) {
+    ) where
+        K: ryo_language::Instruments,
+    {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -187,13 +195,15 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
         self.instruments.leave(start, &[]);
     }
 
-    fn binding_shadow_rows_of<K: ryo_language::Instruments>(
+    fn binding_shadow_rows_of<K>(
         &self,
         input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<BindingShadowRow>,
-    ) {
+    ) where
+        K: ryo_language::Instruments,
+    {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -216,13 +226,15 @@ impl<F: LexicalFacts, B: BindingFacts, N: FindName, T: NodeIdentity, I: ryo_lang
         self.instruments.leave(start, &[]);
     }
 
-    fn lookup_scope_rows_of<K: ryo_language::Instruments>(
+    fn lookup_scope_rows_of<K>(
         &self,
         input: ModelInput<'_, K>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         key: CellWord,
         rows: &mut impl Rows<LookupScopeRow>,
-    ) {
+    ) where
+        K: ryo_language::Instruments,
+    {
         let start = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(

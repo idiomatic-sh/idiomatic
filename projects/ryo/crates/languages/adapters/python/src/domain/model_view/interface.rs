@@ -14,11 +14,9 @@ pub(crate) trait SemanticsAccess {
 /// The `model_view` concept interface.
 pub(crate) trait ModelView {
     /// Build only the requested passes, then lend the resulting data to the writer.
-    fn read<'v, I: ryo_language::Instruments>(
-        &self,
-        input: ModelInput<'v, I>,
-        part: ModelPart,
-    ) -> ModelRead<'v, I>;
+    fn read<'v, I>(&self, input: ModelInput<'v, I>, part: ModelPart) -> ModelRead<'v, I>
+    where
+        I: ryo_language::Instruments;
 }
 
 /// Lazily materializes a whole-file model.
