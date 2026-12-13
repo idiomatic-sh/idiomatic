@@ -7,8 +7,8 @@ pub(crate) enum Traversal {
     Detached,
     /// Positions one and two point to each other.
     Cyclic,
-    /// Omit the second position from file-local traversal only.
-    Sparse,
+    /// Omit the requested number of positions after the root in file-local traversal.
+    Sparse(u32),
 }
 /// Override one traversal property and preserve all other table operations.
 #[derive(Clone)]
@@ -63,9 +63,10 @@ impl ryo_language::ElementReads for ScriptedElements {
         }
     }
     fn positions(&self, elements: &Elements) -> impl Iterator<Item = Position> {
-        self.0
-            .positions(elements)
-            .filter(move |at| !matches!(self.1, Traversal::Sparse) || u32::from(*at) != 1)
+        self.0.positions(elements).filter(move |at| match self.1 {
+            Traversal::Sparse(skipped) => !(1..=skipped).contains(&u32::from(*at)),
+            Traversal::Detached | Traversal::Cyclic => true,
+        })
     }
     fn start_at(&self, elements: &Elements, position: Position) -> Offset {
         self.0.start_at(elements, position)

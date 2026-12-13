@@ -80,7 +80,8 @@ pub(crate) trait RustSyntax {
     #[must_use = "discarding the returned value drops computed data"]
     fn name_text(&self, tree: &Tree<'_>, of: Position) -> Option<Symbol>;
 
-    /// The ancestors of the element at `at`, nearest first, the root last; `at` itself is not one.
+    /// Visit ancestors nearest first through the root, excluding the starting node on valid trees.
+    /// A malformed parent cycle may revisit the start. The preorder index bounds the number of steps.
     fn ancestors<'a>(
         &'a self,
         tree: &'a Tree<'a>,

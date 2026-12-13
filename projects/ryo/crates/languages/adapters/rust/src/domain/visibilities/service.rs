@@ -115,16 +115,12 @@ impl<
         let element = syntax.kind(tree, holder);
         let used = element == Kind::Node(Node::Use);
         let until = syntax.end(tree, holder);
-        let leaves = syntax
-            .elements()
-            .positions(tree.elements)
-            .skip(if used {
-                usize::try_from(u32::from(holder))
-                    .unwrap_or(usize::MAX)
-                    .saturating_add(1)
-            } else {
-                usize::MAX
-            })
+        // After filtering, the preorder ID can exceed the iterator index.
+        let leaves = used
+            .then(|| syntax.elements().positions(tree.elements))
+            .into_iter()
+            .flatten()
+            .skip_while(move |each| *each <= holder)
             .take_while(move |each| syntax.start(tree, *each) < until)
             .filter(move |each| {
                 syntax.kind(tree, *each) == Kind::Node(Node::UseTree)

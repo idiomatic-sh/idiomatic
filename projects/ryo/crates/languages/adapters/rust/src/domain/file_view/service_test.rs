@@ -87,7 +87,7 @@ fn subject(scenario: Scenario) -> &'static str {
             let piece = crate::scripted_tree!(SourceFile {Name{Ident("x")}});
             let (elements, _, _) = table_of(&piece);
             let reader = crate::rust_reader(
-                ScriptedElements(ryo_language::ElementReadsService, Traversal::Sparse),
+                ScriptedElements(ryo_language::ElementReadsService, Traversal::Sparse(1)),
                 QuietKit,
             );
             assert!(

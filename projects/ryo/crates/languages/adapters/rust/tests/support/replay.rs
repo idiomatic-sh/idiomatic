@@ -279,6 +279,8 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
 
 /// Select path recognition and ordered kind names through the linked walk.
 fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayError> {
+    // Each replay selects one clock against the same ordered grammar oracle.
+    // The reader includes the generated collection, so their durations must not be summed.
     ryo_replay::vocabulary_case!(
         suite,
         Path::new(manifest_dir).join("tests/fixtures/vocabulary/case.toml"),

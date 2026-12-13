@@ -98,6 +98,8 @@ impl<
     fn kind_of(&self, bits: ryo_language::KindBits) -> Kind {
         kind_of(bits)
     }
+    // This inclusive span measures the reader request. The generated kind_names span
+    // measures grammar collection within it and preserves the original replay point.
     fn kind_names(&self) -> ryo_language::WalkKinds {
         let start = self
             .instruments
