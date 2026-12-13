@@ -1,0 +1,98 @@
+description = "Exercise the recognition service with the shared provider test kit."
+why = "The walk uses LanguageServicePort::recognizes with one path and the same measuring kit on every call."
+content = '''
+{% if scaffold | default(false) %}
+//! The `language` service's cases.
+
+use super::interface::LanguageServicePort as _;
+use super::service::LanguageService;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language;
+
+/// A path.
+type Input = &'static str;
+/// Whether the language reads the file.
+type Value = bool;
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_{{ lang }}_file_is_read"),
+        word: Word::Succeeds,
+        input: || "src/main.{{ ext | default(lang) }}",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_file_of_another_language_is_declined"),
+        word: Word::Succeeds,
+        input: || "README.unrecognized",
+        expect: Expect::Value(false),
+    },
+];
+
+fn subject(path: Input) -> Value {
+    LanguageService::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+{% endif %}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+file = 'src/domain/language/service_test.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The generated provider declaration satisfies the contract.'
+given.files.'src/domain/language/service_test.rs' = '''
+//! The `language` service's cases.
+
+use super::interface::LanguageServicePort as _;
+use super::service::LanguageService;
+use crate::cases::{Case, CaseName, Expect, Word, run};
+use ryo_language;
+
+/// A path.
+type Input = &'static str;
+/// Whether the language reads the file.
+type Value = bool;
+type Failure = ();
+
+/// The rows of this part's cases.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("a_demo_file_is_read"),
+        word: Word::Succeeds,
+        input: || "src/main.demo",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: CaseName("a_file_of_another_language_is_declined"),
+        word: Word::Succeeds,
+        input: || "README.unrecognized",
+        expect: Expect::Value(false),
+    },
+];
+
+fn subject(path: Input) -> Value {
+    LanguageService::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The provider is missing its recognition component.'
+then.findings = [{ rule = 'language-recognition-service-test#count', path = '.' }]

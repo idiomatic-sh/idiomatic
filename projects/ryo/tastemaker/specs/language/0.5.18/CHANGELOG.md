@@ -1,5 +1,7 @@
 # 0.5.18
 
+Scaffold native path recognition and its constants using the selected extension and the provider’s measuring kit.
+
 Bind each syntax writer, parsed-file visitor, relation dispatcher and traversal buffer when constructing a walk worker. Use benchmark 0.2.11 and the provider test harness for allocation and conformance checks.
 
 Use contract 0.8.7 and construct WalkUseCaseImpl and ProjectUseCaseImpl for every provider. Use OutboundPort for outbound interfaces, adapter implementations, and factory returns. Use ServicePort for local service contracts and check both roles with the shared naming rules.

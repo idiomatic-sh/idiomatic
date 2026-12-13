@@ -1,0 +1,52 @@
+description = "Declare the language name, extension, skips and unresolved name reasons."
+why = "The walk uses LanguageServicePort::recognizes with one path and the same measuring kit on every call."
+content = '''
+//! The names of the `language` concept: the file names the language reads, text that came from disk.
+
+/// The ending of the paths of {{ lang }} files.
+pub(crate) const EXTENSION: &str = ".{{ ext | default(lang) }}";
+
+/// The names of the directories the language never reads, at any depth: the dependency, environment and build directories of its
+/// ecosystem, which the walks of ryo and Tastemaker do not enter. Empty when the ecosystem has none.
+pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = &[];
+
+/// What the language is called, in listings: the name of its directory.
+pub(crate) const NAME: &str = "{{ lang }}";
+
+{% if scaffold | default(false) %}
+/// Additional reasons for unresolved names declared by this provider.
+pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[];
+{% endif %}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The provider name." }
+
+[given]
+file = 'src/domain/language/constants.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The generated provider declaration satisfies the contract.'
+given.files.'src/domain/language/constants.rs' = '''
+//! The names of the `language` concept: the file names the language reads, text that came from disk.
+
+/// The ending of the paths of demo files.
+pub(crate) const EXTENSION: &str = ".demo";
+
+/// The names of the directories the language never reads, at any depth: the dependency, environment and build directories of its
+/// ecosystem, which the walks of ryo and Tastemaker do not enter. Empty when the ecosystem has none.
+pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = &[];
+
+/// What the language is called, in listings: the name of its directory.
+pub(crate) const NAME: &str = "demo";
+
+/// Additional reasons for unresolved names declared by this provider.
+pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[];
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The provider is missing its recognition component.'
+then.findings = [{ rule = 'language-recognition-constants#count', path = '.' }]

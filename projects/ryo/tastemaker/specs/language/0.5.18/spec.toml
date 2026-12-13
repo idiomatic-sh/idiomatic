@@ -2,13 +2,18 @@ description = "A Ryo language provider implements two inbound use cases. This sp
 why = "Ryo owns the `WalkUseCase` and `ProjectUseCase` interfaces. A provider supplies file walks and lazy syntax facts through the first and resolves manifests and project relations through the second. The provider composition root uses dependency injection (DI) to supply the selected adapters and the caller’s measuring kit through constructors or typed parts. The same builders serve both entry points. `linked` returns a `LanguageConnection`, while `register` passes the concrete use cases and caller-supplied dictionaries to a `LanguageRegistration`. Both use `ryo_language::link!`. Provider libraries stay behind the boundary so the engine can depend on Ryo types and contracts. The compiler checks the required trait methods, and conformance tests compare the provider’s answers with its fixtures. Shared engine changes must pass every established language’s declared correctness, allocation and performance gates. Discover benchmarks from their declarations and require complete, successful evidence for each supported CPU, wall time and memory bound. Preserve pinned workloads, settings, source and executable identities, including cold, retained-cache warm and edit conditions where established. A gain in one language or metric cannot offset a regression in another. Keep the existing thresholds."
 closed = false
 specs = [
-  { alias = "file-recognition", spec = "idiomatic.arch/concept@0.2.5", include = ["src/domain/language"], params = { item-trait = [], implements = [], contracts = [] }, description = "Each provider owns path classification behind its LanguageServicePort interface." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.5", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::FillItem", "manifests=ryo_language::ManifestItem", "links=ryo_language::FillItem"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.11", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
   { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::interface::WalkUseCase" }, description = "The provider implements `WalkUseCase` for file visits and lazy syntax facts." },
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.7", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::interface::ProjectUseCase" }, description = "The provider implements `ProjectUseCase` for manifest resolution and project relations." },
 ]
 templates = [
+  # The enclosing language-crate concept owns these paths during checks.
+  # The following templates supply their initial provider-specific contents.
+  { template = "language-recognition-interface", file = "src/domain/language/interface.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Classify one source path using the provider’s recognition contract." },
+  { template = "language-recognition-service", file = "src/domain/language/service.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Bind the provider kit once when constructing the path classifier." },
+  { template = "language-recognition-service-test", file = "src/domain/language/service_test.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Exercise the recognition service with the shared provider test kit." },
+  { template = "language-recognition-constants", file = "src/domain/language/constants.rs", count = { min = 0, max = 1 }, params = { lang = { param = "lang" } }, description = "Declare the language name, extension, skips and unresolved name reasons." },
   { template = "idiomatic.arch/adapter-writer@0.1.0", alias = "writer", file = "src/outbound/syntax/adapters/{library}/writer.rs", count = { min = 0 }, description = "Optional parser-library traversal and serialization, owned by the syntax adapter and using its schemas and plain types." },
   { template = "contracts", file = "src/inbound/use_cases.rs", description = "The provider declares the `walk` and `project` use case modules." },
   { alias = "walk-module", template = "contract-module", file = "src/inbound/use_cases/walk.rs", params = { contract = "walk" }, description = "The walk module declares the use case and its test." },
@@ -503,10 +508,8 @@ mod service_test;
 files.'demo/src/domain/language/constants.rs' = '''
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
 
-
 /// The ending of the paths of demo files.
 pub(crate) const EXTENSION: &str = ".demo";
-
 
 /// The names of the directories the language never reads, at any depth: the dependency, environment and build directories of its
 /// ecosystem, which the walks of ryo and Tastemaker do not enter. Empty when the ecosystem has none.
@@ -514,6 +517,9 @@ pub(crate) const SKIPS: &[ryo_language::SkippedDirectory] = &[];
 
 /// What the language is called, in listings: the name of its directory.
 pub(crate) const NAME: &str = "demo";
+
+/// Additional reasons for unresolved names declared by this provider.
+pub(crate) const UNKNOWN_REASONS: &[ryo_language::UnknownName] = &[];
 '''
 files.'demo/src/domain/language/interface.rs' = '''
 //! Native file classification.
@@ -545,7 +551,7 @@ pub(crate) struct LanguageService<I> {
     instruments: I,
 }
 
-impl<I> LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageService<I> {
     /// Binds the kit once for all path queries.
     #[must_use = "returns the language service"]
     pub(crate) const fn new(instruments: I) -> Self {
@@ -593,13 +599,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_file_of_another_language_is_declined"),
         word: Word::Succeeds,
-        input: || "README.md",
+        input: || "README.unrecognized",
         expect: Expect::Value(false),
     },
 ];
 
 fn subject(path: Input) -> Value {
-    LanguageService::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::SourcePath(path)) == ryo_language::Recognition::Reads
+    LanguageService::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
 }
 
 #[test]

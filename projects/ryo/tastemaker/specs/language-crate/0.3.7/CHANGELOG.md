@@ -1,5 +1,7 @@
 # 0.3.7
 
+Apply the shared concept checks to file recognition before rendering the provider’s specialized service.
+
 Use language 0.5.18 and exercise the ServicePort naming convention in the provider service scenarios.
 
 # 0.3.6
