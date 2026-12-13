@@ -18,7 +18,7 @@ use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FilePath, Files, ManifestFile, ManifestName, ManifestReader, NoPerFileProject,
     PrimaryFileRole, ProjectContext, ProjectError, ProjectRequest, Refused, Resolved, SourcePath,
-    Support, absent, reads_manifests,
+    Support,
 };
 
 /// Static dispatch over the manifest adapters of one TypeScript project request.
@@ -178,9 +178,8 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<
+        Support::from_item::<
             <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::PackageDependency,
-            _,
         >()
     }
 
@@ -190,9 +189,8 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<
+        Support::from_item::<
             <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember,
-            _,
         >()
     }
 
@@ -204,9 +202,8 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<
+        Support::from_item::<
             <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic,
-            _,
         >()
     }
 
@@ -216,7 +213,7 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -231,7 +228,7 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn file_package<Worker>(
@@ -240,7 +237,7 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<TypeScriptManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>(
+        Support::from_item::<<TypeScriptManifests as ryo_language::ManifestPlan<Self>>::FilePackage>(
         )
     }
 
@@ -250,9 +247,8 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<
+        Support::from_item::<
             <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::SourceDependency,
-            _,
         >()
     }
 
@@ -262,9 +258,8 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<
+        Support::from_item::<
             <TypeScriptManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource,
-            _,
         >()
     }
 }

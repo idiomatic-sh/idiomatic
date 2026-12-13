@@ -4,7 +4,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Coverage, GivenProjectInventory, LinkedProject, ObservedEntries, PrimaryFileRole,
+    AbsenceCause, Coverage, GivenProjectInventory, ObservedEntries, PrimaryFileRole,
     ProjectEngine as _, ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository,
     RootPath, SourcePath,
 };
@@ -42,7 +42,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         notes: &[],
         wanted: &[],
     })?;
-    let engine = LinkedProject::new(contract.clone(), QuietKit);
+    let engine = ryo_language::link!(@project contract.clone(), QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

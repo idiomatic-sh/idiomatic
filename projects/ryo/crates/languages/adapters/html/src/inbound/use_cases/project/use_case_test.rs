@@ -3,11 +3,12 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ProjectEntryCollector as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Coverage, EntryObservation, FilePath, GivenProjectInventory, LinkedProject,
-    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectEngine as _, ProjectEntries,
-    ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
+    AbsenceCause, Coverage, EntryObservation, FilePath, GivenProjectInventory, ObservedEntries,
+    ObservedEntryState, PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError,
+    ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
 };
 
 /// Case input type.
@@ -52,11 +53,8 @@ fn subject((): Input) -> Result<Value, Failure> {
         wanted: &[],
     };
     let mut entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&QuietKit).collect(
-        &language.entry_source(),
-        &request,
-        &mut entries,
-    );
+    ryo_language::ProjectEntryService::new(language.clone(), QuietKit)
+        .collect(&request, &mut entries);
     assert!(entries.0.is_empty(), "HTML declares no project entries");
     let resolved = language.resolve(&request)?;
     assert_eq!(
@@ -64,7 +62,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         observed.as_slice(),
         "observed entries must be preserved in order"
     );
-    let linked_project = LinkedProject::new(language.clone(), QuietKit);
+    let linked_project = ryo_language::link!(@project language.clone(), QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

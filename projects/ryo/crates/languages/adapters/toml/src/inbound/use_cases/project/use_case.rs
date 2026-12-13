@@ -9,7 +9,7 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, Files, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
     ProjectContext, ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved,
-    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
+    SourceDependency, SourcePath, Support, WorkspaceMember,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -91,7 +91,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(
@@ -101,7 +101,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(
@@ -111,7 +111,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
@@ -121,7 +121,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
@@ -130,7 +130,7 @@ impl<
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -140,7 +140,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
@@ -148,7 +148,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
@@ -158,6 +158,6 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: toml.abnf (TOML 1.1.0), the rule `toml`: a document is expressions of keys, tables and comments, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }

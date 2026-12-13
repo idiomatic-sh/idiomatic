@@ -1,47 +1,60 @@
-//! Project support constructors (`absent`, `reads_manifests`) and `reads!` macros.
+//! Project entry collection, per-file capabilities and `reads!` macros.
 
-use super::interface::{NoPerFileProject, PerFileProject};
-use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::types::{Bytes, ObservedEntries, ProjectEntries};
-use crate::connection::concepts::manifest::types::{
-    ManifestItem, ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
+use super::interface::{
+    FileWriters, NoPerFileProject, PerFileCapability, PerFileProject, ProjectEntryCollector,
+    ProjectEntrySource, ProjectUseCase,
 };
-use crate::connection::errors::ProjectError;
-use ryo_relations::{AbsenceCause, CatalogMembership, FileId, Relation, RowWriter};
+use crate::author::types::ProjectEntries;
+use crate::connection::concepts::manifest::types::{
+    ManifestItem, ManifestReader, PerFileSupport, ProjectRequest, Support,
+};
+use ryo_relations::{CatalogMembership, Relation, RelationsItem};
 
-use super::interface::ProjectEntrySource;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 
 /// Collects paths for one selected project before shared sorting and deduplication.
 #[derive(Debug)]
-pub struct ProjectEntryService<'i, I> {
-    /// Instruments borrowed from the linked project's dispatcher.
-    instruments: &'i I,
+pub struct ProjectEntryService<P, I> {
+    /// Project selected by the provider root.
+    project: P,
+    /// Instruments selected by the link root.
+    instruments: I,
 }
 
-impl<'i, I: Instruments> ProjectEntryService<'i, I> {
-    /// Borrow the linked language's instrument kit.
+impl<P, I> ProjectEntryService<P, I>
+where
+    P: ProjectUseCase,
+    I: Instruments,
+{
+    /// Bind the linked language's instrument kit.
     #[must_use = "the service must be used to collect project entries"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub const fn new(project: P, instruments: I) -> Self {
+        Self {
+            project,
+            instruments,
+        }
+    }
+}
+
+impl<P, I> ProjectEntryCollector for ProjectEntryService<P, I>
+where
+    P: ProjectUseCase,
+    I: Instruments,
+{
+    type Project = P;
+
+    fn provider(&self) -> &P {
+        &self.project
     }
 
-    /// Append one provider's paths in their original order, including duplicates.
-    pub fn collect<P>(
-        &self,
-        source: &ProjectEntrySource<'_, P>,
-        request: &ProjectRequest<'_>,
-        entries: &mut ProjectEntries,
-    ) where
-        P: ?Sized,
-    {
-        if let ProjectEntrySource::Provider(project, append) = source {
+    fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+        if let ProjectEntrySource::Provider(project, append) = self.project.entry_source() {
             let start = self
                 .instruments
                 .enter(PointName::from(LanguagePoint::ProjectAppend));
             let before = entries.0.len();
-            append(*project, request, entries);
+            append(project, request, entries);
             let added = entries.0.len().saturating_sub(before);
             self.instruments.leave(
                 start,
@@ -54,47 +67,40 @@ impl<'i, I: Instruments> ProjectEntryService<'i, I> {
     }
 }
 
-impl PerFileProject for NoPerFileProject {
+impl<P: PerFileProject> PerFileCapability for P {
+    const SUPPORT: PerFileSupport = P::SUPPORT;
+    const RELATIONS: &'static [Relation] = P::RELATIONS;
+
+    fn writers(&self) -> FileWriters<Self> {
+        FileWriters {
+            entries: Self::file_entries,
+            rows: Self::file_rows,
+        }
+    }
+}
+
+impl PerFileCapability for NoPerFileProject {
     const SUPPORT: PerFileSupport = PerFileSupport::Unsupported;
     const RELATIONS: &'static [Relation] = &[];
 
-    fn file_entries(
-        &self,
-        _request: &ProjectRequest<'_>,
-        _file: FileId,
-        _bytes: &Bytes,
-        _out: &mut ProjectEntries,
-    ) {
-        match *self {}
-    }
-
-    fn file_rows(
-        &self,
-        _request: &ProjectRequest<'_>,
-        _file: FileId,
-        _bytes: &Bytes,
-        _observed: &ObservedEntries,
-        _symbols: &mut Symbols,
-        _rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError> {
+    fn writers(&self) -> FileWriters<Self> {
         match *self {}
     }
 }
 
-/// Constructs an absent verdict explaining why a language does not read a manifest relation.
-#[must_use = "discarding the support value drops the absence verdict"]
-pub const fn absent<T>(cause: AbsenceCause) -> Support<T> {
-    Support::absent(cause)
-}
-
-/// Constructs a supported manifest reader verdict from a `reads!` item `I`.
-#[must_use = "discarding the support value drops the manifest reader"]
-pub const fn reads_manifests<I, Worker>() -> Support<ManifestReader<I::Relation, I::Derived, Worker>>
+impl<R, D, Worker> Support<ManifestReader<R, D, Worker>>
 where
-    I: ManifestItem<Worker>,
-    CatalogMembership: From<[I::Relation; 0]>,
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
 {
-    Support::reads(I::READER)
+    /// Construct a verdict from a matching `reads!` item and its selected worker.
+    #[must_use = "discarding the support value drops the manifest reader"]
+    pub const fn from_item<I>() -> Self
+    where
+        I: ManifestItem<Worker, Relation = R, Derived = D>,
+    {
+        Self::reads(I::READER)
+    }
 }
 
 /// Declares how a language reads a manifest relation from its derived project model.
@@ -156,7 +162,7 @@ macro_rules! reads {
                 emit: Emit,
             ) where Emit: FnOnce(&$crate::ManifestReader<$relation, $derived, $worker_type>),
             {
-                self.measure($crate::PointName::from(concat!(
+                $crate::ManifestMeasurement::measure(self, $crate::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($item.read)
                 )), || emit(&<$item $($args)* as $crate::ManifestItem<$worker_type>>::READER));
             }

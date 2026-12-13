@@ -9,7 +9,7 @@ use ryo_language::{
     OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,  ProjectError,
     ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
     SourcePath, SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError,
-    WalkRequest, WalkVocabulary, absent,
+    WalkRequest, WalkVocabulary,
 };
 
 macro_rules! all_but_function_entry {
@@ -33,7 +33,7 @@ macro_rules! no_manifests {
     ) => {
         $(
             fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-                absent(AbsenceCause::NoManifests)
+                Support::absent(AbsenceCause::NoManifests)
             }
         )*
     };

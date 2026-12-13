@@ -1,13 +1,12 @@
 //! Unit tests for `LinkedProject` storage helpers and `Debug`.
 
-use super::types::LinkedProject;
+use crate::ProjectEngine as _;
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use crate::connection::errors::ProjectError;
 use crate::project::interface::{NoPerFileProject, ProjectUseCase};
-use crate::project::service::absent;
 use instrumentation::Off;
 use ryo_relations::AbsenceCause;
 
@@ -38,7 +37,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn workspace_member<Worker>(
         &self,
@@ -46,7 +45,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn source_dependency<Worker>(
         &self,
@@ -54,7 +53,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn analyzed_source<Worker>(
         &self,
@@ -62,7 +61,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn file_package<Worker>(
         &self,
@@ -70,7 +69,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn module_identity<Worker>(
         &self,
@@ -78,7 +77,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn project_namespace_membership<Worker>(
         &self,
@@ -92,7 +91,7 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
     fn manifest_diagnostic<Worker>(
         &self,
@@ -100,17 +99,14 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }
 
 #[test]
 fn linked_project_accessors_and_debug() {
-    let linked = LinkedProject::new(EmptyProjectUseCase, Off);
-    assert!(
-        linked.project.manifests().is_empty(),
-        "borrows ProjectUseCase"
-    );
+    let linked = crate::link!(@project EmptyProjectUseCase, Off);
+    assert!(linked.manifest_names().is_empty(), "borrows ProjectUseCase");
     assert_eq!(format!("{:?}", linked.dispatcher.instruments), "Off");
     assert!(
         format!("{linked:?}").contains("LinkedProject"),

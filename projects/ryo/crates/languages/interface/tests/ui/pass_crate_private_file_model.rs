@@ -11,7 +11,7 @@ mod private_language {
         ParseConfigurationIdentity, PrimaryFileRole,  ProjectError, ProjectRequest,
         ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
         Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
-        WalkVocabulary, absent,
+        WalkVocabulary,
     };
 
     macro_rules! no_manifests {
@@ -22,7 +22,7 @@ mod private_language {
         ) => {
             $(
                 fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-                    absent(AbsenceCause::NoManifests)
+                    Support::absent(AbsenceCause::NoManifests)
                 }
             )*
         };
@@ -174,6 +174,7 @@ mod private_language {
 }
 
 fn main() {
+    use ryo_language::Connected as _;
     let connection = private_language::connection();
     assert_eq!(connection.name().as_ref(), "private-model");
 }

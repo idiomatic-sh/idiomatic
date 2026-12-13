@@ -3,7 +3,7 @@
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, ManifestName, ManifestReader, PrimaryFileRole,  ProjectError,
-    ProjectRequest, Resolved, SourcePath, Support, absent,
+    ProjectRequest, Resolved, SourcePath, Support,
 };
 
 macro_rules! all_but_package_dependency {
@@ -19,7 +19,7 @@ macro_rules! all_but_package_dependency {
         fn $module<Worker>(
             &self,
         ) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::absent(AbsenceCause::NoManifests)
         }
     };
 }

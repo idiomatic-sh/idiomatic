@@ -451,10 +451,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::PackageDependency,
-            _,
-        >()
+        Support::from_item::<<PythonManifests as ryo_language::ManifestPlan<Self>>::PackageDependency>(
+        )
     }
 
     fn workspace_member<Worker>(
@@ -463,10 +461,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember,
-            _,
-        >()
+        Support::from_item::<<PythonManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>(
+        )
     }
 
     fn source_dependency<Worker>(
@@ -475,10 +471,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::SourceDependency,
-            _,
-        >()
+        Support::from_item::<<PythonManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>(
+        )
     }
 
     fn file_package<Worker>(
@@ -487,10 +481,7 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::FilePackage,
-            _,
-        >()
+        Support::from_item::<<PythonManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
     }
 
     fn analyzed_source<Worker>(
@@ -499,10 +490,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource,
-            _,
-        >()
+        Support::from_item::<<PythonManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>(
+        )
     }
 
     fn manifest_diagnostic<Worker>(
@@ -511,9 +500,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
+        Support::from_item::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic,
-            _,
         >()
     }
 
@@ -523,10 +511,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
-            <PythonManifests as ryo_language::ManifestPlan<Self>>::ModuleIdentity,
-            _,
-        >()
+        Support::from_item::<<PythonManifests as ryo_language::ManifestPlan<Self>>::ModuleIdentity>(
+        )
     }
 
     fn project_namespace_membership<Worker>(
@@ -535,9 +521,8 @@ where
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<
+        Support::from_item::<
             <PythonManifests as ryo_language::ManifestPlan<Self>>::ProjectNamespaceMembership,
-            _,
         >()
     }
 }

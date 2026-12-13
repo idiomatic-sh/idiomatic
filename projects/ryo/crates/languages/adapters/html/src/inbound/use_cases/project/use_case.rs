@@ -8,7 +8,7 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, Files, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
     ProjectContext, ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved,
-    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
+    SourceDependency, SourcePath, Support, WorkspaceMember,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -85,7 +85,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
@@ -93,7 +93,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
@@ -101,7 +101,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
@@ -109,7 +109,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
@@ -117,7 +117,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
@@ -127,7 +127,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
@@ -135,7 +135,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
@@ -143,6 +143,6 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: WHATWG HTML, Parsing HTML documents defines document trees and no package manifest or dependency graph.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }

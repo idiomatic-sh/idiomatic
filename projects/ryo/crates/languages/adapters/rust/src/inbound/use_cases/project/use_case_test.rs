@@ -72,9 +72,8 @@ fn verify_row_readers(input: &PreparedCase) -> Result<(), Failure> {
         crate::domain::link_state::service::LinkStateService::new(QuietKit),
     );
     let dispatch = project.env.readers().clone();
-    let linked = ryo_language::LinkedProject::<_, _, super::use_case::RustManifests>::with_readers(
-        project, QuietKit, dispatch,
-    );
+    let linked =
+        ryo_language::link!(@project project, QuietKit, super::use_case::RustManifests, dispatch);
     let mut out = Collect::default();
     let relation = ryo_language::Relation::SourceDependency;
     let mut symbols = ryo_language::Symbols::default();

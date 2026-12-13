@@ -5,9 +5,9 @@ use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
 use crate::subject::{
     Bytes, FileId, FileNote, FilePath, GivenProjectInventory, LanguageError, LanguageName,
-    LanguageNumber, LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestText,
-    Missing, ObservedEntries, ProjectSearchScope, ProjectToRead, RefusedManifest, Relation,
-    Repository, RootPath, Symbols, ToolMessage, WorkspaceMemberRow,
+    LanguageNumber, LanguagePort as _, Languages, ManifestFile, ManifestText, Missing,
+    ObservedEntries, ProjectSearchScope, ProjectToRead, RefusedManifest, Relation, Repository,
+    RootPath, Symbols, ToolMessage, WorkspaceMemberRow,
 };
 use crate::walk_fixture::FixtureWalk;
 
@@ -125,7 +125,7 @@ fn project_refused_and_readable_manifests_across_languages() {
     )
     .expect("secondary links");
 
-    let port = LanguagePortService::new(Languages(vec![first, second]), kit);
+    let port = ryo_language::language_port(Languages(vec![first, second]), kit);
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let inventory = GivenProjectInventory::default();
@@ -207,7 +207,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         instruments: kit.clone(),
     )
     .expect("b links");
-    let conflict_port = LanguagePortService::new(Languages(vec![lang_a, lang_b]), kit.clone());
+    let conflict_port = ryo_language::language_port(Languages(vec![lang_a, lang_b]), kit.clone());
     match conflict_port.project(&to_read, &mut symbols, &mut sink) {
         Err(LanguageError::Manifest { reason }) => {
             assert_eq!(
@@ -226,7 +226,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         instruments: kit.clone(),
     )
     .expect("tamper links");
-    let receipt_port = LanguagePortService::new(Languages(vec![receipt_lang]), kit.clone());
+    let receipt_port = ryo_language::language_port(Languages(vec![receipt_lang]), kit.clone());
     match receipt_port.project(&to_read, &mut symbols, &mut sink) {
         Err(LanguageError::Manifest { reason }) => {
             assert_eq!(
@@ -245,7 +245,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         instruments: kit.clone(),
     )
     .expect("failing links");
-    let err_port = LanguagePortService::new(Languages(vec![err_lang]), kit);
+    let err_port = ryo_language::language_port(Languages(vec![err_lang]), kit);
     match err_port.project(&to_read, &mut symbols, &mut sink) {
         Err(LanguageError::Manifest { reason }) => {
             assert!(reason.as_ref().contains("forced manifest failure"));

@@ -3,6 +3,7 @@
 use super::support::{empty_contract, fake_contract};
 use crate::domain::project_namespace::types::{EntryKind, MembershipState};
 use crate::fixtures::projects::notes_of;
+use ryo_language::ProjectEntryCollector as _;
 use ryo_language::project::interface::{PerFileProject as _, ProjectUseCase as _};
 use ryo_language::{
     ByteSlice, EntryObservation, FileId, FilePath, GivenProjectInventory, ManifestFile,
@@ -153,7 +154,11 @@ pub(in super::super) fn python_files_examined_for_links() -> String {
 
 /// Verifies batched namespace observations match the project receipt and `file_entries`.
 pub(in super::super) fn batch_observations_match_receipt() -> String {
-    let contract = empty_contract();
+    let collector = ryo_language::ProjectEntryService::new(
+        empty_contract(),
+        crate::fixtures::contract::QuietKit,
+    );
+    let contract = collector.provider();
     let files = vec![
         FilePath::from("app.py".to_owned()),
         FilePath::from("pkg/__init__.py".to_owned()),
@@ -182,11 +187,7 @@ pub(in super::super) fn batch_observations_match_receipt() -> String {
         wanted: &wanted,
     };
     let mut entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
-        &contract.entry_source(),
-        &request,
-        &mut entries,
-    );
+    collector.collect(&request, &mut entries);
     let mut file_entries = ProjectEntries::default();
     contract.file_entries(&request, FileId::from(0_u32), &notes[0], &mut file_entries);
     let entries_match = file_entries.0 == entries.0;
@@ -215,7 +216,11 @@ fn ordered_imports() -> (Vec<FilePath>, Vec<ryo_language::Bytes>) {
 
 /// Verifies reading each file alone yields the exact rows it yields in the whole request.
 pub(in super::super) fn file_read_alone_matches_whole() -> String {
-    let contract = empty_contract();
+    let collector = ryo_language::ProjectEntryService::new(
+        empty_contract(),
+        crate::fixtures::contract::QuietKit,
+    );
+    let contract = collector.provider();
     let (files, notes) = ordered_imports();
     if files.len() <= 5_usize {
         return "too-few-files".to_owned();
@@ -250,11 +255,7 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
             ..skeleton
         };
         let mut candidates = ProjectEntries::default();
-        ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
-            &contract.entry_source(),
-            &whole,
-            &mut candidates,
-        );
+        collector.collect(&whole, &mut candidates);
         let whole_observed = observed_for_files(&candidates, &files);
         whole.observed_entries = &whole_observed;
         let resolved = match contract.resolve(&whole) {
@@ -315,7 +316,11 @@ pub(in super::super) fn file_read_alone_matches_whole() -> String {
 /// REQ-LANGUAGES-8 end-to-end: `project_entries` and `file_entries` omit child probes under
 /// `Absent` parents while preserving membership across a second `Present` root.
 pub(in super::super) fn project_entries_prunes_absent_parent_children() -> String {
-    let contract = empty_contract();
+    let collector = ryo_language::ProjectEntryService::new(
+        empty_contract(),
+        crate::fixtures::contract::QuietKit,
+    );
+    let contract = collector.provider();
     let note = notes_of("app.py", "import pkg.sub\n");
     let search = vec![
         FilePath::from("root_absent".to_owned()),
@@ -356,11 +361,7 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         wanted: &wanted,
     };
     let mut project_entries = ProjectEntries::default();
-    ryo_language::ProjectEntryService::new(&crate::fixtures::contract::QuietKit).collect(
-        &contract.entry_source(),
-        &given_req,
-        &mut project_entries,
-    );
+    collector.collect(&given_req, &mut project_entries);
     let project_absent_children = project_entries
         .0
         .iter()

@@ -13,14 +13,15 @@ use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
 use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use crate::{linked, register};
+use ryo_language::Connected as _;
 use ryo_language::Fillers as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Coverage, EntryObservation, FilePath, FixedNamesError, GivenProjectInventory,
-    Instruments, LanguageBuild, LanguageName, LanguageRegistration, LinkedProject, NumberedWalk,
-    ObservedEntries, ObservedEntryState, PointName, ProjectEngine, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath,
+    Instruments, LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, ObservedEntries,
+    ObservedEntryState, PointName, ProjectEngine, ProjectRequest, ProjectSearchScope, Relation,
+    Repository, RootPath,
 };
 use ryo_language::{
     ByteSpan, Count, Dictionary, FileId, FileTree, NameText, NodeId, Position, SourcePath, Symbol,
@@ -134,7 +135,7 @@ fn probe_project_behavior() -> &'static str {
         done.refused.is_empty() && done.consulted.is_empty() && done.unlisted.is_empty(),
         "HTML project resolution reports no refusals, consulted, or unlisted paths"
     );
-    let linked_project = LinkedProject::new(reader, QuietKit);
+    let linked_project = ryo_language::link!(@project reader, QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

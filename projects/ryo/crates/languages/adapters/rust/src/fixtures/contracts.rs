@@ -29,7 +29,7 @@ where
 pub(crate) fn project() -> impl ryo_language::ProjectEngine {
     let project = crate::build_project(QuietKit);
     let readers = project.env.readers().clone();
-    ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(project, QuietKit, readers)
+    ryo_language::link!(@project project, QuietKit, RustManifests, readers)
 }
 
 /// Bind a syntax reader through the production assembly for scripted trees.

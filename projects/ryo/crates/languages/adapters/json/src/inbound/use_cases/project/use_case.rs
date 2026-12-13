@@ -8,7 +8,7 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, Files, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
     ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency,
-    SourcePath, Support, WorkspaceMember, absent,
+    SourcePath, Support, WorkspaceMember,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -76,7 +76,7 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
@@ -84,7 +84,7 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
@@ -92,7 +92,7 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
@@ -100,14 +100,14 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -117,7 +117,7 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
@@ -125,7 +125,7 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
@@ -133,6 +133,6 @@ impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseC
         Worker: ryo_language::Instruments,
     {
         // standard: RFC 8259 (STD 90), section 2: a JSON text is one value, and the standard names no project manifest.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }

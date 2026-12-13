@@ -3,9 +3,10 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ProjectEntryCollector as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Coverage, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
+    AbsenceCause, Coverage, GivenProjectInventory, ObservedEntries, PerFileSupport,
     PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath, SourcePath,
 };
@@ -80,7 +81,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             )
         }
         Scenario::AbsenceCauses => {
-            let linked = LinkedProject::new(language, QuietKit);
+            let linked = ryo_language::link!(@project language, QuietKit);
             let no_manifests = [
                 Relation::PackageDependency,
                 Relation::WorkspaceMember,
@@ -103,12 +104,9 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::PrimaryRoleAndEntries => {
             let role = language.primary_role(SourcePath::from("package.json"));
             let mut entries = ProjectEntries::default();
-            ryo_language::ProjectEntryService::new(&QuietKit).collect(
-                &language.entry_source(),
-                &request,
-                &mut entries,
-            );
-            let linked = LinkedProject::new(language, QuietKit);
+            ryo_language::ProjectEntryService::new(language.clone(), QuietKit)
+                .collect(&request, &mut entries);
+            let linked = ryo_language::link!(@project language, QuietKit);
             Ok(
                 if role == PrimaryFileRole::Source
                     && entries.0.is_empty()

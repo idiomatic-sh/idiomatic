@@ -1,15 +1,13 @@
-//! `LinkedProject::new` and `ProjectEngine` implementation with manifest dispatch.
+//! `LinkedProjectService::new` and `ProjectEngine` implementation with manifest dispatch.
 
-use super::interface::{ManifestRoute, ManifestRoutes};
-use super::types::{LinkedProject, ManifestDispatcher, ManifestPlan, RegisteredManifest};
-use crate::author::concepts::project_context::interface::ProjectContext as _;
-use crate::author::concepts::project_context::service::ProjectContextService;
+use super::interface::{ManifestMeasurement, ManifestRoute, ManifestRoutes};
+use super::types::{ManifestDispatcher, ManifestPlan, RegisteredManifest};
+use crate::author::concepts::project_context::interface::ProjectContext;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine;
-use crate::connection::concepts::manifest::service::ManifestDemand;
+use crate::connection::concepts::manifest::interface::{ManifestDemand, ProjectEngine};
 use crate::connection::concepts::manifest::types::{
     ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
     WantedMatch,
@@ -18,11 +16,45 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome,
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::{PerFileHandle, PerFileProject as _, ProjectUseCase};
+use crate::project::interface::{
+    PerFileCapability as _, PerFileHandle, ProjectEntryCollector, ProjectUseCase,
+};
+use core::fmt;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
 use ryo_relations::{FileId, Relation, RowWriter};
+
+/// Wraps a language's `ProjectUseCase` and measuring kit as the `ProjectEngine` the engine calls.
+pub struct LinkedProjectService<P, I, C, M, E, D = RegisteredManifest>
+where
+    P: ProjectUseCase,
+    I: Instruments,
+{
+    /// Static routing plan chosen by the provider composition root.
+    pub(super) plan: core::marker::PhantomData<fn() -> D>,
+    /// Worker shared by every selected manifest item across project requests.
+    pub(super) worker: P::Worker<I>,
+    /// Projects ordered receipts when resolution is skipped.
+    context: C,
+    /// Selects wanted relations before resolving a project.
+    demand: M,
+    /// Appends observation paths before project resolution.
+    entries: E,
+    /// Measuring adapter injected at link time.
+    pub(super) dispatcher: ManifestDispatcher<I>,
+}
+
+impl<P, I, C, M, E, D> fmt::Debug for LinkedProjectService<P, I, C, M, E, D>
+where
+    P: ProjectUseCase,
+    I: Instruments,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(core::any::type_name::<Self>())
+            .finish_non_exhaustive()
+    }
+}
 
 /// Generates manifest coverage lookup and wanted-relation dispatch across the catalog.
 macro_rules! manifest_readings {
@@ -32,20 +64,21 @@ macro_rules! manifest_readings {
         engine { $( $engine_variant:ident $engine_module:ident $engine_row:ident $engine_column:ident ; )* }
     ) => {
         /// Emits rows for every wanted manifest relation supported by `language`.
-        fn write_wanted<P, I, D>(
-            language: &LinkedProject<P, I, D>,
+        fn write_wanted<P, I, C, M, E, D>(
+            language: &LinkedProjectService<P, I, C, M, E, D>,
             input: &ManifestInput<'_, P::Derived>,
             symbols: &mut Symbols,
             out: &mut dyn RowWriter,
         ) where
             P: ProjectUseCase,
             I: Instruments,
+            E: ProjectEntryCollector<Project=P>,
             D: ManifestPlan<P>,
             ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
         {
             $(
                 if input.request.wanted.contains(&Relation::$variant) {
-                    if let SupportAnswer::Reads(reader) = language.project.$module::<I>().as_answer() {
+                    if let SupportAnswer::Reads(reader) = language.entries.provider().$module::<I>().as_ref() {
                         ManifestRoute::<D::$variant, _, _, P::Worker<I>>::emit(&language.dispatcher, reader, |item| {
                             (item.read)(&language.worker, input, symbols, out);
                         });
@@ -58,10 +91,10 @@ macro_rules! manifest_readings {
         fn manifest_coverage<P, I>(language: &P, relation: Relation) -> Coverage
         where
             I: Instruments,
-    P: ProjectUseCase + ?Sized,
+            P: ProjectUseCase + ?Sized,
         {
             match relation {
-                $( Relation::$variant => match language.$module::<I>().as_answer() {
+                $( Relation::$variant => match language.$module::<I>().as_ref() {
                     SupportAnswer::Reads(_) => Coverage::Answers,
                     SupportAnswer::NotInThisLanguage(cause) => Coverage::Absent(*cause),
                 }, )*
@@ -90,15 +123,18 @@ where
     }
 }
 
-impl<P, I> LinkedProject<P, I>
+impl<P, I, C, M, E> LinkedProjectService<P, I, C, M, E>
 where
     P: ProjectUseCase<Worker<I> = I>,
     I: Instruments,
+    C: ProjectContext + Send + Sync,
+    M: ManifestDemand,
+    E: ProjectEntryCollector<Project = P>,
 {
     /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
     #[must_use = "discarding the linked project drops the configured project engine"]
-    pub fn new(project: P, instruments: I) -> Self {
-        Self::with_manifests(project, instruments)
+    pub fn new(entries: E, dispatcher: ManifestDispatcher<I>, context: C, demand: M) -> Self {
+        Self::with_manifests(entries, dispatcher, context, demand)
     }
 }
 
@@ -108,12 +144,12 @@ impl<I: Instruments> ManifestDispatcher<I> {
     pub fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Measure the complete item body, preserving the declaring item's source location.
-    #[doc(hidden)]
+impl<I: Instruments> ManifestMeasurement for ManifestDispatcher<I> {
     #[inline]
     #[track_caller]
-    pub fn measure(&self, point: PointName, emit: impl FnOnce()) {
+    fn measure(&self, point: PointName, emit: impl FnOnce()) {
         let start = self.instruments.enter(point);
         emit();
         self.instruments.leave(start, &[]);
@@ -149,49 +185,69 @@ where
     }
 }
 
-impl<P, I, D> LinkedProject<P, I, D>
+impl<P, I, C, M, E, D> LinkedProjectService<P, I, C, M, E, D>
 where
     P: ProjectUseCase,
     I: Instruments,
     D: ManifestPlan<P>,
     ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
+    C: ProjectContext + Send + Sync,
+    M: ManifestDemand,
+    E: ProjectEntryCollector<Project = P>,
 {
     /// Skip manifest resolution when no requested relation is supported by this project.
     fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
-        ManifestDemand::new(&self.dispatcher.instruments)
+        self.demand
             .select(wanted.iter().map(|&relation| self.coverage(relation)))
     }
 
     /// Bind the concrete project and its chosen manifest plan to the root kit.
     #[must_use = "discarding the linked project drops its manifest dispatch plan"]
-    pub fn with_manifests(project: P, instruments: I) -> Self
+    pub fn with_manifests(
+        entries: E,
+        dispatcher: ManifestDispatcher<I>,
+        context: C,
+        demand: M,
+    ) -> Self
     where
         P: ProjectUseCase<Worker<I> = I>,
     {
-        Self::with_readers(project, instruments.clone(), instruments)
+        let worker = dispatcher.instruments.clone();
+        Self::with_readers(entries, dispatcher, worker, context, demand)
     }
 
     /// Bind all manifest items to one provider-selected worker for the lifetime of the link.
     #[must_use = "discarding the linked project drops its manifest readers"]
-    pub fn with_readers(project: P, instruments: I, worker: P::Worker<I>) -> Self {
+    pub fn with_readers(
+        entries: E,
+        dispatcher: ManifestDispatcher<I>,
+        worker: P::Worker<I>,
+        context: C,
+        demand: M,
+    ) -> Self {
         Self {
-            project,
             worker,
-            dispatcher: ManifestDispatcher::new(instruments),
+            context,
+            demand,
+            entries,
+            dispatcher,
             plan: core::marker::PhantomData,
         }
     }
 }
 
-impl<P, I, D> ProjectEngine for LinkedProject<P, I, D>
+impl<P, I, C, M, E, D> ProjectEngine for LinkedProjectService<P, I, C, M, E, D>
 where
     D: ManifestPlan<P>,
     ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
     P: ProjectUseCase,
     I: Instruments,
+    C: ProjectContext + Send + Sync,
+    M: ManifestDemand,
+    E: ProjectEntryCollector<Project = P>,
 {
     fn coverage(&self, relation: Relation) -> Coverage {
-        manifest_coverage::<_, I>(&self.project, relation)
+        manifest_coverage::<_, I>(self.entries.provider(), relation)
     }
 
     fn per_file_support(&self) -> PerFileSupport {
@@ -212,13 +268,13 @@ where
         if wants_per_file::<P>(request.wanted) == WantedMatch::Unmatched {
             return;
         }
-        let PerFileHandle::Supported(per_file) = self.project.per_file() else {
+        let PerFileHandle::Supported(per_file) = self.entries.provider().per_file() else {
             return;
         };
         let instruments = &self.dispatcher.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
-        per_file.file_entries(request, file, bytes, entries);
+        (per_file.writers().entries)(per_file, request, file, bytes, entries);
         let added = u64::try_from(entries.0.len().saturating_sub(before)).unwrap_or(u64::MAX);
         instruments.leave(
             start,
@@ -248,15 +304,15 @@ where
                 refused: Vec::new(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                observed_entries: ProjectContextService.receipt(observed),
+                observed_entries: self.context.receipt(observed),
                 derived: (),
             })
         } else {
-            match self.project.per_file() {
+            match self.entries.provider().per_file() {
                 PerFileHandle::Unsupported => Err(ProjectError::Unsupported),
-                PerFileHandle::Supported(per_file) => {
-                    per_file.file_rows(request, file, bytes, observed, symbols, rows)
-                }
+                PerFileHandle::Supported(per_file) => (per_file.writers().rows)(
+                    per_file, request, file, bytes, observed, symbols, rows,
+                ),
             }
         };
         let verdict = match &outcome {
@@ -271,11 +327,11 @@ where
     }
 
     fn manifest_names(&self) -> &'static [ManifestName] {
-        self.project.manifests()
+        self.entries.provider().manifests()
     }
 
     fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole {
-        self.project.primary_role(path)
+        self.entries.provider().primary_role(path)
     }
 
     fn project(
@@ -301,11 +357,11 @@ where
                 refused: Vec::new(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                observed_entries: ProjectContextService.receipt(request.observed_entries),
+                observed_entries: self.context.receipt(request.observed_entries),
                 derived: (),
             });
         }
-        let resolved = self.project.resolve(request);
+        let resolved = self.entries.provider().resolve(request);
         match resolved {
             Ok(resolved) => {
                 let input = ManifestInput {
@@ -347,10 +403,6 @@ where
         if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {
             return;
         }
-        crate::project::service::ProjectEntryService::new(&self.dispatcher.instruments).collect(
-            &self.project.entry_source(),
-            request,
-            entries,
-        );
+        self.entries.collect(request, entries);
     }
 }

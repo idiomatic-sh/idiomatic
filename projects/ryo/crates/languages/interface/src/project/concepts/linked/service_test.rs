@@ -1,6 +1,6 @@
 //! Unit tests for `LinkedProject` and `ProjectEngine`.
 
-use super::types::LinkedProject;
+use crate::LinkedProject;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
@@ -10,11 +10,11 @@ use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
+use crate::connection::concepts::project_rows::interface::ProjectRows as _;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
 use crate::project::interface::{PerFileProject, ProjectUseCase};
-use crate::project::service::{absent, reads_manifests};
 use instrumentation::Off;
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{
@@ -99,7 +99,7 @@ impl PerFileProject for PerFileMockProjectUseCase {
 macro_rules! absent_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
         $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::absent(AbsenceCause::NoManifests)
         })*
     };
 }
@@ -157,7 +157,7 @@ impl ProjectUseCase for MockProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        reads_manifests::<MembersReader, _>()
+        Support::from_item::<MembersReader>()
     }
     absent_readers! {
         package_dependency => ryo_relations::package_dependency::PackageDependency,
@@ -207,7 +207,7 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
     where
         Worker: instrumentation::Instruments,
     {
-        reads_manifests::<MembersReader, _>()
+        Support::from_item::<MembersReader>()
     }
     absent_readers! {
         package_dependency => ryo_relations::package_dependency::PackageDependency,
@@ -302,7 +302,7 @@ fn sample_request() -> SampleRequestStorage {
 
 #[test]
 fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
-    let engine = LinkedProject::new(
+    let engine = crate::link!(@project
         MockProjectUseCase {
             mode: ProjectMode::Resolve(
                 vec![MemberPair {
@@ -355,12 +355,10 @@ fn propagates_project_errors() {
     let mut symbols = Symbols::default();
     let mut sink = Sink::default();
 
-    let ctx_engine = LinkedProject::new(
-        MockProjectUseCase {
+    let ctx_engine = crate::link!(@project MockProjectUseCase {
             mode: ProjectMode::FailContext,
         },
-        Off,
-    );
+        Off);
     let ctx_err = ctx_engine.project(&request, &mut symbols, &mut sink);
     assert!(
         matches!(
@@ -375,12 +373,10 @@ fn propagates_project_errors() {
         "Context error formats with build 139 text"
     );
 
-    let man_engine = LinkedProject::new(
-        MockProjectUseCase {
+    let man_engine = crate::link!(@project MockProjectUseCase {
             mode: ProjectMode::FailManifest,
         },
-        Off,
-    );
+        Off);
     let man_err = man_engine.project(&request, &mut symbols, &mut sink);
     assert!(
         matches!(
@@ -418,7 +414,7 @@ fn propagates_project_errors() {
 #[test]
 fn file_rows_drains_into_row_writer_preserving_partials() {
     let kit = instrumentation::recording::Recorder::default();
-    let engine = LinkedProject::new(PerFileMockProjectUseCase, kit.clone());
+    let engine = crate::link!(@project PerFileMockProjectUseCase, kit.clone());
     assert_eq!(engine.per_file_support(), PerFileSupport::Supported);
     assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
     let storage = sample_request();
@@ -515,12 +511,10 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
 
 #[test]
 fn unrelated_wanted_relations_short_circuit_before_resolve() {
-    let engine = LinkedProject::new(
-        MockProjectUseCase {
+    let engine = crate::link!(@project MockProjectUseCase {
             mode: ProjectMode::FailManifest,
         },
-        Off,
-    );
+        Off);
     assert_eq!(engine.per_file_support(), PerFileSupport::Unsupported);
     assert_eq!(engine.per_file_relations(), &[]);
     for unrelated in [vec![Relation::PackageDependency], Vec::new()] {
@@ -581,12 +575,10 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
         workspace: FileId::from(0_u32),
         package: FileId::from(1_u32),
     };
-    let engine = LinkedProject::<_, _, MemberPlan>::with_manifests(
-        MockProjectUseCase {
+    let engine = crate::link!(@project MockProjectUseCase {
             mode: ProjectMode::Resolve(vec![pair, pair], Vec::new()),
         },
-        MemberProbe::default(),
-    );
+        MemberProbe::default(),MemberPlan);
     let mut symbols = Symbols::default();
     let mut sink = Sink::default();
     let skipped = SampleRequestStorage::new(vec![Relation::PackageDependency]);
@@ -632,8 +624,8 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
     let project = || MockProjectUseCase {
         mode: ProjectMode::Resolve(Vec::new(), Vec::new()),
     };
-    let first = LinkedProject::<_, _, MemberPlan>::with_manifests(project(), typed.clone());
-    let second = LinkedProject::new(project(), registered.clone());
+    let first = crate::link!(@project project(), typed.clone(), MemberPlan);
+    let second = crate::link!(@project project(), registered.clone());
     let calls = |probe: &MemberProbe| probe.1.load(std::sync::atomic::Ordering::Relaxed);
     run(&first);
     assert_eq!([calls(&typed), calls(&registered)], [1, 0]);
@@ -662,5 +654,121 @@ fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
     assert_eq!(
         size_of::<ManifestReader<WorkspaceMember, Vec<MemberPair>, Off>>(),
         size_of::<usize>()
+    );
+}
+
+struct RequireAll;
+
+impl crate::connection::concepts::manifest::interface::ManifestDemand for RequireAll {
+    fn select(
+        &self,
+        mut requested: impl Iterator<Item = Coverage>,
+    ) -> crate::connection::concepts::manifest::types::WantedMatch {
+        use crate::connection::concepts::manifest::types::WantedMatch;
+        if requested.next() == Some(Coverage::Answers)
+            && requested.all(|answer| answer == Coverage::Answers)
+        {
+            WantedMatch::Matched
+        } else {
+            WantedMatch::Unmatched
+        }
+    }
+}
+
+struct AppendFiles(PerFileMockProjectUseCase);
+
+impl crate::ProjectEntryCollector for AppendFiles {
+    type Project = PerFileMockProjectUseCase;
+
+    fn provider(&self) -> &Self::Project {
+        &self.0
+    }
+
+    fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries) {
+        entries.0.extend_from_slice(request.files);
+    }
+}
+
+struct ReverseReceipt;
+
+impl crate::ProjectContext for ReverseReceipt {
+    fn entries<'o>(&self, entries: &'o ObservedEntries) -> &'o [crate::EntryObservation] {
+        entries.as_slice()
+    }
+    fn receipt(&self, entries: &ObservedEntries) -> Vec<crate::EntryObservation> {
+        self.entries(entries).iter().rev().cloned().collect()
+    }
+    fn state(&self, entries: &ObservedEntries, path: &FilePath) -> crate::ObservedEntryState {
+        self.entries(entries)
+            .iter()
+            .find(|entry| &entry.path == path)
+            .map_or(crate::ObservedEntryState::Unknown, |entry| entry.state)
+    }
+}
+
+#[test]
+fn linked_project_uses_selected_demand_entries_and_receipts() {
+    let engine = crate::LinkedProjectService::new(
+        AppendFiles(PerFileMockProjectUseCase),
+        crate::ManifestDispatcher::new(Off),
+        ReverseReceipt,
+        RequireAll,
+    );
+    let files = [
+        FilePath::from("a".to_owned()),
+        FilePath::from("b".to_owned()),
+    ];
+    let mut storage =
+        SampleRequestStorage::new(vec![Relation::WorkspaceMember, Relation::PackageDependency]);
+    storage.observed_entries = ObservedEntries::new(
+        files
+            .iter()
+            .map(|path| crate::EntryObservation {
+                path: path.clone(),
+                state: crate::ObservedEntryState::File,
+            })
+            .collect(),
+    );
+    let mut request = storage.as_request();
+    request.files = &files;
+    let mut paths = ProjectEntries::default();
+    engine.project_entries(&request, &mut paths);
+    assert!(
+        paths.0.is_empty(),
+        "mixed coverage fails the all-supported policy"
+    );
+    let mut symbols = Symbols::default();
+    let skipped = engine
+        .project(&request, &mut symbols, &mut Sink::default())
+        .expect("skipped");
+    let receipt = storage
+        .observed_entries
+        .as_slice()
+        .iter()
+        .rev()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(skipped.observed_entries, receipt);
+    request.wanted = &[Relation::PackageDependency];
+    let file = engine
+        .file_rows(
+            &request,
+            FileId::from(1_u32),
+            &Bytes::default(),
+            request.observed_entries,
+            &mut symbols,
+            &mut ProjectFileRows::new(),
+        )
+        .expect("no file relations");
+    assert_eq!(file.observed_entries, receipt);
+    request.wanted = &[Relation::WorkspaceMember];
+    engine.project_entries(&request, &mut paths);
+    assert_eq!(paths.0, files);
+    let resolved = engine
+        .project(&request, &mut symbols, &mut Sink::default())
+        .expect("supported");
+    assert_eq!(
+        resolved.observed_entries,
+        storage.observed_entries.as_slice()
     );
 }

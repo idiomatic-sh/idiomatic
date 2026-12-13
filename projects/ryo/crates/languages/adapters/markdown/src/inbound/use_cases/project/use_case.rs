@@ -9,7 +9,7 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, Files, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
     ProjectContext, ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved,
-    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
+    SourceDependency, SourcePath, Support, WorkspaceMember,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
@@ -87,7 +87,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
@@ -95,7 +95,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
@@ -103,7 +103,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
@@ -111,14 +111,14 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -128,7 +128,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
@@ -136,7 +136,7 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
@@ -144,6 +144,6 @@ impl<
         Worker: ryo_language::Instruments,
     {
         // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }

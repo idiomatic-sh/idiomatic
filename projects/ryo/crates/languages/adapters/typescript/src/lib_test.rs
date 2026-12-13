@@ -2,6 +2,7 @@
 
 use crate::domain::manifests::interface::Manifests as _;
 use crate::types::TypescriptPoint;
+use ryo_language::Connected as _;
 use ryo_language::connection::concepts::manifest::interface::ProjectEngine;
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{Files, ManifestName, PrimaryFileRole, SourcePath};
@@ -518,7 +519,7 @@ fn walk_uses_selected_keys_on_success_and_rejected_host_cleanup() {
     };
     let keys = TracedKeys::default();
     let kit = RootQuietInstruments;
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::from_walk(
         crate::build_walk(kit, keys.clone()),
         ryo_language::DictionaryFactory::new(kit),
         kit,
@@ -600,7 +601,7 @@ impl crate::domain::packages::interface::ManifestSymbols for RecordedNames {
 #[test]
 fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
     use crate::inbound::use_cases::project::use_case::TypeScriptManifests;
-    use ryo_language::{LinkedProject, ProjectFileRows, Relation, Symbols};
+    use ryo_language::{ProjectFileRows, Relation, Symbols};
     let names = RecordedNames::default();
     let kit = RootQuietInstruments;
     let project = crate::build_project(
@@ -609,7 +610,7 @@ fn project_uses_selected_symbols_for_aliases_and_refused_manifests() {
         core::convert::identity,
     );
     let readers = project.ports.manifests.readers().clone();
-    let project = LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, kit, readers);
+    let project = ryo_language::link!(@project project, kit, TypeScriptManifests, readers);
     let files = &[
         ("package.json", r#"{"dependencies":{"alias":"npm:core@1"}}"#),
         ("bad/package.json", "{"),
@@ -772,8 +773,8 @@ fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
     use crate::fixtures::projects::{read, request};
     use crate::inbound::use_cases::project::use_case::TypeScriptManifests;
     use ryo_language::{
-        ByteSpan, FileId, Flag, LinkedProject, Missing, NameText, ProjectFileRows, Relation,
-        ReportText, Rows, SymbolTableService,
+        ByteSpan, FileId, Flag, Missing, NameText, ProjectFileRows, Relation, ReportText, Rows,
+        SymbolTableService,
     };
     let trace = WorkerTrace::default();
     let project = crate::build_project(
@@ -786,8 +787,7 @@ fn selected_projections_write_dependency_fields_inside_the_linked_item_spans() {
         },
     );
     let readers = project.ports.manifests.readers().clone();
-    let project =
-        LinkedProject::<_, _, TypeScriptManifests>::with_readers(project, trace.clone(), readers);
+    let project = ryo_language::link!(@project project, trace.clone(), TypeScriptManifests, readers);
     let files = &[
         ("app.ts", "import './lib'; import './missing';"),
         ("lib.ts", "export {};"),

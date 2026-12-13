@@ -8,9 +8,9 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::projects::notes_of;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    AbsenceCause, Coverage, FilePath, GivenProjectInventory, LinkedProject, ManifestFile,
-    ManifestText, ObservedEntries, ProjectEngine as _, ProjectError, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath,
+    AbsenceCause, Coverage, FilePath, GivenProjectInventory, ManifestFile, ManifestText,
+    ObservedEntries, ProjectEngine as _, ProjectError, ProjectRequest, ProjectSearchScope,
+    Relation, Repository, RootPath,
 };
 
 /// Whether the run asks for a relation of the links between the files.
@@ -100,7 +100,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `project` use case scenario.
 fn subject((files, asked): Input) -> Result<Value, Failure> {
-    let linked = LinkedProject::new(fake_project(), QuietKit);
+    let linked = ryo_language::link!(@project fake_project(), QuietKit);
     assert_eq!(
         linked.coverage(Relation::PackageDependency),
         Coverage::Answers

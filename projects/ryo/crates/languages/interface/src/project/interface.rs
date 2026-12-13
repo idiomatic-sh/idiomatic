@@ -7,6 +7,7 @@ use crate::author::types::{
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use ryo_relations::{FileId, Relation, RowWriter};
 
@@ -58,7 +59,38 @@ pub trait PerFileProject: Send + Sync {
     ) -> Result<Resolved, ProjectError>;
 }
 
-/// Uninhabited [`PerFileProject`] marker for languages that only resolve project relations
+/// One file resolved through the typed project row buffer.
+type FileRowsWriter<P> = fn(
+    &P,
+    &ProjectRequest<'_>,
+    FileId,
+    &Bytes,
+    &ObservedEntries,
+    &mut Symbols,
+    &mut ProjectFileRows,
+) -> Result<Resolved, ProjectError>;
+
+/// Typed callbacks available only on a supported per-file reader.
+#[derive(Debug)]
+pub struct FileWriters<P> {
+    /// Collect the observation paths for this file.
+    pub(super) entries: fn(&P, &ProjectRequest<'_>, FileId, &Bytes, &mut ProjectEntries),
+    /// Resolve this file using its observed paths.
+    pub(super) rows: FileRowsWriter<P>,
+}
+
+/// Static capability of a project's optional per-file reader. Only an inhabited
+/// reader has to implement the file operations themselves.
+pub trait PerFileCapability: Send + Sync + Sized {
+    /// Whether the provider can process individual files.
+    const SUPPORT: PerFileSupport;
+    /// Relations available on individual files.
+    const RELATIONS: &'static [Relation];
+    /// Bind the file writers for a supported handle.
+    fn writers(&self) -> FileWriters<Self>;
+}
+
+/// Uninhabited marker for languages that only resolve project relations
 /// across the whole repository.
 ///
 /// Setting `type PerFile = NoPerFileProject` makes returning [`PerFileHandle::Supported`] from
@@ -87,6 +119,18 @@ pub enum ProjectEntrySource<'p, P: ?Sized> {
     Provider(&'p P, EntryWriter<P>),
 }
 
+/// A project and its observation requests share the same provider instance.
+pub trait ProjectEntryCollector: Send + Sync {
+    /// Provider that answers requests after observations are collected.
+    type Project: ProjectUseCase;
+
+    /// Borrow the same project for coverage, resolution and row dispatch.
+    fn provider(&self) -> &Self::Project;
+
+    /// Preserve previously collected paths and append any requested paths.
+    fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries);
+}
+
 /// Repository manifest and cross-file project contract implemented by a language crate.
 pub trait ProjectUseCase: Send + Sync {
     /// Worker bound to manifest items at registration. A project without
@@ -101,7 +145,7 @@ pub trait ProjectUseCase: Send + Sync {
 
     /// Per-file project reader, or [`NoPerFileProject`] when this language only resolves
     /// project relations across all files together.
-    type PerFile: PerFileProject;
+    type PerFile: PerFileCapability;
 
     /// Returns this language's per-file project reader when supported, or
     /// [`PerFileHandle::Unsupported`] otherwise.

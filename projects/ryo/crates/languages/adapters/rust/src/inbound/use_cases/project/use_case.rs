@@ -45,7 +45,7 @@ use ryo_language::{
     ModuleIdentity, NoPerFileProject, PackageDependency, PointName, PrimaryFileRole,
     ProjectContext as _, ProjectDependency, ProjectDependencyState, ProjectError,
     ProjectNamespaceMembership, ProjectRequest, Refused, Repository, Resolved, RootPath,
-    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -628,7 +628,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::PackageDependency, _>(
+        Support::from_item::<<RustManifests as ryo_language::ManifestPlan<Self>>::PackageDependency>(
         )
     }
 
@@ -638,7 +638,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
+        Support::from_item::<<RustManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>()
     }
 
     fn source_dependency<Worker>(
@@ -647,7 +647,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::SourceDependency, _>(
+        Support::from_item::<<RustManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>(
         )
     }
 
@@ -657,7 +657,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic, _>(
+        Support::from_item::<<RustManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic>(
         )
     }
 
@@ -667,7 +667,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -676,7 +676,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn file_package<Worker>(
@@ -685,7 +685,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
+        Support::from_item::<<RustManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
     }
 
     fn analyzed_source<Worker>(
@@ -694,7 +694,7 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     where
         Worker: Instruments,
     {
-        reads_manifests::<<RustManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource, _>()
+        Support::from_item::<<RustManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>()
     }
 }
 

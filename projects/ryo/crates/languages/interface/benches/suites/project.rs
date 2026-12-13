@@ -6,6 +6,7 @@ use crate::language_capture::{
 use crate::project_requests::{OwnedRequest, build_request};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_language::ProjectRows as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, FileId, FilePath, LanguagePort as _, LanguagePortService,
@@ -108,7 +109,7 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
                 "workspace reader disagrees with captured member count",
             ));
         }
-        let engine = LinkedProject::new(project, kit);
+        let engine = ryo_language::link!(@project project, kit);
         Ok(Preparation {
             prepared: ProjectPrepared {
                 engine,
@@ -268,7 +269,7 @@ pub(crate) fn resolve_manifests(bencher: Bencher<'_, '_>, count: u32) {
     }
     let owned_request = build_request(&manifests, &files);
     let request = owned_request.as_request();
-    let engine = LinkedProject::new(BenchProject { manifests }, Off);
+    let engine = ryo_language::link!(@project BenchProject { manifests }, Off);
     let empty_bytes = Bytes::default();
     let observed_entries = ObservedEntries::default();
 
@@ -394,12 +395,10 @@ impl ReplayCase<RecordingKit> for FileRowsReplay {
         if rows == ProjectFileRows::new() {
             return Err(ReplayError::new("empty workspace reference"));
         }
-        let engine = LinkedProject::new(
-            BenchProject {
+        let engine = ryo_language::link!(@project BenchProject {
                 manifests: fixture.manifests,
             },
-            kit.at_point("language.project.file_rows"),
-        );
+            kit.at_point("language.project.file_rows"));
         Ok(Preparation {
             prepared: PerFileInput {
                 engine,
@@ -517,7 +516,7 @@ impl EntryInput {
             instruments:kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
-        let port = LanguagePortService::new(Languages(vec![connection]), kit);
+        let port = ryo_language::language_port(Languages(vec![connection]), kit);
         let expected = crate::file_roles::expected_entries(capture)?;
         let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
         Ok(Preparation {
@@ -570,7 +569,7 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
             instruments:kit.clone(),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
-        let port = LanguagePortService::new(Languages(vec![connection]), kit);
+        let port = ryo_language::language_port(Languages(vec![connection]), kit);
         let notes = vec![ryo_language::FileNote::Unwritten; files.len()];
         let mut reference = str::from_utf8(capture.file("project-delivery.capture")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
@@ -702,12 +701,10 @@ impl ReplayCase<RecordingKit> for AppendReplay {
         expected.insert(0, FilePath::from("kept".to_owned()));
         Ok(Preparation {
             prepared: AppendInput {
-                engine: LinkedProject::new(
-                    BenchProject {
+                engine: ryo_language::link!(@project BenchProject {
                         manifests: fixture.manifests,
                     },
-                    kit.at_point(Self::OPERATION.into()),
-                ),
+                    kit.at_point(Self::OPERATION.into())),
                 request,
                 entries: ProjectEntries(vec![FilePath::from("kept".to_owned())]),
             },

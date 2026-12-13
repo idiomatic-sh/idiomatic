@@ -3,8 +3,7 @@
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FileId, ManifestName, ManifestReader, Missing, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support, WorkspaceMember, absent,
-    reads_manifests,
+    ProjectError, ProjectRequest, Resolved, SourcePath, Support, WorkspaceMember,
 };
 
 struct MemberEntry {
@@ -51,7 +50,7 @@ macro_rules! all_but_workspace_member {
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
         fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::absent(AbsenceCause::NoManifests)
         }
     };
 }
@@ -82,7 +81,7 @@ impl ProjectUseCase for DeclaredProject {
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
-        reads_manifests::<Members, _>()
+        Support::from_item::<Members>()
     }
 
     ryo_language::each_relation!(all_but_workspace_member);

@@ -8,7 +8,7 @@ use ryo_language::{
     ManifestName, ManifestReader, NO_FILE, NO_SYMBOL, NameText, ObservedEntries, Optionality,
     PackageDependency, PrimaryFileRole, ProjectEntries, ProjectError, ProjectRequest, Refused,
     Relation, Resolved, RowWriter, Rows, SourcePath, Support, SymbolTable as _, Symbols,
-    ToolMessage, WorkspaceMember, WorkspaceMemberRow, absent, reads_manifests,
+    ToolMessage, WorkspaceMember, WorkspaceMemberRow,
 };
 
 /// Manifest basenames recognized across the four corpora.
@@ -224,7 +224,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<PackageDepsReader, _>()
+        Support::from_item::<PackageDepsReader>()
     }
 
     fn workspace_member<Worker>(
@@ -233,7 +233,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<WorkspaceMembersReader, _>()
+        Support::from_item::<WorkspaceMembersReader>()
     }
 
     fn source_dependency<Worker>(
@@ -242,7 +242,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
@@ -251,7 +251,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(
@@ -260,7 +260,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
@@ -269,7 +269,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
@@ -278,7 +278,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
@@ -287,7 +287,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }
 

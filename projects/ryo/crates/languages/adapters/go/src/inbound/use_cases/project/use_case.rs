@@ -25,7 +25,7 @@ use ryo_language::{
     AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files, ManifestDiagnostic, ManifestName,
     ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
     ProjectContext, ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Resolved,
-    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
+    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
@@ -208,21 +208,21 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency, _>()
+        Support::from_item::<<GoManifests as ryo_language::ManifestPlan<Self>>::PackageDependency>()
     }
 
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember, _>()
+        Support::from_item::<<GoManifests as ryo_language::ManifestPlan<Self>>::WorkspaceMember>()
     }
 
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::SourceDependency, _>()
+        Support::from_item::<<GoManifests as ryo_language::ManifestPlan<Self>>::SourceDependency>()
     }
 
     fn manifest_diagnostic<Worker>(
@@ -231,7 +231,7 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic, _>(
+        Support::from_item::<<GoManifests as ryo_language::ManifestPlan<Self>>::ManifestDiagnostic>(
         )
     }
 
@@ -239,7 +239,7 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn project_namespace_membership<Worker>(
@@ -248,21 +248,21 @@ where
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NotYetRead)
+        Support::absent(AbsenceCause::NotYetRead)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage, _>()
+        Support::from_item::<<GoManifests as ryo_language::ManifestPlan<Self>>::FilePackage>()
     }
 
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, Linked, Worker>>
     where
         Worker: ryo_language::Instruments,
     {
-        reads_manifests::<<GoManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource, _>()
+        Support::from_item::<<GoManifests as ryo_language::ManifestPlan<Self>>::AnalyzedSource>()
     }
 }
 

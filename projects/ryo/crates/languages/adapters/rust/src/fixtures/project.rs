@@ -415,7 +415,7 @@ pub(crate) fn registered(
     use crate::inbound::use_cases::project::use_case::RustManifests;
     let project = use_case(held);
     let readers = project.env.readers().clone();
-    ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(project, QuietKit, readers)
+    ryo_language::link!(@project project, QuietKit, RustManifests, readers)
 }
 
 /// Supply the same repository and selected domain workers to alternative numbering policies.

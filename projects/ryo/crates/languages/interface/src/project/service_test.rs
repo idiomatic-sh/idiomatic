@@ -1,6 +1,6 @@
-//! Unit tests for `absent`, `reads_manifests`, and the `reads!` macro.
+//! Unit tests for `absent`, `Support::from_item`, and the `reads!` macro.
 
-use super::service::{absent, reads_manifests};
+use crate::Support;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
@@ -53,9 +53,9 @@ impl Rows<WorkspaceMemberRow> for KeptMembers {
 
 #[test]
 fn reads_macro_filters_rows_and_emits_partials() {
-    let support = reads_manifests::<FilteredMembers, _>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
-        panic!("reads_manifests must produce Reads");
+    let support = Support::from_item::<FilteredMembers>();
+    let SupportAnswer::Reads(reader) = support.as_ref() else {
+        panic!("Support::from_item must produce Reads");
     };
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
@@ -109,9 +109,9 @@ fn reads_macro_filters_rows_and_emits_partials() {
 
 #[test]
 fn absent_preserves_cause() {
-    let support = absent::<()>(AbsenceCause::NoManifests);
+    let support = Support::<()>::absent(AbsenceCause::NoManifests);
     assert_eq!(
-        support.as_answer(),
+        support.as_ref(),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
         "absent wraps the supplied AbsenceCause"
     );
@@ -170,9 +170,9 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
     assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
 
-    let support = reads_manifests::<SymbolModelItem, _>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
-        panic!("reads_manifests must produce Reads");
+    let support = Support::from_item::<SymbolModelItem>();
+    let SupportAnswer::Reads(reader) = support.as_ref() else {
+        panic!("Support::from_item must produce Reads");
     };
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
@@ -209,9 +209,9 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
 
 #[test]
 fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
-    use crate::{FilePath, ProjectEntries, ProjectEntryService, ProjectEntrySource};
+    use crate::{FilePath, ProjectEntries, ProjectEntryCollector as _, ProjectEntryService};
     let kit = instrumentation::recording::Recorder::default();
-    let collector = ProjectEntryService::new(&kit);
+    let empty = ProjectEntryService::new(MemberProject::Empty, kit.clone());
     let prior = FilePath::from("prior".to_owned());
     let files = [FilePath::from("new".to_owned())];
     let request = ProjectRequest {
@@ -226,17 +226,10 @@ fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
         wanted: &[],
     };
     let mut entries = ProjectEntries(vec![prior.clone()]);
-    collector.collect(
-        &ProjectEntrySource::<FilePath>::Absent,
-        &request,
-        &mut entries,
-    );
+    empty.collect(&request, &mut entries);
     assert_eq!(entries.0.as_slice(), std::slice::from_ref(&prior));
-    let source = ProjectEntrySource::Provider(&prior, |path, input, out| {
-        out.0.extend_from_slice(input.files);
-        out.0.push(path.clone());
-    });
-    collector.collect(&source, &request, &mut entries);
+    let collector = ProjectEntryService::new(MemberProject::Extra(prior.clone()), kit.clone());
+    collector.collect(&request, &mut entries);
     assert_eq!(entries.0, [prior.clone(), files[0].clone(), prior]);
     let snapshot = kit.snapshot().expect("entry writer closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["language.project.append"];
@@ -270,14 +263,17 @@ crate::reads! {
     }
 }
 
-struct MemberProject;
+enum MemberProject {
+    Empty,
+    Extra(crate::FilePath),
+}
 
 macro_rules! member_support {
     (workspace_member) => {
-        reads_manifests::<BoundMembers<RelativeMembers>, _>()
+        Support::from_item::<BoundMembers<RelativeMembers>>()
     };
     ($other:ident) => {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     };
 }
 
@@ -308,7 +304,17 @@ impl crate::project::interface::ProjectUseCase for MemberProject {
         crate::PrimaryFileRole::Source
     }
     fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
-        crate::ProjectEntrySource::Absent
+        match self {
+            Self::Empty => crate::ProjectEntrySource::Absent,
+            Self::Extra(_) => {
+                crate::ProjectEntrySource::Provider(self, |project, request, entries| {
+                    if let Self::Extra(path) = project {
+                        entries.0.extend_from_slice(request.files);
+                        entries.0.push(path.clone());
+                    }
+                })
+            }
+        }
     }
     fn resolve(
         &self,
@@ -329,11 +335,9 @@ impl crate::project::interface::ProjectUseCase for MemberProject {
 fn generic_manifest_item_borrows_the_readers_bound_for_this_project() {
     use crate::ProjectEngine as _;
     let link = |offset: u32| {
-        crate::LinkedProject::<_, _, crate::RegisteredManifest>::with_readers(
-            MemberProject,
-            instrumentation::Off,
-            RelativeMembers(offset.into()),
-        )
+        crate::link!(@project MemberProject::Empty,
+            instrumentation::Off, crate::RegisteredManifest,
+            RelativeMembers(offset.into()))
     };
     let first = link(3);
     let second = link(7);

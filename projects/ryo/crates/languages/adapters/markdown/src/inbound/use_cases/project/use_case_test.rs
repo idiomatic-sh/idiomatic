@@ -3,11 +3,12 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
+use ryo_language::ProjectEntryCollector as _;
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
-    Bytes, FileId, GivenProjectInventory, LinkedProject, ObservedEntries, PerFileSupport,
-    PrimaryFileRole, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows,
-    ProjectRequest, ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
+    Bytes, FileId, GivenProjectInventory, ObservedEntries, PerFileSupport, PrimaryFileRole,
+    ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectSearchScope, Repository, RootPath, SourcePath, Symbols,
 };
 
 /// Scenarios exercising `ProjectContract`.
@@ -71,11 +72,8 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::EmptyResolve => {
             let mut entries = ProjectEntries::default();
-            ryo_language::ProjectEntryService::new(&QuietKit).collect(
-                &contract.entry_source(),
-                &request,
-                &mut entries,
-            );
+            ryo_language::ProjectEntryService::new(contract.clone(), QuietKit)
+                .collect(&request, &mut entries);
             let resolved = contract.resolve(&request)?;
             if contract.manifests().is_empty() && resolved.refused.is_empty() {
                 Ok("0,0")
@@ -91,7 +89,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             })
         }
         Scenario::PerFileUnsupported => {
-            let linked = LinkedProject::new(contract, QuietKit);
+            let linked = ryo_language::link!(@project contract, QuietKit);
             assert_eq!(linked.per_file_support(), PerFileSupport::Unsupported);
             let mut symbols = Symbols::default();
             let mut out = ProjectFileRows::new();

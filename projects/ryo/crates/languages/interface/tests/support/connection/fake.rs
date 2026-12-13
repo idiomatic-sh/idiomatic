@@ -1,5 +1,6 @@
 //! Captured connection adapter for language interface replays.
 
+use ryo_language::Connected as _;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
@@ -10,7 +11,7 @@ use ryo_language::{
     FileRelation, FileTreeWriter, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
     ParsedVisit, Position, PrimaryFileRole, ProjectError, ProjectRequest, ProjectUse, Recognition,
     Relation, RenderOutcome, RenderReason, RenderRequest, Resolved, SourcePath, SourceWords,
-    Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError, WalkRequest, absent,
+    Support, TokenLink, TokenLinkColumn, TokenLinkRow, UnknownName, WalkError, WalkRequest,
 };
 use ryo_language::{DictionaryFactory, FileFacts, FileVisit, RenderContext};
 use ryo_language::{Expansions, Symbol};
@@ -238,7 +239,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(
@@ -247,7 +248,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(
@@ -256,7 +257,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
@@ -265,7 +266,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        ryo_language::reads_manifests::<ConnAnalyzedSource, _>()
+        Support::from_item::<ConnAnalyzedSource>()
     }
 
     fn file_package<Worker>(
@@ -274,7 +275,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
@@ -283,7 +284,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
@@ -292,7 +293,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
@@ -301,7 +302,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: ryo_language::Instruments,
     {
-        absent(AbsenceCause::NoManifests)
+        Support::absent(AbsenceCause::NoManifests)
     }
 }
 
@@ -564,7 +565,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
         .map_err(|error| ReplayError::new(error.to_string()))?
         .to_owned();
     Ok(Preparation {
-        prepared: LanguagePortService::new(Languages(languages), kit),
+        prepared: ryo_language::language_port(Languages(languages), kit),
         expected,
     })
 }
@@ -607,7 +608,7 @@ pub(crate) fn registration(
     let (Some(name), Some(build), None) = (fields.next(), fields.next(), fields.next()) else {
         return Err(ReplayError::new("expected registration name and build"));
     };
-    let walk = NumberedWalk::new(
+    let walk = NumberedWalk::from_walk(
         ConnWalk(ryo_language::FillService::new(
             ryo_language::CatalogService,
             kit.clone(),
@@ -616,7 +617,7 @@ pub(crate) fn registration(
         kit.clone(),
     )
     .map_err(|error| ReplayError::new(error.to_string()))?;
-    let project = LinkedProject::new(ConnProject, kit);
+    let project = ryo_language::link!(@project ConnProject, kit);
     let expected = str::from_utf8(capture.file("connection.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
         .to_owned();

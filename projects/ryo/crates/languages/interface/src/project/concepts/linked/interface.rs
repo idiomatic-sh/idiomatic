@@ -4,6 +4,13 @@ use super::types::ManifestPlan;
 use crate::connection::concepts::manifest::types::ManifestReader;
 use crate::project::interface::ProjectUseCase;
 
+/// Measure a typed reader at the point declared by its item.
+pub trait ManifestMeasurement {
+    /// Keep the complete reader body in one scope, including empty output.
+    #[track_caller]
+    fn measure(&self, point: instrumentation::PointName, emit: impl FnOnce());
+}
+
 /// A relation's reader supplies its entry point at the declaring item.
 /// The registered route keeps the SDK's original reader when no item is selected.
 pub trait ManifestRoute<Item, R, D, I>

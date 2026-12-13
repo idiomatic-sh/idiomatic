@@ -9,7 +9,7 @@ use ryo_language::{
     OptionalCapability, ParseConfigurationIdentity, PrimaryFileRole,  ProjectError,
     ProjectRequest, ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath,
     SourceWords, Support, SyntaxCompleteness, TextCarriage, UnknownName, WalkError, WalkRequest,
-    WalkVocabulary, absent,
+    WalkVocabulary,
 };
 
 macro_rules! no_manifests {
@@ -20,7 +20,7 @@ macro_rules! no_manifests {
     ) => {
         $(
             fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Self::Worker<Worker>>> where Worker: ryo_language::Instruments {
-                absent(AbsenceCause::NoManifests)
+                Support::absent(AbsenceCause::NoManifests)
             }
         )*
     };
@@ -166,6 +166,7 @@ impl ProjectUseCase for WordsProject {
 }
 
 fn main() {
+    use ryo_language::Connected as _;
     let linked = ryo_language::link!(
         "words",
         walk: WordsWalk,
