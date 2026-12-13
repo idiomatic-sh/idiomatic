@@ -422,12 +422,29 @@ given.files.'crates/engine/src/scan/service.rs' = '''
 struct ScanService<F>(F);
 impl<F: StoreFactory> ScanService<F> {
     fn new(stores: F) -> Self { Self(stores) }
-    fn run(&self, share: WorkerShare) { self.visit(&mut self.0.worker(share)); }
-    fn visit<S: Tables>(&self, scratch: &mut S) {}
+    fn run(&self, share: WorkerShare) {
+        let mut store = self.0.worker(share);
+        self.visit(store.rows_mut());
+    }
+    fn visit(&self, scratch: &mut TableRows) { scratch.rows.clear(); }
 }
 '''
 then.only = ["idiomatic.arch/no-operation-dependency-params", "idiomatic.arch/role-construction-at-root", "idiomatic.arch/no-collaborator-params"]
 then.findings = []
+
+[[scenarios]]
+id = "factory-operation"
+scenario = "A factory can bind a sink at construction. An operation on that factory cannot take a mutable sink per call."
+given.files.'crates/engine/src/scan/factory.rs' = '''
+struct Factory<W>(W);
+impl<W: std::io::Write> Factory<W> {
+    fn new(output: W) -> Self { Self(output) }
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<()> { self.0.write_all(bytes) }
+    fn forward(&self, sink: &mut W) {}
+}
+'''
+then.only = ["idiomatic.arch/no-operation-dependency-params"]
+then.findings = [{ rule = "idiomatic.arch/no-operation-dependency-params", path = "crates/engine/src/scan/factory.rs", line = 5 }]
 
 [[scenarios]]
 id = "consumer-dependency-inversion"
