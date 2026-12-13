@@ -57,7 +57,7 @@ pub enum TreeForm {
     Edges,
     /// `syntax-tree`: a row for each element.
     Elements,
-    /// Element location rows.
+    /// One location per element with a source span. Unlocated elements remain in the tree and its edges.
     Places,
     /// Links between tokens and their owner.
     TokenLinks,

@@ -109,3 +109,85 @@ fn materialize_preserves_native_input_faults_without_retaining_partial_tables() 
     assert_eq!(measured.calls, 6);
     assert_eq!(measured.outcomes["Failed"], 6);
 }
+
+#[test]
+fn places_skip_unlocated_nodes_and_properties_before_projection() {
+    use super::interface::NativeProjection as _;
+    use crate::run::types::WriterSlot;
+    use crate::{NativeExtent, TreeForm};
+    use ryo_table::NO_SPAN;
+    use ryo_tree::{EmbeddedMapping, EmbeddedText, TreeWrite as _};
+
+    let kernels = crate::test_worker::kernels(Off);
+    let mut work = workload(OperatorName::Base, 1, Off).unwrap();
+    work.context.bytes = "a\nβ".as_bytes().to_vec();
+    let mut writer = ryo_tree::tree_write::service::writer(&mut work.input.tree, 4.into());
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.enter_unlocated_node(0.into(), 0.into());
+    writer.decoded_token(
+        0.into(),
+        0.into(),
+        NO_SPAN.start,
+        NO_SPAN.end,
+        "body".into(),
+    );
+    writer.token(0.into(), 0.into(), 2.into(), 4.into());
+    writer.leave_node(0.into());
+    writer.leave_node(4.into());
+    let _embedded = writer.embed(
+        3.into(),
+        EmbeddedText {
+            text: "β".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    writer.enter_node(0.into(), 0.into(), 0.into());
+    writer.leave_node(2.into());
+    let _root = ryo_tree::tree_write::service::finished(&mut writer);
+
+    for (extent, columns, expected) in [
+        (NativeExtent::Own, vec![], vec![vec![], vec![]]),
+        (NativeExtent::Whole, vec![], vec![vec![], vec![], vec![]]),
+        (NativeExtent::Own, vec![0.into()], vec![vec![0], vec![3]]),
+        (
+            NativeExtent::Whole,
+            vec![0.into()],
+            vec![vec![0], vec![3], vec![4]],
+        ),
+        (
+            NativeExtent::Whole,
+            // Element ID followed by start/end lines, byte offsets and byte columns.
+            vec![
+                0.into(),
+                3.into(),
+                4.into(),
+                5.into(),
+                6.into(),
+                7.into(),
+                8.into(),
+            ],
+            vec![
+                vec![0, 1, 2, 0, 4, 0, 2],
+                vec![3, 2, 2, 2, 4, 0, 2],
+                vec![4, 2, 2, 2, 4, 0, 2],
+            ],
+        ),
+    ] {
+        let table = kernels
+            .materialize(
+                &mut work.worker,
+                &work.input,
+                &mut work.context,
+                Projection {
+                    writer: WriterSlot::Source,
+                    shape: &crate::test_dispatch::numeric_shape(columns.len()),
+                    form: TreeForm::Places,
+                    columns: &columns,
+                },
+                extent,
+                0.into(),
+            )
+            .expect("located rows");
+        assert_eq!(table.rows_as_words(), expected);
+    }
+}

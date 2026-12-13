@@ -374,6 +374,11 @@ where
         if form == TreeForm::Edges && (u32::from(at) == 0 || tree.parent_of(at) == at) {
             return Ok(());
         }
+        // Implied nodes and decoded properties belong to the tree but have no location.
+        // Exclude them even when the projection never reads a coordinate.
+        if form == TreeForm::Places && tree.span_of(at) == ryo_table::NO_SPAN {
+            return Ok(());
+        }
         if fields.is_empty() {
             out.row(&[]);
         }
