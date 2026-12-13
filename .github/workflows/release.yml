@@ -5,6 +5,9 @@
 # builds wheels across 8 targets via `PyO3/maturin-action`, and publishes to crates.io, npm, PyPI, and GitHub Releases through
 # `ci/release/command.py`.
 name: release
+run-name: >-
+  ${{ github.event_name == 'workflow_run' && 'Coordinate releases from main'
+      || format('{0} {1} · {2}', inputs.publish && 'Publish' || 'Dry run for', inputs.product, github.ref_name) }}
 on:
   # Guarded in `tag` to `event == 'push' && conclusion == 'success'` on `main` alone; never checks out untrusted PR code.
   workflow_run: # zizmor: ignore[dangerous-triggers]
