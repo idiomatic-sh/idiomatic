@@ -20,88 +20,10 @@ use ryo_table::{Shape, StoredRead as _, Tables as _};
 use std::collections::HashMap;
 use std::hint::black_box;
 
-use crate::numbered_fake::{BatchWalk, WalkFileState, write_file_tree};
-use ryo_language::connection::concepts::vocabulary::types::{
-    ParseConfigurationIdentity, SkippedDirectory,
-};
-use ryo_language::walk::interface::WalkUseCase;
+use crate::numbered_fake::BatchWalk;
 use ryo_language::{
-    Connection as _, ConnectionService, Expansions, FileFacts, FileRelation, FileTreeWriter,
-    FileVisit, OptionalCapability, ProjectUse, Recognition, SourceWords, UnknownName,
+    HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
 };
-use ryo_table::Count;
-use ryo_tree::tree_write;
-impl<I: Instruments> WalkUseCase for BatchWalk<I> {
-    type Scratch = ();
-
-    const KIND_COUNT: Count =
-        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
-
-    fn capabilities(&self) -> &'static [OptionalCapability] {
-        &[]
-    }
-
-    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        ParseConfigurationIdentity::from("")
-    }
-
-    fn includes_expansions(&self, _relation: Relation) -> Expansions {
-        Expansions::Excluded
-    }
-
-    fn named_declarations(&self) -> &'static [FileRelation] {
-        &[]
-    }
-
-    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
-        Recognition::Reads
-    }
-
-    fn skips(&self) -> &'static [SkippedDirectory] {
-        &[]
-    }
-
-    fn source_words(&self) -> SourceWords {
-        SourceWords::Undeclared
-    }
-
-    fn unknown_reasons(&self) -> &'static [UnknownName] {
-        &[]
-    }
-
-    fn uses_project(&self) -> ProjectUse {
-        ProjectUse::Ignores
-    }
-
-    fn walk(
-        &self,
-        request: WalkRequest<'_>,
-        tree: &mut FileTreeWriter<'_, I>,
-        scratch: &mut Self::Scratch,
-        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
-    ) -> Result<(), WalkError> {
-        ryo_language::WalkScratch::reset_after_file(scratch);
-        let Some(record) = self.files.get(&u32::from(request.file)) else {
-            return Err(WalkError::Unsupported);
-        };
-        write_file_tree(tree, &record.events);
-        let finished = tree_write::service::finished(tree);
-        let mut state = WalkFileState {
-            file: request.file,
-            links: &record.links,
-            note_bytes: record.path.as_bytes(),
-        };
-        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
-        visit.visit(FileFacts {
-            tree: finished,
-            source: request.source,
-            facts: &mut facts,
-            file: request.file,
-            path: request.path,
-        });
-        Ok(())
-    }
-}
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
 fn token_link_shape() -> Shape {
@@ -780,5 +702,54 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
 impl ryo_replay::Counterexample<WalkReplay> for WalkObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
         ryo_replay::Counterexample::<WalkReplay>::change(&mut self.token_words)
+    }
+}
+
+impl crate::walk_requests::ParseMemoryReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure(
+        (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let mut calls = 0_usize;
+        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
+            .check_multiplier(
+                linked,
+                ParseMemorySample {
+                    path: SourcePath::from("contract.fixture"),
+                    source: ByteSlice::from(source.as_slice()),
+                    max_multiplier: *ceiling,
+                },
+                || {
+                    let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
+        (result, calls)
+    }
+}
+
+impl crate::walk_requests::ScratchReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure(
+        (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let mut calls = 0_usize;
+        let result = ParseMemoryService::new(FileTreeFactory::new(kit.clone()), kit)
+            .check_scratch_high_water_shrink(
+                linked,
+                ScratchShrinkSample {
+                    path: SourcePath::from("contract.fixture"),
+                    large_source: ByteSlice::from(large.as_slice()),
+                    tiny_source: ByteSlice::from(tiny.as_slice()),
+                    max_retained_bytes: *limit,
+                },
+                || {
+                    let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+                    calls += 1;
+                    HeapBytes::from(bytes)
+                },
+            );
+        (result, calls)
     }
 }

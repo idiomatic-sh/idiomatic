@@ -138,11 +138,11 @@ fn replay() -> Result<(), ReplayError> {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/keyed_fill/case.toml"),
     )?;
-    suite.run::<suites::parse_memory::ParseMemoryReplay>(
+    suite.run::<walk_requests::ParseMemoryReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/parse_memory/case.toml"),
     )?;
-    suite.run::<suites::parse_memory::ScratchReplay>(
+    suite.run::<walk_requests::ScratchReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/scratch_shrink/case.toml"),
     )?;

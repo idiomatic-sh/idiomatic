@@ -13,6 +13,16 @@ use ryo_language::{
 };
 use ryo_symbols::Dictionary;
 
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory,
+};
+use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::{
+    Expansions, FileFacts, FileRelation, FileVisit, OptionalCapability, ProjectUse, Recognition,
+    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+};
+use ryo_table::Count;
+use ryo_tree::tree_write;
 use std::collections::HashMap;
 
 /// Per-file state held during one `BatchWalk::walk` visit.
@@ -248,5 +258,77 @@ impl ryo_language::NumberedConsumer for LayerObservation {
         let inserted = file.fact_words.intern(path);
         self.independent = file.fact_words.find(path) == TextLookup::Found(inserted)
             && file.named_words.find(path) == TextLookup::Missing;
+    }
+}
+
+impl<I: Instruments> WalkUseCase for BatchWalk<I> {
+    type Scratch = ();
+
+    const KIND_COUNT: Count =
+        ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
+
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("")
+    }
+
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Reads
+    }
+
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+
+    fn walk(
+        &self,
+        request: WalkRequest<'_>,
+        tree: &mut FileTreeWriter<'_, I>,
+        scratch: &mut Self::Scratch,
+        visit: &mut impl FileVisit<Instruments = Self::Instruments>,
+    ) -> Result<(), WalkError> {
+        ryo_language::WalkScratch::reset_after_file(scratch);
+        let Some(record) = self.files.get(&u32::from(request.file)) else {
+            return Err(WalkError::Unsupported);
+        };
+        write_file_tree(tree, &record.events);
+        let finished = tree_write::service::finished(tree);
+        let mut state = WalkFileState {
+            file: request.file,
+            links: &record.links,
+            note_bytes: record.path.as_bytes(),
+        };
+        let mut facts = ConnectionService.file_source::<Self, I>(&mut state, &self.instruments);
+        visit.visit(FileFacts {
+            tree: finished,
+            source: request.source,
+            facts: &mut facts,
+            file: request.file,
+            path: request.path,
+        });
+        Ok(())
     }
 }
