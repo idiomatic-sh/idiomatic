@@ -10,12 +10,13 @@ use crate::domain::file_view::types::{DecodedSlice, Decodings};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::syntax::{interface::Syntax, service::kind_bits};
+use crate::domain::tokens::types::Token;
 use ryo_language::{Count, NameText, SyntaxAcceptance};
 use ryo_language::{FieldCode, FileTreeWriter, Offset, TreeWrite as _};
 
 /// A tree the writer writes the parser's events into. Every byte before its end is in one token: the text no event spans is
 /// written as text the parser could not read before the next event.
-pub(crate) trait TreeSink {
+pub(in super::super) trait TreeSink {
     /// Where the last token written ends.
     fn end(&self) -> Offset;
     /// Opens a node of `kind` at `at`, after the gap before it, or where the last token ends when the event starts before it.
@@ -34,7 +35,7 @@ pub(crate) trait TreeSink {
 }
 
 /// Open a numbered tree for one document.
-pub(crate) trait Walk<I: ryo_language::Instruments> {
+pub(in super::super) trait Walk<I: ryo_language::Instruments> {
     /// Open the document node and reset the numbering stack.
     fn open<'d>(
         &'d self,
@@ -46,7 +47,7 @@ pub(crate) trait Walk<I: ryo_language::Instruments> {
 
 /// Provider dependencies shared by numbered trees.
 #[derive(Debug)]
-pub(crate) struct WalkService<I, R, S> {
+pub(in crate::outbound::syntax) struct WalkService<I, R, S> {
     /// Measures publication of diagnostics.
     instruments: I,
     /// Retains decoded tokens.
@@ -56,7 +57,7 @@ pub(crate) struct WalkService<I, R, S> {
 }
 impl<I: ryo_language::Instruments, R, S> WalkService<I, R, S> {
     /// Bind the provider's kit, recorder and grammar.
-    pub(crate) const fn new(instruments: I, recorder: R, syntax: S) -> Self {
+    pub(in crate::outbound::syntax) const fn new(instruments: I, recorder: R, syntax: S) -> Self {
         Self {
             instruments,
             recorder,
@@ -109,12 +110,34 @@ struct TomlTokenWriter<'b, 'w, 'd, 'o, I, R, S> {
 }
 
 impl<I: ryo_language::Instruments, R, S: Syntax> TomlTokenWriter<'_, '_, '_, '_, I, R, S> {
+    /// The role of an element of `element` kind under a parent of `parent` kind, by the element of `toml.abnf` it is in its parent's rule.
+    fn field_between(&self, parent: Kind, element: Kind) -> Field {
+        match parent {
+            Kind::Node(Node::Keyval) if element == Kind::Node(Node::Key) => Field::Key,
+            Kind::Node(Node::Keyval | Node::Array) if self.syntax.value_kind(element).is_some() => {
+                Field::Val
+            }
+            Kind::Node(Node::StdTable | Node::ArrayTable) if element == Kind::Node(Node::Key) => {
+                Field::Key
+            }
+            Kind::Node(Node::Key)
+                if matches!(
+                    element,
+                    Kind::Token(Token::UnquotedKey | Token::BasicString | Token::LiteralString)
+                ) =>
+            {
+                Field::SimpleKey
+            }
+            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => Field::None,
+        }
+    }
+
     /// The role `kind` has under the construct open.
     fn field(&self, kind: Kind) -> FieldCode {
         let parent = self.open.last().copied();
         self.syntax
             .field_bits(parent.map_or(Field::None, |parent_kind| {
-                self.syntax.field_between(parent_kind, kind)
+                self.field_between(parent_kind, kind)
             }))
     }
 

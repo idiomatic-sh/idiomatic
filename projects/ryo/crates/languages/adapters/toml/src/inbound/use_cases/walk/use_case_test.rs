@@ -368,8 +368,10 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
     let grammar = crate::fixtures::contracts::ObservedGrammar {
         reader: crate::fixtures::contracts::grammar(),
     };
-    let syntax =
-        |kit, selected| crate::outbound::syntax::composition::build_parser(kit, recorder, selected);
+    let source_reader = ryo_language::SourceTextService::owned(QuietKit);
+    let syntax = |kit, selected| {
+        crate::outbound::syntax::composition::build_parser(kit, recorder, selected, source_reader)
+    };
     let diagnostics =
         ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit);
     let instance = crate::compose_walk(

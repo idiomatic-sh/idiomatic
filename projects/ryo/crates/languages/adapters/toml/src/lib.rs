@@ -104,7 +104,8 @@ where
     let documents = DocumentsService::new(instruments.clone(), view.clone());
     let grammar = SyntaxService::new(instruments.clone());
     let recorder = view.clone();
-    let syntax = |kit, selected| build_parser(kit, recorder, selected);
+    let source = ryo_language::SourceTextService::owned(instruments.clone());
+    let syntax = |kit, selected| build_parser(kit, recorder, selected, source);
     compose_walk(instruments, view, documents, syntax, diagnostics, grammar)
 }
 

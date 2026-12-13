@@ -1,3 +1,3 @@
 //! The numbered file-tree sink driven by the `toml_parser` event writer.
 
-pub(crate) mod service;
+pub(in crate::outbound::syntax) mod service;

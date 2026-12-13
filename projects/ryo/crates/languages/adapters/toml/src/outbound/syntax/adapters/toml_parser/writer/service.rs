@@ -479,7 +479,7 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
 
 /// The event pass bound to the provider's text reader and numbered tree writer.
 #[derive(Debug)]
-pub(crate) struct TomlWriterService<I, U, W> {
+pub(in crate::outbound::syntax) struct TomlWriterService<I, U, W> {
     /// Kit shared with the syntax adapter.
     instruments: I,
     /// Reads the valid UTF-8 prefix.
@@ -490,7 +490,7 @@ pub(crate) struct TomlWriterService<I, U, W> {
 
 impl<I: ryo_language::Instruments, U, W> TomlWriterService<I, U, W> {
     /// Bind all dependencies once, before the first file.
-    pub(crate) const fn new(instruments: I, source: U, walk: W) -> Self {
+    pub(in crate::outbound::syntax) const fn new(instruments: I, source: U, walk: W) -> Self {
         Self {
             instruments,
             source,

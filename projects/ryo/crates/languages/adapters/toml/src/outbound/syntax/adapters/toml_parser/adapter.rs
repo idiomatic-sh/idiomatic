@@ -26,7 +26,7 @@ pub(crate) struct SyntaxTomlParserAdapter<I, W> {
 }
 impl<I: ryo_language::Instruments, W: ParseEvents<I>> SyntaxTomlParserAdapter<I, W> {
     /// Bind the provider's event pass and measuring kit.
-    pub(crate) const fn new(instruments: I, writer: W) -> Self {
+    pub(in crate::outbound::syntax) const fn new(instruments: I, writer: W) -> Self {
         Self {
             instruments,
             writer,

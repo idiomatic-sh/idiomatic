@@ -53,7 +53,7 @@ pub(super) enum Opened {
 
 /// What the library said is wrong at one place of a document.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ParseReport {
+pub(super) struct ParseReport {
     /// What it said.
     pub message: ReportMessage,
     /// Where it starts, in bytes.
@@ -64,7 +64,7 @@ pub(crate) struct ParseReport {
 
 /// What the library said.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ReportMessage(pub String);
+pub(super) struct ReportMessage(pub String);
 
 /// The part of a file's bytes that is UTF-8 text, which the library reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ pub(super) struct Decoding {
 
 /// What reading the events of a document into a tree leaves besides the tree.
 #[derive(Debug)]
-pub(crate) struct ParsedEvents {
+pub(super) struct ParsedEvents {
     /// How many bytes of the text are UTF-8, which the library reads.
     pub readable: Count,
     /// What the library said is wrong with the document.

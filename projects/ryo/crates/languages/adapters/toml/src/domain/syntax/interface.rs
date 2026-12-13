@@ -11,15 +11,8 @@ pub(crate) trait Values {
     fn value_kind(&self, kind: Kind) -> Option<ValueKind>;
 }
 
-/// TOML roles derived from the same value classifier that reads the resulting tree.
-pub(crate) trait TomlFieldRoles: Values {
-    /// The role of an element within a parent construct.
-    #[must_use = "returns the child role under the parent kind"]
-    fn field_between(&self, parent: Kind, element: Kind) -> Field;
-}
-
 /// Assign fields when writing the numbered syntax tree.
-pub(crate) trait Syntax: TomlFieldRoles {
+pub(crate) trait Syntax: Values {
     /// Number of a role in the element table.
     #[must_use = "returns the numeric field code for a TOML role"]
     fn field_bits(&self, field: Field) -> FieldCode;

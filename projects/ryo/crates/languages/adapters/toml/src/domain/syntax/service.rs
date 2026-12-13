@@ -1,5 +1,5 @@
 //! The TOML grammar, field codes and value classification.
-use super::interface::{Syntax, TomlFieldRoles, Values, Vocabulary};
+use super::interface::{Syntax, Values, Vocabulary};
 use super::types::{Field, Kind};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -76,30 +76,6 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
     }
 }
 
-// Every selected classifier supplies its own value semantics to the TOML parent rules.
-impl<G: Values> TomlFieldRoles for G {
-    /// The role of an element of `element` kind under a parent of `parent` kind, by the element of `toml.abnf` it is in its parent's rule.
-    fn field_between(&self, parent: Kind, element: Kind) -> Field {
-        match parent {
-            Kind::Node(Node::Keyval) if element == Kind::Node(Node::Key) => Field::Key,
-            Kind::Node(Node::Keyval | Node::Array) if self.value_kind(element).is_some() => {
-                Field::Val
-            }
-            Kind::Node(Node::StdTable | Node::ArrayTable) if element == Kind::Node(Node::Key) => {
-                Field::Key
-            }
-            Kind::Node(Node::Key)
-                if matches!(
-                    element,
-                    Kind::Token(Token::UnquotedKey | Token::BasicString | Token::LiteralString)
-                ) =>
-            {
-                Field::SimpleKey
-            }
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => Field::None,
-        }
-    }
-}
 impl<I: ryo_language::Instruments> Vocabulary for SyntaxService<I> {
     fn names(&self) -> ryo_language::WalkKinds {
         kind_names(&self.instruments)

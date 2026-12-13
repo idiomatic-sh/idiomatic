@@ -11,6 +11,7 @@ pub(crate) fn build_parser<I>(
     instruments: I,
     recorder: impl FileView + Send + Sync + 'static,
     grammar: impl Syntax + Send + Sync + 'static,
+    source: impl ryo_language::Trees + Send + Sync + 'static,
 ) -> impl SyntaxPort<I>
 where
     I: Instruments,
@@ -19,7 +20,6 @@ where
     use super::adapters::toml_parser::writer::service::TomlWriterService;
 
     let walk = WalkService::new(instruments.clone(), recorder, grammar);
-    let source = ryo_language::SourceTextService::owned(instruments.clone());
     let writer = TomlWriterService::new(instruments.clone(), source, walk);
     super::factory::toml_parser(instruments, writer)
 }
