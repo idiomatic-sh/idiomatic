@@ -1,9 +1,10 @@
 //! Direct binary wire encoding and decoding for [`TreePatternSnapshot`] and nested prefix
 //! condition/check types.
 
+use super::super::super::types::CodecPrimitives;
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
-    CodecPrimitives, WireDepth, WireI64, WireReader, WireTag, WireU8, WireU32, WireU64, WireWriter,
+    WireDepth, WireI64, WireReader, WireTag, WireU8, WireU32, WireU64, WireWriter,
 };
 use ryo_operators::{
     AnchorPlanSnapshot, AxisIndex, AxisPatternDirSnapshot, BranchWeight, CheckPolaritySnapshot,

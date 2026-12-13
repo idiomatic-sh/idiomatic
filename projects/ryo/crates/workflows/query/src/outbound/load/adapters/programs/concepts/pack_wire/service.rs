@@ -81,6 +81,16 @@ pub(in crate::outbound::load) trait PackWire: Send + Sync {
     fn write_slice<T, F>(&self, writer: &mut WireWriter, items: &[T], write_item: F)
     where
         F: FnMut(&mut WireWriter, &T);
+    /// Encode a length-prefixed list, aborting on the first unrepresentable element.
+    fn try_write_slice<T, F, E>(
+        &self,
+        writer: &mut WireWriter,
+        items: &[T],
+        write_item: F,
+    ) -> Result<(), E>
+    where
+        F: FnMut(&mut WireWriter, &T) -> Result<(), E>;
+
     /// Read a length-prefixed `Vec<T>` using `read_item`, capping eager preallocation to prevent
     /// allocation amplification on forged length prefixes.
     fn read_vec<T, F>(
@@ -300,6 +310,22 @@ impl<I: instrumentation::Instruments> PackWire for PackWireService<I> {
         for item in items {
             write_item(writer, item);
         }
+    }
+
+    fn try_write_slice<T, F, E>(
+        &self,
+        writer: &mut WireWriter,
+        items: &[T],
+        mut write_item: F,
+    ) -> Result<(), E>
+    where
+        F: FnMut(&mut WireWriter, &T) -> Result<(), E>,
+    {
+        self.write_len(writer, WireLen(items.len()));
+        for item in items {
+            write_item(writer, item)?;
+        }
+        Ok(())
     }
 
     fn read_vec<T, F>(

@@ -1,10 +1,9 @@
 //! Direct binary wire encoding and decoding for `OperatorCall` argument structs.
 
 use super::super::super::types::CallPool;
+use super::super::super::types::CodecPrimitives;
 use super::super::super::types::PackDecodeFault;
-use super::super::pack_wire::types::{
-    CodecPrimitives, WireReader, WireStr, WireTag, WireU64, WireWriter,
-};
+use super::super::pack_wire::types::{WireReader, WireStr, WireTag, WireU64, WireWriter};
 use ryo_operators::{
     AsOfArguments, AsOfBound, CapturedText, CountMark, CountedRows, GroupCountArguments,
     GroupDigestArguments, GroupOrderArguments, GroupOrdinalArguments, LiteralText, OperatorCall,

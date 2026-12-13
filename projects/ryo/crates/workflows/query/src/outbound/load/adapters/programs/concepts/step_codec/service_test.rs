@@ -1,8 +1,9 @@
 //! Selection payload and scope encoding.
+use super::super::super::types::CodecPrimitives;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::PackWire as _;
 use super::super::pack_wire::service::PackWireService;
-use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireWriter};
 use super::service::{StepCodec as _, StepCodecService};
 use ryo_operators::{
     BoundOperationSnapshot, CandidatesSnapshot, MultiplicitySnapshot, OperatorName,

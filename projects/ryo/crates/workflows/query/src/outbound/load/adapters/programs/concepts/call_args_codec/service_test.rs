@@ -1,8 +1,9 @@
 //! Both logical and prepared pools retain the selection flags.
 use super::super::super::types::CallPool;
+use super::super::super::types::CodecPrimitives;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireWriter};
 use super::service::{CallArgsCodec as _, CallArgsCodecService};
 use ryo_operators::{CountMark, ProbeMark, RowCondition, SelectArguments, SelectedColumns};
 

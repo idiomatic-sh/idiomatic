@@ -76,94 +76,94 @@ impl Target for LoadHit {
     }
 }
 
-/// Observe the frame write independently of the complete load.
-struct FrameWrite;
-impl Target for FrameWrite {
-    type Kit = ComponentKit;
-    const OPERATION: OperationId = OperationId::new("query.pack.frame-write");
-    const START: Start = Start::Cold;
-    fn kit(root: RecordingKit) -> Self::Kit {
-        root.at_point("ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack")
-    }
-}
-
-/// Observe the frame read independently of the complete load.
-struct FrameRead;
-impl Target for FrameRead {
-    type Kit = ComponentKit;
-    const OPERATION: OperationId = OperationId::new("query.pack.frame-read");
-    const START: Start = Start::Warm;
-    fn kit(root: RecordingKit) -> Self::Kit {
-        root.at_point("ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack")
-    }
-}
-
-/// An isolated dispatch in the cold load, indexed into the owner table below.
+/// An isolated dispatch in the selected load, indexed into the owner table below.
 struct Selected<const INDEX: usize>;
 impl<const INDEX: usize> Selected<INDEX> {
     /// Resolve the operation and point together at compile time.
-    const OWNER: (&'static str, &'static str) =
+    const OWNER: (&'static str, &'static str, Start) =
         *OWNERS.split_at(INDEX).1.first().expect("registered owner");
 }
 
 impl<const INDEX: usize> Target for Selected<INDEX> {
     type Kit = ComponentKit;
     const OPERATION: OperationId = OperationId::new(Self::OWNER.0);
-    const START: Start = Start::Cold;
+    const START: Start = Self::OWNER.2;
     fn kit(root: RecordingKit) -> Self::Kit {
         root.at_point(Self::OWNER.1)
     }
 }
 
 /// Standalone component name and exact production entry.
-const OWNERS: &[(&str, &str)] = &[
+const OWNERS: &[(&str, &str, Start)] = &[
     (
         "query.pack.key",
         "ryo_query::outbound::load::adapters::programs::concepts::pack_key::service::compute_group_key",
+        Start::Cold,
     ),
     (
         "query.pack.payload",
         "ryo_query::outbound::load::adapters::programs::concepts::program_codec::service::encode_programs_payload",
+        Start::Cold,
     ),
     (
         "query.pack.plan",
         "ryo_query::outbound::load::adapters::programs::concepts::prepared_codec::service::enc_prepared",
+        Start::Cold,
     ),
     (
         "query.pack.pool",
         "ryo_query::outbound::load::adapters::programs::concepts::pack_wire::service::writer_with_bytes",
+        Start::Cold,
     ),
     (
         "query.pack.prefix",
         "ryo_query::outbound::load::adapters::programs::concepts::prefix_codec::service::enc_prefix",
+        Start::Cold,
     ),
     (
         "query.pack.filter",
         "ryo_query::outbound::load::adapters::programs::concepts::prefix_pattern_codec::service::enc_node_filter",
+        Start::Cold,
     ),
     (
         "query.pack.shapes",
         "ryo_query::outbound::load::adapters::programs::concepts::operator_codec::service::enc_shapes",
+        Start::Cold,
     ),
     (
         "query.pack.selection",
         "ryo_query::outbound::load::adapters::programs::concepts::step_codec::service::enc_selection",
+        Start::Cold,
     ),
     (
         "query.pack.prepared-calls",
         "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_prepared_calls",
+        Start::Cold,
     ),
     (
         "query.pack.prepared-select",
         "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_prepared_select",
+        Start::Cold,
     ),
     (
         "query.pack.catalog-calls",
         "ryo_query::outbound::load::adapters::programs::concepts::call_codec::service::enc_catalog_calls",
+        Start::Cold,
     ),
     (
         "query.pack.catalog-select",
         "ryo_query::outbound::load::adapters::programs::concepts::call_args_codec::service::enc_catalog_select",
+        Start::Cold,
+    ),
+    (
+        "query.pack.frame-write",
+        "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack",
+        Start::Cold,
+    ),
+    (
+        "query.pack.frame-read",
+        "ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack",
+        Start::Warm,
     ),
 ];
 
@@ -191,6 +191,10 @@ type PreparedSelect = Selected<9>;
 type CatalogCalls = Selected<10>;
 /// Measure `query.pack.catalog-select`.
 type CatalogSelect = Selected<11>;
+/// Measure the complete conversion from programs into a checksummed frame.
+type FrameWrite = Selected<12>;
+/// Measure the complete conversion from frame into restored programs, excluding disk I/O.
+type FrameRead = Selected<13>;
 
 /// Count real compilations independently of reported cache outcomes.
 struct Counted<L> {

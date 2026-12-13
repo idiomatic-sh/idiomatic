@@ -124,7 +124,9 @@ impl<L: Load, I: Instruments, K: PackKey<Instruments = I>, P: FrameCodec<Instrum
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         self.load_groups(groups, |group, group_point| {
             if let Some(cache) = &self.cache {
-                let key = cache.keys.compute_group_key(&cache.build, group);
+                let key = cache
+                    .keys
+                    .compute_group_key(P::VERSION, &cache.build, group);
                 let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
                     Ok(raw) => match cache.codec.decode_pack(raw, &cache.build, key) {
                         Ok(programs) => (Some(programs), false),

@@ -1,7 +1,7 @@
 //! Direct binary wire encoding and fail-closed decoding for primitive operator, table, and
 //! relation types.
 
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{PackDecodeFault, PackFrameFault};
 use super::super::pack_wire::types::{
     WireDepth, WireI64, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
 };
@@ -64,7 +64,11 @@ pub(in crate::outbound::load) trait OperatorCodec: Send + Sync {
     /// Read a [`Shape`].
     fn dec_shape(&self, reader: &mut WireReader<'_>) -> Result<Shape, PackDecodeFault>;
     /// Write a [`Relation`] by dense catalog ordinal.
-    fn enc_relation(&self, writer: &mut WireWriter, relation: Relation);
+    fn enc_relation(
+        &self,
+        writer: &mut WireWriter,
+        relation: Relation,
+    ) -> Result<(), PackFrameFault>;
     /// Read a [`Relation`] with bounds-checked catalog lookup.
     fn dec_relation(&self, reader: &mut WireReader<'_>) -> Result<Relation, PackDecodeFault>;
     /// Write a [`Comparator`].
@@ -317,9 +321,19 @@ impl<W: PackWire<Instruments = I>, C: PackRelations + Send + Sync, I: instrument
         Ok(Shape::from(cols))
     }
 
-    fn enc_relation(&self, writer: &mut WireWriter, relation: Relation) {
-        let idx = u16::try_from(usize::from(self.catalog.ordinal(relation))).unwrap_or(u16::MAX);
+    fn enc_relation(
+        &self,
+        writer: &mut WireWriter,
+        relation: Relation,
+    ) -> Result<(), PackFrameFault> {
+        let ordinal = self.catalog.ordinal(relation);
+        let idx =
+            u16::try_from(usize::from(ordinal)).map_err(|_err| PackFrameFault::InvalidOrdinal)?;
+        if self.catalog.relation_at(ordinal) != Some(relation) {
+            return Err(PackFrameFault::InvalidOrdinal);
+        }
         self.wire.write_u16(writer, WireU16(idx));
+        Ok(())
     }
 
     fn dec_relation(&self, reader: &mut WireReader<'_>) -> Result<Relation, PackDecodeFault> {

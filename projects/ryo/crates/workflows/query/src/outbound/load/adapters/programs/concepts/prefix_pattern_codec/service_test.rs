@@ -1,7 +1,8 @@
 //! Binary layout of the single-node filter.
+use super::super::super::types::CodecPrimitives;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireWriter};
 use super::service::{PrefixPatternCodec as _, PrefixPatternCodecService};
 use ryo_operators::{PrefixConditionSnapshot, SnapshotWord};
 

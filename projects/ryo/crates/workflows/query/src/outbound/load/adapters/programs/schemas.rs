@@ -3,10 +3,12 @@
 //! Frame layout:
 //! `[32B BLAKE3(body)] [5B b"RYPK\x01"] [u64 LE build_len + UTF-8 build] [32B group_key] [postcard CompiledPackSchema]`.
 
+use super::concepts::pack_wire::types::WireTag;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::constants::{GROUP_KEY_BYTES, PACK_CHECKSUM_BYTES, PACK_FILE_HEADER, PACK_U64_BYTES};
-use super::types::{EncodedPack, PackFrameFault, PackGroupKey};
+use super::types::{EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey};
 use crate::outbound::load::types::PackBuildIdentity;
+use ryo_programs::{Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse};
 use serde::{Deserialize, Serialize};
 
 /// Non-bare byte length wrapper for header framing helpers.
@@ -127,6 +129,47 @@ pub(super) fn checked_payload<'a>(
         return Err(PackFrameFault::InvalidPayload);
     }
     Ok(schema.into())
+}
+
+/// Flags for file keying, slicing, inventory and layout in the order used by v1.
+struct AdmissionSchema([WireTag; 4]);
+
+/// Check all four admission flags at the schema boundary.
+pub(super) fn decode_admission(flags: [WireTag; 4]) -> Result<Admission, PackDecodeFault> {
+    Admission::try_from(AdmissionSchema(flags))
+}
+
+impl TryFrom<AdmissionSchema> for Admission {
+    type Error = PackDecodeFault;
+    fn try_from(tags: AdmissionSchema) -> Result<Self, Self::Error> {
+        let [files_tag, slice_tag, inv_tag, layout_tag] = tags.0;
+        let file_cells = match files_tag.0 {
+            0_u8 => HostFiles::Keyed,
+            1_u8 => HostFiles::Unkeyed,
+            _ => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let sliced_host = match slice_tag.0 {
+            0_u8 => HostSlicing::Sliced,
+            1_u8 => HostSlicing::Unsliced,
+            _ => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let file_inventory = match inv_tag.0 {
+            0_u8 => InventoryNeed::Needed,
+            1_u8 => InventoryNeed::Unneeded,
+            _ => return Err(PackDecodeFault::InvalidPayload),
+        };
+        let layout = match layout_tag.0 {
+            0_u8 => LayoutUse::Proved,
+            1_u8 => LayoutUse::Unproved,
+            _ => return Err(PackDecodeFault::InvalidPayload),
+        };
+        Ok(Admission {
+            file_cells,
+            sliced_host,
+            file_inventory,
+            layout,
+        })
+    }
 }
 
 #[cfg(test)]

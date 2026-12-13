@@ -1,7 +1,7 @@
 //! Direct binary wire encoding and decoding for [`ProgramsSnapshot`].
 
 use super::super::super::types::CallPool;
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{PackDecodeFault, PackFrameFault};
 use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireLen, WireOwnedBytes, WireReader, WireStr, WireTag, WireU32,
     WireWriter,
@@ -16,9 +16,9 @@ use ryo_plan::{
     NodeDemand, PlanEmit, PlanRelation, RelationSource, RuleCut, RuleEmit, RuleSlice,
 };
 use ryo_programs::{
-    Admission, AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot,
-    CompactPlannedRuleSnapshot, LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan,
-    PlanLocationSnapshot, PlanPoolId, ProgramBase, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
+    AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot, CompactPlannedRuleSnapshot,
+    LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
+    PlanPoolId, ProgramBase, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
     SharedLoadedPlanSnapshot, SnapshotStepIndex,
 };
 use ryo_relations::{NodeExtent, RelationName};
@@ -44,25 +44,17 @@ pub(in crate::outbound::load) trait SnapshotPrograms:
     ) -> Result<ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
 }
 
-impl<I: instrumentation::Instruments> SnapshotPrograms for ryo_programs::ProgramSnapshots<I> {
-    type Instruments = I;
-    fn snapshot_programs(
-        &self,
-        programs: &ryo_programs::Programs,
-    ) -> Result<ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
-        ryo_programs::ProgramSnapshots::snapshot_programs(self, programs)
-    }
-}
-
 /// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
 pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
     /// Recorder selected by the load factory.
     type Instruments: instrumentation::Instruments;
+    /// Stable identifier for this binary payload layout.
+    const PAYLOAD_VERSION: [u8; 5];
     /// Encode a refusal-free group and release the snapshot before framing.
     fn encode_programs_payload(
         &self,
         programs: &ryo_programs::Programs,
-    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault>;
+    ) -> Result<WireOwnedBytes, PackFrameFault>;
     /// Decode a compact binary payload buffer directly into [`ProgramsSnapshot`], verifying exact
     /// consumption of every byte.
     fn decode_programs_payload(
@@ -322,19 +314,21 @@ impl<
     }
 
     /// Write [`RuleSlice`].
-    fn enc_slice(&self, writer: &mut WireWriter, slice: &RuleSlice) {
+    fn enc_slice(&self, writer: &mut WireWriter, slice: &RuleSlice) -> Result<(), PackFrameFault> {
         match slice {
             RuleSlice::Unsliced => self.wire.write_tag(writer, WireTag(0_u8)),
             RuleSlice::Sliced(file) => {
                 self.wire.write_tag(writer, WireTag(1_u8));
-                self.wire.write_slice(writer, &file.relations, |buf, &rel| {
-                    self.operators.enc_relation(buf, rel);
-                });
+                self.wire
+                    .try_write_slice(writer, &file.relations, |buf, &rel| {
+                        self.operators.enc_relation(buf, rel)
+                    })?;
                 self.wire.write_slice(writer, &file.steps, |buf, &scope| {
                     self.plans.enc_scope(buf, scope);
                 });
             }
         }
+        Ok(())
     }
 
     /// Read [`RuleSlice`].
@@ -377,14 +371,18 @@ impl<
     }
 
     /// Write [`CompactCatalogSnapshot`].
-    fn enc_catalog(&self, writer: &mut WireWriter, catalog: &CompactCatalogSnapshot) {
+    fn enc_catalog(
+        &self,
+        writer: &mut WireWriter,
+        catalog: &CompactCatalogSnapshot,
+    ) -> Result<(), PackFrameFault> {
         self.wire
-            .write_slice(writer, &catalog.catalog_relations, |buf, rel| {
+            .try_write_slice(writer, &catalog.catalog_relations, |buf, rel| {
                 self.wire.write_str(buf, WireStr(rel.name.as_ref()));
                 match rel.source {
                     RelationSource::Catalog(cat) => {
                         self.wire.write_tag(buf, WireTag(0_u8));
-                        self.operators.enc_relation(buf, cat);
+                        self.operators.enc_relation(buf, cat)?;
                     }
                     RelationSource::Declared => self.wire.write_tag(buf, WireTag(1_u8)),
                     RelationSource::Hosted(host) => {
@@ -397,11 +395,12 @@ impl<
                     }
                 }
                 self.operators.enc_shape(buf, &rel.shape);
-            });
+                Ok::<(), PackFrameFault>(())
+            })?;
         self.calls
             .enc_calls(writer, CallPool::Catalog, &catalog.call_pool);
         self.wire
-            .write_slice(writer, &catalog.planned_rules, |buf, rule| {
+            .try_write_slice(writer, &catalog.planned_rules, |buf, rule| {
                 self.wire
                     .write_u32(buf, WireU32(u32::from(rule.rule_ordinal)));
                 self.wire.write_slice(buf, &rule.pool_steps, |inner, idx| {
@@ -415,12 +414,13 @@ impl<
                     }
                 }
                 self.enc_cut(buf, &rule.rule_cut);
-                self.enc_slice(buf, &rule.rule_slice);
+                self.enc_slice(buf, &rule.rule_slice)?;
                 self.wire
                     .write_slice(buf, &rule.step_scopes, |inner, &scope| {
                         self.plans.enc_scope(inner, scope);
                     });
-            });
+                Ok(())
+            })
     }
 
     /// Read [`CompactCatalogSnapshot`].
@@ -537,12 +537,12 @@ impl<
         let rule_hosted = self.wire.read_vec(reader, |cur| {
             Ok(HostedNumber::from(self.wire.read_u32(cur)?.0))
         })?;
-        let rule_admission = Admission::try_from(AdmissionTags([
+        let rule_admission = super::super::super::schemas::decode_admission([
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
-        ]))?;
+        ])?;
         let remapped_cut = match self.wire.read_tag(reader)?.0 {
             0_u8 => OptionalRuleCut::Absent,
             1_u8 => OptionalRuleCut::Cut(self.dec_cut(reader)?),
@@ -616,13 +616,17 @@ impl<
 > ProgramCodec for ProgramCodecService<W, O, L, D, X, I>
 {
     type Instruments = I;
+    const PAYLOAD_VERSION: [u8; 5] = super::super::super::types::PackVersion::V1.payload;
 
     fn encode_programs_payload(
         &self,
         programs: &ryo_programs::Programs,
-    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault> {
-        let snap = self.snapshots.snapshot_programs(programs)?;
-        Ok(self.instruments.measure(
+    ) -> Result<WireOwnedBytes, PackFrameFault> {
+        let snap = self
+            .snapshots
+            .snapshot_programs(programs)
+            .map_err(|_err| PackFrameFault::SnapshotRefused)?;
+        self.instruments.measure(
             concat!(module_path!(), stringify!(::encode_programs_payload)).into(),
             || {
                 let mut writer = self
@@ -640,12 +644,12 @@ impl<
                     .write_u32(&mut writer, WireU32(u32::from(snap.absent)));
                 self.wire.write_len(&mut writer, WireLen(snap.plans.len()));
                 for plan in &snap.plans {
-                    self.plans.enc_prepared(&mut writer, plan);
+                    self.plans.enc_prepared(&mut writer, plan)?;
                 }
                 self.wire
                     .write_len(&mut writer, WireLen(snap.catalogs.len()));
                 for catalog in &snap.catalogs {
-                    self.enc_catalog(&mut writer, catalog);
+                    self.enc_catalog(&mut writer, catalog)?;
                 }
                 self.enc_rule_index(&mut writer, &snap.admitted_index);
                 self.wire
@@ -696,9 +700,9 @@ impl<
                         );
                     }
                 }
-                writer.bytes
+                Ok(writer.bytes)
             },
-        ))
+        )
     }
 
     fn decode_programs_payload(

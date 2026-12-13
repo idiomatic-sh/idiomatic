@@ -1,9 +1,10 @@
 //! Direct binary wire encoding and decoding for [`PreparedStepSnapshot`] and [`ScalarSnapshot`].
 
+use super::super::super::types::CodecPrimitives;
 use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
-    CodecPrimitives, WireBytes, WireDepth, WireI128, WireReader, WireStr, WireTag, WireU8, WireU16,
-    WireU32, WireU64, WireWriter,
+    WireBytes, WireDepth, WireI128, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32,
+    WireU64, WireWriter,
 };
 use ryo_operators::{
     BoundOperationSnapshot, BoundPredicateSnapshot, CandidatesSnapshot, FaultRiskSnapshot,

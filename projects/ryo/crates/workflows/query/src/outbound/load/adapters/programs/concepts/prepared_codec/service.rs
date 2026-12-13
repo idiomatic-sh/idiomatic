@@ -1,7 +1,7 @@
 //! Direct binary wire encoding and decoding for [`PreparedSnapshot`].
 
 use super::super::super::types::CallPool;
-use super::super::super::types::PackDecodeFault;
+use super::super::super::types::{PackDecodeFault, PackFrameFault};
 use super::super::pack_wire::types::{
     WireLen, WireReader, WireStr, WireTag, WireU8, WireU32, WireU64, WireWriter,
 };
@@ -37,7 +37,11 @@ pub(in crate::outbound::load) trait PreparedCodec: Send + Sync {
     /// Read [`SubjectScope`].
     fn dec_subject(&self, reader: &mut WireReader<'_>) -> Result<SubjectScope, PackDecodeFault>;
     /// Write [`PreparedSnapshot`].
-    fn enc_prepared(&self, writer: &mut WireWriter, snap: &PreparedSnapshot);
+    fn enc_prepared(
+        &self,
+        writer: &mut WireWriter,
+        snap: &PreparedSnapshot,
+    ) -> Result<(), PackFrameFault>;
     /// Read [`PreparedSnapshot`].
     fn dec_prepared(
         &self,
@@ -253,7 +257,7 @@ impl<
     }
 
     /// Write [`BoundSource`].
-    fn enc_source(&self, writer: &mut WireWriter, src: &BoundSource) {
+    fn enc_source(&self, writer: &mut WireWriter, src: &BoundSource) -> Result<(), PackFrameFault> {
         match src {
             BoundSource::Node(id) => {
                 self.wire.write_tag(writer, WireTag(0_u8));
@@ -261,7 +265,7 @@ impl<
             }
             BoundSource::Catalog { relation, slot } => {
                 self.wire.write_tag(writer, WireTag(1_u8));
-                self.operators.enc_relation(writer, *relation);
+                self.operators.enc_relation(writer, *relation)?;
                 self.operators.enc_count(writer, *slot);
             }
             BoundSource::Tree {
@@ -271,7 +275,7 @@ impl<
                 columns,
             } => {
                 self.wire.write_tag(writer, WireTag(2_u8));
-                self.operators.enc_relation(writer, *relation);
+                self.operators.enc_relation(writer, *relation)?;
                 self.operators.enc_count(writer, *slot);
                 let form_tag = match form {
                     TreeForm::Edges => 0_u8,
@@ -286,6 +290,7 @@ impl<
             }
             BoundSource::Other => self.wire.write_tag(writer, WireTag(3_u8)),
         }
+        Ok(())
     }
 
     /// Read [`BoundSource`].
@@ -327,7 +332,11 @@ impl<
     }
 
     /// Write [`BoundNodeSnapshot`].
-    fn enc_node(&self, writer: &mut WireWriter, node: &BoundNodeSnapshot) {
+    fn enc_node(
+        &self,
+        writer: &mut WireWriter,
+        node: &BoundNodeSnapshot,
+    ) -> Result<(), PackFrameFault> {
         self.wire.write_u32(writer, WireU32(node.call_id.0));
         self.wire.write_u32(writer, WireU32(node.shape_id.0));
         self.wire
@@ -335,9 +344,9 @@ impl<
                 self.wire.write_u32(buf, WireU32(u32::from(id)));
             });
         self.wire
-            .write_slice(writer, &node.node_sources, |buf, item| {
-                self.enc_source(buf, item);
-            });
+            .try_write_slice(writer, &node.node_sources, |buf, item| {
+                self.enc_source(buf, item)
+            })?;
         self.enc_subject(writer, node.subject_scope);
         self.enc_summary(writer, &node.step_summary);
         let cons = match node.consumer_class {
@@ -421,6 +430,7 @@ impl<
                 });
             }
         }
+        Ok(())
     }
 
     /// Read [`BoundNodeSnapshot`].
@@ -562,7 +572,11 @@ impl<
         }
     }
 
-    fn enc_prepared(&self, writer: &mut WireWriter, snap: &PreparedSnapshot) {
+    fn enc_prepared(
+        &self,
+        writer: &mut WireWriter,
+        snap: &PreparedSnapshot,
+    ) -> Result<(), PackFrameFault> {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::enc_prepared)).into(),
             || {
@@ -593,7 +607,7 @@ impl<
                     });
                 self.wire.write_len(writer, WireLen(snap.nodes.len()));
                 for node in &snap.nodes {
-                    self.enc_node(writer, node);
+                    self.enc_node(writer, node)?;
                 }
                 self.wire.write_slice(writer, &snap.demands, |buf, item| {
                     self.enc_demand(buf, item);
@@ -638,8 +652,9 @@ impl<
                             });
                     });
                 self.prefixes.enc_prefix(writer, &snap.prefix);
+                Ok(())
             },
-        );
+        )
     }
 
     fn dec_prepared(

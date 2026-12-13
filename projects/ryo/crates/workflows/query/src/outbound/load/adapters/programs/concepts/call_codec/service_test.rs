@@ -1,9 +1,10 @@
 //! Both pools preserve the number and order of calls.
 use super::super::super::types::CallPool;
+use super::super::super::types::CodecPrimitives;
 use super::super::call_args_codec::service::CallArgsCodecService;
 use super::super::operator_codec::service::OperatorCodecService;
 use super::super::pack_wire::service::{PackWire as _, PackWireService};
-use super::super::pack_wire::types::{CodecPrimitives, WireBytes, WireWriter};
+use super::super::pack_wire::types::{WireBytes, WireWriter};
 use super::service::{CallCodec as _, CallCodecService};
 use ryo_operators::OperatorCall;
 

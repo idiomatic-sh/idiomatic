@@ -3,19 +3,20 @@
 use super::adapters::programs::adapter::LoadProgramsAdapter;
 use super::adapters::programs::concepts::operator_codec::service::PackRelations;
 use super::adapters::programs::concepts::pack_key::service::PackKeyService;
+use super::adapters::programs::concepts::program_codec::service::SnapshotPrograms;
 use super::adapters::programs::concepts::{
     call_args_codec::service::CallArgsCodecService,
     call_codec::service::CallCodecService,
     frame_codec::service::FrameCodecService,
     operator_codec::service::OperatorCodecService,
     pack_wire::service::PackWireService,
-    pack_wire::types::CodecPrimitives,
     prefix_codec::service::PrefixCodecService,
     prefix_pattern_codec::service::PrefixPatternCodecService,
     prepared_codec::service::PreparedCodecService,
     program_codec::service::{ProgramCodec, ProgramCodecService},
     step_codec::service::StepCodecService,
 };
+use super::adapters::programs::types::CodecPrimitives;
 use super::interface::LoadPort;
 use super::types::PackCachePolicy;
 use instrumentation::Instruments;
@@ -48,6 +49,11 @@ where
     PackFormat::new(catalog, kit).cached(loader, cache)
 }
 
+/// Every alternate root must keep the v1 reference ordering when constructing keys
+/// and use new version labels for incompatible frames or payloads. Catalog clones
+/// must agree throughout the cache lifetime. The frame-read measurement covers
+/// validation, payload decoding and domain restoration, excluding disk I/O.
+///
 /// Catalog and recorder that determine the cache's binary representation.
 pub(super) struct PackFormat<C, I> {
     /// Shared numbering policy.
@@ -75,8 +81,16 @@ where
         LoadProgramsAdapter::with_cache(
             loader,
             cache,
-            PackKeyService::new(self.catalog.clone(), kit.clone()),
-            FrameCodecService::new(self.program_codec(), kit.clone()),
+            PackKeyService::new(
+                self.catalog.clone(),
+                ryo_relations::CatalogService.all(),
+                kit.clone(),
+            ),
+            FrameCodecService::new(
+                self.program_codec(),
+                ryo_programs::restore_programs,
+                kit.clone(),
+            ),
             kit,
         )
     }
@@ -112,5 +126,15 @@ where
             ryo_programs::ProgramSnapshots::new(kit.clone()),
             kit,
         )
+    }
+}
+
+impl<I: Instruments> SnapshotPrograms for ryo_programs::ProgramSnapshots<I> {
+    type Instruments = I;
+    fn snapshot_programs(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
+        ryo_programs::ProgramSnapshots::snapshot_programs(self, programs)
     }
 }

@@ -9,6 +9,7 @@ use super::concepts::pack_key::service::PackKeyService;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
+use super::types::PackVersion;
 use super::types::{EncodedPack, PackFrameFault};
 use super::types::{PackDecodeFault, PackGroupKey};
 use super::writer::{pack_file_path, packs_dir};
@@ -39,6 +40,7 @@ use ryo_programs::{
     LinkedLanguage, Load, LoadEnv, LoadRequest, LoadService, LoadedRules, RelationSupply, Supply,
     admission, bases, program_emit,
 };
+use ryo_relations::Catalog as _;
 use ryo_relations::{
     CatalogService, DescriptionService, HostColumnName, HostKind, HostRelationName, HostedColumn,
     HostedRelation, KindVocabulary, KindWord, LanguageName, Relation, TermsService,
@@ -453,11 +455,12 @@ struct MarkedPayload<P>(P);
 
 impl<P: ProgramCodec> ProgramCodec for MarkedPayload<P> {
     type Instruments = P::Instruments;
+    const PAYLOAD_VERSION: [u8; 5] = *b"TEST2";
 
     fn encode_programs_payload(
         &self,
         programs: &ryo_programs::Programs,
-    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault> {
+    ) -> Result<WireOwnedBytes, PackFrameFault> {
         let mut payload = self.0.encode_programs_payload(programs)?;
         payload.0.extend_from_slice(b"alternate-payload");
         Ok(payload)
@@ -480,6 +483,10 @@ struct MarkedFrame<F>(F);
 
 impl<F: FrameCodec> FrameCodec for MarkedFrame<F> {
     type Instruments = F::Instruments;
+    const VERSION: PackVersion = PackVersion {
+        frame: *b"TEST1",
+        payload: F::VERSION.payload,
+    };
 
     fn encode_pack(
         &self,
@@ -513,8 +520,13 @@ struct AlternateKeys<K>(K);
 impl<K: PackKey> PackKey for AlternateKeys<K> {
     type Instruments = K::Instruments;
 
-    fn compute_group_key(&self, build: &PackBuildIdentity, group: &LoadGroup<'_>) -> PackGroupKey {
-        let canonical = self.0.compute_group_key(build, group);
+    fn compute_group_key(
+        &self,
+        version: PackVersion,
+        build: &PackBuildIdentity,
+        group: &LoadGroup<'_>,
+    ) -> PackGroupKey {
+        let canonical = self.0.compute_group_key(version, build, group);
         PackGroupKey(canonical.0.map(|byte| !byte))
     }
 }
@@ -530,8 +542,19 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         hosted: &[],
         languages: &languages,
     }];
-    let canonical = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &groups[0]);
-    let alternate = PackGroupKey(canonical.0.map(|byte| !byte));
+    let canonical = PackKeyService::new(CatalogService, CatalogService.all(), Off)
+        .compute_group_key(PackVersion::V1, &build, &groups[0]);
+    let marked = PackKeyService::new(CatalogService, CatalogService.all(), Off).compute_group_key(
+        PackVersion {
+            frame: *b"TEST1",
+            payload: *b"TEST2",
+        },
+        &build,
+        &groups[0],
+    );
+    assert_ne!(marked, canonical);
+    let alternate = PackGroupKey(marked.0.map(|byte| !byte));
+    let restores = AtomicUsize::new(0);
     let recorder = Recorder::default();
     let loader = MockLoad::default();
     let adapter = LoadProgramsAdapter::with_cache(
@@ -540,9 +563,17 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             directory: directory.clone(),
             build: PackBuild::Explicit(build),
         }),
-        AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
+        AlternateKeys(PackKeyService::new(
+            CatalogService,
+            CatalogService.all(),
+            recorder.clone(),
+        )),
         MarkedFrame(FrameCodecService::new(
             MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
+            |snapshot| {
+                let _previous = restores.fetch_add(1, Ordering::SeqCst);
+                ryo_programs::restore_programs(snapshot)
+            },
             recorder.clone(),
         )),
         recorder.clone(),
@@ -564,6 +595,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
     assert_eq!(loader.seen.lock().expect("seen loads").len(), 1);
     assert_eq!(key_calls(&recorder), Some(2));
+    assert_eq!(restores.load(Ordering::SeqCst), 1);
 }
 
 /// Read the number of completed key lookups from the current worker's recorder.
@@ -606,15 +638,70 @@ fn unavailable_or_disabled_cache_loads_without_computing_a_key() {
 
 /// Put every relation beyond the canonical range, forcing two-byte wire ordinals.
 #[derive(Clone, Copy)]
-struct OffsetRelations;
+struct OffsetRelations<const BASE: usize>;
 
-impl PackRelations for OffsetRelations {
+impl<const BASE: usize> PackRelations for OffsetRelations<BASE> {
     fn ordinal(&self, relation: Relation) -> Count {
-        Count::from(usize::from(CatalogService.ordinal(relation)) + 128_usize)
+        Count::from(usize::from(CatalogService.ordinal(relation)) + BASE)
     }
     fn relation_at(&self, ordinal: Count) -> Option<Relation> {
-        CatalogService.relation_at(Count::from(usize::from(ordinal).checked_sub(128)?))
+        CatalogService.relation_at(Count::from(usize::from(ordinal).checked_sub(BASE)?))
     }
+}
+
+#[test]
+fn numbering_and_each_codec_version_partition_even_an_empty_group() {
+    let group = LoadGroup {
+        packs: &[],
+        hosted: &[],
+        languages: &[],
+    };
+    let build = PackBuildIdentity::from("test");
+    let keys = PackKeyService::new(CatalogService, CatalogService.all(), Off);
+    let canonical = keys.compute_group_key(PackVersion::V1, &build, &group);
+    let other = PackKeyService::new(OffsetRelations::<128>, CatalogService.all(), Off);
+    assert_ne!(
+        canonical,
+        other.compute_group_key(PackVersion::V1, &build, &group)
+    );
+    for version in [
+        PackVersion {
+            frame: *b"TEST1",
+            ..PackVersion::V1
+        },
+        PackVersion {
+            payload: *b"TEST2",
+            ..PackVersion::V1
+        },
+    ] {
+        assert_ne!(canonical, keys.compute_group_key(version, &build, &group));
+    }
+}
+
+/// An out-of-range ordinal must fail the frame, leave compilation intact, and never create a cache file.
+fn check_ordinal_failure(group: LoadGroup<'_>, build: &PackBuildIdentity) {
+    let dir = tempdir().expect("invalid ordinal cache");
+    let (loader, calls) = CountingRealLoad::new();
+    let recorder = Recorder::default();
+    let adapter = PackFormat::new(OffsetRelations::<65536>, recorder.clone()).cached(
+        loader,
+        PackCachePolicy::Enabled(PackCacheLocation {
+            directory: PackCacheDirectory::from(dir.path().to_path_buf()),
+            build: PackBuild::Explicit(build.clone()),
+        }),
+    );
+    let result = adapter.load(LoadGroups { groups: &[group] });
+    assert!(result[0].refused.is_empty());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(read_dir(dir.path()).expect("cache").next().is_none());
+    let snapshot = recorder.snapshot().expect("completed failed encode");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack"];
+    assert_eq!(point.outcomes.get("Failed"), Some(&1));
+    let invalid = PackFormat::new(OffsetRelations::<65536>, Off).program_codec();
+    assert_eq!(
+        invalid.encode_programs_payload(&result[0].programs),
+        Err(PackFrameFault::InvalidOrdinal)
+    );
 }
 
 /// A real compilation using the selected numbering must survive a cache hit.
@@ -623,21 +710,26 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let dir = tempdir().expect("catalog directory");
     let directory = PackCacheDirectory::from(dir.path().to_path_buf());
     let (loader, calls) = CountingRealLoad::new();
-    let adapter = PackFormat::new(OffsetRelations, Off).cached(
+    let adapter = PackFormat::new(OffsetRelations::<128>, Off).cached(
         loader,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: directory.clone(),
             build: PackBuild::Explicit(build.clone()),
         }),
     );
-    let key = PackKeyService::new(OffsetRelations, Off).compute_group_key(build, &group);
-    let canonical = PackKeyService::new(CatalogService, Off).compute_group_key(build, &group);
+    let key = PackKeyService::new(OffsetRelations::<128>, CatalogService.all(), Off)
+        .compute_group_key(PackVersion::V1, build, &group);
+    let canonical = PackKeyService::new(CatalogService, CatalogService.all(), Off)
+        .compute_group_key(PackVersion::V1, build, &group);
     assert_ne!(key, canonical);
     let first = adapter.load(LoadGroups { groups: &[group] });
     let bytes = read(pack_file_path(&directory, key)).expect("key uses selected catalog");
     assert!(!pack_file_path(&directory, canonical).exists());
-    let ordinary =
-        FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec(), Off);
+    let ordinary = FrameCodecService::new(
+        PackFormat::new(CatalogService, Off).program_codec(),
+        ryo_programs::restore_programs,
+        Off,
+    );
     assert!(matches!(
         ordinary.decode_pack(EncodedPack(bytes), build, key),
         Err(PackFrameFault::InvalidDomain)
@@ -681,6 +773,21 @@ fn assert_single_snapshot(recorder: &Recorder, lookups: u64) {
     );
 }
 
+/// Compare the canonical address and bytes against the historical capture.
+fn check_captured_frame(cache_dir: &PackCacheDirectory, pack_path: &std::path::Path) -> Vec<u8> {
+    let expected =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted");
+    let address = std::fs::read_to_string(expected.join("key.txt")).expect("reference address");
+    assert_eq!(
+        pack_path,
+        packs_dir(cache_dir).join(format!("{}.ryopack", address.trim_end()))
+    );
+    let frame = read(expected.join("frame.capture")).expect("reference frame");
+    assert_eq!(read(pack_path).expect("persisted pack"), frame);
+
+    frame
+}
+
 #[test]
 fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let dir = tempdir().expect("tempdir");
@@ -716,24 +823,20 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     };
 
     check_catalog_wiring(group, &build);
+    check_ordinal_failure(group, &build);
     let first = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Miss), 1_u64);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 0_u64);
     assert_single_snapshot(&recorder, 1);
 
-    let key = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &group);
-    let pack_path = pack_file_path(&cache_dir, key);
-    let expected =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/load/persisted");
-    let address = std::fs::read_to_string(expected.join("key.txt")).expect("reference address");
-    assert_eq!(
-        pack_path,
-        packs_dir(&cache_dir).join(format!("{}.ryopack", address.trim_end()))
+    let key = PackKeyService::new(CatalogService, CatalogService.all(), Off).compute_group_key(
+        PackVersion::V1,
+        &build,
+        &group,
     );
-    let frame = read(expected.join("frame.capture")).expect("reference frame");
-    assert_eq!(read(&pack_path).expect("persisted pack"), frame);
-
+    let pack_path = pack_file_path(&cache_dir, key);
+    let frame = check_captured_frame(&cache_dir, &pack_path);
     let second = adapter.load(LoadGroups { groups: &[group] });
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 1_u64);
@@ -844,10 +947,19 @@ fn refused_rules_are_never_cached() {
         !res[0].refused.is_empty(),
         "missing rule text must be refused"
     );
+    let codec = PackFormat::new(CatalogService, Off).program_codec();
+    assert_eq!(
+        codec.encode_programs_payload(&res[0].programs),
+        Err(PackFrameFault::SnapshotRefused)
+    );
     assert!(
         !pack_file_path(
             &cache_dir,
-            PackKeyService::new(CatalogService, Off).compute_group_key(&build, &bad_group)
+            PackKeyService::new(CatalogService, CatalogService.all(), Off).compute_group_key(
+                PackVersion::V1,
+                &build,
+                &bad_group
+            )
         )
         .exists(),
         "refused group must never be written to disk"
@@ -900,7 +1012,11 @@ fn eviction_caps_packs_dir() {
             hosted: &[],
             languages: &languages,
         };
-        let key = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &group);
+        let key = PackKeyService::new(CatalogService, CatalogService.all(), Off).compute_group_key(
+            PackVersion::V1,
+            &build,
+            &group,
+        );
         let _loaded = adapter.load(LoadGroups { groups: &[group] });
         let path = pack_file_path(&cache_dir, key);
         let anchor = *base_time.get_or_insert_with(|| {
@@ -968,7 +1084,11 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         hosted: &[],
         languages: &languages,
     };
-    let key = PackKeyService::new(CatalogService, Off).compute_group_key(&build, &group);
+    let key = PackKeyService::new(CatalogService, CatalogService.all(), Off).compute_group_key(
+        PackVersion::V1,
+        &build,
+        &group,
+    );
     let path = pack_file_path(&cache_dir, key);
 
     let initial = adapter.load(LoadGroups { groups: &[group] });

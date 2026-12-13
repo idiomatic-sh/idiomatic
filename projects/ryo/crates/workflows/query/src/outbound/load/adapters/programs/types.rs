@@ -59,6 +59,10 @@ pub(crate) enum PackDecodeFault {
 /// Why an on-disk `.ryopack` frame was rejected as corrupt, incompatible, or invalid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::outbound::load) enum PackFrameFault {
+    /// One relation ordinal was not representable or did not identify the original relation.
+    InvalidOrdinal,
+    /// A group with refusals cannot be persisted.
+    SnapshotRefused,
     /// File was shorter than the leading checksum.
     TooShort,
     /// Leading `blake3` digest did not match the body bytes.
@@ -77,4 +81,31 @@ pub(in crate::outbound::load) enum PackFrameFault {
     InvalidPayload,
     /// Deserialized snapshot failed domain validation (`restore_programs`).
     InvalidDomain,
+}
+
+/// Primitive wire operations and operator values shared by the three leaf codecs.
+#[derive(Clone, Debug)]
+pub(in crate::outbound::load) struct CodecPrimitives<W, O> {
+    /// Binary representation and checked cursor operations.
+    pub(in crate::outbound::load) wire: W,
+    /// Primitive operator values in the same binary format.
+    pub(in crate::outbound::load) operators: O,
+}
+
+/// Stable version labels shared by compatible roots. A byte-incompatible codec must
+/// choose a distinct label so its files never evict another format at the same key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::outbound::load) struct PackVersion {
+    /// Outer envelope and restoration contract.
+    pub frame: [u8; 5],
+    /// Encoded snapshot layout.
+    pub payload: [u8; 5],
+}
+
+impl PackVersion {
+    /// The original v1 namespace keeps its historical addresses.
+    pub(in crate::outbound::load) const V1: Self = Self {
+        frame: super::constants::PACK_FILE_HEADER,
+        payload: *b"PROG1",
+    };
 }
