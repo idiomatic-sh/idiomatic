@@ -341,9 +341,47 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
     kit.verify_caller().unwrap();
 }
 
+#[test]
+fn kernel_rejects_a_selected_recipe_for_another_operator() {
+    use ops::KernelPrepare as _;
+    let mut work = crate::operations::workload(ops::OperatorName::Rows, 1, Off).unwrap();
+    let prepare = |substitute| {
+        let catalog = ops::OperatorCatalogService::new(ReplacementOperators(Some(substitute)), Off);
+        let compare = ops::CompareService::new(ops::FunctionItems::all(), Off);
+        ops::KernelsService::new(&catalog, compare, Off)
+    };
+    let valid = prepare(ops::OperatorCall::Rows(
+        ops::RowsArguments {
+            columns: vec![],
+            rows: vec![],
+        }
+        .into(),
+    ));
+    let _bound = valid
+        .prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .expect("a selected implementation can delegate a rows recipe");
+    let invalid = prepare(ops::OperatorCall::Base(0_u32.into()));
+    assert!(matches!(
+        invalid.prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary
+        ),
+        Err(ops::OperatorFault::WrongBinding)
+    ));
+}
+
 /// Deliberately different public bindings to detect an internal catalog fallback.
 #[derive(Clone)]
-struct ReplacementOperators;
+struct ReplacementOperators(Option<ops::OperatorCall>);
 
 impl ops::OperatorBindings<ops::OperatorCall> for ReplacementOperators {
     fn sources(&self, call: &ops::OperatorCall) -> ops::StepInputs {
@@ -365,11 +403,12 @@ impl ops::OperatorBindings<ops::OperatorCall> for ReplacementOperators {
         &self,
         call: &ops::OperatorCall,
         inputs: &[&Shape],
-        _: &mut impl ryo_symbols::Intern,
+        symbols: &mut impl ryo_symbols::Intern,
     ) -> Result<ops::PreparedStep, ops::OperatorFault> {
         assert!(matches!(call, ops::OperatorCall::Rows(_)));
         assert_eq!(inputs.len(), 0);
-        Err(ops::OperatorFault::NotRun)
+        let operation = self.0.as_ref().ok_or(ops::OperatorFault::NotRun)?;
+        ops::OperatorItems::all().bind_item(operation, inputs, symbols)
     }
 }
 
@@ -383,7 +422,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         }
         .into(),
     );
-    let catalog = ops::OperatorCatalogService::new(ReplacementOperators, Off);
+    let catalog = ops::OperatorCatalogService::new(ReplacementOperators(None), Off);
     assert_eq!(catalog.inputs(&call), ops::StepInputs(vec![7.into()]));
     assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
 

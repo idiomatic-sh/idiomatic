@@ -328,7 +328,13 @@ where
                 FunctionOperation::Predicate(bind),
                 FunctionKind::Predicate,
             ) => {
-                let comparison = bind(&functions, (*right).into()).expect("valid predicate");
+                let comparison = bind(
+                    &functions,
+                    crate::compare::collections::functions::interface::PredicateInput::Single(
+                        (*right).into(),
+                    ),
+                )
+                .expect("valid predicate");
                 assert!(!accepted.is_empty() && !rejected.is_empty());
                 for (inputs, expected) in [
                     (accepted, PredicateOutcome::Holds),
@@ -343,8 +349,13 @@ where
                     }
                 }
                 if name == Function::Matches {
-                    let error =
-                        bind(&functions, b"[".as_slice().into()).expect_err("unterminated pattern");
+                    let error = bind(
+                        &functions,
+                        crate::compare::collections::functions::interface::PredicateInput::Single(
+                            b"[".as_slice().into(),
+                        ),
+                    )
+                    .expect_err("unterminated pattern");
                     assert!(matches!(
                         error,
                         OperatorFault::InvalidPattern(fault) if fault.pattern.as_ref() == "["

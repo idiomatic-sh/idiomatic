@@ -10,11 +10,19 @@ pub(crate) type WriteText<Owner> = fn(
     &mut crate::compare::types::MadeText,
 ) -> Result<(), OperatorFault>;
 
+/// Borrowed argument of the selected predicate binder.
+pub(crate) enum PredicateInput<'a> {
+    /// A single scalar spelling, including a single glob.
+    Single(ryo_symbols::TextBytes<'a>),
+    /// Alternatives supplied together by a glob-list expression.
+    Alternatives(&'a [crate::compare::types::LiteralText]),
+}
+
 /// The typed capability supplied by a predicate or a text-making function.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum FunctionOperation<Owner> {
     /// Compile the right operand once before testing subjects.
-    Predicate(fn(&Owner, ryo_symbols::TextBytes<'_>) -> Result<BoundComparison, OperatorFault>),
+    Predicate(fn(&Owner, PredicateInput<'_>) -> Result<BoundComparison, OperatorFault>),
     /// Write the evaluated arguments to the worker's scratch buffer.
     MakeText(WriteText<Owner>),
 }
@@ -63,6 +71,14 @@ macro_rules! scalar_operation {
         scalar_operation!(Predicate(|functions, $right| $work));
     };
     (Predicate(|$owner:ident, $right:ident| $work:block)) => {
+        scalar_operation!(Patterns(|$owner, input| {
+            let super::super::interface::PredicateInput::Single($right) = input else {
+                return Err(crate::operator_catalog::errors::OperatorFault::WrongBinding);
+            };
+            $work
+        }));
+    };
+    (Patterns(|$owner:ident, $right:ident| $work:block)) => {
         const KIND: super::super::interface::FunctionKind =
             super::super::interface::FunctionKind::Predicate;
         fn operation<Owner>(&self) -> super::super::interface::FunctionOperation<Owner>
