@@ -7,7 +7,8 @@ use crate::outbound::syntax::types::{SyntaxSource, WalkOptions};
 use ryo_language::{FileTreeWriter, Position};
 
 /// The `ruff_python_parser` syntax adapter.
-pub(super) struct SyntaxRuffPythonParserAdapter<I, W> {
+#[derive(Debug)]
+pub(crate) struct SyntaxRuffPythonParserAdapter<I, W> {
     /// Native parser and tree walk.
     walk: W,
     /// Provider instrumentation.

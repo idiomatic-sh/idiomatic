@@ -10,7 +10,6 @@ pub(crate) fn ruff_python_parser<I>(
     node_fields: impl crate::domain::node_fields::interface::NodeFields + Send + Sync,
     nodes: impl crate::domain::node::interface::NodeTraversal
     + crate::domain::node::interface::NodeIdentity
-    + Clone
     + Send
     + Sync,
 ) -> impl crate::outbound::syntax::interface::SyntaxPort<I>

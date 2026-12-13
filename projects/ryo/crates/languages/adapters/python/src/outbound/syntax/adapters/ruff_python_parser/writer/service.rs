@@ -7,13 +7,14 @@ use super::super::constants::{
 use super::super::constants::{ELSE_WITHOUT_EXCEPT, ELSE_WITHOUT_EXCEPT_CODE};
 use super::super::schemas::{concrete_node_kind, token_kind};
 use super::super::types::{
-    Depth, FieldSlotIndex, FutureAnnotations, OpenWalked, ParserRefusal, Said, Strings, TokenIndex,
-    Walker,
+    Depth, FieldSlotIndex, FutureAnnotations, OpenWalked, ParsedString, ParserRefusal, Said,
+    Strings, TokenIndex, Walker,
 };
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
-use crate::domain::node::interface::NodeTraversal;
-use crate::domain::node::types::{AnnotationSeed, Placed, StringSite, WalkBuffers};
+use crate::domain::model_lexical::types::EmbeddedSite;
+use crate::domain::node::interface::{NodeIdentity, NodeTraversal};
+use crate::domain::node::types::{AnnotationSeed, Placed, StringSite, WalkBuffers, WalkedTree};
 use crate::domain::syntax::constants::{
     MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
     MODULE_FUTURE_ANNOTATIONS_ENABLED,
@@ -28,8 +29,8 @@ use ruff_python_ast::{NodeKind as RuffNode, StmtImportFrom};
 use ruff_python_ast::{StmtTry, token::TokenKind};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ryo_language::{
-    DiagnosticMetadata, DiagnosticPhase, FieldCode, FieldRequest, FileTreeWriter, NameText, Offset,
-    Position, TreeImpact, TreeWrite as _,
+    DiagnosticMetadata, DiagnosticPhase, EmbeddedText, FieldCode, FieldRequest, FileTreeWriter,
+    Flag, NameText, Offset, Position, TreeImpact, TreeWrite as _,
 };
 
 /// The text of the module property that records declaration binding.
@@ -47,8 +48,8 @@ fn declarations_text(
 }
 
 /// The text of the module property that records annotation timing.
-fn annotation_timing(deferred: ryo_language::Flag) -> NameText<'static> {
-    NameText::from(if deferred == ryo_language::Flag::Raised {
+fn annotation_timing(deferred: Flag) -> NameText<'static> {
+    NameText::from(if deferred == Flag::Raised {
         crate::domain::syntax::constants::MODULE_ANNOTATIONS_DEFERRED
     } else {
         crate::domain::syntax::constants::MODULE_ANNOTATIONS_IMMEDIATE
@@ -405,7 +406,7 @@ pub(in super::super) struct ModuleProperties {
     /// Valid annotations directive.
     pub(in super::super) future: FutureAnnotations,
     /// Annotation evaluation mode, accounting for stubs.
-    pub(in super::super) deferred: ryo_language::Flag,
+    pub(in super::super) deferred: Flag,
     /// Binding policy for declarations without values.
     pub(in super::super) declarations: crate::domain::model::types::AnnotatedDeclarations,
     /// Source length in bytes.
@@ -437,9 +438,9 @@ pub(in super::super) trait ModuleWriter<I> {
 /// Configured writer pass of the native Python parser.
 pub(in super::super) struct ModuleWriterService<I, N, T> {
     /// Traversal and field projection shared with embedded expressions.
-    nodes: T,
+    nodes: std::sync::Arc<T>,
     /// Selected field projection.
-    node_fields: std::sync::Arc<N>,
+    node_fields: N,
     /// Measures this pass on the provider's recorder.
     instruments: I,
 }
@@ -447,8 +448,8 @@ pub(in super::super) struct ModuleWriterService<I, N, T> {
 impl<I: ryo_language::Instruments, N, T> ModuleWriterService<I, N, T> {
     /// Bind this pass once for the provider.
     pub(in super::super) const fn new(
-        nodes: T,
-        node_fields: std::sync::Arc<N>,
+        nodes: std::sync::Arc<T>,
+        node_fields: N,
         instruments: I,
     ) -> Self {
         Self {
@@ -485,8 +486,8 @@ impl<
             0_usize
         };
         let mut walker = Walker {
-            node_fields: self.node_fields.as_ref(),
-            nodes: &self.nodes,
+            node_fields: &self.node_fields,
+            nodes: self.nodes.as_ref(),
             builder,
             tokens: parsed.tokens(),
             next: TokenIndex(0),
@@ -532,5 +533,103 @@ impl<
             },
             refused: walker.refused,
         }
+    }
+}
+
+/// Emit one parsed annotation with the host module's field and node projection.
+pub(in super::super) trait SegmentWriter<I> {
+    /// Append one segment with the same projection as the host module.
+    fn write_segment<'p>(
+        &self,
+        builder: &mut FileTreeWriter<'_, I>,
+        tree: &mut WalkedTree<'p>,
+        open_ends: &mut Vec<Offset>,
+        texts: &mut Vec<NameText<'p>>,
+        string: &ParsedString<'p>,
+        emit_fields: FieldRequest,
+    );
+}
+
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node_fields::interface::NodeFields,
+    T: NodeTraversal + NodeIdentity,
+> SegmentWriter<I> for ModuleWriterService<I, N, T>
+{
+    fn write_segment<'p>(
+        &self,
+        builder: &mut FileTreeWriter<'_, I>,
+        tree: &mut WalkedTree<'p>,
+        open_ends: &mut Vec<Offset>,
+        texts: &mut Vec<NameText<'p>>,
+        string: &ParsedString<'p>,
+        emit_fields: FieldRequest,
+    ) {
+        let parsed = &string.parsed;
+        let start_raw = u32::from(string.start);
+        let end_raw = u32::from(string.end);
+        let (from, to) = (
+            usize::try_from(start_raw).unwrap_or(usize::MAX),
+            usize::try_from(end_raw).unwrap_or(usize::MAX),
+        );
+        let written = NameText::from(<&str>::from(string.text).get(from..to).unwrap_or_default());
+        let root = builder.embed(
+            self.nodes.table_id(&tree.segments, string.host),
+            EmbeddedText {
+                text: written,
+                mapping: string.mapping,
+            },
+        );
+        let first = Position::from(u32::try_from(tree.parents.len()).unwrap_or(u32::MAX));
+        // The parentheses and the trivia around the expression are outside it: only the tokens of its range are its own.
+        let tokens = parsed.tokens().in_range(TextRange::new(
+            TextSize::new(start_raw),
+            TextSize::new(end_raw),
+        ));
+        open_ends.clear();
+        let mut walker = Walker {
+            node_fields: &self.node_fields,
+            nodes: self.nodes.as_ref(),
+            builder,
+            tokens,
+            next: TokenIndex(0),
+            written: Offset::from(0),
+            ends: std::mem::take(open_ends),
+            strings: Vec::new(),
+            parsed_tokens: parsed.tokens(),
+            refused: Vec::new(),
+            future_annotations: FutureAnnotations(false),
+            annotations_deferred: Flag::Lowered,
+            declarations: crate::domain::model::types::AnnotatedDeclarations::Unbound,
+            length: Offset::from(end_raw.saturating_sub(start_raw)),
+            parents: std::mem::take(&mut tree.parents),
+            subtree_ends: std::mem::take(&mut tree.ends),
+            open: Vec::with_capacity(16),
+            fields: Vec::with_capacity(if emit_fields == FieldRequest::Wanted {
+                32_usize
+            } else {
+                0_usize
+            }),
+            origin: string.start,
+            host: Some(string.host),
+            // Every string of a type expression stands where the language writes a type.
+            annotating: Depth(1),
+            literals: std::mem::take(&mut tree.strings),
+            imports: std::mem::take(&mut tree.imports),
+            emit_fields,
+        };
+        walker.visit_expr(parsed.expr());
+        *open_ends = walker.ends;
+        tree.parents = walker.parents;
+        tree.ends = walker.subtree_ends;
+        tree.strings = walker.literals;
+        tree.imports = walker.imports;
+        tree.segments.push(EmbeddedSite {
+            host: string.host,
+            first,
+            root: root.0,
+            mapping: string.mapping,
+        });
+        texts.push(string.text);
     }
 }

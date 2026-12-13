@@ -1,6 +1,11 @@
 //! The `ruff_python_parser` adapter of the syntax port: runs the port contract and standard checks.
 
 use crate::domain::extras::types::Extra;
+use crate::domain::labels::types::Field;
+use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
+use crate::domain::node::interface::{NodeIdentity, NodePositions, NodeTraversal};
+use ryo_language::{CellWord, FieldCode, FileId, Position};
+
 use crate::domain::node::types::{ChildField, Placed, WalkBuffers, Walked};
 use crate::domain::node_fields::interface::NodeFields;
 use crate::domain::nodes::types::Node;
@@ -24,6 +29,12 @@ use std::path::Path;
 /// Adapter test question.
 #[derive(Clone, Copy, Debug)]
 enum Ask {
+    /// The selected traversal reaches both the module and nested strings.
+    SelectedTraversal,
+    /// The selected indexer visits nested lexical scopes.
+    SelectedScopes,
+    /// The selected target alone determines named expression validity.
+    SelectedTarget,
     /// The active target controls unsupported syntax in the parser.
     ConfiguredTargets,
     /// Both the module and its embedded annotation use the injected field projection.
@@ -47,6 +58,24 @@ type Failure = ();
 
 /// Adapter-specific syntax cases, including pinned standard verification and negative control.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("one_traversal_writes_the_module_and_nested_annotations"),
+        word: Word::Succeeds,
+        input: || Ask::SelectedTraversal,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("nested_declarations_use_the_selected_scope_index"),
+        word: Word::Succeeds,
+        input: || Ask::SelectedScopes,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("annotation_validation_reuses_the_target_of_the_single_module_parse"),
+        word: Word::Succeeds,
+        input: || Ask::SelectedTarget,
+        expect: Expect::Value(String::new()),
+    },
     Case {
         name: CaseName("module_and_embedded_annotation_use_the_selected_field_projection"),
         word: Word::Succeeds,
@@ -105,6 +134,18 @@ fn subject(ask: Input) -> Value {
     );
     let standard = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standard");
     match ask {
+        Ask::SelectedTraversal => {
+            one_traversal_writes_the_module_and_nested_annotations();
+            String::new()
+        }
+        Ask::SelectedScopes => {
+            nested_declarations_use_the_selected_scope_index();
+            String::new()
+        }
+        Ask::SelectedTarget => {
+            annotation_validation_reuses_the_target_of_the_single_module_parse();
+            String::new()
+        }
         Ask::SelectedProjection => check_selected_projection(),
         Ask::ConfiguredTargets => {
             use super::options::service::ModuleOptions as _;
@@ -287,35 +328,39 @@ impl ryo_language::Instruments for ParseObserver {
     fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
 }
 
-/// Select different annotation semantics per source kind on one adapter.
-struct PerKindOptions(AtomicUsize);
+/// Supplies exactly one target per read while recording options requests.
+struct SelectedOptions {
+    /// Python version under test.
+    target: ruff_python_ast::PythonVersion,
+    /// Number of options requests.
+    calls: AtomicUsize,
+}
 
-impl super::options::service::ModuleOptions for &PerKindOptions {
+impl super::options::service::ModuleOptions for &SelectedOptions {
     fn module_options(&self, kind: PythonSourceKind) -> ruff_python_parser::ParseOptions {
-        use ruff_python_ast::{PySourceType, PythonVersion};
-        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
-        match kind {
-            PythonSourceKind::Python => {
-                ruff_python_parser::ParseOptions::from(PySourceType::Python)
-                    .with_target_version(PythonVersion::PY313)
-            }
-            PythonSourceKind::Stub => ruff_python_parser::ParseOptions::from(PySourceType::Stub)
-                .with_target_version(PythonVersion::PY314),
-        }
+        assert_eq!(kind, PythonSourceKind::Python);
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        ruff_python_parser::ParseOptions::from(ruff_python_ast::PySourceType::Python)
+            .with_target_version(self.target)
     }
 }
 
-#[test]
+/// The selected target alone determines named expression validity.
 fn annotation_validation_reuses_the_target_of_the_single_module_parse() {
+    use ruff_python_ast::PythonVersion;
     use ryo_language::{TreeText as _, finished};
-    let options = PerKindOptions(AtomicUsize::new(0));
-    let adapter = super::composition::with_options(
-        &options,
-        QuietKit,
-        crate::node_fields(QuietKit),
-        NodeService,
-    );
-    for (source_kind, expected) in [(PythonSourceKind::Python, 0), (PythonSourceKind::Stub, 1)] {
+    for (target, expected) in [(PythonVersion::PY313, 0), (PythonVersion::PY314, 1)] {
+        let options = SelectedOptions {
+            target,
+            calls: AtomicUsize::new(0),
+        };
+        let adapter = super::composition::with_options(
+            &options,
+            QuietKit,
+            crate::node_fields(QuietKit),
+            NodeService,
+        );
+
         let mut tree = FileTreeFactory::new(QuietKit).empty();
         let mut builder = writer(
             &mut tree,
@@ -325,7 +370,7 @@ fn annotation_validation_reuses_the_target_of_the_single_module_parse() {
         let _returned = adapter.read(
             SyntaxSource(b"value: (x := int)\n"),
             WalkOptions {
-                source_kind,
+                source_kind: PythonSourceKind::Python,
                 emit_fields: FieldRequest::Wanted,
             },
             &mut builder,
@@ -344,8 +389,8 @@ fn annotation_validation_reuses_the_target_of_the_single_module_parse() {
             messages,
             vec![super::constants::NAMED_EXPRESSION_IN_ANNOTATION_MESSAGE; expected]
         );
+        assert_eq!(options.calls.load(Ordering::Relaxed), 1);
     }
-    assert_eq!(options.0.load(Ordering::Relaxed), 2);
 }
 
 /// Observe the order of scope indexing without changing the index contents.
@@ -388,7 +433,7 @@ impl<S: super::scopes::service::ScopeIndex> super::scopes::service::ScopeIndex f
     }
 }
 
-#[test]
+/// The selected indexer visits nested lexical scopes.
 fn nested_declarations_use_the_selected_scope_index() {
     use super::declaration::service::{DeclarationCheck as _, DeclarationService};
     use super::scopes::service::{ScopeKind, ScopeService};
@@ -410,4 +455,133 @@ fn nested_declarations_use_the_selected_scope_index() {
         diagnostics.first().map(|diagnostic| diagnostic.code),
         Some(super::constants::GLOBAL_PARAMETER)
     );
+}
+
+/// Use a distinctive field for name tokens and record each nested lookup.
+#[derive(Default)]
+struct TraversalProbe {
+    /// Number of module node collections.
+    modules: AtomicUsize,
+    /// Number of expression collections for a further round.
+    expressions: AtomicUsize,
+    /// Mapped host positions.
+    hosts: AtomicUsize,
+    /// Name tokens visited by the shared writer.
+    names: AtomicUsize,
+}
+
+impl NodePositions for &TraversalProbe {
+    fn index_of(&self, position: Position) -> Count {
+        NodeService.index_of(position)
+    }
+    fn field_code(&self, field: Field) -> FieldCode {
+        NodeService.field_code(field)
+    }
+}
+
+impl NodeIdentity for &TraversalProbe {
+    fn table_id(&self, segments: &[EmbeddedSite], place: Position) -> Position {
+        let _previous = self.hosts.fetch_add(1, Ordering::Relaxed);
+        NodeService.table_id(segments, place)
+    }
+    fn place_of_id(&self, tree: TypedTree<'_, '_>, id: Position) -> Option<Position> {
+        NodeService.place_of_id(tree, id)
+    }
+    fn keyed_id(&self, file: FileId, key: CellWord) -> Option<Position> {
+        NodeService.keyed_id(file, key)
+    }
+    fn keyed_place(
+        &self,
+        file: FileId,
+        tree: TypedTree<'_, '_>,
+        key: CellWord,
+    ) -> Option<Position> {
+        NodeService.keyed_place(file, tree, key)
+    }
+}
+
+impl NodeTraversal for &TraversalProbe {
+    fn token_field(
+        &self,
+        parent: AnyNodeRef<'_>,
+        kind: ruff_python_ast::token::TokenKind,
+        named: Token,
+    ) -> Field {
+        if named == Token::Name {
+            let _previous = self.names.fetch_add(1, Ordering::Relaxed);
+            Field::Returns
+        } else {
+            NodeService.token_field(parent, kind, named)
+        }
+    }
+    fn visit_element<'a, V>(
+        &self,
+        visitor: &mut V,
+        element: &'a ruff_python_ast::InterpolatedStringElement,
+    ) where
+        V: ruff_python_ast::visitor::source_order::SourceOrderVisitor<'a>,
+    {
+        NodeService.visit_element(visitor, element);
+    }
+    fn collect_mod_nodes<'t>(
+        &self,
+        module: &'t ruff_python_ast::Mod,
+        nodes: &mut Vec<AnyNodeRef<'t>>,
+    ) {
+        let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
+        NodeService.collect_mod_nodes(module, nodes);
+    }
+    fn collect_expr_nodes<'t>(
+        &self,
+        exprs: &'t [ruff_python_ast::ModExpression],
+        nodes: &mut Vec<AnyNodeRef<'t>>,
+    ) {
+        let _previous = self.expressions.fetch_add(1, Ordering::Relaxed);
+        NodeService.collect_expr_nodes(exprs, nodes);
+    }
+}
+
+/// Each of the module and the two annotation rounds contains a single name.
+fn one_traversal_writes_the_module_and_nested_annotations() {
+    use crate::domain::syntax::{service::kind_bits, types::Kind};
+    use ryo_language::{TreeRead as _, finished};
+    let probe = TraversalProbe::default();
+    let adapter = parser(
+        PythonParserSettings::default(),
+        QuietKit,
+        crate::node_fields(QuietKit),
+        &probe,
+    );
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut builder = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
+    );
+    let mut fields = Vec::new();
+    let _returned = adapter.read(
+        SyntaxSource(b"value: \"list['Nested']\"\n"),
+        WalkOptions {
+            source_kind: PythonSourceKind::Python,
+            emit_fields: FieldRequest::Wanted,
+        },
+        &mut builder,
+        WalkBuffers::default(),
+        &mut |walked, hosts| match walked {
+            Walked::Strings(strings) => hosts.extend(strings.strings.iter().map(|site| site.at)),
+            Walked::Whole(written, _) => {
+                let table = finished(written);
+                fields.extend(
+                    table
+                        .ids_of_kind(kind_bits(Kind::Token(Token::Name)))
+                        .iter()
+                        .map(|id| table.field_of(*id)),
+                );
+            }
+        },
+    );
+    assert_eq!(fields, vec![NodeService.field_code(Field::Returns); 3]);
+    assert_eq!(probe.names.load(Ordering::Relaxed), 3);
+    assert_eq!(probe.modules.load(Ordering::Relaxed), 1);
+    assert_eq!(probe.expressions.load(Ordering::Relaxed), 1);
+    assert_eq!(probe.hosts.load(Ordering::Relaxed), 2);
 }

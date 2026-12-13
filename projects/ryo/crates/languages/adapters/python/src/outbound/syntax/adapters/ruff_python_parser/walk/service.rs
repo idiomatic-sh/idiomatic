@@ -232,7 +232,7 @@ struct ParsedModule {
 }
 
 /// Walk and lend the parsed tree while its source remains live.
-pub(in super::super) trait SyntaxWalk<I: ryo_language::Instruments> {
+pub(crate) trait SyntaxWalk<I: ryo_language::Instruments> {
     /// Walks `input.text` into `builder`'s table, reports diagnostics in order, drops the module's
     /// token stream BEFORE string-annotation embedding and `FileTree` finalization, and lends the
     /// walked AST.
@@ -250,7 +250,7 @@ pub(in super::super) trait SyntaxWalk<I: ryo_language::Instruments> {
 /// Passes bound by the parser composition root.
 pub(in super::super) struct WalkParts<T, O, F, L, D, A, W, E> {
     /// Parser node traversal.
-    pub(in super::super) nodes: T,
+    pub(in super::super) nodes: std::sync::Arc<T>,
     /// Native parser configuration.
     pub(in super::super) options: O,
     /// Module directives.
@@ -262,7 +262,7 @@ pub(in super::super) struct WalkParts<T, O, F, L, D, A, W, E> {
     /// Annotation diagnostics.
     pub(in super::super) annotations: A,
     /// Source-order tree emitter.
-    pub(in super::super) writer: W,
+    pub(in super::super) writer: std::sync::Arc<W>,
     /// String annotation expansion.
     pub(in super::super) embedded: E,
 }

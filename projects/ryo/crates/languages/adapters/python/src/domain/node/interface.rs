@@ -17,7 +17,7 @@ use ryo_language::{
 /// The `node` concept interface.
 pub(crate) trait Node:
     NodeIdentity
-    + NodePositions
+    + NodeTraversal
     + IndexNodes
     + NodeRows
     + NodeWords
