@@ -1,0 +1,115 @@
+"""Run uv run --with tree-sitter==0.27.0 --with tree-sitter-rust==0.24.2 test_surface.py."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+import surface
+
+
+class SurfaceTests(unittest.TestCase):
+    def test_visibility(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lib.rs").write_text("""
+                pub mod x;
+                mod hidden {
+                    pub mod api {pub struct A; pub enum B {} pub(crate) type Local = ();}
+                    pub struct Concealed;
+                    #[macro_export] macro_rules! demo {() => {}}
+                }
+                pub use hidden::api::{self as facade, A};
+                pub use x::types::*;
+                #[cfg(test)] pub mod missing;
+                #[cfg(all(test, unix))] pub mod helper;
+                #[cfg(all(any(unix, windows), test))] pub mod support;
+                #[cfg(any(test, feature = "extra"))] pub fn feature_entry() {}
+                pub(crate) fn helper(){}
+            """)
+            (root / "x.rs").write_text(
+                "pub mod types; pub mod service {pub fn make(){}}"
+            )
+            (root / "x").mkdir()
+            (root / "x/types.rs").write_text("""
+                pub struct C;
+                pub use crate::hidden::api::B as Alias;
+                impl C {pub fn new()->Self {C}}
+            """)
+            before, dropped = surface.scan("domain", root)
+            self.assertEqual(
+                dict(before), {"type": 3, "mod": 4, "fn": 2, "use": 5, "macro": 1}
+            )
+            self.assertEqual(dict(dropped), {"type": 2, "mod": 2, "fn": 2, "use": 5})
+
+    def test_forwarded_private_implementation_loses_its_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lib.rs").write_text("mod resources; pub use resources::query;")
+            (root / "resources.rs").write_text("pub mod query;")
+            (root / "resources").mkdir()
+            (root / "resources/query.rs").write_text(
+                "mod composition { pub struct Concrete; } pub use composition::Concrete;"
+            )
+            before, dropped = surface.scan("sdk", root)
+            self.assertEqual(before["use"], 2)
+            self.assertEqual(dropped["use"], 1)
+            self.assertEqual(dropped["type"], 1)
+
+    def test_roles_and_restricted_declarations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "crates/providers/example").mkdir(parents=True)
+            (root / "crates/tool").mkdir()
+            (root / "tastemaker.toml").write_text("""
+                [[specs]]
+                spec = "idiomatic.ryo/language-crate"
+                include = ["crates/providers/{lang}"]
+            """)
+            self.assertEqual(
+                surface.placements(root / "crates"), {"providers/example": "language"}
+            )
+        self.assertFalse(surface.admits("domain", ("x", "types"), "mod", True))
+        self.assertFalse(surface.admits("cli", ("resources", "Alias"), "type", True))
+
+    def test_policy(self):
+        cases = [
+            ("sdk", "resources::query::Thing", "use", True),
+            ("sdk", "resources::query::service", "mod", False),
+            ("sdk", "resources::query::Hidden", "type", False),
+            ("sdk", "resources::query::validate", "mod", True),
+            ("cli", "resources::query", "mod", False),
+            ("cli", "resources::run", "fn", True),
+            ("cli", "output", "mod", False),
+            ("domain-adapter", "composition::create", "fn", True),
+            ("domain-adapter", "composition::Store", "type", False),
+            ("domain-adapter", "scan::Execute", "trait", False),
+            ("workflow", "inbound::Hidden", "type", False),
+            ("language", "parse", "fn", False),
+            ("language", "register", "fn", True),
+            ("language", "GoPoint", "use", False),
+            ("language", "settings::types::Setting", "type", True),
+            (
+                "workflow",
+                "inbound::use_cases::rows::interface::Read",
+                "trait",
+                True,
+            ),
+            (
+                "workflow",
+                "inbound::use_cases::rows::service::Read",
+                "type",
+                False,
+            ),
+            ("workflow", "outbound::read::interface::Read", "trait", False),
+            ("domain-adapter", "scan::concepts::read::interface::Read", "trait", False),
+            ("domain-adapter", "scan::types::Read", "type", True),
+        ]
+        for crate, key, kind, expected in cases:
+            with self.subTest(crate=crate, key=key):
+                self.assertEqual(
+                    surface.admits(crate, tuple(key.split("::")), kind), expected
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

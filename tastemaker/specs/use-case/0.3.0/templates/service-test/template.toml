@@ -1,0 +1,48 @@
+description = "Exercise the use case’s service through its application contract."
+why = "Check the transformation and its refusal separately from the workflow’s publication policy."
+content = '''
+//! Check `{{ part }}` with the caller’s operation types.
+{% if scaffold | default(false) %}
+use super::service::{{ part | pascal }}Service;
+use crate::application::{{ part }}::{
+    errors::{{ part | pascal }}Error,
+    interface::{{ part | pascal }}ServicePort,
+    types::{{ part | pascal }}Request,
+};
+
+#[test]
+fn trims_the_input_and_refuses_blank_text() {
+    let service = {{ part | pascal }}Service::new(instrumentation::Off);
+    let report = service.{{ part }}({{ part | pascal }}Request { text: "  café  ".to_owned() })
+        .expect("non-empty input");
+    assert_eq!(report.normalized, "café");
+    assert!(matches!(
+        service.{{ part }}({{ part | pascal }}Request { text: "  ".to_owned() }),
+        Err({{ part | pascal }}Error::Empty)
+    ));
+}
+{%- endif %}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The use case name." }
+
+[given]
+file = 'service_test.rs'
+params = { part = 'greet' }
+
+[[scenarios]]
+id = 'focused-proof'
+scenario = 'The service test exercises a refusal through the operation contract.'
+given.files.'service_test.rs' = '''
+#[test]
+fn blank_name() {
+    let service = GreetService::new(instrumentation::Off);
+    assert!(matches!(service.greet(GreetRequest { text: " ".to_owned() }), Err(GreetError::Empty)));
+}
+'''
+
+[[scenarios]]
+id = 'missing-test'
+scenario = 'A placed service test cannot disappear.'
+then.findings = [{ rule = '#count', path = '.' }]

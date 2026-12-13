@@ -1,0 +1,27 @@
+## 0.3.0
+
+Scaffold the public request, report and error beside the inbound trait.
+Use the declaring crate's contract for an external implementation.
+
+The sample service trims text and rejects blank input. Supply the application
+service port and the outbound publication port in their own modules. The use
+case maps their requests, results and errors at the boundary. Its tests verify
+the published text, absence of publication on refusal and publication failures.
+
+## 0.2.3
+
+Bind collaborators at construction and implement the consumer's inbound contract.
+
+# use-case 0.2.2
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+# use-case 0.2.1
+
+- Admit an injected service and its environment beside a use case. Keep unowned data and exposed helpers out of service modules.
+
+# use-case 0.2.0
+
+- Plain `#[test]` functions (drops `CASES`/`Word` test-table rules and `src/cases.rs` dependency).
+- Static generic DI (`*Env`, `*UseCase`, `*Port`, `Instruments`, and `domain-libraries`) admitted first-class in `use-case-ports`.
+- Makes BDD acceptance files optional (`count = { min = 0 }`) so single-use-case cores choose plain tests or Cucumber cleanly.

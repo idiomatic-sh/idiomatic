@@ -14,6 +14,12 @@ Apply the dependency inversion principle (DIP) at every behavior boundary. Call 
 - Name inbound contracts `*UseCase`, outbound contracts `*OutboundPort`, internal behavior (including callbacks) `*ServicePort`, and collection contracts `*Item`. Each `service.rs`, including nested concepts, defines a `*Service`. Outbound implementations end in `*Adapter`. Generated items follow the same contracts.
 - Keep pure helpers private. They cannot choose dependencies or bypass contracts. Data and declarations stay passive.
 
+## Minimize the public surface
+
+Expose the inbound trait, its request, report and typed failures, plus narrow construction. Flat domains expose immediate concept contracts. A domain adapter supplies an implementation through its consumer's contract. Keep nested services, storage and outbound types private, including through aliases, generic arguments, re-exports and error variants.
+
+Borrow call data or move buffers. Prefer producing the public result directly. Translate failures once and preserve categories, spans and source context. Check compiled API reachability and a real external caller. Compare allocation and timing at both the public entry and the inner replay.
+
 ## Wire at the edge
 
 Each CLI or SDK composition root selects implementations, settings, lifetimes and instruments in `composition.rs`. Keep handlers thin. Workflows coordinate injected ports.
@@ -21,6 +27,10 @@ Each CLI or SDK composition root selects implementations, settings, lifetimes an
 Use dependency injection (DI) through constructors or typed parts. Store collaborators privately. Operations use `self` and take only call data. Never resolve dependencies through globals or service locators. Require the selected kit, even `Off`, through nested components or their bound workers. Never substitute a default, `None` or a fresh recorder.
 
 Bind readers, writers, visitors and factories when building the worker or session. Keep reusable scratch on its owner. Pass only runtime values to operations. Never hide a dependency inside a request. Test the shared rule once per structural pattern and let Tastemaker discover instances.
+
+## Prove a swap
+
+Change one binding at the edge. Run the same production entry on a small fixed workload and a one-file edit. Verify the chosen component ran, compare exact results and spans to an independent expectation, and measure time and allocations. Switching implementations or observers must leave consumers and the workload unchanged. Keep the oracle in the harness.
 
 ## Keep one owner
 

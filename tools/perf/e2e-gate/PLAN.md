@@ -6,7 +6,29 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
-**Active work is the full Ryo Tastemaker cleanup. Profiling and optimization are paused.**
+**Active work is the TM release and boundary design. Ryo migration, profiling and optimization are paused.**
+
+### Public contract checkpoint
+
+- **Published** — [78cb72a76](https://github.com/idiomatic-sh/idiomatic/commit/78cb72a76) is the unchanged Rust snapshot for both scans. Its earlier migration reduced 5,699 findings to 5,398. The two outstanding component replay placement findings cleared. This does not establish runtime correctness. Follow-up replay checks at `1eb1a5059` remain separate from this comparison.
+- **TM release** — [0.1.5 release CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49123757094) failed. The pinned Serde version is yanked and the released Ryo SDK dependency chain shares that pin. The Windows path fix in [#811](https://github.com/idiomatic-sh/idiomatic/pull/811) passed [PR CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49137376693). Windows release jobs remain unverified. Only an isolated local 0.1.5 build is installed for validation. The shared project pin remains 0.1.4. A separate legacy SDK publication needs approval.
+- **Local draft** — The [boundary inventory](boundaries/README.md) covers all 44 spec names and 24 library crates. On the same source, TM went from **5,398 to 6,302 findings** across 1,178 paths. The new surface rule added 676, type ownership added 225 and changed templates added six. The three superseded findings required a public service or rejected the new composition file. Suppressions stayed at 97. The projection closes current routes to 1,858 of 2,594 explicit declarations and 1,927 of 2,079 forwarding bindings. Actual reduction requires compiler verification after relocation.
+- **Verified locally** — Fresh validation passed all 357 Ryo and 299 repository definition versions. Repository root check passed. Six CLI scaffold replay tests, six generated behavior tests against supplied application and outbound contracts, and four source inventory tests passed. Claude Opus passed the follow-up review of the boundary changes. The repeated product scan had the same finding counts by path, rule and message. These results are distinct from the failing product check. No new Ryo implementation edits are part of this draft.
+- **Next** — Complete release recovery, replace name-based construction permissions and prove generated compositions. Restore the compiled SDK gate disabled by missing package metadata in [#121](https://github.com/idiomatic-sh/idiomatic/pull/121). Its direct audit identified 172 references to review. Repair documentation errors affecting four of 24 library builds and compare compiled surfaces. Recount against the unchanged snapshot after any policy change. Publish a ready PR with Opus and remote CI evidence before treating the assets as complete.
+
+### Acceptance test for a swappable component
+
+Build the production graph twice with one different binding at the CLI or SDK root. Use the same tiny local corpus for both full runs and the same edit for both incremental runs. Exercise the real production entry. A sentinel must show the intended implementation ran at the nested call and no fallback ran. Compare exact findings, spans and errors against independent expected answers. Change only the observer binding and verify the results stay identical. Record wall time, CPU, allocations and peak memory with instrument overhead reported separately. A local run should need no caller edits or per-component harness fork. The giant repository matrix remains the final performance gate.
+
+### Remaining enforcement gaps
+
+1. Discover roles from actual spec placements and implemented traits. Require every production behavior to have a role. Close paths through aliases, generic wrappers, callbacks, configuration in requests and undeclared module files.
+2. Limit construction authority to selected edge roots and bound factories. File names alone grant too much permission. Resolve constructor calls, struct literals and alternate creation paths, including newly named constructors.
+3. Prove collaborators reach real operations. Check root-selected fakes and instrument identities through nested calls. Verify worker state reuse and isolation between workers. Constructor argument reads alone do not guarantee propagation.
+4. Check compiled public signatures, dependency direction and negative external consumers. Include hidden items, errors, aliases, bounds, macros, feature variants and trait implementations. A missing package or skipped check must fail for a product with an SDK.
+5. Exercise omissions and wrong wiring through shared contract and replay checks. Require matching evidence for the tested revision locally and in CI. A declaration or a passing ruleset validation alone cannot establish coverage.
+
+### Migration and performance order
 
 1. Fix DI and dependency inversion findings across every crate. Preserve existing test, replay and CI checks. The coordinator must record the integrated commit and a successful full `tm --root projects/ryo --json check` with **zero findings** here before resuming profiler work. A clean delta, passing rule definitions and a clean individual crate are intermediate checks only.
 2. After that gate passes, finish whole-program profiling and replay verification. Confirm root-selected instruments reach nested components. Verify timing, heap attribution, observer overhead and output equivalence.

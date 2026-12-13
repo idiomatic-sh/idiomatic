@@ -196,12 +196,16 @@ specs = [{{ alias = "subject", spec = "idiomatic.arch/use-case", include = ["src
         );
         let args = ["scaffold", "subject", "--at", "src/inbound/use_cases/greet"];
         run(Command::new(tastemaker).args(args), directory);
-        assert_eq!(
-            directory
-                .join("src/inbound/use_cases/greet/interface.rs")
-                .is_file(),
-            !implemented
-        );
+        for file in ["interface.rs", "types.rs", "errors.rs"] {
+            assert_eq!(
+                directory
+                    .join("src/inbound/use_cases/greet")
+                    .join(file)
+                    .is_file(),
+                !implemented,
+                "{file} must be present only on the contract owner"
+            );
+        }
     }
 }
 
@@ -269,12 +273,12 @@ specs = [{{ spec = "idiomatic.ryo/{spec}", include = ["model"], params = {{ adap
         );
         assert!(!library.contains("mod decoy;"), "{spec} {library}");
         let module = std::fs::read_to_string(source.join("prism.rs")).expect("concept module");
-        for role in ["interface", "service"] {
+        for (role, visibility) in [("interface", "pub"), ("service", "pub(crate)")] {
             assert!(source.join(format!("prism/{role}.rs")).is_file());
             assert!(
                 module
                     .lines()
-                    .any(|line| line == format!("pub mod {role};")),
+                    .any(|line| line == format!("{visibility} mod {role};")),
                 "{spec} {module}"
             );
         }
@@ -282,8 +286,9 @@ specs = [{{ spec = "idiomatic.ryo/{spec}", include = ["model"], params = {{ adap
         scaffold("concept-module", "concept=decoy");
         let partial = std::fs::read_to_string(source.join("decoy.rs")).expect("partial module");
         assert!(partial.contains("pub mod interface;"), "{spec} {partial}");
+        assert!(!partial.contains("mod errors;"), "{spec} {partial}");
         assert!(!partial.contains("mod service;"), "{spec} {partial}");
-        assert!(!partial.contains("mod types;"), "{spec} {partial}");
+        assert!(partial.contains("pub mod types;"), "{spec} {partial}");
         assert_eq!(
             std::fs::read_to_string(source.join("lib.rs")).expect("existing root"),
             library
