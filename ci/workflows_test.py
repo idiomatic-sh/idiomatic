@@ -429,8 +429,8 @@ def test_check_yml_is_a_five_job_fast_product_scoped_gate() -> None:
     go_steps = [step for step in linux_steps if step.get("uses", "").startswith("actions/setup-go@")]
     assert len(node_steps) == 1 and node_steps[0].get("if") == "matrix.product == 'tastemaker'"
     assert len(go_steps) == 1 and go_steps[0].get("if") == "matrix.product == 'tastemaker'"
-    linux_runs = [step.get("run", "") for step in linux_steps if "run" in step]
-    assert "uv run --script tools/install.py --profile pr-rust --no-build" in linux_runs
+    install_step = next(step for step in linux_steps if step.get("run") == "uv run --script tools/install.py --profile pr-rust --no-build")
+    assert install_step["env"]["PRODUCT"] == "${{ matrix.product }}"
     expected_check_run = (
         'asymptote check --format github --root "projects/$PRODUCT" --groups '
         "${{ github.event_name == 'pull_request' && 'pr --diff \"origin/${BASE_REF:-main}\"' || 'lint,clippy,pr-main' }}"
@@ -502,6 +502,8 @@ def test_product_scoped_pr_selection() -> None:
     assert changed("tools/perf/e2e-gate/runner/src/main.rs") == ChangesPlan(products=("ryo",), skips=())
     assert changed("tools/perf/e2e-gate/boundaries/consumer.py") == ryo_plan
     assert changed("tools/perf/e2e-gate/boundaries/test_consumer.py") == ryo_plan
+    assert changed("tools/perf/e2e-gate/boundaries/signatures.py") == ryo_plan
+    assert changed("tools/perf/e2e-gate/boundaries/test_signatures.py") == ryo_plan
     # README-only or skill-only PR runs ZERO products and skips check-linux.
     assert changed("README.md", "LICENSE") == ChangesPlan(products=(), skips=("check-linux",))
     assert changed(".agents/skills/asymptote/SKILL.md") == ChangesPlan(products=(), skips=("check-linux",))
@@ -722,10 +724,12 @@ def test_ryo_ownership_contracts_and_bench_tool() -> None:
             "uv", "run", "--no-project", "--with-requirements", f"{boundaries}/test_consumer.py",
             "--with-requirements", f"{boundaries}/consumer.py",
             "python", "../../ci/scripts/checks/junit_run.py", "pytest", "-q", "-p", "no:cacheprovider",
-            f"{boundaries}/test_consumer.py", f"{boundaries}/test_surface.py",
+            f"{boundaries}/test_consumer.py", f"{boundaries}/test_surface.py", f"{boundaries}/test_signatures.py",
         ],
         "boundary-consumer": ["uv", "run", f"{boundaries}/consumer.py", "."],
         "boundary-consumer-all-features": ["uv", "run", f"{boundaries}/consumer.py", ".", "--all-features"],
+        "boundary-signatures": ["uv", "run", f"{boundaries}/signatures.py", "."],
+        "boundary-signatures-all-features": ["uv", "run", f"{boundaries}/signatures.py", ".", "--all-features"],
     }
     for product in PRODUCTS:
         product_tools = {t["id"]: t for t in tomllib.loads(read(ROOT / f"projects/{product}/asymptote.toml"))["tools"]}

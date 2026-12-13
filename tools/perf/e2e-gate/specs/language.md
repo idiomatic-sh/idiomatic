@@ -68,3 +68,10 @@ The three targets call the same `support::run` dispatcher. TM requires `tests/su
 ## Production comparison
 
 At [30edccd56](https://github.com/idiomatic-sh/idiomatic/commit/30edccd56), `asymptote check --tool test-language/json` passed on the current JSON provider. The full TM scan showed 92 findings under JSON including 60 declaration mismatches. The current walk interface passes the writer, scratch and visitor on each call. The scaffold binds these when constructing a worker, then calls `walk(&mut self, request)`. The production contract, providers and their callers need to change together. The existing provider tests cannot verify that future contract.
+
+
+## Worker construction proof
+
+An isolated caller exercised both generated routes with proposed interfaces and a stand-in parser. The trial filled 58 slots across 20 generated modules and left unrelated provider modules out of the build. Each route created two workers. The caller checked distinct writers and visitors, instrument selection, supplied dictionaries, visit refusal and scratch reuse after refusal. Swapping visitors failed both routes. Disabling scratch reset failed both. Restoring the generated wiring passed again.
+
+The dependency interface must guarantee a visitor compatible with every worker the factory constructs. The trial used a generic implementation of `ParsedVisitServicePort<W>` for the supplied visitor. Removing that guarantee failed compilation. Constraining only the factory left both entry points unable to construct it. The complete provider, real parser and production link macro remain unverified.

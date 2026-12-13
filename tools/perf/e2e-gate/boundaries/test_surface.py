@@ -74,6 +74,9 @@ class SurfaceTests(unittest.TestCase):
     def test_policy(self):
         cases = [
             ("sdk", "resources::query::Thing", "use", True),
+            ("sdk", "client::Internal", "type", False),
+            ("sdk", "resources::sales::pay::connections::Store", "type", False),
+            ("sdk", "resources::sales::pay::types::Receipt", "type", True),
             ("sdk", "resources::query::service", "mod", False),
             ("sdk", "resources::query::Hidden", "type", False),
             ("sdk", "resources::query::validate", "mod", True),

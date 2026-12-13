@@ -263,7 +263,7 @@ def dylint_version(root: Path = ROOT) -> str:
 
 
 def nightly(root: Path = ROOT) -> str:
-    """The nightly toolchain that writes rustdoc's JSON for the `sdk-api` tool and runs the doctests of `test-doc`."""
+    """The pinned toolchain for compiled signature checks, SDK rustdoc JSON and nightly doctests."""
     return tomllib.loads((root / "projects/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
 
 
@@ -740,7 +740,7 @@ def main(argv: list[str]) -> int:
             sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
         install_gh_extensions(installed_gh_extensions())
 
-    if profile.nightly:
+    if profile.nightly or (args.profile == "pr-rust" and os.environ.get("PRODUCT") == "ryo"):
         toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
         wanted = nightly()
         if not toolchains.count(wanted):

@@ -5,8 +5,9 @@
 """Check which proposed private paths actually import from a separate Rust crate.
 
 Run uv run consumer.py <product root> [--all-features]. Exit 1 for a confirmed
-forbidden import. Build, discovery and probe failures are errors, never evidence
-of privacy. This checks named routes, not methods, inferred types or impls.
+forbidden import or missing publication. Build, discovery and probe failures
+are errors, never evidence of privacy. Rust verifies imports. Source
+declarations identify operations.
 """
 
 import argparse
@@ -20,9 +21,11 @@ from pathlib import Path
 import surface
 
 
-def routes(role, source):
+def routes(role, source, *, publications=None):
     """Walk modules by their external names, including re-exported modules."""
-    definitions, exports, restricted = surface.inventory(source)
+    definitions, exports, restricted = surface.inventory(
+        source, observe=publications.observe if publications else None
+    )
     children = defaultdict(list)
     for key, (kind, public) in definitions.items():
         if public and kind != "macro":
@@ -39,6 +42,8 @@ def routes(role, source):
             origin = definitions.get(target)
             if kind == "use" and origin is not None:
                 allowed &= surface.admits(role, target, origin[0], target in restricted)
+            if publications and allowed and origin is not None:
+                publications.origins["::".join(name)] = (target, origin[0])
             yield "::".join(name), allowed
             if origin and origin[0] == "mod":
                 yield from visit(target, name, ancestors | {module}, allowed)
@@ -49,6 +54,131 @@ def routes(role, source):
             raise ValueError(f"ambiguous external path: {path}")
         result[path] = allowed
     return result
+
+
+class Publications:
+    """Join required caller roles to admitted, rustc-confirmed external names."""
+
+    def __init__(self):
+        self.origins = {}
+        self.methods = defaultdict(set)
+        self.constructors = set()
+
+    def observe(self, module, node):
+        if node.type == "function_item" and module == ("composition",):
+            result = node.child_by_field_name("return_type")
+            if result is not None and result.type not in {"unit_type", "never_type"}:
+                self.constructors.add(module + (surface.name(node),))
+            return
+        if node.type == "trait_item":
+            owner = module + (surface.name(node),)
+        elif node.type == "impl_item" and not node.child_by_field_name("trait"):
+            ty = node.child_by_field_name("type")
+            if ty.type == "generic_type":
+                ty = ty.child_by_field_name("type")
+            if ty.type != "type_identifier":
+                return
+            owner = module + (ty.text.decode(),)
+        else:
+            return
+        for method, _ in surface.items(node.child_by_field_name("body")):
+            if method.type not in {"function_item", "function_signature_item"}:
+                continue
+            if node.type == "impl_item" and method.named_children[0].text != b"pub":
+                continue
+            params = method.child_by_field_name("parameters")
+            receiver = any(
+                arg.type == "self_parameter" for arg in params.named_children
+            )
+            self.methods[owner].add((surface.name(method), receiver))
+
+    def missing(self, role, source, actual):
+        public = {self.origins[path] for path in actual if path in self.origins}
+
+        def owns(directory, module):
+            return (directory / f"{module}.rs").is_file() or (
+                directory / module / "mod.rs"
+            ).is_file()
+
+        def published(module, kind):
+            return {key for key, k in public if k == kind and key[:-1] == module}
+
+        def has_operation(owner):
+            return any(receiver for _, receiver in self.methods[owner])
+
+        def contract(module):
+            return any(has_operation(key) for key in published(module, "trait"))
+
+        if role in {"workflow", "domain-adapter"} and not (
+            self.constructors & published(("composition",), "fn")
+        ):
+            yield "public construction function in composition"
+        if role == "domain":
+            concepts = {
+                key[0] for key, kind in public if kind == "mod" and len(key) == 1
+            }
+            # Private concepts can implement helpers without publishing a contract.
+            behavioral = {
+                name
+                for name in concepts
+                if any(owns(source / name, part) for part in ("service", "interface"))
+            }
+            for name in sorted(behavioral):
+                if not contract((name, "interface")):
+                    yield f"callable immediate concept interface for {name}"
+            if not behavioral and not any(
+                published((name, part), "type")
+                for name in concepts
+                for part in ("types", "errors", "schema")
+            ):
+                yield "public concept data or callable interface"
+        elif role == "workflow":
+            # Discover owned use cases even when a parent module was made private.
+            cases = source / "inbound/use_cases"
+            owned = {case.name for case in cases.glob("*") if owns(case, "interface")}
+            if not owned:
+                yield "callable inbound use case"
+            for name in sorted(owned):
+                base = ("inbound", "use_cases", name)
+                if not contract(base + ("interface",)):
+                    yield f"callable inbound interface for {name}"
+                for part in ("types", "errors"):
+                    if not published(base + (part,), "type"):
+                        yield f"public {part} for {name}"
+        elif role == "language":
+            for operation in ("linked", "register"):
+                if (operation,) not in published((), "fn"):
+                    yield f"public {operation} function"
+        elif role == "cli":
+            fns = published(("resources",), "fn")
+            if ("resources", "command") not in fns:
+                yield "public command tree function"
+            if ("resources", "run") not in fns and not any(
+                {("new", False), ("run", True)} <= self.methods[key]
+                for key in published(("resources",), "type")
+            ):
+                yield "public command runner"
+        elif role == "sdk":
+            entries = sorted(
+                directory
+                for directory in source.glob("resources/*/*")
+                if owns(directory, "entry")
+            )
+            if not entries:
+                yield "callable SDK entry"
+            for directory in entries:
+                verb = directory.relative_to(source).parts
+                entry = verb + ("entry",)
+                functions = published(entry, "fn")
+                handles = published(entry, "type") | published(
+                    verb + ("types",), "type"
+                )
+                if not functions and not any(
+                    has_operation(module + key[-1:])
+                    for key in handles
+                    for module in (entry, verb + ("types",))
+                ):
+                    yield f"callable resource entry for {'::'.join(verb[1:])}"
 
 
 def libraries(root, packages):
@@ -182,18 +312,23 @@ def main():
     artifacts, deps = build(root, members, args.all_features)
     failures = 0
     for package, (crate, role) in sorted(members.items()):
-        candidates = routes(role, root / "crates" / crate / "src")
+        source = root / "crates" / crate / "src"
+        publications = Publications()
+        candidates = routes(role, source, publications=publications)
         actual = accessible(root, artifacts[package], deps, candidates)
         violations = sorted(p for p in actual if not candidates[p])
+        missing = list(publications.missing(role, source, actual))
         print(
-            f"{role}\t{crate}\t{len(candidates)}\t{len(actual)}\t{len(violations)}",
+            f"{role}\t{crate}\t{len(candidates)}\t{len(actual)}\t{len(violations)}\t{len(missing)}",
             file=sys.stderr,
         )
         for path in violations:
             print(f"{crate}\t{path}")
-        failures += len(violations)
+        for obligation in missing:
+            print(f"{crate}\tmissing {obligation}")
+        failures += len(violations) + len(missing)
     print(
-        f"Checked {len(members)} Rust libraries, found {failures} import paths outside their contracts.",
+        f"Checked {len(members)} Rust libraries, found {failures} public contract violations.",
         file=sys.stderr,
     )
     return int(bool(failures))

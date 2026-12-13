@@ -82,7 +82,7 @@ def items(body):
             attrs = []
 
 
-def inventory(root):
+def inventory(root, *, observe=None):
     definitions = {}
     exports = {}
     globs = []
@@ -94,6 +94,8 @@ def inventory(root):
             if body.has_error:
                 raise ValueError(path)
         for node, attrs in items(body):
+            if observe is not None:
+                observe(mod, node)
             if node.type == "macro_definition" and "#[macro_export]" in attrs:
                 definitions[(name(node), "!")] = ("macro", True)
             if node.type not in KINDS and node.type != "use_declaration":
@@ -197,8 +199,11 @@ def admits(role, key, kind, restricted=False):
     if role == "sdk":
         if len(key) == 1:
             return kind == "use" or (kind == "mod" and key[0] == "resources")
-        if key[0] != "resources" or len(key) > 4:
-            return True
+        if key[0] != "resources":
+            return False
+        if len(key) > 4:
+            # A named facade may export an entry or its data from a private module.
+            return key[3] in {"entry", "types", "errors", "schemas"}
         return kind == "use" or (
             len(key) <= 3
             and kind == "mod"

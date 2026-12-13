@@ -38,6 +38,169 @@ class ConsumerTests(unittest.TestCase):
             capture_output=True,
         )
 
+    def publication_gaps(self, role, code, files=None):
+        for path, content in (files or {}).items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        self.compile(code)
+        inventory = consumer.Publications()
+        routes = consumer.routes(role, self.root, publications=inventory)
+        actual = consumer.accessible(self.root, self.lib, [], routes)
+        return list(inventory.missing(role, self.root, actual))
+
+    def test_contracts_in_directory_modules(self):
+        self.assertEqual(
+            self.publication_gaps(
+                "domain",
+                "pub mod stock;",
+                {
+                    "stock/mod.rs": "mod service; pub mod types;",
+                    "stock/service/mod.rs": "",
+                    "stock/types.rs": "pub struct Item;",
+                },
+            ),
+            ["callable immediate concept interface for stock"],
+        )
+
+    def test_empty_library_cannot_satisfy_a_role(self):
+        self.compile("pub(crate) fn internal() {}")
+        for role in ("domain", "domain-adapter", "workflow", "sdk", "language", "cli"):
+            with self.subTest(role=role):
+                self.assertTrue(
+                    list(consumer.Publications().missing(role, self.root, set()))
+                )
+
+    def test_data_only_and_behavioral_domains(self):
+        files = {
+            "color.rs": "pub mod types;",
+            "color/types.rs": "pub struct Sample<'a>(pub &'a str);",
+        }
+        self.assertFalse(self.publication_gaps("domain", "pub mod color;", files))
+        files.update(
+            {
+                "color.rs": "pub mod types; pub mod interface;",
+                "color/interface.rs": "pub trait Mix { fn mix(&self); }",
+            }
+        )
+        self.assertFalse(self.publication_gaps("domain", "pub mod color;", files))
+        files["color/interface.rs"] = "pub trait Mix { #[cfg(test)] fn mix(&self); }"
+        self.assertTrue(self.publication_gaps("domain", "pub mod color;", files))
+        self.assertTrue(self.publication_gaps("domain", "mod color;"))
+
+    def source_gaps(self, role, files):
+        for path, content in files.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        inventory = consumer.Publications()
+        routes = consumer.routes(role, self.root, publications=inventory)
+        return list(inventory.missing(role, self.root, routes))
+
+    def test_domain_checks_each_public_contract_only(self):
+        files = {
+            "lib.rs": "pub mod paint; pub mod draw; mod helper;",
+            "paint.rs": "pub mod interface;",
+            "paint/interface.rs": "pub trait Paint { fn paint(&self); }",
+            "helper.rs": "mod service;",
+            "helper/service.rs": "fn private() {}",
+            "draw.rs": "mod service;",
+            "draw/service.rs": "pub struct Brush;",
+        }
+        gap = ["callable immediate concept interface for draw"]
+        self.assertEqual(self.source_gaps("domain", files), gap)
+        files["draw.rs"] += "pub mod interface;"
+        files["draw/interface.rs"] = "pub trait Draw { fn new() -> Self; }"
+        self.assertEqual(self.source_gaps("domain", files), gap)
+        files["draw/interface.rs"] = "pub trait Draw { fn sketch(&self); }"
+        self.assertFalse(self.source_gaps("domain", files))
+
+    def test_sdk_handle_operations_in_entry_or_types(self):
+        files = {
+            "lib.rs": "pub mod resources;",
+            "resources.rs": "pub mod maps;",
+            "resources/maps.rs": "mod draw; pub use draw::types::Pen;",
+            "resources/maps/draw.rs": "pub(crate) mod types; mod entry;",
+            "resources/maps/draw/types.rs": "pub struct Pen;",
+            "resources/maps/draw/entry.rs": "use super::types::Pen;",
+        }
+        self.assertTrue(self.source_gaps("sdk", files))
+        for module in ("types", "entry"):
+            path = f"resources/maps/draw/{module}.rs"
+            change = {path: files[path] + "impl Pen { pub fn ink(&self) {} }"}
+            self.assertFalse(self.source_gaps("sdk", files | change))
+
+    def test_adapter_publishes_construction(self):
+        files = {"composition.rs": "pub fn open() -> impl Iterator<Item=u8> { 0..1 }"}
+        self.assertFalse(
+            self.publication_gaps("domain-adapter", "pub mod composition;", files)
+        )
+        files["composition.rs"] = "pub struct Open; pub fn clear() {}"
+        self.assertTrue(
+            self.publication_gaps("domain-adapter", "pub mod composition;", files)
+        )
+
+    def test_workflow_keeps_the_owned_contract_and_publication(self):
+        root = "pub mod composition; pub mod inbound;"
+        op = "inbound/use_cases/render/"
+        files = {
+            "composition.rs": "pub fn create() -> impl Iterator<Item=u8> { 0..1 }",
+            "inbound.rs": "pub mod use_cases;",
+            "inbound/use_cases.rs": "pub mod render;",
+            "inbound/use_cases/render.rs": "pub mod interface; pub mod types; pub mod errors;",
+            op
+            + "interface.rs": "pub trait Render { fn render(&self, s: &str) -> usize; }",
+            op + "types.rs": "pub struct Input<'a>(pub &'a str);",
+            op + "errors.rs": "pub enum Problem { Invalid }",
+        }
+        self.assertFalse(self.publication_gaps("workflow", root, files))
+        for part in ("errors", "types", "interface"):
+            with self.subTest(part=part):
+                edited = files | {op + part + ".rs": ""}
+                self.assertEqual(
+                    len(self.publication_gaps("workflow", root, edited)), 1
+                )
+
+    def test_language_needs_both_public_entry_points(self):
+        code = "pub fn linked() {} pub fn register() {}"
+        self.assertFalse(self.publication_gaps("language", code))
+        self.assertEqual(
+            self.publication_gaps(
+                "language", "pub fn linked() {} pub struct register;"
+            ),
+            ["public register function"],
+        )
+
+    def test_sdk_follows_exported_entry_functions_and_handles(self):
+        root = "mod resources; pub use resources::maps as atlas;"
+        files = {
+            "resources.rs": "pub mod maps;",
+            "resources/maps.rs": "mod draw; pub use draw::entry::paint;",
+            "resources/maps/draw.rs": "pub(crate) mod entry;",
+            "resources/maps/draw/entry.rs": "pub fn paint() {}",
+        }
+        self.assertFalse(self.publication_gaps("sdk", root, files))
+        files["resources/maps.rs"] = "mod draw; pub use draw::entry::Pen;"
+        files["resources/maps/draw/entry.rs"] = (
+            "pub struct Pen; impl Pen { pub fn draw(&self) {} }"
+        )
+        self.assertFalse(self.publication_gaps("sdk", root, files))
+        files["resources/maps/draw/entry.rs"] = (
+            "pub struct Pen; impl Pen { fn draw(&self) {} }"
+        )
+        self.assertTrue(self.publication_gaps("sdk", root, files))
+        files["resources/maps.rs"] = "mod draw;"
+        self.assertTrue(self.publication_gaps("sdk", root, files))
+
+    def test_cli_needs_a_command_tree_and_runner(self):
+        root = "pub mod resources;"
+        tree = "pub fn command() {}"
+        runner = "pub struct Shell; impl Shell { pub fn new() -> Self { Self } pub fn run(&self) {} }"
+        for code in (tree + runner, tree + "pub fn run() {}"):
+            self.assertFalse(self.publication_gaps("cli", root, {"resources.rs": code}))
+        for code in (tree, runner):
+            self.assertTrue(self.publication_gaps("cli", root, {"resources.rs": code}))
+
     def test_external_consumer_distinguishes_private_and_forwarded_names(self):
         rows = self.root / "rows"
         rows.mkdir()

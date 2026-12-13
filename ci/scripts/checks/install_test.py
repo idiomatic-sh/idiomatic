@@ -353,6 +353,31 @@ def test_profiles_install_only_their_declared_subsets() -> None:
         {"idiomatic-sh-asymptote", "idiomatic-sh-tastemaker", "cargo-nextest", "cargo-deny", "cargo-machete", "clippy-sarif"}
     )
     assert not pr_rust.archives and not pr_rust.python_tools and not pr_rust.node_tools and not pr_rust.gh_extensions and not pr_rust.nightly
+    assert install.PROFILES["full"].nightly
+
+
+@pytest.mark.parametrize("product, installed", [("ryo", False), ("ryo", True), ("tastemaker", False), ("asymptote", False), ("", False)])
+def test_pr_rust_installs_the_pinned_nightly_only_for_ryo(product, installed, tmp_path, monkeypatch) -> None:
+    pin = tomllib.loads((ROOT / "projects/ryo/Cargo.toml").read_text())["workspace"]["metadata"]["api"]["nightly"]
+    monkeypatch.setenv("PRODUCT", product)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path))
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(install, "selected_crates", lambda profile: [])
+    monkeypatch.setattr(install, "host_target", lambda: "x86_64-unknown-linux-gnu")
+    calls = []
+
+    def run(argv, capture=False):
+        calls.append(argv)
+        listing = f"{pin}-x86_64-unknown-linux-gnu\n" if installed else "stable-x86_64-unknown-linux-gnu\n"
+        return subprocess.CompletedProcess(argv, 0, listing, "")
+
+    monkeypatch.setattr(install, "run", run)
+    assert install.main(["--profile", "pr-rust", "--no-build"]) == 0
+    expected = [["rustup", "toolchain", "list"]] if product == "ryo" else []
+    if product == "ryo" and not installed:
+        expected.append(["rustup", "toolchain", "install", pin, "--profile", "minimal"])
+    assert calls == expected
 
 
 def test_no_build_bans_compiling_from_tree_and_fails_fast_without_release(tmp_path, monkeypatch) -> None:

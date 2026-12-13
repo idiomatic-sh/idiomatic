@@ -334,7 +334,7 @@ timeout-seconds = 7200
 [[tools]]
 id = "boundary-tests"
 groups = ["pr", "pr-test", "pr-main", "check"]
-run = ["uv", "run", "--no-project", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/consumer.py", "python", "../../ci/scripts/checks/junit_run.py", "pytest", "-q", "-p", "no:cacheprovider", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "../../tools/perf/e2e-gate/boundaries/test_surface.py"]
+run = ["uv", "run", "--no-project", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "--with-requirements", "../../tools/perf/e2e-gate/boundaries/consumer.py", "python", "../../ci/scripts/checks/junit_run.py", "pytest", "-q", "-p", "no:cacheprovider", "../../tools/perf/e2e-gate/boundaries/test_consumer.py", "../../tools/perf/e2e-gate/boundaries/test_surface.py", "../../tools/perf/e2e-gate/boundaries/test_signatures.py"]
 output = "junit"
 timeout-seconds = 300
 
@@ -348,4 +348,16 @@ timeout-seconds = 3600
 id = "boundary-consumer-all-features"
 groups = ["pr", "pr-test", "pr-main", "check"]
 run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/consumer.py", ".", "--all-features"]
+timeout-seconds = 3600
+
+[[tools]]
+id = "boundary-signatures"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/signatures.py", "."]
+timeout-seconds = 3600
+
+[[tools]]
+id = "boundary-signatures-all-features"
+groups = ["pr", "pr-test", "pr-main", "check"]
+run = ["uv", "run", "../../tools/perf/e2e-gate/boundaries/signatures.py", ".", "--all-features"]
 timeout-seconds = 3600
