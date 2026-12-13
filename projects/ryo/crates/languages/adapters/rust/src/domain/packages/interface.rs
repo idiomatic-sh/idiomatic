@@ -82,9 +82,6 @@ pub(crate) trait ReadPackages {
         targets: Self::Targets,
         dependencies: Self::Dependencies,
     ) -> Self;
-    /// Where the outputs of the workspace in `directory` go, relative to the root when they go inside it: where the nearest configuration
-    /// that names a directory for them says, else `target` in the workspace's directory.
-    fn output_of(&self, looking: &mut Looking, directory: &RepoPath) -> Option<RepoPath>;
     /// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
     ///
     /// # Errors
@@ -97,16 +94,6 @@ pub(crate) trait ReadPackages {
         candidate: &RepoPath,
         manifest: &Manifest,
     ) -> Result<RepoPath, PackagesError>;
-    /// Records targets, library, membership, and dependencies for one workspace `member`.
-    fn record_member(
-        &self,
-        looking: &mut Looking,
-        root: &RepoPath,
-        root_directory: &RepoPath,
-        root_manifest: &Manifest,
-        member: &RepoPath,
-        packages: &mut super::types::Packages,
-    );
     /// Select supplied Cargo manifests in the caller's order.
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath>;
 

@@ -12,7 +12,7 @@ use super::constants::{
 
 use crate::domain::paths::types::Entry;
 use crate::domain::paths::types::EntryKind;
-use crate::domain::paths::types::EntryName;
+
 use crate::domain::paths::types::RepoPath;
 use crate::domain::paths::types::Section;
 use crate::domain::paths::types::{Asked, Relative};
@@ -41,99 +41,6 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
     fn new(paths: P) -> Self {
         Self { paths }
     }
-    /// Whether the pass was told that `source` holds the file `file`.
-    fn in_source(
-        &self,
-        entries: &mut Asked<RepoPath, Vec<Entry>>,
-        source: &RepoPath,
-        file: &EntryName,
-    ) -> SourcePresence {
-        if self
-            .paths
-            .told(entries, source, Vec::new)
-            .iter()
-            .any(|each| each.name == *file && each.kind == EntryKind::File)
-        {
-            SourcePresence::Present
-        } else {
-            SourcePresence::Missing
-        }
-    }
-
-    /// The targets Cargo finds by their place in a directory of the package: `<sub>/*.rs` and `<sub>/*/main.rs`, by name.
-    fn inferred(
-        &self,
-        directory: &RepoPath,
-        sub: &[Relative],
-        entries: &mut Asked<RepoPath, Vec<Entry>>,
-    ) -> BTreeMap<TargetName, RepoPath> {
-        let mut folder = directory.clone();
-        for part in sub {
-            let Some(next) = self.paths.join(&folder, part) else {
-                return BTreeMap::new();
-            };
-            folder = next;
-        }
-        self.paths
-            .told(entries, &folder, Vec::new)
-            .into_iter()
-            .filter(|entry| !entry.name.starts_with(HIDDEN))
-            .filter_map(|Entry { name, kind }| {
-                if kind == EntryKind::Directory {
-                    let inside = self.paths.written(&folder, &Relative(name.0.clone()));
-                    self.paths
-                        .told(entries, &inside, Vec::new)
-                        .iter()
-                        .any(|each| &*each.name == MAIN && each.kind == EntryKind::File)
-                        .then(|| {
-                            (
-                                TargetName(name.0.clone()),
-                                self.paths.written(&inside, &Relative(MAIN.into())),
-                            )
-                        })
-                } else {
-                    name.strip_suffix(EXTENSION).map(|stem| {
-                        (
-                            TargetName(stem.into()),
-                            self.paths.written(&folder, &Relative(name.0.clone())),
-                        )
-                    })
-                }
-            })
-            .collect()
-    }
-
-    /// The source files of the targets of one kind: the ones declared, then the ones found, unless the package leaves them out.
-    fn of_kind(
-        &self,
-        directory: &RepoPath,
-        declared: &[TargetSection],
-        found: &BTreeMap<TargetName, RepoPath>,
-        default_name: &PackageName,
-        discovery: Discovery,
-    ) -> BTreeSet<RepoPath> {
-        let named: BTreeSet<TargetName> = declared
-            .iter()
-            .map(|each| target_name(each, default_name))
-            .collect();
-        let mut paths: BTreeSet<RepoPath> = declared
-            .iter()
-            .filter_map(|each| match &each.path {
-                Section::Present(path) => self.paths.join(directory, &Relative(path.0.clone())),
-                Section::Absent => found.get(&target_name(each, default_name)).cloned(),
-            })
-            .collect();
-        if discovery == Discovery::Automatic {
-            paths.extend(
-                found
-                    .iter()
-                    .filter(|(name, _)| !named.contains(*name))
-                    .map(|(_, path)| path.clone()),
-            );
-        }
-        paths
-    }
-
     fn library_of(
         &self,
         directory: &RepoPath,
@@ -152,7 +59,7 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
         match &manifest.lib {
             Section::Present(_) => Some(self.paths.written(&source, &Relative(LIBRARY.into()))),
             Section::Absent => (package.autolib == Discovery::Automatic
-                && self.in_source(entries, &source, &EntryName(LIBRARY.into()))
+                && in_source(&self.paths.told(entries, &source, Vec::new), LIBRARY)
                     == SourcePresence::Present)
                 .then(|| self.paths.written(&source, &Relative(LIBRARY.into()))),
         }
@@ -179,51 +86,96 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
         package: &PackageSection,
         entries: &mut Asked<RepoPath, Vec<Entry>>,
     ) -> BTreeSet<RepoPath> {
+        // Infer targets in a subdirectory using Cargo's file and main.rs conventions.
+        let inferred = |sub: &[Relative],
+                        directories: &mut Asked<RepoPath, Vec<Entry>>|
+         -> BTreeMap<TargetName, RepoPath> {
+            let Some(folder) = sub
+                .iter()
+                .try_fold(directory.clone(), |at, part| self.paths.join(&at, part))
+            else {
+                return BTreeMap::new();
+            };
+            self.paths
+                .told(directories, &folder, Vec::new)
+                .into_iter()
+                .filter(|entry| !entry.name.starts_with(HIDDEN))
+                .filter_map(|Entry { name, kind }| {
+                    if kind == EntryKind::Directory {
+                        let inside = self.paths.written(&folder, &Relative(name.0.clone()));
+                        self.paths
+                            .told(directories, &inside, Vec::new)
+                            .iter()
+                            .any(|each| &*each.name == MAIN && each.kind == EntryKind::File)
+                            .then(|| {
+                                (
+                                    TargetName(name.0.clone()),
+                                    self.paths.written(&inside, &Relative(MAIN.into())),
+                                )
+                            })
+                    } else {
+                        name.strip_suffix(EXTENSION).map(|stem| {
+                            (
+                                TargetName(stem.into()),
+                                self.paths.written(&folder, &Relative(name.0.clone())),
+                            )
+                        })
+                    }
+                })
+                .collect()
+        };
+        // A named declaration takes precedence over any automatically discovered target.
+        let of_kind = |declared: &[TargetSection],
+                       found: &BTreeMap<TargetName, RepoPath>,
+                       discovery: Discovery|
+         -> BTreeSet<RepoPath> {
+            let default_name = &package.name;
+            let mut named = BTreeSet::new();
+            let mut paths = BTreeSet::new();
+            for each in declared {
+                let name = target_name(each, default_name);
+                paths.extend(match &each.path {
+                    Section::Present(path) => self.paths.join(directory, &Relative(path.0.clone())),
+                    Section::Absent => found.get(&name).cloned(),
+                });
+                named.extend([name]);
+            }
+            if discovery == Discovery::Automatic {
+                paths.extend(
+                    found
+                        .iter()
+                        .filter(|(name, _)| !named.contains(*name))
+                        .map(|(_, path)| path.clone()),
+                );
+            }
+            paths
+        };
         let mut targets = BTreeSet::new();
         // The library.
         targets.extend(self.library_of(directory, manifest, package, &mut *entries));
         // The binaries: `src/main.rs` is the one named for the package.
-        let mut bins = self.inferred(
-            directory,
+        let mut bins = inferred(
             &[Relative(SOURCE.into()), Relative(BIN.into())],
             &mut *entries,
         );
         if let Some(source) = self.paths.join(directory, &Relative(SOURCE.into()))
-            && self.in_source(entries, &source, &EntryName(MAIN.into())) == SourcePresence::Present
+            && in_source(&self.paths.told(entries, &source, Vec::new), MAIN)
+                == SourcePresence::Present
         {
             bins.extend([(
                 TargetName(package.name.0.clone()),
                 self.paths.written(&source, &Relative(MAIN.into())),
             )]);
         }
-        targets.extend(self.of_kind(
-            directory,
-            &manifest.bins,
-            &bins,
-            &package.name,
-            package.autobins,
-        ));
-        targets.extend(self.of_kind(
-            directory,
-            &manifest.examples,
-            &self.inferred(directory, &[Relative(EXAMPLES.into())], &mut *entries),
-            &package.name,
-            package.autoexamples,
-        ));
-        targets.extend(self.of_kind(
-            directory,
-            &manifest.tests,
-            &self.inferred(directory, &[Relative(TESTS.into())], &mut *entries),
-            &package.name,
-            package.autotests,
-        ));
-        targets.extend(self.of_kind(
-            directory,
-            &manifest.benches,
-            &self.inferred(directory, &[Relative(BENCHES.into())], &mut *entries),
-            &package.name,
-            package.autobenches,
-        ));
+        targets.extend(of_kind(&manifest.bins, &bins, package.autobins));
+        for (sub, declared, discovery) in [
+            (EXAMPLES, &manifest.examples, package.autoexamples),
+            (TESTS, &manifest.tests, package.autotests),
+            (BENCHES, &manifest.benches, package.autobenches),
+        ] {
+            let found = inferred(&[Relative(sub.into())], entries);
+            targets.extend(of_kind(declared, &found, discovery));
+        }
         // The build script.
         match &package.build {
             Build::Disabled => {}
@@ -231,11 +183,8 @@ impl<P: Paths> super::interface::DiscoverTargets for TargetDiscovery<P> {
                 targets.extend(self.paths.join(directory, &Relative(path.0.clone())));
             }
             Build::Found => {
-                if self
-                    .paths
-                    .told(entries, directory, Vec::new)
-                    .iter()
-                    .any(|each| &*each.name == BUILD && each.kind == EntryKind::File)
+                if in_source(&self.paths.told(entries, directory, Vec::new), BUILD)
+                    == SourcePresence::Present
                 {
                     targets.extend([self.paths.written(directory, &Relative(BUILD.into()))]);
                 }
@@ -304,5 +253,17 @@ fn target_name(each: &TargetSection, default_name: &PackageName) -> TargetName {
     match &each.name {
         Section::Present(name) => name.clone(),
         Section::Absent => TargetName(default_name.0.clone()),
+    }
+}
+
+/// Whether a directory listing contains this source file.
+fn in_source(entries: &[Entry], file: &str) -> SourcePresence {
+    if entries
+        .iter()
+        .any(|each| &*each.name == file && each.kind == EntryKind::File)
+    {
+        SourcePresence::Present
+    } else {
+        SourcePresence::Missing
     }
 }
