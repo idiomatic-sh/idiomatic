@@ -187,3 +187,21 @@ fn an_embedded_source_is_found_in_logarithmic_comparisons() {
         "embedded source lookups stay logarithmic"
     );
 }
+
+/// Supplies a token even for a tree with no direct token children.
+struct SelectedTokens;
+
+impl super::interface::FirstTokens for SelectedTokens {
+    fn first_token_text(&self, _: &Elements, _: Position) -> FirstToken {
+        FirstToken::Text(ryo_relations::Symbol::from(73_u32))
+    }
+}
+
+#[test]
+fn token_reads_use_the_selected_lookup_even_for_an_empty_tree() {
+    let tokens = super::service::FirstTokenService::new(SelectedTokens, instrumentation::Off);
+    assert_eq!(
+        tokens.first_token_text(&Elements::default(), Position::from(0_u32)),
+        FirstToken::Text(ryo_relations::Symbol::from(73_u32))
+    );
+}

@@ -78,3 +78,36 @@ fn replacing_a_note_preserves_earlier_notes_and_the_unassigned_gap() {
         "an indexed write must not append listed words"
     );
 }
+
+/// Stores the note on the next symbol to distinguish this policy from the default.
+struct ShiftedNotes;
+
+impl super::interface::Notes for ShiftedNotes {
+    fn has_noted_words(&self, symbols: &Symbols) -> Noted {
+        NotesService.has_noted_words(symbols)
+    }
+    fn note_of(&self, symbols: &Symbols, name: Symbol) -> NameNote {
+        NotesService.note_of(symbols, name)
+    }
+    fn note_word(&self, symbols: &mut Symbols, word: CellWord) {
+        NotesService.note_word(symbols, word);
+    }
+    fn set_note(&self, symbols: &mut Symbols, name: Symbol, value: NameNote) {
+        NotesService.set_note(symbols, Symbol::from(u32::from(name) + 1), value);
+    }
+}
+
+#[test]
+fn assignment_uses_the_selected_note_destination() {
+    let mut symbols = Symbols::default();
+    let notes = super::service::NoteAssignmentService::new(ShiftedNotes, instrumentation::Off);
+    notes.set_note(&mut symbols, Symbol::from(1_u32), NameNote::from(41_u32));
+    assert_eq!(
+        u32::from(NotesService.note_of(&symbols, Symbol::from(1_u32))),
+        0
+    );
+    assert_eq!(
+        u32::from(NotesService.note_of(&symbols, Symbol::from(2_u32))),
+        41
+    );
+}

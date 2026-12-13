@@ -117,3 +117,29 @@ fn each_step_kind_has_its_catalog_word() {
         "step kinds should match catalog spellings"
     );
 }
+
+/// Uses different words for edges and steps to catch crossed dispatch.
+struct SelectedWords;
+
+impl super::interface::Flow for SelectedWords {
+    fn flow_edge_word(&self, _: FlowEdgeKind) -> ryo_table::NameText<'static> {
+        ryo_table::NameText::from("selected-edge")
+    }
+
+    fn flow_step_word(&self, _: FlowStepKind) -> ryo_table::NameText<'static> {
+        ryo_table::NameText::from("selected-step")
+    }
+}
+
+#[test]
+fn both_catalog_words_come_from_the_selected_vocabulary() {
+    let words = super::service::FlowWordsService::new(SelectedWords, instrumentation::Off);
+    assert_eq!(
+        words.flow_edge_word(FlowEdgeKind::Normal),
+        ryo_table::NameText::from("selected-edge")
+    );
+    assert_eq!(
+        words.flow_step_word(FlowStepKind::Statement),
+        ryo_table::NameText::from("selected-step")
+    );
+}

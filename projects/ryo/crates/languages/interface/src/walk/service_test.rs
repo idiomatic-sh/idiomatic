@@ -434,24 +434,22 @@ fn link_macro_and_unavailable_capability_constant() {
 struct CountingDiagnostics;
 
 crate::fills! {
-    CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk<Off>) |file,words,rows,kit| {
-        use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
-        crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit.clone())
-            .write_diagnostics(file.tree,file.file,words,rows);
+    CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk<Off>)
+    readers(diagnostics: crate::author::concepts::diagnostics::interface::DiagnosticRows) |file,words,rows| {
+        diagnostics.write_diagnostics(file.tree,file.file,words,rows);
     }
 }
 
-struct MethodDiagnostics {
+struct MethodDiagnostics<D> {
     instruments: NestedFillProbe,
+    diagnostics: D,
 }
 
-impl MethodDiagnostics {
+impl<D: crate::author::concepts::diagnostics::interface::DiagnosticRows> MethodDiagnostics<D> {
     crate::fills! {
-        method MethodDiagnostics, kit;
+        method MethodDiagnostics => view;
         fn fill(file: &mut CountingState<'_,Off>, words: &mut Dictionary<Off>, rows: &mut impl Rows<SyntaxErrorRow>) {
-            use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
-            crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit.clone())
-                .write_diagnostics(file.tree, file.file, words, rows);
+            view.diagnostics.write_diagnostics(file.tree, file.file, words, rows);
         }
     }
 }
@@ -490,7 +488,8 @@ impl Instruments for NestedFillProbe {
 }
 
 #[test]
-fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
+fn diagnostic_filler_shares_the_selected_worker_with_the_nested_batch() {
+    use crate::author::concepts::diagnostics::service::DiagnosticRowsService;
     let kit = NestedFillProbe {
         events: Arc::default(),
         expected: instrumentation::PointName::from(concat!(
@@ -509,8 +508,12 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     };
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
-    let answer = crate::FillService::new(crate::CatalogService, kit.clone())
-        .filled::<CountingDiagnostics>(&mut file, &mut words, &Demand::Exists, &mut rows);
+    let answer = crate::FillService::with_readers(
+        crate::CatalogService,
+        kit.clone(),
+        DiagnosticRowsService::new(kit.clone()),
+    )
+    .filled::<CountingDiagnostics>(&mut file, &mut words, &Demand::Exists, &mut rows);
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
     assert_eq!(
         kit.events.load(Ordering::SeqCst),
@@ -528,6 +531,7 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     let mut method_rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
     MethodDiagnostics {
         instruments: method_kit.clone(),
+        diagnostics: DiagnosticRowsService::new(method_kit.clone()),
     }
     .fill(&mut file, &mut words, &mut method_rows);
     assert_eq!(

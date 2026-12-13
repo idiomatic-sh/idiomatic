@@ -217,3 +217,30 @@ fn local_spelling_collision_cases_and_cross_place_resolution() {
         "set CROSS_PLACE resolves derived symbol in across pool"
     );
 }
+
+/// Returns a reserved fixture ID instead of interning the staged spelling.
+struct SelectedCompletion;
+
+impl super::interface::NameCompletion for SelectedCompletion {
+    fn end_name(
+        &self,
+        _: &mut Symbols,
+        _: ByteSlice<'_>,
+        _: super::types::NameStart,
+    ) -> ryo_relations::Symbol {
+        ryo_relations::Symbol::from(73_u32)
+    }
+}
+
+#[test]
+fn completion_returns_the_selected_policy_symbol() {
+    let mut symbols = Symbols::default();
+    let start = NamesService.begin_name(&symbols);
+    NamesService.push_text(&mut symbols, NameText::from("staged"));
+    let names =
+        super::service::NameCompletionService::new(SelectedCompletion, instrumentation::Off);
+    assert_eq!(
+        names.end_name(&mut symbols, ByteSlice::from(&b""[..]), start),
+        ryo_relations::Symbol::from(73_u32)
+    );
+}

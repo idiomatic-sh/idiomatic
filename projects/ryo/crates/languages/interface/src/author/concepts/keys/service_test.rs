@@ -330,7 +330,7 @@ fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
     assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
 
-/// A policy that refuses the second position after accepting the suffix.
+/// A policy that refuses position zero after accepting the suffix.
 struct RefuseFirst;
 
 impl super::interface::Keys for RefuseFirst {
