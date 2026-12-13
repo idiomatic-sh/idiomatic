@@ -24,13 +24,17 @@ use ryo_tree::Presence;
 #[test]
 fn pushdown_cut_filters_is_noop_on_file_local_query() {
     let pack = single_pack("local-only", ALPHA_ROOT_QUERY);
-    let mut expanded = ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off)
-        .expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let mut expanded = ExpansionService::new(
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        Off,
+    )
+    .expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     let mut emit = expanded.rules[0].emit.clone();
     let log = TestEventLog::default();
     let owner = CutFilters::new(log.clone());
@@ -264,15 +268,17 @@ let joined = select l.id, l.file, l.span, l.kind, r.path from nodes as l join mo
 let only_roots = select id, file, span, path from joined where kind = \"alpha-root\";
 emit only_roots subject \"file\" key(\"span\");";
     let fp_pack = single_pack("probe-filtered", filtered_probe_q);
-    let mut fp_expanded =
-        ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off).expand(
-            ExpandRequest {
-                pack: &fp_pack,
-                hosted: &[],
-                declared: &[],
-                bound_observations: &[],
-            },
-        );
+    let mut fp_expanded = ExpansionService::new(
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        Off,
+    )
+    .expand(ExpandRequest {
+        pack: &fp_pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     PassesService::new(Off).mark(&mut fp_expanded.steps);
     assert!(
         calls(&fp_expanded.steps).iter().any(|call| matches!(

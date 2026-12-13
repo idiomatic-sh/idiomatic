@@ -37,7 +37,16 @@ fn build_binder<I>(kit: I) -> BindService<BenchBindEnv<I>>
 where
     I: Instruments,
 {
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    );
     BindService::<BenchBindEnv<I>>::new(
         build_lower(),
         prepare,

@@ -20,11 +20,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
     >;
     assert_ne!(
         std::any::type_name_of_val(&|run: &mut Eval<'_>, node, step, sources| {
-            crate::kernels::service::KernelsService::new(
-                crate::compare::service::CompareService::new(Off),
-                Off,
-            )
-            .union_many(run, node, step, sources)
+            crate::test_worker::kernels(Off).union_many(run, node, step, sources)
         }),
         ""
     );
@@ -35,11 +31,7 @@ fn runs_ordered_and_set_kernels_end_to_end() {
               args,
               left: &crate::test_tables::TestReader<'_>,
               right: &crate::test_tables::TestReader<'_>| {
-                crate::kernels::service::KernelsService::new(
-                    crate::compare::service::CompareService::new(Off),
-                    Off,
-                )
-                .finish_antijoin(run, node, args, left, right, None)
+                crate::test_worker::kernels(Off).finish_antijoin(run, node, args, left, right, None)
             }
         ),
         ""

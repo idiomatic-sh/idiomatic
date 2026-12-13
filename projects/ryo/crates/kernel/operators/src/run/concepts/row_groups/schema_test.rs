@@ -110,12 +110,13 @@ fn word_keys() -> Result<(), OperatorFault> {
         Box::new(one()),
         Box::new(one()),
     );
-    let raised = crate::compare::service::ScalarFunctions::new(Off).projected_pure(
-        &equal,
-        &[vec![extended.column(0.into())]],
-        &[0.into()],
-        &mut worker.context,
-    )?;
+    let raised = crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
+        .projected_pure(
+            &equal,
+            &[vec![extended.column(0.into())]],
+            &[0.into()],
+            &mut worker.context,
+        )?;
     crate::cases::check(
         KEYS,
         "a_raised_flag_is_the_word_one",

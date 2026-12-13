@@ -497,13 +497,17 @@ impl BindEnv for RealPrepareEnv {
 fn real_lower() -> LowerService<TestEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: ryo_plan::passes::service::PassesService::new(Off),
         partition: ryo_plan::partition::service::PartitionService::new(Off),
@@ -519,7 +523,16 @@ fn real_load_svc(kit: EventKit) -> LoadService<RealPrepareEnv> {
             Off,
         ),
         real_lower(),
-        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), kit),
+        PrepareService::new(
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
+            kit,
+        ),
         TermsService,
         DictionaryFactory::new(Off),
         Off,
@@ -705,7 +718,16 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
     let binder = BindService::<RealPrepareEnv>::new(
         real_lower(),
-        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+        PrepareService::new(
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
+            Off,
+        ),
         CatalogService,
         DictionaryFactory::new(Off),
         Off,

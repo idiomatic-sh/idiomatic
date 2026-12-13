@@ -4,7 +4,7 @@
 /// The catalog and evaluator own the concrete kernel operations. Implementors provide the public call.
 ///
 /// ```compile_fail,E0603
-/// use ryo_operators::operator_catalog::service::shape_of;
+/// use ryo_operators::operator_catalog::collections::operators::interface::OperatorShape;
 /// ```
 ///
 /// ```compile_fail,E0603

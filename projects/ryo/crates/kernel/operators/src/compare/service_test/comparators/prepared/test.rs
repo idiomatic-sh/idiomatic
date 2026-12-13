@@ -200,7 +200,7 @@ fn separate_requests_have_separate_patterns_and_verdict_storage() {
 fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
     use crate::compare::service::{CompareService, holds};
     use crate::{Compare as _, PredicateOutcome};
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let star = compare
         .bind(Function::GlobAny, b"*".as_slice().into())
         .unwrap();

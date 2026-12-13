@@ -19,7 +19,7 @@ fn mark_axes_marks_ancestor_axis_when_related_is_unused() {
                  let kept = select id, file, span from rel;\n\
                  emit kept subject \"file\" key(\"span\");";
     let pack = single_pack("r0", query);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let mut expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

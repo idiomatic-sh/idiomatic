@@ -33,7 +33,7 @@ impl<I: Instruments> ReplayCase<I> for OperationShapesReplay<I> {
     where
         Self::Prepared: 'a,
     {
-        let catalog = OperatorCatalogService::new(Off);
+        let catalog = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
         let found = actual
             .into_iter()
             .map(|result| {

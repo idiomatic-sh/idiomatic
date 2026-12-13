@@ -22,6 +22,7 @@ use super::super::interface::FunctionsItem;
 use crate::compare::types::{BoundComparison, BoundPredicate, NumericValue};
 
 /// The scalar implementation registered for this function.
+#[derive(Clone, Debug)]
 pub(crate) struct NumericGreaterOrEqualItem;
 impl FunctionsItem for NumericGreaterOrEqualItem {
     const NAME: crate::compare::types::Function =

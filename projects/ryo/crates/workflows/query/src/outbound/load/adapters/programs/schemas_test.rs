@@ -112,8 +112,8 @@ fn sample_programs() -> Programs {
         Off,
     );
     let parse = ParseService::new(syntax, Off);
-    let compare = CompareService::new(Off);
-    let operators = OperatorCatalogService::new(Off);
+    let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let lower = LowerService::<SchemaTestEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
@@ -124,7 +124,16 @@ fn sample_programs() -> Programs {
         partition: PartitionService::new(Off),
         instruments: Off,
     });
-    let prepare = PrepareService::new(KernelsService::new(compare, Off), Off);
+    let prepare = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            compare,
+            Off,
+        ),
+        Off,
+    );
     let loader = LoadService::<SchemaLoadEnv>::new(
         parse,
         lower,

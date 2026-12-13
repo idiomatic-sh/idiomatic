@@ -59,19 +59,31 @@ impl LowerEnv for SpreadLowerEnv {
     type Instruments = InnerOff;
 }
 
+/// Use the replay's chosen scalar and operator collections for each worker.
+fn build_spread_kernels() -> KernelsService<CompareService<InnerOff>, InnerOff> {
+    let functions = ryo_operators::FunctionItems::all();
+    let compare = CompareService::new(functions.clone(), InnerOff);
+    KernelsService::new(
+        ryo_operators::OperatorItems::all(),
+        functions,
+        compare,
+        InnerOff,
+    )
+}
+
 /// Builds the concrete [`LowerService`] used to construct the spread replay fixtures.
 fn build_spread_lower() -> LowerService<SpreadLowerEnv> {
     LowerService::<SpreadLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(InnerOff),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(InnerOff),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             InnerOff,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(InnerOff),
+            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
         typing: ryo_plan::TypingService::new(
@@ -95,7 +107,8 @@ fn file_package_name() -> RelationName {
 fn build_replay_spread_programs() -> Programs {
     let lower = build_spread_lower();
     let prepare = PrepareService::new(
-        KernelsService::new(CompareService::new(InnerOff), InnerOff),
+        ryo_operators::OperatorItems::all(),
+        build_spread_kernels(),
         InnerOff,
     );
     let mut dict = ryo_symbols::Dictionaries::layer(
@@ -382,12 +395,12 @@ where
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(InnerOff),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             populations: ryo_engine::ProjectPopulationFactory::default(),
             symbols: SymbolTableService,
             run: RunService::new(
-                KernelsService::new(CompareService::new(InnerOff), InnerOff),
-                StopsService::new(InnerOff),
+                build_spread_kernels(),
+                StopsService::new(ryo_operators::FunctionItems::all(), InnerOff),
                 InnerOff,
             ),
             locate: LocateService::new(InnerOff),

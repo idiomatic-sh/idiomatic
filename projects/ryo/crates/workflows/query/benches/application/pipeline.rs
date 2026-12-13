@@ -342,6 +342,12 @@ pub(crate) struct ReplayCrossFile<I>(pub(crate) I);
 impl<I: Instruments> ReplayCrossFile<I> {
     /// Uses the same worker factories for population and handover.
     fn backend(&self) -> CrossFileService<CfEnv<I>> {
+        let kit = self.0.clone();
+        let items = ryo_operators::OperatorItems::all();
+        let functions = ryo_operators::FunctionItems::all();
+        let compare = CompareService::new(functions.clone(), kit.clone());
+        let kernels = KernelsService::new(items.clone(), functions.clone(), compare, kit.clone());
+        let stops = StopsService::new(functions, kit.clone());
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
             language: ryo_language::LanguagePortService::new(
                 ryo_language::Languages::default(),
@@ -350,14 +356,10 @@ impl<I: Instruments> ReplayCrossFile<I> {
             stores: ReplayStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(self.0.clone()),
+            operators: OperatorCatalogService::new(items, kit.clone()),
             populations: ryo_engine::ProjectPopulationFactory::default(),
             symbols: SymbolTableService,
-            run: RunService::new(
-                KernelsService::new(CompareService::new(self.0.clone()), self.0.clone()),
-                StopsService::new(self.0.clone()),
-                self.0.clone(),
-            ),
+            run: RunService::new(kernels, stops, kit),
             locate: LocateService::new(self.0.clone()),
             spread: SerialSpread::new(self.0.clone()),
             budget: UnboundedBudget::new(self.0.clone()),
@@ -500,19 +502,15 @@ fn admit_replay_rules(
     dictionary: &mut ryo_symbols::Dictionary<InnerOff>,
     entries: &mut Vec<LoadEntry>,
 ) {
+    let items = ryo_operators::OperatorItems::all();
+    let functions = ryo_operators::FunctionItems::all();
+    let operators = OperatorCatalogService::new(items.clone(), InnerOff);
+    let compare = CompareService::new(functions.clone(), InnerOff);
     let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(InnerOff),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(InnerOff),
-            InnerOff,
-        ),
-        kind_check: ryo_plan::KindCheckService::new(
-            CatalogService,
-            CompareService::new(InnerOff),
-            InnerOff,
-        ),
+        operators: operators.clone(),
+        expand: ryo_plan::ExpansionService::new(CatalogService, operators, InnerOff),
+        kind_check: ryo_plan::KindCheckService::new(CatalogService, compare.clone(), InnerOff),
         typing: ryo_plan::TypingService::new(
             CatalogService,
             DescriptionService,
@@ -523,10 +521,8 @@ fn admit_replay_rules(
         partition: PartitionService::new(InnerOff),
         instruments: InnerOff,
     });
-    let prepare = PrepareService::new(
-        KernelsService::new(CompareService::new(InnerOff), InnerOff),
-        InnerOff,
-    );
+    let kernels = KernelsService::new(items.clone(), functions, compare, InnerOff);
+    let prepare = PrepareService::new(items, kernels, InnerOff);
     for planned in &plan.rules {
         let worker = [WorkerRule {
             rule: planned.rule,

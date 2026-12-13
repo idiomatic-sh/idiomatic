@@ -33,8 +33,13 @@ fn binds_logical_projection_graph() {
         },
     );
     emit(&mut logical, 0.into(), n, 0.into());
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = KernelsService::new(
+        crate::OperatorItems::all(),
+        crate::FunctionItems::all(),
+        CompareService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
+    let prepare = PrepareService::new(crate::OperatorItems::all(), kernels, Off);
     let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let skeleton = prepare
         .build_graph(&logical, &mut symbols)
@@ -52,7 +57,11 @@ fn binds_logical_projection_graph() {
 #[test]
 fn build_graph_refuses_forward_references_and_undeclared_outputs_before_binding() {
     let kit = instrumentation::recording::Recorder::default();
-    let service = PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let service = PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(kit.clone()),
+        kit.clone(),
+    );
     let call = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec![String::from("id").into()],

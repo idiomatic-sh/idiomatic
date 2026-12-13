@@ -227,14 +227,17 @@ impl SelectGraph {
             bytes: b"fixture text".to_vec(),
         };
         let kernels = builder::kernels(kit.clone());
+        let prepare =
+            op::PrepareService::new(op::OperatorItems::all(), kernels.clone(), kit.clone());
         let plan = op::Prepare::prepare(
-            &op::PrepareService::new(kernels.clone(), kit.clone()),
+            &prepare,
             &logical,
             &[],
             op::Resources::symbols(&mut context),
         )?;
+        let stops = op::StopsService::new(op::FunctionItems::all(), kit.clone());
         let prepared = builder::Work {
-            driver: op::RunService::new(kernels, op::StopsService::new(kit.clone()), kit),
+            driver: op::RunService::new(kernels, stops, kit),
             plan,
             worker: op::run::service::open(
                 &crate::tables::Store::<false>::default(),
@@ -765,7 +768,7 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
     op::run::service::ended(&mut work.worker);
     let wrapped = op::RunService::new(
         DirectKernel(builder::kernels(Off)),
-        op::StopsService::new(Off),
+        op::StopsService::new(op::FunctionItems::all(), Off),
         Off,
     );
     crate::suites::checked(

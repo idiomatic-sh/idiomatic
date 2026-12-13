@@ -71,15 +71,15 @@ impl CheckEnv for RyoqlCheckEnv {
 pub(crate) fn plan_service(log: EventLog) -> LowerService<PlanEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             log.clone(),
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(Off),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
             log.clone(),
         ),
         typing: ryo_plan::TypingService::new(
@@ -180,7 +180,7 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
     let checker = CheckService::<RyoqlCheckEnv>::new(
         SyntaxService::<RyoqlSyntaxEnv>::new(grammar(), Off),
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let modules = query_module_catalog_try_new([]).expect("empty module catalog");

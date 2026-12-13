@@ -211,11 +211,7 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&left_shape);
     let mut writer = store.write(&prepared, 1.into());
-    crate::kernels::service::KernelsService::new(
-        crate::compare::service::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .antijoin_with_elision(
+    crate::test_worker::kernels(instrumentation::Off).antijoin_with_elision(
         &args,
         &left.reader(),
         &right.reader(),
@@ -373,11 +369,7 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n()
         let mut store = crate::test_tables::Store::<false>::default();
         let prepared = store.prepare(&schema);
         let mut writer = store.write(&prepared, count.into());
-        crate::kernels::service::KernelsService::new(
-            crate::compare::service::CompareService::new(instrumentation::Off),
-            instrumentation::Off,
-        )
-        .antijoin_with_elision(
+        crate::test_worker::kernels(instrumentation::Off).antijoin_with_elision(
             &args,
             &left.reader(),
             &counted_right,
@@ -519,11 +511,7 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 3.into());
-    crate::kernels::service::KernelsService::new(
-        crate::compare::service::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .antijoin_with_elision(
+    crate::test_worker::kernels(instrumentation::Off).antijoin_with_elision(
         &args,
         &left,
         &right,
@@ -677,11 +665,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     let mut store = crate::test_tables::Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 6.into());
-    crate::kernels::service::KernelsService::new(
-        crate::compare::service::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .antijoin_with_context(
+    crate::test_worker::kernels(instrumentation::Off).antijoin_with_context(
         &args,
         &left,
         &right,
@@ -713,11 +697,7 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         rows: right_all.len(),
     };
     let mut early_writer = store.write(&prepared, 6.into());
-    crate::kernels::service::KernelsService::new(
-        crate::compare::service::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .antijoin_with_context(
+    crate::test_worker::kernels(instrumentation::Off).antijoin_with_context(
         &args,
         &left,
         &right_early,

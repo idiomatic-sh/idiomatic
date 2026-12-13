@@ -261,11 +261,19 @@ impl FakeCrossFile {
             stores: FakeStoreFactory,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(rec.clone()),
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                rec.clone(),
+            ),
             symbols: SymbolTableService,
             run: RunService::new(
-                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                StopsService::new(rec.clone()),
+                KernelsService::new(
+                    ryo_operators::OperatorItems::all(),
+                    ryo_operators::FunctionItems::all(),
+                    CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                    rec.clone(),
+                ),
+                StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
             locate: LocateService::new(rec.clone()),
@@ -595,15 +603,18 @@ impl LoadPort for CountingKernelLoad {
         let rec = Recorder::default();
         let lower = LowerService::<FixtureLowerEnv>::new(LowerParts {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(rec.clone()),
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                rec.clone(),
+            ),
             expand: ryo_plan::ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(rec.clone()),
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
                 rec.clone(),
             ),
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
-                CompareService::new(rec.clone()),
+                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
             typing: ryo_plan::TypingService::new(
@@ -617,7 +628,13 @@ impl LoadPort for CountingKernelLoad {
             instruments: rec.clone(),
         });
         let prepare = PrepareService::new(
-            KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                rec.clone(),
+            ),
             rec,
         );
 

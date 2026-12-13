@@ -9,17 +9,19 @@ use ryo_symbols::Intern;
 use ryo_table::Shape;
 
 /// Operations on an authored base relation.
+#[derive(Clone, Debug)]
 pub(crate) struct Base;
 impl OperatorsItem for Base {
     type Arguments = RelationInput;
     const NAME: OperatorName = OperatorName::Base;
-    fn inputs(_: &RelationInput) -> StepInputs {
+    fn inputs(&self, _: &RelationInput) -> StepInputs {
         StepInputs(Vec::new())
     }
-    fn shape(_: &RelationInput, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+    fn shape(&self, _: &RelationInput, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         Ok(first(inputs)?.clone())
     }
     fn prepare(
+        &self,
         _: &RelationInput,
         _: &[&Shape],
         _: &mut impl Intern,

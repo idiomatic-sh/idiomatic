@@ -39,7 +39,7 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
     ));
 
     let pack = single_pack("join-rule", source);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

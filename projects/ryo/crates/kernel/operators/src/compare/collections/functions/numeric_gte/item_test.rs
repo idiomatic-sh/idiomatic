@@ -7,7 +7,7 @@ use instrumentation::Off;
 
 #[test]
 fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "text_of_a_large_integer_holds_against_the_same_whole_number",

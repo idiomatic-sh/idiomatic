@@ -590,11 +590,19 @@ pub(crate) fn partition_work(
         let _word = dictionary.intern(symbol.as_bytes().into());
     }
     let kernels = builder::kernels(kit.clone());
-    let plan = op::PrepareService::new(kernels.clone(), kit.clone())
-        .prepare(&graph, &[], &mut dictionary)
-        .map_err(err)?;
+    let plan = op::PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        kernels.clone(),
+        kit.clone(),
+    )
+    .prepare(&graph, &[], &mut dictionary)
+    .map_err(err)?;
     Ok(builder::Work {
-        driver: op::RunService::new(kernels, op::StopsService::new(kit.clone()), kit),
+        driver: op::RunService::new(
+            kernels,
+            op::StopsService::new(ryo_operators::FunctionItems::all(), kit.clone()),
+            kit,
+        ),
         plan,
         worker: op::run::service::open(
             &crate::tables::Store::<false>::default(),

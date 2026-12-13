@@ -87,7 +87,7 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     work.input.grammar_kinds = TestTable::vocabulary([7.into()]);
     work.input.extent = NativeExtent::Whole;
     let kit = instrumentation::recording::Recorder::default();
-    let stops = crate::StopsService::new(kit.clone());
+    let stops = crate::StopsService::new(crate::FunctionItems::all(), kit.clone());
     let node = crate::prepare::service::bound_node(&work.plan, work.node);
     let kind = |word: u64| {
         Box::new(Scalar::Compare(

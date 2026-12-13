@@ -1,9 +1,11 @@
 //! Verify operator identity mapping, non-select binding, and regex compilation diagnostics.
-use super::service::{bind_item, compile, identity};
+use super::service::compile;
 use crate::compare::types::LiteralText;
+use crate::operator_catalog::collections::operators::interface::OperatorRecipe as _;
 use crate::operator_catalog::collections::operators::rows::item::RowsArguments;
 use crate::operator_catalog::concepts::name::types::OperatorName;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::service::identity;
 use crate::operator_catalog::types::OperatorCall;
 use ryo_symbols::FrozenDictionary;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -20,9 +22,12 @@ fn maps_identity_binds_items_and_reports_invalid_patterns() {
     assert_eq!(identity(&call), OperatorName::Rows);
     let mut symbols =
         DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
-    let bound = bind_item(&call, &[], &mut symbols).expect("empty rows bind");
+    let kernels = crate::test_worker::kernels(instrumentation::Off);
+    let bound = kernels
+        .bind_item(&call, &[], &mut symbols)
+        .expect("empty rows bind");
     assert!(matches!(
-        bound,
+        bound.as_ref().data,
         crate::kernels::concepts::recipe::types::BoundOperation::Rows(_)
     ));
     let valid = LiteralText::from(String::from("^abc$"));

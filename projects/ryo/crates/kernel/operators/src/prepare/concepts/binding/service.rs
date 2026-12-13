@@ -1,7 +1,8 @@
 //! Bind public graph inputs to their shapes, consumers, and admission faults.
 use crate::kernels::concepts::recipe::types::PreparedStep;
+use crate::operator_catalog::collections::operators::interface::OperatorShape;
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::service::shape_of;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::service::{intern_shape, plan_index};
 use crate::prepare::types::{
@@ -363,8 +364,8 @@ fn compute_node_profile(
     }
 }
 
-impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments>
-    super::interface::GraphBinding for Owner
+impl<Owner: OperationInstruments + OperatorShape<OperatorCall>> super::interface::GraphBinding
+    for Owner
 {
     fn build_graph(
         &self,
@@ -404,7 +405,7 @@ impl<Owner: crate::operator_catalog::concepts::observation::interface::Operation
                     let shape = sources
                         .as_ref()
                         .map_err(Clone::clone)
-                        .and_then(|inputs| shape_of(node.call, inputs));
+                        .and_then(|inputs| self.shape_of(node.call, inputs));
                     let (output, fault) = match shape {
                         Ok(shape) => (intern_shape(&mut interned_shapes, shape), None),
                         Err(fault) => (empty_shape.clone(), Some(fault)),

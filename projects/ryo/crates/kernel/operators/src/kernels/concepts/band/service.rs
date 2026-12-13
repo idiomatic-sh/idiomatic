@@ -6,7 +6,7 @@ use super::schema::{
 };
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service::{function_kind, verdict};
+use crate::compare::service::verdict;
 use crate::compare::types::{Comparator, PredicateOutcome, Scalar};
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service::{compile_checks, eval_checks};
@@ -218,7 +218,7 @@ fn scalar_kind(expr: &Scalar) -> Option<CellKind> {
         | Scalar::Member(..)
         | Scalar::MemberSet(..)
         | Scalar::Test(..) => Some(CellKind::Flag),
-        Scalar::Call(function, _) => match function_kind(*function) {
+        Scalar::Call(function, _) => match FunctionKind::from(*function) {
             FunctionKind::MakeText => Some(CellKind::Symbol),
             FunctionKind::Predicate => Some(CellKind::Flag),
         },

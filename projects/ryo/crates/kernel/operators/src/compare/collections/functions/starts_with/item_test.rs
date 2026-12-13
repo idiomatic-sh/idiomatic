@@ -5,7 +5,7 @@ use instrumentation::Off;
 
 #[test]
 fn domain_comparing_collections_comparisons_affix_item_test_rows() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (label, left, right, expected) in [
         (
             "a_text_starts_with_its_prefix",

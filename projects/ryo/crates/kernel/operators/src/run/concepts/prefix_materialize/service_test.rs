@@ -36,18 +36,15 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
             .layer(&ryo_symbols::FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let answer = crate::kernels::service::KernelsService::new(
-        crate::compare::service::CompareService::new(instrumentation::Off),
-        instrumentation::Off,
-    )
-    .materialize_prefix(
-        &program,
-        PlanNodeId::from(0_u32),
-        &mut buffers,
-        &inputs,
-        &mut resources,
-    )
-    .expect("no fault");
+    let answer = crate::test_worker::kernels(instrumentation::Off)
+        .materialize_prefix(
+            &program,
+            PlanNodeId::from(0_u32),
+            &mut buffers,
+            &inputs,
+            &mut resources,
+        )
+        .expect("no fault");
     assert!(answer.is_none());
 }
 

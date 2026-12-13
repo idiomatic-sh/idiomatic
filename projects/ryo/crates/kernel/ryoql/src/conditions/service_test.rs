@@ -59,7 +59,7 @@ fn checker_accepts_its_collaborators_in_a_const_constructor() {
             Off,
         )
     }
-    let check = bind(crate::cases::grammar(Off), OperatorCatalogService::new(Off));
+    let check = bind(crate::cases::grammar(Off), OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off));
     let query = check
         .check(request(crate::cases::ROOT, &catalog(&[])))
         .expect("plain root");

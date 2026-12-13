@@ -520,11 +520,22 @@ where
     I: Instruments,
 {
     let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
-    let compare = CompareService::new(kit.clone());
-    let operators = OperatorCatalogService::new(kit.clone());
-    let kernels = KernelsService::new(compare.clone(), kit.clone());
-    let run = RunService::new(kernels.clone(), StopsService::new(kit.clone()), kit.clone());
-    let prepare = PrepareService::new(kernels, kit.clone());
+    let operator_items = ryo_operators::OperatorItems::all();
+    let function_items = ryo_operators::FunctionItems::all();
+    let compare = CompareService::new(function_items.clone(), kit.clone());
+    let operators = OperatorCatalogService::new(operator_items.clone(), kit.clone());
+    let kernels = KernelsService::new(
+        operator_items.clone(),
+        function_items.clone(),
+        compare.clone(),
+        kit.clone(),
+    );
+    let run = RunService::new(
+        kernels.clone(),
+        StopsService::new(function_items, kit.clone()),
+        kit.clone(),
+    );
+    let prepare = PrepareService::new(operator_items, kernels, kit.clone());
     let lower = SharedLower(Arc::new(LowerService::<CliLower<I>>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),

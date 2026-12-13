@@ -280,7 +280,7 @@ fn descend_call<'a>(
         return Ok(Some(Err(SelectBindStep::NeedGlobs(patterns))));
     }
     if matches!(
-        crate::compare::service::function_kind(expression.function),
+        FunctionKind::from(expression.function),
         FunctionKind::Predicate
     ) && let [left, right] = &*expression.arguments
     {
@@ -970,7 +970,7 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
     /// Construct a pure test binder with its selected kit.
     pub(crate) fn new(instruments: I) -> Self {
         Self {
-            functions: ScalarFunctions::new(instruments),
+            functions: ScalarFunctions::new(crate::FunctionItems::all(), instruments),
         }
     }
     /// Bind a call expression using pure literal compilation (for unit tests).
@@ -997,7 +997,9 @@ impl<I: instrumentation::Instruments> PureBinder<I> {
                 AnswerScope::Shared,
             ))
         } else if matches!(
-            crate::compare::service::function_kind(expression.function),
+            crate::compare::collections::functions::interface::FunctionKind::from(
+                expression.function
+            ),
             crate::compare::collections::functions::interface::FunctionKind::Predicate
         ) && let [left, PlanExpression::Literal(PlanConstant::Text(right))] =
             &*expression.arguments

@@ -287,7 +287,7 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
         locate,
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(Off),
+        operators: test_catalog(),
         symbols: SymbolTableService,
         openers: stub,
         dictionaries: ryo_symbols::DictionaryFactory::new(Off),
@@ -443,4 +443,25 @@ fn check_worker_recovery<'s>(
         .status
         .expect("the same claimed file succeeds on retry");
     assert_eq!(sink.1, 2_usize);
+}
+
+/// Root the unobserved engine tests in the same typed operator collection.
+pub(crate) fn test_catalog() -> OperatorCatalogService<Off> {
+    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off)
+}
+
+/// Build a worker whose scalar operations and comparison share the chosen functions.
+pub(crate) fn test_kernels()
+-> ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off> {
+    let functions = ryo_operators::FunctionItems::all();
+    let compare = ryo_operators::CompareService::new(functions.clone(), Off);
+    ryo_operators::KernelsService::new(ryo_operators::OperatorItems::all(), functions, compare, Off)
+}
+
+/// Prepare an engine test graph with ordinary operator recipes.
+pub(crate) fn test_prepare() -> ryo_operators::PrepareService<
+    ryo_operators::KernelsService<ryo_operators::CompareService<Off>, Off>,
+    Off,
+> {
+    ryo_operators::PrepareService::new(ryo_operators::OperatorItems::all(), test_kernels(), Off)
 }

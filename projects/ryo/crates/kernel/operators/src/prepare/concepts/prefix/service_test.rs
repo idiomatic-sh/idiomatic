@@ -18,7 +18,13 @@ fn empty_graph_compiles_empty_program_and_csr_dispatch_indexes_kinds() {
     let dict = DictionaryFactory::new(instrumentation::Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::Off;
     let owner = crate::PrepareService::new(
-        crate::KernelsService::new(crate::CompareService::new(kit), kit),
+        crate::OperatorItems::all(),
+        crate::KernelsService::new(
+            crate::OperatorItems::all(),
+            crate::FunctionItems::all(),
+            crate::CompareService::new(crate::FunctionItems::all(), kit),
+            kit,
+        ),
         kit,
     );
     let empty = owner.compile_program(&BoundGraph::default(), &[], &dict);

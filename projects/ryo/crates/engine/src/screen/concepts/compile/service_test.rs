@@ -11,11 +11,10 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_operators::{
-    CompareService, CountMark, ExpressionColumn, Function, FunctionCall, KernelsService,
-    LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
-    Prepare as _, PrepareService, PreparedProgram, ProbeMark, RelationInput, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
-    TreeForm, TreeInput,
+    CompareService, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText, LogicalNode,
+    OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList, Prepare as _,
+    PreparedProgram, ProbeMark, RelationInput, RowCondition, SelectArguments, SelectItem,
+    SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope, TreeForm, TreeInput,
 };
 use ryo_programs::LoadEntry;
 use ryo_relations::{Catalog as _, CatalogService, DescriptionService, Relation};
@@ -359,7 +358,7 @@ fn build_b3_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -381,10 +380,10 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         fields: FxHashMap::default(),
     };
     let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
+        CompareService::new(ryo_operators::FunctionItems::all(), Off),
         CatalogService,
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(1_u64));
@@ -481,7 +480,7 @@ fn build_executable_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -513,10 +512,10 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         fields: FxHashMap::default(),
     };
     let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
+        CompareService::new(ryo_operators::FunctionItems::all(), Off),
         CatalogService,
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(2_u64));
@@ -672,7 +671,7 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
     let n_absent_kind = add_per_file_node(&mut logical, &sel_absent, &from_tree);
     let n_multi_text = add_per_file_node(&mut logical, &sel_text, &from_tree);
     let n_field = add_per_file_node(&mut logical, &sel_field, &from_edge);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -709,10 +708,10 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         fields,
     };
     let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
+        CompareService::new(ryo_operators::FunctionItems::all(), Off),
         CatalogService,
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(3_u64));
@@ -922,7 +921,7 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
     let n_join = add_per_file_node(&mut logical, &join_eq_id, &join_inputs);
     let n_lines_gte = add_per_file_node(&mut logical, &sel_lines_gte, &from_lines);
     let n_exec_true = add_per_file_node(&mut logical, &sel_exec_true, &from_exec);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent = dict.reserve(TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -956,10 +955,10 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         fields: FxHashMap::default(),
     };
     let compiler = WitnessCompiler::new(
-        CompareService::new(Off),
+        CompareService::new(ryo_operators::FunctionItems::all(), Off),
         CatalogService,
         DescriptionService,
-        ryo_operators::OperatorCatalogService::new(Off),
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let mut state = CompileState::with_scope(super::types::ScopeTag(7_u64));

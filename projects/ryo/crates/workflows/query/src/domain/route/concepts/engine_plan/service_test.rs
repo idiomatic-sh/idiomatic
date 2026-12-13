@@ -664,7 +664,16 @@ impl Bind for FullBind {
                 }),
             });
         }
-        let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+        let prepare = PrepareService::new(
+            ryo_operators::OperatorItems::all(),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
+            Off,
+        );
         let prepared = if has_local {
             prepare
                 .prepare(&logical, request.kind_words, words)
@@ -802,10 +811,10 @@ fn build_screen_service() -> ScreenService<FullScreenEnv> {
         price: PriceService::new(Off),
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
-        compare: CompareService::new(Off),
+        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments: Off,
     })
 }
@@ -813,13 +822,17 @@ fn build_screen_service() -> ScreenService<FullScreenEnv> {
 fn build_lower_service() -> LowerService<FullLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             Off,
         ),
-        kind_check: ryo_plan::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        kind_check: ryo_plan::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: ryo_plan::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
@@ -829,8 +842,13 @@ fn build_lower_service() -> LowerService<FullLowerEnv> {
 
 pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
     let run = RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
     ScanService::new(ScanParts {
@@ -844,7 +862,7 @@ pub(crate) fn build_scan_service() -> ScanService<FullScanEnv> {
         locate: LocateService::new(Off),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: FullOpeners::new(),
         instruments: Off,
@@ -860,11 +878,16 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
         stores: FakeStore,
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         run: RunService::new(
-            KernelsService::new(CompareService::new(Off), Off),
-            StopsService::new(Off),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                Off,
+            ),
+            StopsService::new(ryo_operators::FunctionItems::all(), Off),
             Off,
         ),
         locate: LocateService::new(Off),
@@ -882,7 +905,16 @@ pub(crate) fn build_cross_file_service() -> CrossFileService<FullCfEnv> {
 
 fn admit_full_planned_rules(plan: &Plan, dict: &mut Dictionary<Off>) -> Vec<LoadEntry> {
     let lower = build_lower_service();
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    );
     let mut entries = Vec::with_capacity(plan.rules.len());
     for planned in &plan.rules {
         let is_project = matches!(planned.cut, RuleCut::ProjectOnly);

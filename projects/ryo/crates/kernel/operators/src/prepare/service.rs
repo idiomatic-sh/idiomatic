@@ -1,5 +1,6 @@
 //! Assemble logical graphs and read the immutable results of binding.
 use crate::kernels::concepts::binding::interface::KernelPrepare;
+use crate::operator_catalog::collections::operators::interface::{OperatorBindings, OperatorShape};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::prefix::interface::PrefixCompilation as _;
@@ -370,15 +371,25 @@ use ryo_table::CellWord;
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
-pub struct PrepareService<K, I> {
+pub struct PrepareService<K, I, Ops = crate::operator_catalog::service::OperatorItems> {
     /// Kernels used to bind or execute the prepared call.
     kernels: K,
+    /// Shape operations selected with the logical binder.
+    operators: Ops,
     /// Observer supplied by the composition root.
     instruments: I,
 }
-impl<K, I: Instruments>
+impl<K, I, Ops: OperatorBindings<OperatorCall>> OperatorShape<OperatorCall>
+    for PrepareService<K, I, Ops>
+{
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        self.operators.shape_of(call, inputs)
+    }
+}
+
+impl<K, I: Instruments, Ops>
     crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for PrepareService<K, I>
+    for PrepareService<K, I, Ops>
 {
     type Kit = I;
 
@@ -387,11 +398,14 @@ impl<K, I: Instruments>
     }
 }
 
-impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
-    /// Install kernel preparation and the observer at composition time.
-    pub fn new(kernels: K, instruments: I) -> Self {
+impl<K: KernelPrepare, I: Instruments, Ops: OperatorBindings<OperatorCall>>
+    PrepareService<K, I, Ops>
+{
+    /// Install the operator collection, kernel preparation and the observer at composition time.
+    pub fn new(operators: Ops, kernels: K, instruments: I) -> Self {
         Self {
             kernels,
+            operators,
             instruments,
         }
     }
@@ -489,7 +503,9 @@ impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
         Ok(faults)
     }
 }
-impl<K: KernelPrepare, I: Instruments> Prepare for PrepareService<K, I> {
+impl<K: KernelPrepare, I: Instruments, Ops: OperatorBindings<OperatorCall> + Sync> Prepare
+    for PrepareService<K, I, Ops>
+{
     fn prepare(
         &self,
         program: &LogicalProgram<'_>,

@@ -63,7 +63,11 @@ fn resolve_pair_inputs_declines_either_non_tree_source_and_preserves_order() {
     use crate::prepare::concepts::prefix::service::tree_source_chain;
     use crate::{OperatorCall, PlanInput, TreeForm, TreeInput, UnionArguments};
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::PrepareService::new(crate::test_worker::kernels(kit.clone()), kit.clone());
+    let owner = crate::PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(kit.clone()),
+        kit.clone(),
+    );
     let tree = |slot: u32| {
         PlanInput::Tree(TreeInput {
             relation: slot.into(),

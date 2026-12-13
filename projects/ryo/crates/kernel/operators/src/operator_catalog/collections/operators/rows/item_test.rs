@@ -24,7 +24,7 @@ fn literals(names: &[&str], rows: &[&[&str]]) -> SharedRows {
 fn literal_width_before_intern() {
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let result = Rows::prepare(&arguments, &[], &mut symbols);
+    let result = Rows.prepare(&arguments, &[], &mut symbols);
     assert!(matches!(result, Err(OperatorFault::LiteralRowWidth)));
     assert_eq!(
         OperatorFault::LiteralRowWidth.to_string(),

@@ -17,7 +17,7 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, SourcePath};
-use ryo_operators::{OperatorCatalogService, PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
+use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
     LoadEntry, RuleCoverage,
@@ -282,7 +282,7 @@ fn empty_joined() -> JoinedHandovers<TestStore, Off> {
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     let svc = ReadinessService::new(
         Arc::new(CatalogService),
-        Arc::new(OperatorCatalogService::new(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
     );
     let rule = RuleOrdinal::from(0_u32);
     let progs = dummy_programs(rule);

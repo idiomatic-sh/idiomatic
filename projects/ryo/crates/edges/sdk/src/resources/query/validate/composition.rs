@@ -118,7 +118,7 @@ where
 {
     let kit = languages.kit;
     let syntax = SharedSyntax(Arc::new(build_syntax(kit.clone())));
-    let operators = OperatorCatalogService::new(kit.clone());
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
     let check = CheckService::<ValidateCheck<I>>::new(
         syntax,
         CatalogService,
@@ -131,7 +131,7 @@ where
         expand: ryo_plan::ExpansionService::new(CatalogService, operators.clone(), kit.clone()),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(kit.clone()),
+            CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
         typing: ryo_plan::TypingService::new(
@@ -170,5 +170,5 @@ where
 /// Returns the canonical RyoQL catalog spelling for `name`.
 #[must_use = "inspect or format the returned catalog spelling"]
 pub(super) fn build_operator_word(name: OperatorName) -> OperatorWord<'static> {
-    OperatorCatalogService::new(InstrumentsOff).word(name)
+    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InstrumentsOff).word(name)
 }

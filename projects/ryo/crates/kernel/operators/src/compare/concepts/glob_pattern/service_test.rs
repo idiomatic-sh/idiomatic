@@ -51,7 +51,8 @@ fn interprets_wildcards_classes_braces_and_escapes() {
 fn prepare_pattern_chooses_only_mandatory_literals_and_keeps_original_bytes() {
     use super::interface::GlobInterpretation as _;
     let kit = instrumentation::recording::Recorder::default();
-    let owner = crate::compare::service::ScalarFunctions::new(kit.clone());
+    let owner =
+        crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), kit.clone());
     for (text, expected) in [
         ("a?c", "a"),
         ("[ab]*tail?x", "tail"),

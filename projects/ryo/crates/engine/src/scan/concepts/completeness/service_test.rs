@@ -5,12 +5,11 @@ use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators::{
-    AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, CompareService,
-    Demand, FactRows, FieldWords, FileBuffers, HeldRows, InputNumber, KernelsService, LogicalNode,
-    NativeExtent, NodeTable, OpenFileBytes, OperatorCall, OperatorFault, PlanInput, PlanInputList,
-    PlanInputs, PlanNodeId, Prepare as _, PrepareService, PreparedProgram, ProjectArguments,
-    RelationInput, RenderOutcome, RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope,
-    TextCarriage,
+    AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
+    FieldWords, FileBuffers, HeldRows, InputNumber, LogicalNode, NativeExtent, NodeTable,
+    OpenFileBytes, OperatorCall, OperatorFault, PlanInput, PlanInputList, PlanInputs, PlanNodeId,
+    Prepare as _, PrepareService, PreparedProgram, ProjectArguments, RelationInput, RenderOutcome,
+    RenderRequest, RenderRows, Resources, Run, RunPhase, StepScope, TextCarriage,
 };
 use ryo_relations::FileId;
 use ryo_symbols::{Dictionary, FrozenDictionary, Lookup as _, TextBytes, TextId};
@@ -235,8 +234,8 @@ fn two_input_program(
             scope,
         },
     );
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = crate::scan::service_test::test_kernels();
+    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(Off),
         &FrozenDictionary::default(),
@@ -282,8 +281,10 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
         tree: ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off)),
         after_last_file: false,
     };
-    let completeness =
-        CompletenessService::new(runner, ryo_operators::OperatorCatalogService::new(Off));
+    let completeness = CompletenessService::new(
+        runner,
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    );
     completeness
         .restrict_uncertain(
             &plan,
@@ -384,8 +385,10 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         input: right,
         scope: IncompleteScope::File(FileId::from(5_u32)),
     }];
-    let completeness =
-        CompletenessService::new(runner, ryo_operators::OperatorCatalogService::new(Off));
+    let completeness = CompletenessService::new(
+        runner,
+        ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+    );
     completeness
         .restrict_uncertain(
             &plan,

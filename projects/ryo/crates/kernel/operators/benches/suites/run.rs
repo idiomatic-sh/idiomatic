@@ -4,7 +4,7 @@ use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(Off);
-    let stops = ryo_operators::StopsService::new(Off);
+    let stops = ryo_operators::StopsService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
             ryo_operators::RunService::new(
@@ -279,7 +279,7 @@ impl<T: WorkerCase> ReplayCase<ryo_replay::RecordingKit> for HistoricalWorkerRep
                 "historical worker answer must contain complete, nonempty rows",
             ));
         }
-        let catalog = op::OperatorCatalogService::new(Off);
+        let catalog = op::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
         let call = crate::test_operations::calls()
             .into_iter()
             .find(|call| catalog.name(call) == T::KIND)

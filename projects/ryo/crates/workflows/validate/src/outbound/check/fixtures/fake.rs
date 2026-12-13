@@ -77,7 +77,7 @@ pub(crate) fn real_check_service() -> CheckService<ContractCheckEnv> {
             NoopInstruments,
         ),
         CatalogService,
-        OperatorCatalogService::new(NoopInstruments),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), NoopInstruments),
         NoopInstruments,
     )
 }

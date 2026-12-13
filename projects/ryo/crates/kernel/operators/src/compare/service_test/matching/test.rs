@@ -10,7 +10,7 @@ const FEATURE: &str =
 
 #[test]
 fn matching_contract_cases() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (label, patterns, subject, expected) in [
         (
             "text_set_uses_interpreter_for_whole_set",
@@ -59,7 +59,7 @@ fn matching_contract_cases() {
 
 #[test]
 fn matching_examples() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (name, function, pattern, subject, answer) in [
         ("regex-positive", Function::Matches, "^ok$", "ok", true),
         (
@@ -111,7 +111,7 @@ fn matching_examples() {
 #[test]
 fn a_set_of_authored_globs_keeps_its_polarity() {
     const GLOB: &str = "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/glob/item_test.rs";
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (name, patterns, subject, negated) in [
         (
             "a_double_star_crosses_directories",
@@ -138,7 +138,7 @@ fn a_set_of_authored_globs_keeps_its_polarity() {
 
 #[test]
 fn invalid_regex_keeps_the_original_pattern_and_compiler_reason() {
-    let refusal = CompareService::new(Off)
+    let refusal = CompareService::new(crate::FunctionItems::all(), Off)
         .bind(Function::Matches, b"[".as_slice().into())
         .expect_err("unclosed class");
     let display = refusal.to_string();

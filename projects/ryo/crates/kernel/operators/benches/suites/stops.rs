@@ -3,7 +3,10 @@
 pub(crate) fn stops_new(bencher: divan::Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
-            ryo_operators::StopsService::new(std::hint::black_box(instrumentation::Off))
+            ryo_operators::StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                std::hint::black_box(instrumentation::Off),
+            )
         });
     });
 }
@@ -34,7 +37,7 @@ pub(crate) fn stopped(bencher: divan::Bencher<'_, '_>, size: u32, empty: bool) {
         crate::builder::at(&mut work, 0.into()),
         "driver publishes producer rows",
     ));
-    let service = ops::StopsService::new(instrumentation::Off);
+    let service = ops::StopsService::new(ryo_operators::FunctionItems::all(), instrumentation::Off);
     let mut answer = || {
         service.stopped(
             &work.plan,
@@ -95,7 +98,10 @@ impl<I: Instruments> ReplayCase<I> for StopsReplay {
             ryo_operators::StopAnswer::Proceed
         };
         Ok(Preparation {
-            prepared: (ryo_operators::StopsService::new(kit), result.prepared),
+            prepared: (
+                ryo_operators::StopsService::new(ryo_operators::FunctionItems::all(), kit),
+                result.prepared,
+            ),
             expected: answer,
         })
     }

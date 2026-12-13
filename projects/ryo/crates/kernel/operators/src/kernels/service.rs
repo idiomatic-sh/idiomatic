@@ -1,9 +1,10 @@
 // ignore: idiomatic.arch/file-length - KernelsService owns all inherent &self methods using its injected compare and instruments collaborators in one module (clippy::multiple_inherent_impl forbids splitting inherent impls across files)
 //! Invoke the selected operator implementation over bound schemas and worker tables.
-use crate::compare::collections::functions::interface::FunctionOperation;
+use crate::compare::collections::functions::interface::{FunctionOperation, ScalarSelection};
 use crate::compare::concepts::binding::interface::ScalarWords;
 use crate::compare::interface::Compare;
 use crate::compare::schema::ScalarCell;
+use crate::compare::service::ScalarFunctions;
 use crate::compare::service::{
     compare, compare_cells, matched, read_row_cell, spelling, spelling_id, test_scalar, verdict,
 };
@@ -45,6 +46,7 @@ use crate::operator_catalog::concepts::select_execution::service::{
 };
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::interface::OutputInstallation as _;
@@ -65,20 +67,40 @@ use crate::run::service::{RunService, publish_optional};
 use crate::run::types::NodeTable;
 use crate::stops::interface::Stops;
 use instrumentation::Instruments;
+use operators::interface::{OperatorBindings, OperatorRecipe};
 use ryo_table::{ColumnRead, RowHit, RowNumber, StoredRead as _, TableRead, Tables};
 use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
-pub struct KernelsService<C, I> {
+pub struct KernelsService<
+    C,
+    I,
+    Ops = crate::operator_catalog::service::OperatorItems,
+    Fns = crate::compare::service::FunctionItems,
+> {
     /// Scalar evaluation supplied by the composition root.
     compare: C,
+    /// Operator recipes selected with the worker.
+    operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
-    functions: crate::compare::service::ScalarFunctions<I>,
+    functions: ScalarFunctions<I, Fns>,
 }
-impl<C, I: Instruments>
+impl<C, I, Ops: OperatorBindings<OperatorCall>, Fns> OperatorRecipe<OperatorCall>
+    for KernelsService<C, I, Ops, Fns>
+{
+    fn bind_item(
+        &self,
+        call: &OperatorCall,
+        inputs: &[&ryo_table::Shape],
+        symbols: &mut impl ryo_symbols::Intern,
+    ) -> Result<PreparedStep, OperatorFault> {
+        self.operators.bind_item(call, inputs, symbols)
+    }
+}
+impl<C, I: Instruments, Ops, Fns: ScalarSelection<ScalarFunctions<I, Fns>>>
     crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for KernelsService<C, I>
+    for KernelsService<C, I, Ops, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -368,22 +390,35 @@ where
     }
 }
 
-/// Borrow the comparison binder installed on `service` for sibling concept trait impls.
-pub(crate) fn compare_of<C, I>(service: &KernelsService<C, I>) -> &C {
-    &service.compare
+impl<C: Compare, I, Ops, Fns> Compare for KernelsService<C, I, Ops, Fns> {
+    fn bind(
+        &self,
+        function: Function,
+        right: ryo_symbols::TextBytes<'_>,
+    ) -> Result<crate::BoundComparison, OperatorFault> {
+        self.compare.bind(function, right)
+    }
+    fn bind_globs(
+        &self,
+        patterns: &[crate::LiteralText],
+    ) -> Result<crate::BoundComparison, OperatorFault> {
+        self.compare.bind_globs(patterns)
+    }
 }
 
-/// Borrow the observer installed on `service` for sibling concept trait impls.
-pub(crate) fn instruments_of<C, I>(service: &KernelsService<C, I>) -> &I {
-    service.functions.instruments()
-}
-
-impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
-    /// Install the comparison binder and instrumentation once.
-    pub const fn new(compare: C, instruments: I) -> Self {
+impl<
+    C: Compare + Clone + Send + Sync,
+    I: Instruments,
+    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+> KernelsService<C, I, Ops, Fns>
+{
+    /// Install the operator and function collections, comparison binder and observer.
+    pub const fn new(operators: Ops, items: Fns, compare: C, instruments: I) -> Self {
         Self {
             compare,
-            functions: crate::compare::service::ScalarFunctions::new(instruments),
+            operators,
+            functions: ScalarFunctions::new(items, instruments),
         }
     }
 
@@ -579,8 +614,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
                 )));
             }
             Scalar::Call(function, arguments) => {
-                let item =
-                    crate::compare::service::ScalarFunctions::<I>::scalar_function(*function);
+                let item = self.functions.scalar_function(*function);
                 match item.operation {
                     FunctionOperation::MakeText(write) => {
                         let mut values = Vec::with_capacity(arguments.len());
@@ -2694,7 +2728,7 @@ impl<C: Compare + Clone + Send + Sync, I: Instruments> KernelsService<C, I> {
     }
 }
 
-impl<C, I> KernelsService<C, I> {
+impl<C, I, Ops, Fns> KernelsService<C, I, Ops, Fns> {
     /// Replace precisely one operator's preparation and execution.
     pub fn with<X>(self, name: OperatorName, replacement: X) -> Swapped<Self, X>
     where
@@ -2708,8 +2742,13 @@ impl<C, I> KernelsService<C, I> {
     }
 }
 
-impl<Store: Tables, C: Compare + Clone + Send + Sync, I: Instruments> Kernels<Store>
-    for KernelsService<C, I>
+impl<
+    Store: Tables,
+    C: Compare + Clone + Send + Sync,
+    I: Instruments,
+    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+    Fns: ScalarSelection<ScalarFunctions<I, Fns>> + Clone + Send + Sync,
+> Kernels<Store> for KernelsService<C, I, Ops, Fns>
 {
     fn kernel<N, T, M, P, R>(
         &self,

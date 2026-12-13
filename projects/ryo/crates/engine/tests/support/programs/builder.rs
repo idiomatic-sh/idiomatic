@@ -65,15 +65,15 @@ where
 {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             instruments.clone(),
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(Off),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
             instruments.clone(),
         ),
         typing: ryo_plan::TypingService::new(
@@ -90,7 +90,16 @@ where
 
 /// Builds a real `PrepareService` with `Off` instrumentation.
 pub(crate) fn prepare_service() -> PrepareService<KernelsService<CompareService<Off>, Off>, Off> {
-    PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
+    PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    )
 }
 
 /// Builds a real `BindService` backed by real `LowerService` and `PrepareService`.

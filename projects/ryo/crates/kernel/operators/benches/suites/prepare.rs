@@ -10,16 +10,25 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(Off);
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
-            ops::PrepareService::new(black_box(kernels.clone()), Off)
+            ops::PrepareService::new(
+                ryo_operators::OperatorItems::all(),
+                black_box(kernels.clone()),
+                Off,
+            )
         });
     });
 }
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
-    let compare = ops::CompareService::new(Off);
+    let compare = ops::CompareService::new(ryo_operators::FunctionItems::all(), Off);
     bencher.bench_local(|| {
         crate::suites::repeat(size, || {
-            ops::KernelsService::new(black_box(compare.clone()), Off)
+            ops::KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                black_box(compare.clone()),
+                Off,
+            )
         });
     });
 }
@@ -51,7 +60,7 @@ pub(crate) fn swapped_with(bencher: Bencher<'_, '_>, size: u32) {
 /// Prepare one graph containing the specified number of projection nodes.
 pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(Off);
-    let service = ops::PrepareService::new(kernels, Off);
+    let service = ops::PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
     let call = ops::OperatorCall::Project(ops::ProjectArguments {
         from: 0.into(),
         columns: vec!["node".to_owned().into()],
@@ -81,7 +90,8 @@ pub(crate) fn prepare_program(bencher: Bencher<'_, '_>, size: u32) {
 /// Bind a single prepared projection repeatedly.
 pub(crate) fn kernel_prepare(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = crate::builder::kernels(Off);
-    let service = ops::PrepareService::new(kernels.clone(), Off);
+    let service =
+        ops::PrepareService::new(ryo_operators::OperatorItems::all(), kernels.clone(), Off);
     let schema = crate::test_operations::schema();
     let call = ops::OperatorCall::Project(ops::ProjectArguments {
         from: 0.into(),
@@ -182,7 +192,11 @@ where
     I: Instruments,
 {
     let data = crate::suites::invocation(capture, false, operation)?;
-    let service = ops::PrepareService::new(crate::builder::kernels(kit.clone()), kit);
+    let service = ops::PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        crate::builder::kernels(kit.clone()),
+        kit,
+    );
     let dictionary = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     Ok(Preparation {
         prepared: (service, data.call, data.shapes, dictionary),
@@ -545,17 +559,22 @@ fn compile_prefix(
         .ok_or(ops::OperatorFault::MissingInput)?;
     plan::emit(&mut logical, 0.into(), node, 0.into());
     let kernels = builder::kernels(kit.clone());
-    let plan = ops::PrepareService::new(kernels.clone(), kit.clone()).prepare(
-        &logical,
-        grammar_kinds.vocabulary_words(),
-        &mut dictionary,
-    )?;
+    let plan = ops::PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        kernels.clone(),
+        kit.clone(),
+    )
+    .prepare(&logical, grammar_kinds.vocabulary_words(), &mut dictionary)?;
     let tree = input.tree();
     let worker =
         ops::run::service::open(&Store::<false>::default(), ryo_table::WorkerShare(1.into()));
     let text_policy = input.text_policy();
     Ok(builder::Work {
-        driver: ops::RunService::new(kernels, ops::StopsService::new(kit.clone()), kit),
+        driver: ops::RunService::new(
+            kernels,
+            ops::StopsService::new(ryo_operators::FunctionItems::all(), kit.clone()),
+            kit,
+        ),
         plan,
         worker,
         input: builder::Inputs {

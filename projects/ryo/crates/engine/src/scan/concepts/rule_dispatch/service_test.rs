@@ -28,8 +28,8 @@ use ryo_language::{
     RootPath, SourcePath,
 };
 use ryo_operators::{
-    FileBuffers, HostedNumber, OperatorCatalogService, OperatorFault, PlanInputs, PlanNodeId,
-    PreparedProgram, Resources, RuleOrdinal, Run, StepCount,
+    FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
+    RuleOrdinal, Run, StepCount,
 };
 use ryo_plan::BindingNumber;
 use ryo_programs::{Bind, BindRequest, BoundPrograms, Programs};
@@ -292,7 +292,8 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         populated: &populated,
         group_named: &group_named,
     };
-    let dispatch = RuleDispatchService::new(EmptyRunner, OperatorCatalogService::new(Off), Off);
+    let dispatch =
+        RuleDispatchService::new(EmptyRunner, crate::scan::service_test::test_catalog(), Off);
     let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
     let mut batches = BTreeMap::new();
     let mut next_block = CarriedBlock::from(0_u32);

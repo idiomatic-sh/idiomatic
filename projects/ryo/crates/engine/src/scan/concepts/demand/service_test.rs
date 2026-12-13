@@ -6,9 +6,8 @@ use super::service::{
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use instrumentation::Off;
 use ryo_operators::{
-    ColumnSet, CompareService, Demand, KernelsService, LogicalNode, OperatorCall, PlanInput,
-    PlanInputList, Prepare as _, PrepareService, PreparedProgram, RelationInput, RuleOrdinal,
-    StepScope, TreeForm, TreeInput,
+    ColumnSet, Demand, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _,
+    PreparedProgram, RelationInput, RuleOrdinal, StepScope, TreeForm, TreeInput,
 };
 use ryo_programs::{BoundPrograms, InputSource};
 use ryo_relations::{Catalog as _, CatalogService, Relation};
@@ -77,7 +76,7 @@ fn bound_with_tree_column_subsets(subsets: &[&[u32]]) -> BoundPrograms {
         &ryo_symbols::DictionaryFactory::new(Off),
         &FrozenDictionary::default(),
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     ryo_programs::bound_programs(
         plan,

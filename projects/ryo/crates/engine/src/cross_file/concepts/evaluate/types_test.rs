@@ -9,8 +9,8 @@ use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_operators::{
-    CompareService, InputNumber, KernelsService, LogicalNode, OperatorCall, PlanInput,
-    PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProjectArguments, StepScope,
+    InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, PlanNodeId, Prepare as _,
+    ProjectArguments, StepScope,
 };
 use ryo_programs::BoundEmit;
 use ryo_symbols::Dictionaries as _;
@@ -42,7 +42,7 @@ fn publish_request_holds_bound_emit_and_scope() {
             scope: StepScope::PerFile,
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     let emit = BoundEmit {

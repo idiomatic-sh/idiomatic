@@ -21,9 +21,9 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::SourcePath;
 use ryo_operators::{
-    AntijoinArguments, CompareService, KernelsService, LogicalNode, NodeTable, OperatorCall,
-    OperatorCatalogService, PlanInput, PlanInputList, PlanNodeId, Prepare as _, PrepareService,
-    PreparedProgram, RelationInput, RunService, StepScope, StopsService,
+    AntijoinArguments, LogicalNode, NodeTable, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
+    Prepare as _, PrepareService, PreparedProgram, RelationInput, RunService, StepScope,
+    StopsService,
 };
 use ryo_programs::InputSource;
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Missing, RelationName};
@@ -149,8 +149,8 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
             scope: StepScope::PerFile,
         },
     );
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = crate::scan::service_test::test_kernels();
+    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(Off),
         &FrozenDictionary::default(),
@@ -163,9 +163,13 @@ fn build_incomplete_reads_matches_exact_catalog_relation_and_syntax_tree() {
         PartialCause::from("partial right".to_owned()),
         Missing::Any,
     )];
-    let kernels_svc = KernelsService::new(CompareService::new(Off), Off);
-    let runner_svc = RunService::new(kernels_svc, StopsService::new(Off), Off);
-    let eval_svc = RuleEvalService::new(runner_svc, OperatorCatalogService::new(Off), Off);
+    let kernels_svc = crate::scan::service_test::test_kernels();
+    let runner_svc = RunService::new(
+        kernels_svc,
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        Off,
+    );
+    let eval_svc = RuleEvalService::new(runner_svc, crate::scan::service_test::test_catalog(), Off);
     let built =
         eval_svc.build_incomplete_reads(&plan, anti, &snapshot, file, Presence::Absent, &partials);
     assert_eq!(built.len(), 1_usize);
@@ -221,8 +225,8 @@ fn prepare_antijoin_plan() -> (PreparedProgram, PlanNodeId) {
             scope: StepScope::PerFile,
         },
     );
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let prepare = PrepareService::new(kernels, Off);
+    let kernels = crate::scan::service_test::test_kernels();
+    let prepare = PrepareService::new(ryo_operators::OperatorItems::all(), kernels, Off);
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(Off),
         &FrozenDictionary::default(),
@@ -344,9 +348,13 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         paths: &paths,
         file_language: crate::scan::types::FileLanguage::Unclaimed,
     };
-    let kernels = KernelsService::new(CompareService::new(Off), Off);
-    let runner = RunService::new(kernels, StopsService::new(Off), Off);
-    let eval_svc = RuleEvalService::new(runner, OperatorCatalogService::new(Off), Off);
+    let kernels = crate::scan::service_test::test_kernels();
+    let runner = RunService::new(
+        kernels,
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
+        Off,
+    );
+    let eval_svc = RuleEvalService::new(runner, crate::scan::service_test::test_catalog(), Off);
     let mut lent: Option<LentFile<'_, NoFactSource, Off>> = None;
 
     // 1) Complete right input: Antijoin produces 1 row.
@@ -434,7 +442,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
 fn no_emit_table_records_its_outcome_without_starting_another_clock() {
     use ryo_operators::NodeTable;
     let kit = instrumentation::recording::Recorder::default();
-    let eval = RuleEvalService::new((), OperatorCatalogService::new(Off), kit.clone());
+    let eval = RuleEvalService::new((), crate::scan::service_test::test_catalog(), kit.clone());
     assert_eq!(eval.emit_table::<u32>(NodeTable::Absent), None);
     assert_eq!(eval.emit_table::<u32>(NodeTable::Empty), None);
     assert_eq!(eval.emit_table(NodeTable::Materialized(17_u32)), Some(17));

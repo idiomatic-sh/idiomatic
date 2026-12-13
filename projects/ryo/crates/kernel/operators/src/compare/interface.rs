@@ -11,21 +11,21 @@ pub trait Compare {
     /// ```
     /// use instrumentation::Off;
     /// use ryo_operators::{Compare, CompareService, Function};
-    /// let compare = CompareService::new(Off);
+    /// let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     /// assert!(compare.bind(Function::GlobAny, b"a*".as_slice().into()).is_ok());
     /// ```
     ///
     /// ```compile_fail,E0308
     /// use instrumentation::Off;
     /// use ryo_operators::{Comparator, Compare, CompareService};
-    /// let compare = CompareService::new(Off);
+    /// let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     /// let _ = compare.bind(Comparator::Equal, b"a".as_slice().into());
     /// ```
     ///
     /// ```compile_fail,E0308
     /// use instrumentation::Off;
     /// use ryo_operators::{Comparator, Compare, CompareService};
-    /// let compare = CompareService::new(Off);
+    /// let compare = CompareService::new(ryo_operators::FunctionItems::all(), Off);
     /// let _ = compare.bind(Comparator::Less, b"a".as_slice().into());
     /// ```
     ///

@@ -69,7 +69,7 @@ fn run(world: &mut Behavior) -> Result<(), ryo_ryoql::QueryBundleError> {
             Off,
         ),
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let text = QueryView::from(world.source.as_str()).try_into()?;

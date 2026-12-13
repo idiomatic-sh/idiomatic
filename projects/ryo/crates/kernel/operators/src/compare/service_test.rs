@@ -5,7 +5,7 @@ use instrumentation::Off;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 #[test]
 fn text_maker_refused_as_a_test() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for function in [
         Function::Camel,
         Function::Concat,
@@ -37,7 +37,7 @@ fn text_maker_refused_as_a_test() {
 #[test]
 fn comparison_laws() {
     use PredicateOutcome::{Fails, Holds};
-    let service = CompareService::new(Off);
+    let service = CompareService::new(crate::FunctionItems::all(), Off);
     for (function, left, right, expected) in [
         (Function::Matches, "planet", "an", Holds),
         (Function::EndsWith, "abc", "b", Fails),
@@ -60,7 +60,7 @@ fn comparison_laws() {
 /// Unbounded addition supplies an independent oracle at the signed carry boundary.
 #[test]
 fn integer_successor_case_table() {
-    let service = CompareService::new(Off);
+    let service = CompareService::new(crate::FunctionItems::all(), Off);
     for left in [i128::MIN, 0, i128::MAX - 1, i128::MAX] {
         let one = num_bigint::BigInt::from(1_u8);
         let successor = (num_bigint::BigInt::from(left) + one).to_string();
@@ -81,7 +81,7 @@ fn integer_successor_case_table() {
 /// The prepared regex is read twice from a single binding, as the original caller did.
 #[test]
 fn domain_patterns_service_test_succeeds() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let pattern = compare
         .bind(
             Function::Matches,
@@ -111,7 +111,7 @@ fn domain_patterns_service_test_succeeds() {
 }
 #[test]
 fn domain_patterns_service_test_refuses() {
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let actual = matches!(
         compare.bind(Function::Matches, b"[".as_slice().into()),
         Err(OperatorFault::InvalidPattern(_))
@@ -178,12 +178,20 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     let bind_calls = Arc::new(AtomicUsize::new(0));
     let glob_calls = Arc::new(AtomicUsize::new(0));
     let counting = CountingCompare {
-        inner: CompareService::new(Off),
+        inner: CompareService::new(crate::FunctionItems::all(), Off),
         bind_calls: Arc::clone(&bind_calls),
         glob_calls: Arc::clone(&glob_calls),
     };
-    let prepare =
-        crate::prepare::service::PrepareService::new(KernelsService::new(counting, Off), Off);
+    let prepare = crate::prepare::service::PrepareService::new(
+        crate::OperatorItems::all(),
+        KernelsService::new(
+            crate::OperatorItems::all(),
+            crate::FunctionItems::all(),
+            counting,
+            Off,
+        ),
+        Off,
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),
         kind: CellKind::Symbol,
@@ -348,7 +356,7 @@ fn symbol_set_and_hoisted_constant_predicate_binding() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let mut symbols = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let kit = instrumentation::recording::Recorder::default();
     let kernels = crate::test_worker::kernels(kit.clone());
@@ -410,7 +418,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
     use ryo_symbols::{FrozenDictionary, Intern as _};
     use ryo_table::{CellKind, CellWord};
 
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let base_glob = base_builder.intern(b"crates/**/*.rs".as_slice().into());
     let frozen = freeze(base_builder);
@@ -498,7 +506,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
     use ryo_symbols::{FrozenDictionary, Intern as _};
     use ryo_table::CellKind;
 
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     let mut base_builder = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let base_regex = base_builder.intern(b"^foo_[0-9]+$".as_slice().into());
     let frozen = freeze(base_builder);
@@ -547,7 +555,7 @@ mod numbers;
 #[test]
 fn binding_reports_the_compiler_call_to_the_root_recorder() {
     let kit = instrumentation::recording::Recorder::default();
-    let service = CompareService::new(kit.clone());
+    let service = CompareService::new(crate::FunctionItems::all(), kit.clone());
     let compiled = service
         .bind(Function::Matches, b"^go$".as_slice().into())
         .expect("valid regex");

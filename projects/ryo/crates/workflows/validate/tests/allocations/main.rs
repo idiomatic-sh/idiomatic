@@ -236,15 +236,15 @@ fn measure_batch(validator: &impl ValidateUseCase, batch: &[ValidateRequest]) ->
 fn build_alloc_lower() -> LowerService<AllocLowerEnv> {
     LowerService::<AllocLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(AllocOff),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(AllocOff),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
             AllocOff,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(AllocOff),
+            CompareService::new(ryo_operators::FunctionItems::all(), AllocOff),
             AllocOff,
         ),
         typing: ryo_plan::TypingService::new(
@@ -266,7 +266,7 @@ fn validate_allocations_scale_linearly_n_vs_4n() {
     let check_svc = CheckService::<AllocCheckEnv>::new(
         build_alloc_syntax(),
         CatalogService,
-        OperatorCatalogService::new(AllocOff),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), AllocOff),
         AllocOff,
     );
     let lower_svc = build_alloc_lower();

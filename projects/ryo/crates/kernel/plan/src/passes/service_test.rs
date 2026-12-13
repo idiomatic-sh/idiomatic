@@ -179,9 +179,17 @@ emit j subject \"file\" key(\"span\");";
 
     let noop_service = LowerService::<NoopPassesEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: NoopPasses,
         partition: PartitionService::new(Off),
@@ -225,9 +233,17 @@ emit filtered subject \"file\" key(\"span\");";
     let snapshot = Arc::new(Mutex::new(None));
     let service = LowerService::<InspectingEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: InspectingPasses {
             inner: PassesService::new(log.clone()),

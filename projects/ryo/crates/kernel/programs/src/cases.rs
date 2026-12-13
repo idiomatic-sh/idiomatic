@@ -279,15 +279,15 @@ impl Lower for MockLower {
         lock(&self.logical_calls).push(rules.to_vec());
         LowerService::<TestEnv>::new(LowerParts {
             catalog: CatalogService,
-            operators: OperatorCatalogService::new(Off),
+            operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             expand: ryo_plan::ExpansionService::new(
                 CatalogService,
-                OperatorCatalogService::new(Off),
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                 Off,
             ),
             kind_check: ryo_plan::KindCheckService::new(
                 CatalogService,
-                CompareService::new(Off),
+                CompareService::new(ryo_operators::FunctionItems::all(), Off),
                 Off,
             ),
             typing: ryo_plan::TypingService::new(
@@ -331,8 +331,17 @@ impl Prepare for MockPrepare {
             let _id = symbols.intern(TextBytes::from(word.to_string().as_bytes()));
         }
         lock(&self.answers).pop_front().unwrap_or_else(|| {
-            PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
-                .prepare(program, kind_words, symbols)
+            PrepareService::new(
+                ryo_operators::OperatorItems::all(),
+                KernelsService::new(
+                    ryo_operators::OperatorItems::all(),
+                    ryo_operators::FunctionItems::all(),
+                    CompareService::new(ryo_operators::FunctionItems::all(), Off),
+                    Off,
+                ),
+                Off,
+            )
+            .prepare(program, kind_words, symbols)
         })
     }
 }
@@ -352,13 +361,21 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
     for &rule in rules {
         ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
     }
-    let Ok(prepared) = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off)
-        .prepare(
-            &graph,
-            &[],
-            &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
-        )
-    else {
+    let Ok(prepared) = PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    )
+    .prepare(
+        &graph,
+        &[],
+        &mut DictionaryFactory::new(Off).layer(&FrozenDictionary::default()),
+    ) else {
         panic!("prepared fault fixture");
     };
     prepared

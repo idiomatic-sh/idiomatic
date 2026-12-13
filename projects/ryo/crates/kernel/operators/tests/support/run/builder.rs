@@ -14,7 +14,12 @@ where
     I: Instruments,
 {
     ops::kernels::service::KernelsService::new(
-        ops::compare::service::CompareService::new(kit.clone()),
+        ryo_operators::OperatorItems::all(),
+        ryo_operators::FunctionItems::all(),
+        ops::compare::service::CompareService::new(
+            ryo_operators::FunctionItems::all(),
+            kit.clone(),
+        ),
         kit,
     )
 }
@@ -297,15 +302,19 @@ where
         bytes: b"fixture text".to_vec(),
     };
     let kernels = kernels(kit.clone());
-    let plan = preparing::PrepareService::new(kernels.clone(), kit.clone()).prepare(
-        &logical,
-        &[],
-        context.symbols(),
-    )?;
+    let plan = preparing::PrepareService::new(
+        ryo_operators::OperatorItems::all(),
+        kernels.clone(),
+        kit.clone(),
+    )
+    .prepare(&logical, &[], context.symbols())?;
     Ok(Work {
         driver: running::RunService::new(
             kernels,
-            ops::stops::service::StopsService::new(kit.clone()),
+            ops::stops::service::StopsService::new(
+                ryo_operators::FunctionItems::all(),
+                kit.clone(),
+            ),
             kit,
         ),
         plan,

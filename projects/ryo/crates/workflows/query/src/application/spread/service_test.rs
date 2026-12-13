@@ -197,8 +197,13 @@ where
     B: RuleBudget + 'static,
 {
     let run = RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
     CrossFileService::new(CrossFileParts {
@@ -209,7 +214,7 @@ where
         stores: MinimalStore,
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         run,
         locate: LocateService::new(Off),
@@ -291,15 +296,15 @@ impl LowerEnv for TestLowerEnv {
 fn build_test_lower(rec: &Recorder) -> LowerService<TestLowerEnv> {
     LowerService::<TestLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(rec.clone()),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(rec.clone()),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), rec.clone()),
             rec.clone(),
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(rec.clone()),
+            CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
             rec.clone(),
         ),
         typing: ryo_plan::TypingService::new(
@@ -318,7 +323,13 @@ fn build_two_group_programs() -> Programs {
     let rec = Recorder::default();
     let lower = build_test_lower(&rec);
     let prepare = PrepareService::new(
-        KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+            rec.clone(),
+        ),
         rec,
     );
 

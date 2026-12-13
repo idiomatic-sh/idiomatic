@@ -43,7 +43,7 @@ fn column_lookup_and_shape_matching_resolve_by_name() {
 #[test]
 fn propagate_file_subject_back_to_the_input() {
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],

@@ -10,6 +10,7 @@ pub(crate) fn make(
 use super::super::interface::FunctionsItem;
 
 /// The scalar implementation registered for this function.
+#[derive(Clone, Debug)]
 pub(crate) struct PascalItem;
 impl FunctionsItem for PascalItem {
     const NAME: crate::compare::types::Function = crate::compare::types::Function::Pascal;

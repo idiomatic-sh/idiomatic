@@ -49,7 +49,7 @@ fn project_is_an_operation() {
 
 #[test]
 fn every_operator_but_select_has_a_shape() {
-    let operators = OperatorCatalogService::new(Off);
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     for &operator in operators.operators() {
         if operator == OperatorName::Select {
             continue;
@@ -61,7 +61,7 @@ fn every_operator_but_select_has_a_shape() {
 
 #[test]
 fn sort_is_not_an_operation() {
-    let operators = OperatorCatalogService::new(Off);
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     assert!(matches!(
         operators.find("sort".into()),
         OperatorLookup::Unknown

@@ -98,15 +98,15 @@ where
 {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             kit.clone(),
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(Off),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
             kit.clone(),
         ),
         typing: ryo_plan::TypingService::new(

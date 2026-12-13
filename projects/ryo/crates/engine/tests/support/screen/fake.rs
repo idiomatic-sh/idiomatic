@@ -72,10 +72,10 @@ where
         price: PriceService::new(instruments.clone()),
         clauses: ClausesService::new(instruments.clone()),
         witness_run: WitnessRunService::new(instruments.clone()),
-        compare: CompareService::new(Off),
+        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments,
     })
 }

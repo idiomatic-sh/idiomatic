@@ -210,10 +210,10 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
         price: PriceService::new(kit.clone()),
         clauses: ClausesService::new(kit.clone()),
         witness_run: WitnessRunService::new(kit.clone()),
-        compare: CompareService::new(Off),
+        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: crate::scan::service_test::test_catalog(),
         instruments: kit.clone(),
     })
 }
@@ -425,7 +425,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
             inputs: ryo_operators::PlanInputList(&[]),
         },
     );
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let prepared = prepare
         .prepare(&logical, &[], &mut load_dict)
         .expect("prepare minimal base node");
@@ -618,15 +618,15 @@ impl LowerEnv for ParityLowerEnv {
 fn lower_service(instruments: Off) -> LowerService<ParityLowerEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: crate::scan::service_test::test_catalog(),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            crate::scan::service_test::test_catalog(),
             instruments,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(Off),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
             instruments,
         ),
         typing: ryo_plan::TypingService::new(
@@ -696,10 +696,10 @@ fn new_screen_service() -> ScreenService<ParityEnv> {
         price: PriceService::new(Off),
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
-        compare: CompareService::new(Off),
+        compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(Off),
+        operators: crate::scan::service_test::test_catalog(),
         instruments: Off,
     })
 }
@@ -809,7 +809,7 @@ fn build_and_bind(
     Cow<'static, [CellWord]>,
 ) {
     let lower = lower_service(Off);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let shape = Shape::from(
         CatalogService
             .columns(Relation::SyntaxTree)
@@ -1177,8 +1177,8 @@ fn eval_spans_screen_off(
     let plan = ryo_programs::bound_plan(bound);
     let emit = ryo_programs::bound_emit(bound, binding);
     let runner = RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        crate::scan::service_test::test_kernels(),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
     let factory = Store::default();
@@ -1625,7 +1625,7 @@ fn build_and_bind_c3a(
     Cow<'static, [CellWord]>,
 ) {
     let lower = lower_service(Off);
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let indices: HashMap<RuleOrdinal, Count> = rules
         .iter()
         .enumerate()
@@ -1680,7 +1680,7 @@ fn build_and_bind_c3a(
     let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
     let binder = ryo_programs::BindService::<C3aBindEnv>::new(
         lower_service(Off),
-        PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off),
+        crate::scan::service_test::test_prepare(),
         CatalogService,
         DictionaryFactory::new(Off),
         Off,

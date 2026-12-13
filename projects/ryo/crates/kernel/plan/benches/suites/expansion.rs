@@ -140,7 +140,7 @@ impl ReplayCase<RecordingKit> for ExpandPackReplay {
             prepared: PackInput {
                 expander: ExpansionService::new(
                     CatalogService,
-                    OperatorCatalogService::new(Off),
+                    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit,
                 ),
                 inputs,
@@ -234,7 +234,7 @@ impl ReplayCase<RecordingKit> for PackOutputsReplay {
                 )?,
                 expander: ExpansionService::new(
                     CatalogService,
-                    OperatorCatalogService::new(Off),
+                    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
                         "ryo_plan::expansion::concepts::pack::service::finish_written_program",
                     ),
@@ -305,7 +305,7 @@ impl ReplayCase<RecordingKit> for RuleScopesReplay {
                 inputs,
                 expander: ExpansionService::new(
                     CatalogService,
-                    OperatorCatalogService::new(Off),
+                    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
                         "ryo_plan::expansion::concepts::state::service::prepare_rule_scope",
                     ),
@@ -339,7 +339,11 @@ fn prepare_control(
     Ok(Preparation {
         prepared: PackInput {
             inputs: crate::suites::kind_check::control_inputs(capture, path)?,
-            expander: ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), kit),
+            expander: ExpansionService::new(
+                CatalogService,
+                OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+                kit,
+            ),
         },
         expected: expected_lines(capture, prefix)?,
     })
@@ -712,7 +716,7 @@ impl ReplayCase<RecordingKit> for FragmentScopesReplay {
                 inputs: crate::suites::kind_check::fragment_inputs(capture)?,
                 expander: ExpansionService::new(
                     CatalogService,
-                    OperatorCatalogService::new(Off),
+                    OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
                     kit.at_point(
                         "ryo_plan::expansion::concepts::statements::service::build_fragment_scope",
                     ),

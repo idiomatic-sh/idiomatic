@@ -136,10 +136,14 @@ fn swapped_kernel_answers_its_operator() {
     let swapped = test_worker::kernels(Off).with(OperatorName::Project, RefusingProject);
     let swapped =
         crate::kernels::service::with(swapped, OperatorName::Rows, test_worker::kernels(Off));
-    let plan = crate::PrepareService::new(swapped.clone(), Off)
+    let plan = crate::PrepareService::new(crate::OperatorItems::all(), swapped.clone(), Off)
         .prepare(&logical, &[], work.context.symbols())
         .unwrap();
-    let driver = RunService::new(swapped, crate::StopsService::new(Off), Off);
+    let driver = RunService::new(
+        swapped,
+        crate::StopsService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     assert_eq!(
         driver.run(
             &plan,

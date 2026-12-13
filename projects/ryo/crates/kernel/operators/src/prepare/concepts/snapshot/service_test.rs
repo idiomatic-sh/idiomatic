@@ -135,7 +135,16 @@ fn sample_filter_call() -> OperatorCall {
 
 #[test]
 fn prepared_program_round_trips_pools_and_select_recipes() {
-    let prepare = PrepareService::new(KernelsService::new(CompareService::new(Off), Off), Off);
+    let prepare = PrepareService::new(
+        crate::OperatorItems::all(),
+        KernelsService::new(
+            crate::OperatorItems::all(),
+            crate::FunctionItems::all(),
+            CompareService::new(crate::FunctionItems::all(), Off),
+            Off,
+        ),
+        Off,
+    );
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let fn_kind = dict.intern(b"fn_item".as_slice().into());
     let base_call = OperatorCall::Base(RelationInput::from(0_u32));

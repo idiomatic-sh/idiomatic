@@ -109,9 +109,13 @@ fn authored_rule_ordinals_reach_only_their_roots() {
     for ordinal in [4_u32, 5, u32::MAX] {
         preparing::emit(&mut authored, ordinal.into(), root, 0.into());
     }
-    let plan = crate::PrepareService::new(crate::test_worker::kernels(Off), Off)
-        .prepare(&authored, &[], work.context.symbols())
-        .unwrap();
+    let plan = crate::PrepareService::new(
+        crate::OperatorItems::all(),
+        crate::test_worker::kernels(Off),
+        Off,
+    )
+    .prepare(&authored, &[], work.context.symbols())
+    .unwrap();
     let count = |id: u32| preparing::rule_demands(&plan, id.into()).len();
     check(
         RULE,

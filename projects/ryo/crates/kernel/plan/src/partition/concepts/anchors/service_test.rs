@@ -31,7 +31,7 @@ fn anchor_rules_distinguish_ordinary_and_sliced_modes() {
         AnchorStatus::Free
     );
     let pack = single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(Off);
+    let ops = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     let expanded = ExpansionService::new(CatalogService, ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -57,13 +57,17 @@ let joined = select l.file, l.id from n as l join a as r on l.file = r.file;
 let answer = select l.file, l.id from joined as l join b as r on l.file = r.file;
 emit answer subject file key(id);"#,
     );
-    let expanded = ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off)
-        .expand(ExpandRequest {
-            pack: &pack,
-            hosted: &[],
-            declared: &[],
-            bound_observations: &[],
-        });
+    let expanded = ExpansionService::new(
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        Off,
+    )
+    .expand(ExpandRequest {
+        pack: &pack,
+        hosted: &[],
+        declared: &[],
+        bound_observations: &[],
+    });
     let log = TestEventLog::default();
     let owner = ProjectRelations::new(log.clone());
     let point = "ryo_plan::partition::concepts::anchors::service::project_catalog_relations";

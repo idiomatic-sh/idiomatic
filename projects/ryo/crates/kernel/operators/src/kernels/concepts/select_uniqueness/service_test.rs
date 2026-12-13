@@ -110,7 +110,7 @@ fn work_from_prepared(
     crate::test_worker::Work {
         driver: crate::run::service::RunService::new(
             kernels,
-            crate::stops::service::StopsService::new(Off),
+            crate::stops::service::StopsService::new(crate::FunctionItems::all(), Off),
             Off,
         ),
         plan,
@@ -231,11 +231,9 @@ fn capture_projection_deduplicates_and_group_count_every_counts_once()
     );
     preparing::emit(&mut logical, 0.into(), cnt_id, 0.into());
 
-    let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        &mut dictionary,
-    )?;
+    let kernels = crate::test_worker::kernels(Off);
+    let prepare = PrepareService::new(crate::OperatorItems::all(), kernels, Off);
+    let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
     let input_table =
         crate::test_tables::TestTable::from_rows(&tree_shape, &[&[10_u64, path_word]]);
     let mut work = work_from_prepared(plan, cnt_id, vec![input_table], dictionary);
@@ -388,11 +386,9 @@ fn build_group_min_pair_plan(
     preparing::emit(&mut logical, 0.into(), anti_id, 0.into());
     let mut dictionary =
         DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
-    let plan = PrepareService::new(crate::test_worker::kernels(Off), Off).prepare(
-        &logical,
-        &[],
-        &mut dictionary,
-    )?;
+    let kernels = crate::test_worker::kernels(Off);
+    let prepare = PrepareService::new(crate::OperatorItems::all(), kernels, Off);
+    let plan = prepare.prepare(&logical, &[], &mut dictionary)?;
     Ok((plan, join_id, dictionary))
 }
 

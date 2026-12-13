@@ -25,7 +25,10 @@ pub fn expression(expression: &SharedExpression) -> &PlanExpression {
 
 use super::collections::functions::{
     self,
-    interface::{FunctionKind, FunctionOperation, FunctionsItem, WriteText},
+    interface::{
+        FunctionKind, FunctionOperation, FunctionsItem as _, ScalarFunction, ScalarSelection,
+        WriteText,
+    },
 };
 use super::collections::functions::{
     ends_with, float_text_gte, glob_any, integer_successor, natural_lt, numeric_gte, starts_with,
@@ -35,75 +38,94 @@ use crate::compare::interface::Compare;
 use crate::compare::types::Function;
 use crate::compare::types::{LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::types::OperatorsPoint;
 use instrumentation::Instruments;
 use ryo_symbols::TextBytes;
 
-/// Use the same closed vocabulary for passive capability lookup and executable dispatch.
-macro_rules! select_function {
-    ($function:expr, $($select:ident)::+) => {
-    match $function {
-        Function::Camel => $($select)::+::<functions::camel::item::CamelItem>(),
-        Function::Concat => $($select)::+::<functions::concat::item::ConcatItem>(),
-        Function::EndsWith => $($select)::+::<ends_with::item::EndsWithItem>(),
-        Function::FloatTextGreaterOrEqual => {
-            $($select)::+::<float_text_gte::item::FloatTextGreaterOrEqualItem>()
+/// Keep passive capability lookup and the root's executable collection in lockstep.
+macro_rules! scalar_items {
+    ($( $name:ident => $module:ident, $item:ident; )+) => {
+        /// Typed function instances owned by the worker.
+        #[derive(Clone, Debug)]
+        pub struct FunctionItems {
+            $(#[doc = stringify!($name)] $module: functions::$module::item::$item,)+
         }
-        Function::GlobAny => $($select)::+::<glob_any::item::GlobAnyItem>(),
-        Function::IntegerSuccessor => $($select)::+::<integer_successor::item::IntegerSuccessorItem>(),
-        Function::Kebab => $($select)::+::<functions::kebab::item::KebabItem>(),
-        Function::Lower => $($select)::+::<functions::lower::item::LowerItem>(),
-        Function::Matches => $($select)::+::<functions::matches::item::MatchesItem>(),
-        Function::NaturalLess => $($select)::+::<natural_lt::item::NaturalLessItem>(),
-        Function::NumericGreaterOrEqual => $($select)::+::<numeric_gte::item::NumericGreaterOrEqualItem>(),
-        Function::Pascal => $($select)::+::<functions::pascal::item::PascalItem>(),
-        Function::Snake => $($select)::+::<functions::snake::item::SnakeItem>(),
-        Function::StartsWith => $($select)::+::<starts_with::item::StartsWithItem>(),
-    }
+        impl FunctionItems {
+            /// Assemble the closed vocabulary once alongside the observer.
+            #[must_use]
+            pub const fn all() -> Self {
+                Self { $($module: functions::$module::item::$item,)+ }
+            }
+        }
+        impl<Owner: crate::operator_catalog::concepts::observation::interface::OperationInstruments> ScalarSelection<Owner> for FunctionItems {
+            fn select(&self, function: Function) -> ScalarFunction<Owner> {
+                match function {
+                    $(Function::$name => ScalarFunction {
+                        name: functions::$module::item::$item::NAME,
+                        operation: self.$module.operation(),
+                        point: functions::$module::item::$item::POINT,
+                    },)+
+                }
+            }
+        }
+        /// Select the capability without constructing a callback or instruments.
+        impl From<Function> for FunctionKind {
+            fn from(function: Function) -> Self {
+                match function {
+                    $(Function::$name => functions::$module::item::$item::KIND,)+
+                }
+            }
+        }
     };
+}
+scalar_items! {
+    Camel => camel, CamelItem;
+    Concat => concat, ConcatItem;
+    EndsWith => ends_with, EndsWithItem;
+    FloatTextGreaterOrEqual => float_text_gte, FloatTextGreaterOrEqualItem;
+    GlobAny => glob_any, GlobAnyItem;
+    IntegerSuccessor => integer_successor, IntegerSuccessorItem;
+    Kebab => kebab, KebabItem;
+    Lower => lower, LowerItem;
+    Matches => matches, MatchesItem;
+    NaturalLess => natural_lt, NaturalLessItem;
+    NumericGreaterOrEqual => numeric_gte, NumericGreaterOrEqualItem;
+    Pascal => pascal, PascalItem;
+    Snake => snake, SnakeItem;
+    StartsWith => starts_with, StartsWithItem;
 }
 /// Primitive scalar bindings and text writers selected for a worker or stop evaluation.
 #[derive(Clone, Debug)]
-pub(crate) struct ScalarFunctions<I> {
+pub struct ScalarFunctions<I, Fns = FunctionItems> {
+    /// Closed scalar collection chosen with this worker.
+    items: Fns,
     /// Observer chosen by the service constructing these scalar operations.
     instruments: I,
 }
 
-impl<I: Instruments> crate::operator_catalog::concepts::observation::interface::OperationInstruments
-    for ScalarFunctions<I>
+impl<I: Instruments, Fns>
+    crate::operator_catalog::concepts::observation::interface::OperationInstruments
+    for ScalarFunctions<I, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I> ScalarFunctions<I> {
+impl<I: Instruments, Fns: ScalarSelection<Self>> ScalarFunctions<I, Fns> {
     /// Install the composition root's scalar instrumentation.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(items: Fns, instruments: I) -> Self {
+        Self { items, instruments }
     }
     /// Borrow the recorder used by the enclosing service.
     pub(crate) const fn instruments(&self) -> &I {
         &self.instruments
     }
-    /// Build a dispatch entry from the owning function implementation.
-    fn scalar<T>() -> ScalarFunction<I>
-    where
-        T: FunctionsItem,
-        I: Instruments,
-    {
-        ScalarFunction {
-            name: T::NAME,
-            operation: T::operation(),
-            point: T::POINT,
-        }
-    }
     /// Instantiate the selected callback for the composition root's kit.
-    pub(crate) fn scalar_function(function: Function) -> ScalarFunction<I>
+    pub(crate) fn scalar_function(&self, function: Function) -> ScalarFunction<Self>
     where
         I: Instruments,
     {
-        select_function!(function, Self::scalar)
+        self.items.select(function)
     }
     /// Compile a scalar comparison with a right operand already resolved to bytes.
     pub(crate) fn bind_literal(
@@ -114,7 +136,7 @@ impl<I> ScalarFunctions<I> {
     where
         I: Instruments,
     {
-        self.prepare(&Self::scalar_function(function).operation, bytes)
+        self.prepare(&self.scalar_function(function).operation, bytes)
     }
     /// Only predicates admit a fixed right operand.
     fn prepare(
@@ -228,7 +250,7 @@ impl<I> ScalarFunctions<I> {
                 for argument in arguments {
                     values.push(self.evaluate_file(argument, file, res)?);
                 }
-                let item = Self::scalar_function(*function);
+                let item = self.scalar_function(*function);
                 match item.operation {
                     FunctionOperation::MakeText(write) => self.make_text(write, &values, res)?,
                     FunctionOperation::Predicate(_) => {
@@ -359,7 +381,7 @@ impl<I> ScalarFunctions<I> {
                 for argument in arguments {
                     values.push(self.evaluate_row_pure(argument, columns, rows, res)?);
                 }
-                let item = Self::scalar_function(*function);
+                let item = self.scalar_function(*function);
                 match item.operation {
                     FunctionOperation::MakeText(write) => self.make_text(write, &values, res)?,
                     FunctionOperation::Predicate(_) => {
@@ -414,15 +436,15 @@ impl<I> ScalarFunctions<I> {
 }
 /// Factory for comparisons with a compiled literal side.
 #[derive(Clone, Debug)]
-pub struct CompareService<I> {
+pub struct CompareService<I, Fns = FunctionItems> {
     /// Root-selected scalar bindings and instrumentation.
-    functions: ScalarFunctions<I>,
+    functions: ScalarFunctions<I, Fns>,
 }
-impl<I: Instruments> CompareService<I> {
+impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> CompareService<I, Fns> {
     /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
-    pub const fn new(instruments: I) -> Self {
+    pub const fn new(items: Fns, instruments: I) -> Self {
         Self {
-            functions: ScalarFunctions::new(instruments),
+            functions: ScalarFunctions::new(items, instruments),
         }
     }
 
@@ -450,34 +472,15 @@ impl<I: Instruments> CompareService<I> {
         )
     }
 }
-/// One entry in the closed scalar vocabulary.
-pub(crate) struct ScalarFunction<I> {
-    /// Function identifier passed to an injected binder.
-    pub name: Function,
-    /// The capability supplied by the function's owner.
-    pub operation: FunctionOperation<ScalarFunctions<I>>,
-    /// Identifies this function in binding observations.
-    pub point: OperatorsPoint,
-}
-
-/// Select the capability without constructing an executable callback or instruments.
-pub(crate) fn function_kind(function: Function) -> FunctionKind {
-    const fn kind<T>() -> FunctionKind
-    where
-        T: FunctionsItem,
-    {
-        T::KIND
-    }
-    select_function!(function, kind)
-}
-
-impl<I: Instruments> Compare for CompareService<I> {
+impl<I: Instruments, Fns: ScalarSelection<ScalarFunctions<I, Fns>>> Compare
+    for CompareService<I, Fns>
+{
     fn bind(
         &self,
         function: Function,
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
-        let item = ScalarFunctions::<I>::scalar_function(function);
+        let item = self.functions.scalar_function(function);
         let start = self.functions.instruments().enter(item.point.into());
         let result = self.functions.prepare(&item.operation, right);
         self.functions.instruments().leave(start, &[]);

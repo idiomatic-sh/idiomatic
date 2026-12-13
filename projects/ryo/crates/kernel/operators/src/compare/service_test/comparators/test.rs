@@ -28,7 +28,7 @@ pub(super) fn operand(cell: Cell<'_>, worker: &mut Worker) -> Scalar {
     }
 }
 pub(super) fn verdict(expr: &Scalar, worker: &mut Worker) -> bool {
-    crate::compare::service::ScalarFunctions::new(Off)
+    crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
         .selected_pure::<Unread>(expr, &[], &[], worker)
         .expect("valid scalar operands")
         == crate::PredicateOutcome::Holds
@@ -230,7 +230,7 @@ fn compares_with_the_current_rows_pattern() {
     let patterns = [glob_m, glob_o];
     let rows = [vec![Words(&names), Words(&patterns)]];
     let verdicts = [0_u32, 1].map(|row| {
-        crate::compare::service::ScalarFunctions::new(Off)
+        crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
             .selected_pure(&dynamic, &rows, &[row.into()], &mut worker)
             .expect("valid glob")
             == crate::PredicateOutcome::Holds
@@ -244,12 +244,13 @@ fn compares_with_the_current_rows_pattern() {
     let invalid = Scalar::Call(Function::Matches, vec![column(0), column(0)]);
     let invalid_column = [bracket];
     let refused = matches!(
-        crate::compare::service::ScalarFunctions::new(Off).selected_pure(
-            &invalid,
-            &[vec![Words(&invalid_column)]],
-            &[0.into()],
-            &mut worker
-        ),
+        crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
+            .selected_pure(
+                &invalid,
+                &[vec![Words(&invalid_column)]],
+                &[0.into()],
+                &mut worker
+            ),
         Err(crate::OperatorFault::InvalidPattern(_))
     );
     crate::cases::check(
@@ -279,7 +280,7 @@ fn compares_a_fixed_name_to_the_original_three_rows() {
         );
         (0..3_u32)
             .filter(|row| {
-                crate::compare::service::ScalarFunctions::new(Off)
+                crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
                     .selected_pure(&expr, &rows, &[(*row).into()], &mut worker)
                     .expect("valid name row")
                     == crate::PredicateOutcome::Holds
@@ -309,7 +310,7 @@ fn a_number_the_query_wrote_is_that_number() {
             &mut None,
         )
         .expect("literal number binds");
-    let value = crate::compare::service::ScalarFunctions::new(Off)
+    let value = crate::compare::service::ScalarFunctions::new(crate::FunctionItems::all(), Off)
         .projected_pure::<Unread>(&bound, &[], &[], &mut worker)
         .expect("literal number projects");
     crate::cases::check(
@@ -325,7 +326,7 @@ fn a_number_the_query_wrote_is_that_number() {
 fn finite_text_keeps_the_original_cell_domains() {
     use crate::Compare as _;
     let mut worker = Worker::empty();
-    let compare = CompareService::new(Off);
+    let compare = CompareService::new(crate::FunctionItems::all(), Off);
     for (left, right, expected) in [
         (Text("2"), Text("1"), true),
         (Whole(2), Text("1"), false),

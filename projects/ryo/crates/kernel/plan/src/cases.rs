@@ -171,9 +171,17 @@ impl Instruments for TestEventLog {
 pub(crate) fn lower_service() -> LowerService<TestEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
-        expand: crate::ExpansionService::new(CatalogService, OperatorCatalogService::new(Off), Off),
-        kind_check: crate::KindCheckService::new(CatalogService, CompareService::new(Off), Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        expand: crate::ExpansionService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
+        kind_check: crate::KindCheckService::new(
+            CatalogService,
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
         typing: crate::TypingService::new(CatalogService, DescriptionService, TermsService, Off),
         passes: PassesService::new(Off),
         partition: PartitionService::new(Off),
@@ -185,15 +193,15 @@ pub(crate) fn lower_service() -> LowerService<TestEnv> {
 pub(crate) fn recording_lower_service(log: TestEventLog) -> LowerService<RecordingEnv> {
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         expand: crate::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(Off),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
             log.clone(),
         ),
         kind_check: crate::KindCheckService::new(
             CatalogService,
-            CompareService::new(Off),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
             log.clone(),
         ),
         typing: crate::TypingService::new(
@@ -378,7 +386,7 @@ pub(crate) fn check_query_with(
     let checker = CheckService::<TestCheckEnv>::new(
         SyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
         CatalogService,
-        OperatorCatalogService::new(Off),
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,
     );
     let catalog = query_module_catalog_try_new(modules.iter().map(|&(id, src)| {

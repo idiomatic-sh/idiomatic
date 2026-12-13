@@ -169,8 +169,13 @@ where
         instruments.clone(),
     );
     let run = RunService::new(
-        KernelsService::new(CompareService::new(Off), Off),
-        StopsService::new(Off),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), Off),
+            Off,
+        ),
+        StopsService::new(ryo_operators::FunctionItems::all(), Off),
         Off,
     );
     ScanService::new(ScanParts {
@@ -182,7 +187,7 @@ where
         locate: LocateService::new(Off),
         catalog: CatalogService,
         terms: TermsService,
-        operators: OperatorCatalogService::new(Off),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         symbols: SymbolTableService,
         openers: DemoOpeners::new(instruments.clone()),
         trees: ryo_tree::FileTreeFactory::new(instruments.clone()),

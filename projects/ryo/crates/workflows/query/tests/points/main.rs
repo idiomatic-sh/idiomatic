@@ -376,11 +376,19 @@ impl PointsCrossFile {
             stores: PointsStore,
             catalog: CatalogService,
             description: DescriptionService,
-            operators: OperatorCatalogService::new(rec.clone()),
+            operators: OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                rec.clone(),
+            ),
             symbols: SymbolTableService,
             run: RunService::new(
-                KernelsService::new(CompareService::new(rec.clone()), rec.clone()),
-                StopsService::new(rec.clone()),
+                KernelsService::new(
+                    ryo_operators::OperatorItems::all(),
+                    ryo_operators::FunctionItems::all(),
+                    CompareService::new(ryo_operators::FunctionItems::all(), rec.clone()),
+                    rec.clone(),
+                ),
+                StopsService::new(ryo_operators::FunctionItems::all(), rec.clone()),
                 rec.clone(),
             ),
             locate: LocateService::new(rec.clone()),
@@ -527,15 +535,15 @@ fn admit_planned_rules(
 ) {
     let lower = LowerService::<PointsLowerEnv>::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(InnerOff),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
         expand: ryo_plan::ExpansionService::new(
             CatalogService,
-            OperatorCatalogService::new(InnerOff),
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), InnerOff),
             InnerOff,
         ),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
-            CompareService::new(InnerOff),
+            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
             InnerOff,
         ),
         typing: ryo_plan::TypingService::new(
@@ -549,7 +557,13 @@ fn admit_planned_rules(
         instruments: InnerOff,
     });
     let prepare = PrepareService::new(
-        KernelsService::new(CompareService::new(InnerOff), InnerOff),
+        ryo_operators::OperatorItems::all(),
+        KernelsService::new(
+            ryo_operators::OperatorItems::all(),
+            ryo_operators::FunctionItems::all(),
+            CompareService::new(ryo_operators::FunctionItems::all(), InnerOff),
+            InnerOff,
+        ),
         InnerOff,
     );
     for planned in &plan.rules {
@@ -888,11 +902,16 @@ fn exercise_spread_point(kit: &TestInstruments) {
         stores: PointsStore,
         catalog: CatalogService,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(kit.clone()),
+        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
         symbols: SymbolTableService,
         run: RunService::new(
-            KernelsService::new(CompareService::new(kit.clone()), kit.clone()),
-            StopsService::new(kit.clone()),
+            KernelsService::new(
+                ryo_operators::OperatorItems::all(),
+                ryo_operators::FunctionItems::all(),
+                CompareService::new(ryo_operators::FunctionItems::all(), kit.clone()),
+                kit.clone(),
+            ),
+            StopsService::new(ryo_operators::FunctionItems::all(), kit.clone()),
             kit.clone(),
         ),
         locate: LocateService::new(kit.clone()),

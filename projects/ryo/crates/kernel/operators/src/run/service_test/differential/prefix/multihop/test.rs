@@ -288,7 +288,7 @@ impl<'a> OwnedPlan<'a> {
                 0.into(),
             );
         }
-        PrepareService::new(builder::kernels(Off), Off)
+        PrepareService::new(crate::OperatorItems::all(), builder::kernels(Off), Off)
             .prepare(&logical, kind_words, dict)
             .expect("prepare multihop")
     }
@@ -463,7 +463,11 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl instrumentation::Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = PrefixService::new(instruments.clone());
-    let runner = RunService::new(builder::kernels(Off), StopsService::new(Off), instruments);
+    let runner = RunService::new(
+        builder::kernels(Off),
+        StopsService::new(crate::FunctionItems::all(), Off),
+        instruments,
+    );
     let shape = preparing::shape(run.program, run.root);
     let store = Store::<false>::default();
 
@@ -519,7 +523,11 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let fallback = RunService::new(builder::kernels(Off), StopsService::new(Off), Off);
+    let fallback = RunService::new(
+        builder::kernels(Off),
+        StopsService::new(crate::FunctionItems::all(), Off),
+        Off,
+    );
     let out_off = fallback
         .run(
             run.program,
