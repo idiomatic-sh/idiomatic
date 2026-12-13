@@ -262,6 +262,13 @@ fn check_piggybacked_semantics() -> String {
             ]
         );
         let finalized = finished(&mut file_writer);
+        assert_eq!(
+            log.completed(),
+            [
+                PointName::from("tree.numbering.postings"),
+                PointName::from("tree.write.present"),
+            ]
+        );
         let mut standalone = SemanticFacts::default();
         adapter.read_semantics(
             SyntaxSource(source.as_bytes()),
