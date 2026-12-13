@@ -30,3 +30,8 @@ pub(crate) fn project()
 -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
     crate::build_project(QuietKit)
 }
+
+/// Bind a syntax reader through the production assembly for scripted trees.
+pub(crate) fn reader() -> crate::RustReader<QuietKit, ryo_language::ElementReadsService> {
+    crate::rust_reader(ryo_language::ElementReadsService, QuietKit)
+}

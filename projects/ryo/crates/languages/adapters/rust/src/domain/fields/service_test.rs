@@ -68,15 +68,15 @@ fn succeeds() {
 
 impl FieldTree for Tree<'_> {
     fn parent(&self, at: Position) -> Position {
-        crate::rust_syntax(QuietKit).parent(self, at)
+        crate::fixtures::contracts::reader().parent(self, at)
     }
 
     fn kind(&self, at: Position) -> Kind {
-        crate::rust_syntax(QuietKit).kind(self, at)
+        crate::fixtures::contracts::reader().kind(self, at)
     }
 
     fn leaf(&self, at: Position) -> Leaf {
-        crate::rust_syntax(QuietKit).is_token(self, at)
+        crate::fixtures::contracts::reader().is_token(self, at)
     }
 
     fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {

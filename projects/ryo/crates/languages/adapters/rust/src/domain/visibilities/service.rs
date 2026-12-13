@@ -4,7 +4,6 @@ use super::types::Declaring;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 use ryo_language::{ByteSpan, VisibilityRow};
 
 use crate::domain::nodes::types::Node;
@@ -13,45 +12,30 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
 
 /// Write the visibility relation using the reader and recorder chosen for this walk.
-pub(crate) struct VisibilitiesService<V, I, E, D, C, N> {
+pub(crate) struct VisibilitiesService<V, I, D, N> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Element traversal.
-    elements: E,
     /// Declaration reader.
     declarations: D,
-    /// Node identities.
-    cells: C,
     /// Finish the staged visibility through the selected worker.
     names: N,
 }
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     D: crate::domain::declarations::interface::ReadDeclarations,
-    C: ryo_language::Cells,
     N: ryo_language::NameCompletion,
-> VisibilitiesService<V, I, E, D, C, N>
+> VisibilitiesService<V, I, D, N>
 {
     /// Bind the readers selected for this worker.
     #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(
-        reader: V,
-        instruments: I,
-        elements: E,
-        declarations: D,
-        cells: C,
-        names: N,
-    ) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, declarations: D, names: N) -> Self {
         Self {
             reader,
             instruments,
-            elements,
             declarations,
-            cells,
             names,
         }
     }
@@ -79,11 +63,9 @@ impl<
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     D: crate::domain::declarations::interface::ReadDeclarations,
-    C: ryo_language::Cells,
     N: ryo_language::NameCompletion,
-> super::interface::Visibilities for VisibilitiesService<V, I, E, D, C, N>
+> super::interface::Visibilities for VisibilitiesService<V, I, D, N>
 {
     fn visibility_rows(
         &self,
@@ -100,7 +82,7 @@ impl<
                 stringify!(VisibilitiesService.visibility_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let vis_kind = kind_bits(Kind::Node(Node::Visibility));
+        let vis_kind = syntax.kind_bits(Kind::Node(Node::Visibility));
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if self.reader.element_kind(tree.elements, at) != vis_kind {
                 continue;
@@ -109,8 +91,8 @@ impl<
                 let from = syntax.stage_collapsed(&tree, symbols, at);
                 let text = self.names.end_name(symbols, tree.source, from);
                 rows.write(VisibilityRow {
-                    occurrence: self.cells.node_id(tree.file, at),
-                    declaration: self.cells.node_id(tree.file, declaration),
+                    occurrence: syntax.node_id(&tree, at),
+                    declaration: syntax.node_id(&tree, declaration),
                     text: self.reader.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
@@ -134,8 +116,8 @@ impl<
         let used = element == Kind::Node(Node::Use);
         let until = syntax.end(tree, holder);
         let leaves = self
-            .elements
-            .positions(tree.elements)
+            .reader
+            .visited(tree.elements, VisitScope::OwnOnly)
             .skip(if used {
                 usize::try_from(u32::from(holder))
                     .unwrap_or(usize::MAX)

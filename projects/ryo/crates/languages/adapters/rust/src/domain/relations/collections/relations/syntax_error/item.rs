@@ -6,7 +6,6 @@ use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::syntax::constants::{INCOMPLETE_IMPACT, PARSE_PHASE, UNSPECIFIED_CODE};
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Rootness};
 use ryo_language::{ChildOrdinal, Dictionary, NameText, Rows, SyntaxError, SyntaxErrorRow};
 
@@ -25,7 +24,7 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<SyntaxErrorItem>
         fn fill(file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>, words: &mut Dictionary<impl ryo_language::Instruments>, rows: &mut impl Rows<SyntaxErrorRow>) {
             let FileParts { tree, symbols, .. } = view.split(file);
             let syntax = view.syntax();
-            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+            let root_kind = syntax.kind_bits(Kind::Node(Node::SourceFile));
             for at in view.visited(tree.elements, VisitScope::OwnOnly) {
                 if view.element_kind(tree.elements, at) != root_kind {
                     continue;

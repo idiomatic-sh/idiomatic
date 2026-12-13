@@ -43,7 +43,7 @@ type Failure = ();
 
 /// The text of the element at `at`.
 fn text(tree: &Tree<'_>, at: Position) -> &'static str {
-    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
+    let syntax = crate::fixtures::contracts::reader();
     let (from, to) = (
         usize::try_from(u32::from(syntax.start(tree, at))).unwrap_or(0),
         usize::try_from(u32::from(syntax.end(tree, at))).unwrap_or(0),
@@ -66,9 +66,7 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
     };
     let first = |wanted: Kind| {
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| {
-                crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at) == wanted
-            })
+            .find(|at| crate::fixtures::contracts::reader().kind(&tree, *at) == wanted)
             .ok_or(())
     };
     let bindings = crate::build_walk(crate::fixtures::contract::QuietKit)
@@ -170,10 +168,7 @@ fn succeeds() {
         .writers
         .bindings;
     let name = ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, &elements)
-        .find(|at| {
-            crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
-                == Kind::Node(Node::Name)
-        })
+        .find(|at| crate::fixtures::contracts::reader().kind(&tree, *at) == Kind::Node(Node::Name))
         .expect("binding name");
     assert_eq!(
         bindings.looks_like_constant(&tree, name),

@@ -49,9 +49,7 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
     };
     let first = |wanted: Kind| -> Result<Position, Failure> {
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| {
-                crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at) == wanted
-            })
+            .find(|at| crate::fixtures::contracts::reader().kind(&tree, *at) == wanted)
             .ok_or(())
     };
     Ok(match question {
@@ -66,22 +64,10 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             }),
         Question::Detached(of) => {
             use crate::fixtures::{contract::QuietKit, detached::Detached};
-            let syntax = crate::domain::rust_syntax::service::RustSyntaxService::new(
-                Detached(ryo_language::ElementReadsService),
-                ryo_language::NamesService,
-                ryo_language::SymbolTableService,
-                ryo_language::CellsService,
-                QuietKit,
-            );
-            let reader = crate::domain::file_view::types::TreeReaderParts {
-                elements: ryo_language::ElementReadsService,
-                syntax,
-            };
-            let worker = crate::build_files(
-                reader,
-                QuietKit,
-                crate::domain::refinements::service::RefinementsService::new(QuietKit),
-            );
+            let worker =
+                crate::walk_with_elements(Detached(ryo_language::ElementReadsService), QuietKit)
+                    .ports
+                    .files;
             worker
                 .writers
                 .scopes

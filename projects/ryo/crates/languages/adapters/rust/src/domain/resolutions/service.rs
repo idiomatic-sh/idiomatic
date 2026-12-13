@@ -4,53 +4,37 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 use ryo_language::{ByteSpan, ResolvesRow};
 
 use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
 
 /// Write the resolves relation using the reader and recorder chosen for this walk.
-pub(crate) struct ResolutionsService<V, I, E, R, D, C> {
+pub(crate) struct ResolutionsService<V, I, R, D> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Element traversal.
-    elements: E,
     /// Path and call reader.
     references: R,
     /// Declaration reader.
     declarations: D,
-    /// Node identities.
-    cells: C,
 }
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     R: crate::domain::references::interface::ReadReferences,
     D: crate::domain::declarations::interface::ReadDeclarations,
-    C: ryo_language::Cells,
-> ResolutionsService<V, I, E, R, D, C>
+> ResolutionsService<V, I, R, D>
 {
     /// Bind the readers selected for this worker.
     #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(
-        reader: V,
-        instruments: I,
-        elements: E,
-        references: R,
-        declarations: D,
-        cells: C,
-    ) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, references: R, declarations: D) -> Self {
         Self {
             reader,
             instruments,
-            elements,
             references,
             declarations,
-            cells,
         }
     }
     /// What the scope `scope` binds `name` to, when it does: a type the scope declares, a name a `use` of it brings in, or a type
@@ -70,8 +54,8 @@ impl<
         };
         match syntax.kind(tree, scope) {
             Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => self
-                .elements
-                .children(tree.elements, scope)
+                .reader
+                .child_positions(tree.elements, scope)
                 .find_map(|item| match syntax.kind(tree, item) {
                     Kind::Node(
                         Node::Struct | Node::Enum | Node::Union | Node::TypeAlias | Node::Trait,
@@ -98,9 +82,11 @@ impl<
                 | Node::Impl,
             ) => {
                 let list = syntax.child(tree, scope, Kind::Node(Node::GenericParamList))?;
-                self.elements.children(tree.elements, list).find(|each| {
-                    syntax.kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each)
-                })
+                self.reader
+                    .child_positions(tree.elements, list)
+                    .find(|each| {
+                        syntax.kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each)
+                    })
             }
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
         }
@@ -109,11 +95,9 @@ impl<
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     R: crate::domain::references::interface::ReadReferences,
     D: crate::domain::declarations::interface::ReadDeclarations,
-    C: ryo_language::Cells,
-> super::interface::Resolutions for ResolutionsService<V, I, E, R, D, C>
+> super::interface::Resolutions for ResolutionsService<V, I, R, D>
 {
     fn resolves_rows(
         &self,
@@ -130,7 +114,7 @@ impl<
                 stringify!(ResolutionsService.resolves_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let path_type_kind = kind_bits(Kind::Node(Node::PathType));
+        let path_type_kind = syntax.kind_bits(Kind::Node(Node::PathType));
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if self.reader.element_kind(tree.elements, at) != path_type_kind {
                 continue;
@@ -143,10 +127,10 @@ impl<
             };
             let owner = self.holder(&tree, at);
             rows.write(ResolvesRow {
-                occurrence: self.cells.node_id(tree.file, at),
+                occurrence: syntax.node_id(&tree, at),
                 owner: self.reader.cell(owner, symbols, tree.source, words),
                 name: self.reader.cell(name, symbols, tree.source, words),
-                definition: self.cells.node_id(tree.file, definition),
+                definition: syntax.node_id(&tree, definition),
                 file: tree.file,
                 span: ByteSpan {
                     start: syntax.start(&tree, at),
@@ -188,8 +172,8 @@ impl<
 
     fn holder(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
         let syntax = self.reader.syntax();
-        self.cells.node_id(
-            tree.file,
+        syntax.node_id(
+            tree,
             syntax
                 .ancestors(tree, at)
                 .find(|each| {

@@ -39,9 +39,7 @@ pub(crate) struct Implementation {
 }
 
 /// Grammar and row readers needed by the declaration service.
-pub(crate) struct DeclarationParts<E, T, B, R, H, S, C, F> {
-    /// Element traversal.
-    pub(crate) elements: E,
+pub(crate) struct DeclarationParts<T, B, R, H, S, F> {
     /// Symbol table operations.
     pub(crate) symbols: T,
     /// Pattern and parameter reader.
@@ -52,8 +50,6 @@ pub(crate) struct DeclarationParts<E, T, B, R, H, S, C, F> {
     pub(crate) implementations: H,
     /// Lexical ownership.
     pub(crate) scopes: S,
-    /// Node identities.
-    pub(crate) cells: C,
     /// Rust declaration vocabulary.
     pub(crate) refinements: F,
 }

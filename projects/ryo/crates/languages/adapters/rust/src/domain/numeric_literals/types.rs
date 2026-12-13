@@ -70,7 +70,7 @@ pub(crate) struct DecimalEnd {
 }
 
 /// Stream numeric literals from the selected file reader.
-pub(crate) struct NumberWriter<V, I, L, T, C> {
+pub(crate) struct NumberWriter<V, I, L, T> {
     /// File traversal and cell conversion.
     pub(crate) reader: V,
     /// Worker measuring kit.
@@ -79,6 +79,4 @@ pub(crate) struct NumberWriter<V, I, L, T, C> {
     pub(crate) decoded: L,
     /// Symbol table operations.
     pub(crate) symbols: T,
-    /// Node identities.
-    pub(crate) cells: C,
 }

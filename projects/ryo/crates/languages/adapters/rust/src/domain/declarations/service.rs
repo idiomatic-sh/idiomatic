@@ -9,7 +9,6 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::types::Declared;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Offspring;
 use crate::domain::tokens::types::Token;
 
@@ -78,13 +77,11 @@ fn declaration_span(declaration: &Declaration) -> ryo_language::ByteSpan {
 
 /// Read declarations with the worker selected at the provider root.
 #[derive(Clone, Debug)]
-pub(crate) struct DeclarationsService<V, I, E, T, B, R, H, S, C, F> {
+pub(crate) struct DeclarationsService<V, I, T, B, R, H, S, F> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Element traversal.
-    elements: E,
     /// Symbol table operations.
     symbols: T,
     /// Pattern and parameter reader.
@@ -95,23 +92,19 @@ pub(crate) struct DeclarationsService<V, I, E, T, B, R, H, S, C, F> {
     implementations: H,
     /// Lexical ownership.
     scopes: S,
-    /// Node identities.
-    cells: C,
     /// Rust declaration vocabulary.
     refinements: F,
 }
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     T: ryo_language::SymbolTable,
     B: crate::domain::bindings::interface::ReadBindings,
     R: crate::domain::references::interface::ReadReferences,
     H: crate::domain::implementations::interface::Implementations,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
     F: crate::domain::refinements::interface::Refinements,
-> DeclarationsService<V, I, E, T, B, R, H, S, C, F>
+> DeclarationsService<V, I, T, B, R, H, S, F>
 {
     /// Classify functions by their surrounding item list and receiver.
     fn function_kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Declared {
@@ -167,18 +160,16 @@ impl<
     pub(crate) fn new(
         reader: V,
         instruments: I,
-        parts: DeclarationParts<E, T, B, R, H, S, C, F>,
+        parts: DeclarationParts<T, B, R, H, S, F>,
     ) -> Self {
         Self {
             reader,
             instruments,
-            elements: parts.elements,
             symbols: parts.symbols,
             bindings: parts.bindings,
             references: parts.references,
             implementations: parts.implementations,
             scopes: parts.scopes,
-            cells: parts.cells,
             refinements: parts.refinements,
         }
     }
@@ -216,15 +207,13 @@ impl<
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     T: ryo_language::SymbolTable,
     B: crate::domain::bindings::interface::ReadBindings,
     R: crate::domain::references::interface::ReadReferences,
     H: crate::domain::implementations::interface::Implementations,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
     F: crate::domain::refinements::interface::Refinements,
-> super::interface::ReadDeclarations for DeclarationsService<V, I, E, T, B, R, H, S, C, F>
+> super::interface::ReadDeclarations for DeclarationsService<V, I, T, B, R, H, S, F>
 {
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind {
         declaration_kind(declared)
@@ -256,10 +245,14 @@ impl<
             Kind::Node(Node::PathSegment),
         )?;
         let mut name = syntax.child(tree, segment, Kind::Node(Node::NameRef))?;
-        if self.elements.children(tree.elements, name).any(|token| {
-            (syntax.is_token(tree, token) == Leaf::Token)
-                && syntax.kind(tree, token) == Kind::Token(Token::SelfKw)
-        }) {
+        if self
+            .reader
+            .child_positions(tree.elements, name)
+            .any(|token| {
+                (syntax.is_token(tree, token) == Leaf::Token)
+                    && syntax.kind(tree, token) == Kind::Token(Token::SelfKw)
+            })
+        {
             let outer = syntax
                 .ancestors(tree, node)
                 .find(|each| syntax.kind(tree, *each) == Kind::Node(Node::UseTree))?;
@@ -312,8 +305,8 @@ impl<
         }
         if element == Kind::Node(Node::TupleField) {
             let index = self
-                .elements
-                .children(tree.elements, syntax.parent(tree, at))
+                .reader
+                .child_positions(tree.elements, syntax.parent(tree, at))
                 .filter(|each| syntax.is_token(tree, *each) == Leaf::Node)
                 .position(|each| each == at)?;
             return Some(Declaration {
@@ -393,8 +386,8 @@ impl<
             .child(tree, at, Kind::Node(Node::TypeBoundList))
             .into_iter()
             .flat_map(move |bounds| {
-                self.elements
-                    .children(tree.elements, bounds)
+                self.reader
+                    .child_positions(tree.elements, bounds)
                     .filter(move |each| syntax.kind(tree, *each) == Kind::Node(Node::TypeBound))
             })
     }
@@ -417,15 +410,13 @@ impl<
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     T: ryo_language::SymbolTable,
     B: crate::domain::bindings::interface::ReadBindings,
     R: crate::domain::references::interface::ReadReferences,
     H: crate::domain::implementations::interface::Implementations,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
     F: crate::domain::refinements::interface::Refinements,
-> super::interface::Declarations for DeclarationsService<V, I, E, T, B, R, H, S, C, F>
+> super::interface::Declarations for DeclarationsService<V, I, T, B, R, H, S, F>
 {
     fn defines_rows(
         &self,
@@ -433,6 +424,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DefinesRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -443,29 +435,29 @@ impl<
         let FileParts { tree, symbols, .. } = file;
 
         let wanted = [
-            kind_bits(Kind::Node(Node::Struct)),
-            kind_bits(Kind::Node(Node::Enum)),
-            kind_bits(Kind::Node(Node::Variant)),
-            kind_bits(Kind::Node(Node::RecordField)),
-            kind_bits(Kind::Node(Node::Trait)),
-            kind_bits(Kind::Node(Node::Const)),
-            kind_bits(Kind::Node(Node::Static)),
-            kind_bits(Kind::Node(Node::Module)),
-            kind_bits(Kind::Node(Node::TypeAlias)),
-            kind_bits(Kind::Node(Node::Union)),
-            kind_bits(Kind::Node(Node::MacroRules)),
-            kind_bits(Kind::Node(Node::MacroDef)),
-            kind_bits(Kind::Node(Node::TypeParam)),
-            kind_bits(Kind::Node(Node::ConstParam)),
-            kind_bits(Kind::Node(Node::LetStmt)),
-            kind_bits(Kind::Node(Node::IdentPat)),
-            kind_bits(Kind::Node(Node::Fn)),
-            kind_bits(Kind::Node(Node::TupleField)),
-            kind_bits(Kind::Node(Node::LifetimeParam)),
-            kind_bits(Kind::Node(Node::UseTree)),
-            kind_bits(Kind::Node(Node::ExternCrate)),
-            kind_bits(Kind::Node(Node::Impl)),
-            kind_bits(Kind::Node(Node::Label)),
+            syntax.kind_bits(Kind::Node(Node::Struct)),
+            syntax.kind_bits(Kind::Node(Node::Enum)),
+            syntax.kind_bits(Kind::Node(Node::Variant)),
+            syntax.kind_bits(Kind::Node(Node::RecordField)),
+            syntax.kind_bits(Kind::Node(Node::Trait)),
+            syntax.kind_bits(Kind::Node(Node::Const)),
+            syntax.kind_bits(Kind::Node(Node::Static)),
+            syntax.kind_bits(Kind::Node(Node::Module)),
+            syntax.kind_bits(Kind::Node(Node::TypeAlias)),
+            syntax.kind_bits(Kind::Node(Node::Union)),
+            syntax.kind_bits(Kind::Node(Node::MacroRules)),
+            syntax.kind_bits(Kind::Node(Node::MacroDef)),
+            syntax.kind_bits(Kind::Node(Node::TypeParam)),
+            syntax.kind_bits(Kind::Node(Node::ConstParam)),
+            syntax.kind_bits(Kind::Node(Node::LetStmt)),
+            syntax.kind_bits(Kind::Node(Node::IdentPat)),
+            syntax.kind_bits(Kind::Node(Node::Fn)),
+            syntax.kind_bits(Kind::Node(Node::TupleField)),
+            syntax.kind_bits(Kind::Node(Node::LifetimeParam)),
+            syntax.kind_bits(Kind::Node(Node::UseTree)),
+            syntax.kind_bits(Kind::Node(Node::ExternCrate)),
+            syntax.kind_bits(Kind::Node(Node::Impl)),
+            syntax.kind_bits(Kind::Node(Node::Label)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -473,14 +465,14 @@ impl<
             }
             match self.declaration(&tree, symbols, at) {
                 Some(declared) => {
-                    let refinement = self.reader.syntax().interned(
+                    let refinement = syntax.interned(
                         &tree,
                         symbols,
                         self.refinements.refinement_name(declared.declared),
                     );
                     let owner = self.scopes.owner(&tree, at);
                     rows.write(DefinesRow {
-                        id: self.cells.node_id(tree.file, self.identity(&declared, at)),
+                        id: syntax.node_id(&tree, self.identity(&declared, at)),
                         kind: self.declaration_kind(declared.declared),
                         refinement: self.reader.cell(refinement, symbols, tree.source, words),
                         name: self.reader.cell(declared.name, symbols, tree.source, words),
@@ -519,8 +511,8 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::Trait)),
-            kind_bits(Kind::Node(Node::Impl)),
+            syntax.kind_bits(Kind::Node(Node::Trait)),
+            syntax.kind_bits(Kind::Node(Node::Impl)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -535,8 +527,8 @@ impl<
                         continue;
                     };
                     rows.write(InheritsRow {
-                        occurrence: self.cells.node_id(tree.file, bound.contract),
-                        declaration: self.cells.node_id(tree.file, at),
+                        occurrence: syntax.node_id(&tree, bound.contract),
+                        declaration: syntax.node_id(&tree, at),
                         target: self.reader.cell(bound.target, symbols, tree.source, words),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
@@ -590,8 +582,8 @@ impl<
                         .unwrap_or(at),
                 };
                 rows.write(InheritsRow {
-                    occurrence: self.cells.node_id(tree.file, implemented.contract),
-                    declaration: self.cells.node_id(tree.file, implemented.declaration),
+                    occurrence: syntax.node_id(&tree, implemented.contract),
+                    declaration: syntax.node_id(&tree, implemented.declaration),
                     target: self
                         .reader
                         .cell(implemented.target, symbols, tree.source, words),

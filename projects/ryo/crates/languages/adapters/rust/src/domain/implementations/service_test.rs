@@ -56,7 +56,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `implementations` test scenario.
 fn subject(scenario: Input) -> Value {
-    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
+    let syntax = crate::fixtures::contracts::reader();
     match scenario {
         Scenario::Unique | Scenario::Duplicate => {
             let piece = if matches!(scenario, Scenario::Unique) {
@@ -84,7 +84,10 @@ fn subject(scenario: Input) -> Value {
                 return "missing name";
             };
             let log = IndexLog::default();
-            let reader = crate::rust_implementations(crate::rust_reader(log.clone()), log.clone());
+            let reader = crate::rust_implementations(
+                crate::rust_reader(ElementReadsService, log.clone()),
+                log.clone(),
+            );
             let first = reader.declared_once(&tree, &mut symbols, name);
             let next = reader.declared_once(&tree, &mut symbols, name);
             let expected_notes = if matches!(scenario, Scenario::Unique) {
@@ -131,7 +134,7 @@ fn subject(scenario: Input) -> Value {
                 .find(|at| syntax.kind(&tree, *at) == Kind::Node(Node::Impl))
                 .and_then(|at| {
                     crate::rust_implementations(
-                        crate::rust_reader(crate::fixtures::contract::QuietKit),
+                        crate::fixtures::contracts::reader(),
                         crate::fixtures::contract::QuietKit,
                     )
                     .implemented(&tree, &mut symbols, at)

@@ -85,12 +85,3 @@ pub(crate) struct RelationWriters<
     /// Writer for numeric literals.
     pub(crate) numeric_literals: Numbers,
 }
-
-/// File traversal paired with the selected Rust grammar.
-#[derive(Debug, Clone)]
-pub(crate) struct TreeReaderParts<E, Q> {
-    /// Raw preorder table access.
-    pub(crate) elements: E,
-    /// Rust grammar and derived text.
-    pub(crate) syntax: Q,
-}

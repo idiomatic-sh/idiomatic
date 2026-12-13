@@ -3,7 +3,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::{kind_bits, kind_of, kinds};
+use crate::domain::syntax::service::kinds;
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::Sample;
@@ -65,20 +65,19 @@ fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Resul
 
 /// The first element of kind `wanted`.
 fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
-    ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements).find(
-        |at| crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(tree, *at) == wanted,
-    )
+    ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
+        .find(|at| crate::fixtures::contracts::reader().kind(tree, *at) == wanted)
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
-    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
+    let syntax = crate::fixtures::contracts::reader();
     match question {
         Question::KindsLostByTheirNumber => Ok(Answer::Count(
             kinds()
-                .filter(|each| kind_of(kind_bits(*each)) != *each)
+                .filter(|each| syntax.kind_of(syntax.kind_bits(*each)) != *each)
                 .count(),
         )),
-        Question::UnknownNumber => Ok(Answer::Kind(kind_of(KindBits::from(999)))),
+        Question::UnknownNumber => Ok(Answer::Kind(syntax.kind_of(KindBits::from(999)))),
         Question::UnreadWithoutReason => Ok(Answer::Count(
             kinds()
                 .filter(|each| matches!(sample(*each), Sample::Unread(why) if why.is_empty()))
@@ -155,6 +154,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             )
         },
         expect: Expect::Value(Answer::Type(Typeness::Type)),
+    },
+    Case {
+        name: CaseName("the_root_has_no_ancestors"),
+        word: Word::Succeeds,
+        input: || Question::Above("fn run() {}", Kind::Node(Node::SourceFile)),
+        expect: Expect::Value(Answer::Above(&[])),
+    },
+    Case {
+        name: CaseName("a_later_sibling_stops_at_the_root_before_its_preorder_limit"),
+        word: Word::Succeeds,
+        input: || Question::Above("fn run() {}", Kind::Node(Node::BlockExpr)),
+        expect: Expect::Value(Answer::Above(&[
+            Kind::Node(Node::Fn),
+            Kind::Node(Node::SourceFile),
+        ])),
     },
     Case {
         name: CaseName("the_ancestors_run_up_to_the_root"),

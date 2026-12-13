@@ -6,7 +6,7 @@ use crate::domain::syntax::constants::{
     BLOCK_CLOSE, BLOCK_OPEN, EMPTY_BLOCK, INNER_BLOCK_DOC, INNER_LINE_DOC, LINE_OPEN,
     OUTER_BLOCK_DOC, OUTER_LINE_DOC, PLAIN_BLOCK_PREFIX, PLAIN_LINE_PREFIX, SPACE,
 };
-use crate::domain::syntax::service::{kind_names, kind_of};
+use crate::domain::syntax::service::{kind_bits, kind_names, kind_of};
 use crate::domain::syntax::types::{Containment, Gap, Kind, Leaf, Offspring, Rootness, Typeness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -16,7 +16,7 @@ use ryo_language::{
 
 /// Syntax collaborators chosen together by the Rust provider.
 #[derive(Debug, Clone)]
-pub(crate) struct RustSyntaxService<E, N, T, C, I> {
+pub(crate) struct RustSyntaxService<E, N, T, C, I, P> {
     /// Preorder table access.
     elements: E,
     /// Name assembly.
@@ -25,20 +25,36 @@ pub(crate) struct RustSyntaxService<E, N, T, C, I> {
     symbols: T,
     /// Diagnostic identities.
     cells: C,
+    /// Measured first-token lookup over the selected traversal.
+    tokens: P,
     /// Grammar vocabulary measurements.
     instruments: I,
 }
-impl<E: ElementReads, N: Names, T: SymbolTable, C: Cells, I: ryo_language::Instruments>
-    RustSyntaxService<E, N, T, C, I>
+impl<
+    E: ElementReads,
+    N: Names,
+    T: SymbolTable,
+    C: Cells,
+    I: ryo_language::Instruments,
+    P: ryo_language::FirstTokens,
+> RustSyntaxService<E, N, T, C, I, P>
 {
     /// Bind syntax operations for this worker.
     #[must_use = "retain the bound syntax reader"]
-    pub(crate) const fn new(elements: E, names: N, symbols: T, cells: C, instruments: I) -> Self {
+    pub(crate) const fn new(
+        elements: E,
+        names: N,
+        symbols: T,
+        cells: C,
+        instruments: I,
+        tokens: P,
+    ) -> Self {
         Self {
             elements,
             names,
             symbols,
             cells,
+            tokens,
             instruments,
         }
     }
@@ -58,9 +74,27 @@ impl<E: ElementReads, N: Names, T: SymbolTable, C: Cells, I: ryo_language::Instr
         }
     }
 }
-impl<E: ElementReads, N: Names, T: SymbolTable, C: Cells, I: ryo_language::Instruments> RustSyntax
-    for RustSyntaxService<E, N, T, C, I>
+impl<
+    E: ElementReads,
+    N: Names,
+    T: SymbolTable,
+    C: Cells,
+    I: ryo_language::Instruments,
+    P: ryo_language::FirstTokens,
+> RustSyntax for RustSyntaxService<E, N, T, C, I, P>
 {
+    fn elements(&self) -> &impl ElementReads {
+        &self.elements
+    }
+    fn first_token_text(&self, tree: &Tree<'_>, at: Position) -> ryo_language::FirstToken {
+        self.tokens.first_token_text(tree.elements, at)
+    }
+    fn to_bits(&self, value: ryo_language::Value) -> ryo_language::CellWord {
+        self.cells.to_bits(value)
+    }
+    fn kind_bits(&self, kind: Kind) -> ryo_language::KindBits {
+        kind_bits(kind)
+    }
     fn kind_of(&self, bits: ryo_language::KindBits) -> Kind {
         kind_of(bits)
     }

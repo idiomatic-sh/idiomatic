@@ -33,7 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs one `visibilities` test scenario.
 fn subject(scenario: Input) -> Value {
-    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
+    let syntax = crate::fixtures::contracts::reader();
     match scenario {
         Scenario::PublicFunction => {
             let piece = crate::scripted_tree!(SourceFile {

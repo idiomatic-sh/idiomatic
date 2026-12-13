@@ -3,18 +3,16 @@
 use super::interface::{FileCell, FileView, ReadFile, RustFill, RustFillRows};
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Diagnostic, Dictionary, Elements,
-    FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId, ParameterKind, Position, RelationsItem,
-    Rows, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
+    ByteSlice, ByteSpan, CatalogMembership, DeclarationKind, Diagnostic, Dictionary,
+    ElementReads as _, Elements, FileId, Flag, Integer, Intern as _, NO_SYMBOL, NodeId,
+    ParameterKind, Position, RelationsItem, Rows, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, TextBytes, Tree,
 };
 
-impl<E: ryo_language::ElementReads, Q: crate::domain::rust_syntax::interface::RustSyntax> ReadFile
-    for super::types::TreeReaderParts<E, Q>
-{
+impl<Q: crate::domain::rust_syntax::interface::RustSyntax> ReadFile for Q {
     fn syntax(&self) -> &impl crate::domain::rust_syntax::interface::RustSyntax {
-        &self.syntax
+        self
     }
-
     fn split<'a>(
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
@@ -31,13 +29,13 @@ impl<E: ryo_language::ElementReads, Q: crate::domain::rust_syntax::interface::Ru
     }
 
     fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits {
-        self.elements.kind_at(elements, at)
+        self.elements().kind_at(elements, at)
     }
 
     fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
         ByteSpan {
-            start: self.elements.start_at(elements, at),
-            end: self.elements.end_at(elements, at),
+            start: self.elements().start_at(elements, at),
+            end: self.elements().end_at(elements, at),
         }
     }
 
@@ -45,7 +43,7 @@ impl<E: ryo_language::ElementReads, Q: crate::domain::rust_syntax::interface::Ru
         &self,
         elements: &'e Elements,
     ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        self.elements.diagnostics(elements)
+        self.elements().diagnostics(elements)
     }
 
     fn child_positions<'e>(
@@ -53,16 +51,17 @@ impl<E: ryo_language::ElementReads, Q: crate::domain::rust_syntax::interface::Ru
         elements: &'e Elements,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'e {
-        self.elements.children(elements, at)
+        self.elements().children(elements, at)
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own = u32::try_from(self.elements.positions(elements).count()).unwrap_or(u32::MAX);
+        let own = self.elements().positions(elements);
         let end = match scope {
-            VisitScope::WithExpansions => u32::from(self.elements.end_of(elements)),
-            VisitScope::OwnOnly => own,
+            VisitScope::WithExpansions => u32::from(self.elements().end_of(elements)),
+            VisitScope::OwnOnly => 0,
         };
-        (0_u32..end).map(Position::from)
+        own.take_while(move |_| scope == VisitScope::OwnOnly)
+            .chain((0_u32..end).map(Position::from))
     }
 
     fn cell<T>(

@@ -3,7 +3,6 @@
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 use ryo_language::{AttributePathRow, ByteSpan};
 use ryo_language::{Position, Tree};
 
@@ -14,25 +13,16 @@ use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
 
 /// Write the `attribute_path` relation using the reader and recorder chosen for this walk.
-pub(crate) struct AttributePathsService<V, I, E, N, C> {
+pub(crate) struct AttributePathsService<V, I, N> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Element traversal.
-    elements: E,
     /// Composite name builder.
     names: N,
-    /// Node identities.
-    cells: C,
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
-    N: ryo_language::Names,
-    C: ryo_language::Cells,
-> AttributePathsService<V, I, E, N, C>
+impl<V: ReadFile, I: ryo_language::Instruments, N: ryo_language::Names>
+    AttributePathsService<V, I, N>
 {
     /// The path that starts at `first` among a token tree's children, when one does: an optional `::`, a segment, then `::` and a
     /// segment as long as they follow.
@@ -115,23 +105,16 @@ impl<
     }
     /// Bind the readers selected for this worker.
     #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(reader: V, instruments: I, elements: E, names: N, cells: C) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, names: N) -> Self {
         Self {
             reader,
             instruments,
-            elements,
             names,
-            cells,
         }
     }
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
-    N: ryo_language::Names,
-    C: ryo_language::Cells,
-> super::interface::AttributePaths for AttributePathsService<V, I, E, N, C>
+impl<V: ReadFile, I: ryo_language::Instruments, N: ryo_language::Names>
+    super::interface::AttributePaths for AttributePathsService<V, I, N>
 {
     fn attribute_path_rows(
         &self,
@@ -149,8 +132,8 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::Path)),
-            kind_bits(Kind::Node(Node::TokenTree)),
+            syntax.kind_bits(Kind::Node(Node::Path)),
+            syntax.kind_bits(Kind::Node(Node::TokenTree)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -159,7 +142,7 @@ impl<
             for path in self.written_paths(&tree, at) {
                 let name = self.path_name(&tree, symbols, path);
                 rows.write(AttributePathRow {
-                    id: self.cells.node_id(tree.file, path.first),
+                    id: syntax.node_id(&tree, path.first),
                     name: self.reader.cell(name, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
@@ -190,8 +173,8 @@ impl<
         let end = syntax.last_descendant(tree, at);
         let mut consumed = at;
         let paths = self
-            .elements
-            .children(tree.elements, at)
+            .reader
+            .child_positions(tree.elements, at)
             .take_while(move |_| tokens)
             .filter_map(move |first| {
                 if first <= consumed || self.significance(tree, first) != Significance::Read {

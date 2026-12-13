@@ -11,11 +11,9 @@ use ryo_language::Tree;
 
 /// Read implementations with the worker selected at the provider root.
 #[derive(Clone, Debug)]
-pub(crate) struct ImplementationsService<V, E, N, A, I> {
+pub(crate) struct ImplementationsService<V, N, A, I> {
     /// Rust syntax reader.
     reader: V,
-    /// Element traversal.
-    elements: E,
     /// Composite name builder.
     names: N,
     /// File-local name counts.
@@ -25,18 +23,16 @@ pub(crate) struct ImplementationsService<V, E, N, A, I> {
 }
 impl<
     V: crate::domain::file_view::interface::ReadFile,
-    E: ryo_language::ElementReads,
     N: ryo_language::Names,
     A: ryo_language::Notes,
     I: ryo_language::Instruments,
-> ImplementationsService<V, E, N, A, I>
+> ImplementationsService<V, N, A, I>
 {
     /// Bind grammar and instrumentation once for this worker.
     #[must_use = "retain the selected reader"]
-    pub(crate) const fn new(reader: V, elements: E, names: N, notes: A, instruments: I) -> Self {
+    pub(crate) const fn new(reader: V, names: N, notes: A, instruments: I) -> Self {
         Self {
             reader,
-            elements,
             names,
             notes,
             instruments,
@@ -54,7 +50,7 @@ impl<
         gap: &mut Gap,
     ) {
         let syntax = self.reader.syntax();
-        for each in self.elements.children(tree.elements, at) {
+        for each in self.reader.child_positions(tree.elements, at) {
             let element = syntax.kind(tree, each);
             if element == Kind::Node(Node::AssocItemList) {
                 *opened = Opening::Body;
@@ -82,11 +78,10 @@ impl<
 }
 impl<
     V: crate::domain::file_view::interface::ReadFile,
-    E: ryo_language::ElementReads,
     N: ryo_language::Names,
     A: ryo_language::Notes,
     I: ryo_language::Instruments,
-> super::interface::Implementations for ImplementationsService<V, E, N, A, I>
+> super::interface::Implementations for ImplementationsService<V, N, A, I>
 {
     fn implemented(
         &self,
@@ -114,11 +109,10 @@ impl<
 }
 impl<
     V: crate::domain::file_view::interface::ReadFile,
-    E: ryo_language::ElementReads,
     N: ryo_language::Names,
     A: ryo_language::Notes,
     I: ryo_language::Instruments,
-> super::interface::Index for ImplementationsService<V, E, N, A, I>
+> super::interface::Index for ImplementationsService<V, N, A, I>
 {
     /// What the file declares once by the name `name`, a `struct` or an `enum`: the first time it is asked, the file is read for them
     /// once and the count of each name is noted. A name declared twice is declared by neither.
@@ -139,7 +133,10 @@ impl<
                 )));
             self.notes
                 .note_word(symbols, ryo_language::CellWord::from(0));
-            for at in self.elements.positions(tree.elements) {
+            for at in self.reader.visited(
+                tree.elements,
+                crate::domain::file_view::types::VisitScope::OwnOnly,
+            ) {
                 if !matches!(syntax.kind(tree, at), Kind::Node(Node::Struct | Node::Enum)) {
                     continue;
                 }

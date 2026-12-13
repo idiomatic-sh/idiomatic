@@ -6,7 +6,6 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
@@ -14,7 +13,7 @@ use ryo_language::{ByteSpan, DecodedText, StringLiteralRow};
 use ryo_language::{Position, Tree};
 
 /// Write the `string_literal` relation using the reader and recorder chosen for this walk.
-pub(crate) struct StringLiteralsService<V, I, L, S, T, C> {
+pub(crate) struct StringLiteralsService<V, I, L, S, T> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
@@ -25,8 +24,6 @@ pub(crate) struct StringLiteralsService<V, I, L, S, T, C> {
     scopes: S,
     /// Symbol table operations.
     symbols: T,
-    /// Node identities.
-    cells: C,
 }
 impl<
     V: ReadFile,
@@ -34,8 +31,7 @@ impl<
     L: ryo_language::Decoded,
     S: crate::domain::scopes::interface::ReadScopes,
     T: ryo_language::SymbolTable,
-    C: ryo_language::Cells,
-> StringLiteralsService<V, I, L, S, T, C>
+> StringLiteralsService<V, I, L, S, T>
 {
     /// Whether the string supplies the source file of a module in a path attribute.
     fn specifier(&self, tree: &Tree<'_>, at: Position) -> ryo_language::Flag {
@@ -58,21 +54,13 @@ impl<
     }
     /// Bind the readers selected for this worker.
     #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(
-        reader: V,
-        instruments: I,
-        decoded: L,
-        scopes: S,
-        symbols: T,
-        cells: C,
-    ) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, decoded: L, scopes: S, symbols: T) -> Self {
         Self {
             reader,
             instruments,
             decoded,
             scopes,
             symbols,
-            cells,
         }
     }
 }
@@ -82,8 +70,7 @@ impl<
     L: ryo_language::Decoded,
     S: crate::domain::scopes::interface::ReadScopes,
     T: ryo_language::SymbolTable,
-    C: ryo_language::Cells,
-> StringLiterals for StringLiteralsService<V, I, L, S, T, C>
+> StringLiterals for StringLiteralsService<V, I, L, S, T>
 {
     fn string_literal_rows(
         &self,
@@ -101,8 +88,8 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::Literal)),
-            kind_bits(Kind::Token(Token::String)),
+            syntax.kind_bits(Kind::Node(Node::Literal)),
+            syntax.kind_bits(Kind::Token(Token::String)),
         ];
         for at in self
             .reader
@@ -120,7 +107,7 @@ impl<
             let value = self.symbols.intern_derived(symbols, tree.source, decoded);
             let owner = self.scopes.owner(&tree, at);
             rows.write(StringLiteralRow {
-                occurrence: self.cells.node_id(tree.file, at),
+                occurrence: syntax.node_id(&tree, at),
                 owner: self.reader.cell(owner, symbols, tree.source, words),
                 value: self.reader.cell(value, symbols, tree.source, words),
                 file: tree.file,

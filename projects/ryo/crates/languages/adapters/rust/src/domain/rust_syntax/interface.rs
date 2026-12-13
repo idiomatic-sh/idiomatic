@@ -8,6 +8,15 @@ use ryo_language::{
 
 /// Read a Rust tree and derive the symbols needed by relation writers.
 pub(crate) trait RustSyntax {
+    /// The preorder table underlying all navigation, including file-level iteration.
+    fn elements(&self) -> &impl ryo_language::ElementReads;
+    /// Read a function name under the worker's token lookup measurement.
+    fn first_token_text(&self, tree: &Tree<'_>, at: Position) -> ryo_language::FirstToken;
+    /// Encode a mention column using the same cell representation as node identities.
+    fn to_bits(&self, value: ryo_language::Value) -> ryo_language::CellWord;
+    /// Encode a Rust grammar kind for comparison against the element table.
+    fn kind_bits(&self, kind: Kind) -> ryo_language::KindBits;
+
     /// Decode a stored grammar code.
     fn kind_of(&self, bits: ryo_language::KindBits) -> Kind;
     /// Collect grammar names under the registering worker's measuring kit.

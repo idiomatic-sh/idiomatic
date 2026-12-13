@@ -6,7 +6,6 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Dictionary, FunctionRow, Rows, ScopeRow, Tree};
@@ -15,40 +14,24 @@ use super::constants::FILE_OWNER;
 
 /// Read scopes with the worker selected at the provider root.
 #[derive(Clone, Debug)]
-pub(crate) struct ScopesService<V, I, C, P> {
+pub(crate) struct ScopesService<V, I> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Node identities.
-    cells: C,
-    /// First-token lookup.
-    tokens: P,
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    C: ryo_language::Cells,
-    P: ryo_language::FirstTokens,
-> ScopesService<V, I, C, P>
-{
+impl<V: ReadFile, I: ryo_language::Instruments> ScopesService<V, I> {
     /// Bind grammar and instrumentation once for this worker.
     #[must_use = "retain the selected reader"]
-    pub(crate) const fn new(reader: V, instruments: I, cells: C, tokens: P) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I) -> Self {
         Self {
             reader,
             instruments,
-            cells,
-            tokens,
         }
     }
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    C: ryo_language::Cells,
-    P: ryo_language::FirstTokens,
-> super::interface::ReadScopes for ScopesService<V, I, C, P>
+impl<V: ReadFile, I: ryo_language::Instruments> super::interface::ReadScopes
+    for ScopesService<V, I>
 {
     fn enclosing_function(
         &self,
@@ -79,8 +62,9 @@ impl<
     }
 
     fn owner(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
-        self.cells.node_id(
-            tree.file,
+        let syntax = self.reader.syntax();
+        syntax.node_id(
+            tree,
             self.enclosing_function(tree, at).unwrap_or(FILE_OWNER),
         )
     }
@@ -96,13 +80,7 @@ impl<
         }
     }
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    C: ryo_language::Cells,
-    P: ryo_language::FirstTokens,
-> super::interface::Scopes for ScopesService<V, I, C, P>
-{
+impl<V: ReadFile, I: ryo_language::Instruments> super::interface::Scopes for ScopesService<V, I> {
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
         let syntax = self.reader.syntax();
         let start_point = self
@@ -114,11 +92,11 @@ impl<
             )));
         let FileParts { tree, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::SourceFile)),
-            kind_bits(Kind::Node(Node::Module)),
-            kind_bits(Kind::Node(Node::Impl)),
-            kind_bits(Kind::Node(Node::Trait)),
-            kind_bits(Kind::Node(Node::Fn)),
+            syntax.kind_bits(Kind::Node(Node::SourceFile)),
+            syntax.kind_bits(Kind::Node(Node::Module)),
+            syntax.kind_bits(Kind::Node(Node::Impl)),
+            syntax.kind_bits(Kind::Node(Node::Trait)),
+            syntax.kind_bits(Kind::Node(Node::Fn)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -129,8 +107,8 @@ impl<
             }
             let enclosing = self.enclosing_scope(&tree, at);
             rows.write(ScopeRow {
-                parent: self.cells.node_id(tree.file, enclosing),
-                child: self.cells.node_id(tree.file, at),
+                parent: syntax.node_id(&tree, enclosing),
+                child: syntax.node_id(&tree, at),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
                     start: syntax.start(&tree, at),
@@ -155,7 +133,7 @@ impl<
                 stringify!(ScopeWriter.function_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let fn_kind = kind_bits(Kind::Node(Node::Fn));
+        let fn_kind = syntax.kind_bits(Kind::Node(Node::Fn));
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if self.reader.element_kind(tree.elements, at) != fn_kind {
                 continue;
@@ -163,13 +141,11 @@ impl<
             let Some(node) = syntax.child(&tree, at, Kind::Node(Node::Name)) else {
                 continue;
             };
-            let ryo_language::FirstToken::Text(name) =
-                self.tokens.first_token_text(tree.elements, node)
-            else {
+            let ryo_language::FirstToken::Text(name) = syntax.first_token_text(&tree, node) else {
                 continue;
             };
             rows.write(FunctionRow {
-                id: self.cells.node_id(tree.file, at),
+                id: syntax.node_id(&tree, at),
                 name: self.reader.cell(name, symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {

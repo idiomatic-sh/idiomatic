@@ -322,7 +322,7 @@ use ryo_language::{ByteSpan, Diagnostic, Dictionary, Elements, KindBits, Positio
 #[derive(Clone)]
 struct TracedReader<'a> {
     /// Production file reader.
-    reader: crate::RustReader<QuietKit>,
+    reader: crate::RustReader<QuietKit, ryo_language::ElementReadsService>,
     /// Calls to the selected traversal.
     visits: &'a AtomicUsize,
     /// Calls to the selected cell conversion.
@@ -424,7 +424,7 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     let lookups = AtomicUsize::new(0);
     let worker = traced_worker(
         TracedReader {
-            reader: crate::rust_reader(QuietKit),
+            reader: crate::rust_reader(ryo_language::ElementReadsService, QuietKit),
             visits: &visits,
             conversions: &conversions,
             spans: &spans,
@@ -434,11 +434,11 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     );
     let piece = tree_of(source)?;
     let (mut elements, mut symbols, text) = table_of(&piece);
-    let positions = crate::rust_reader(QuietKit)
+    let positions = crate::rust_reader(ryo_language::ElementReadsService, QuietKit)
         .visited(&elements, VisitScope::WithExpansions)
         .count();
     let mut file = RustFile {
-        shapes: &crate::rust_shapes(QuietKit),
+        shapes: &crate::rust_shapes(ryo_language::ElementReadsService, QuietKit),
         elements: &mut elements,
         source: ByteSlice::from(text.as_bytes()),
         file: FileId::from(0_u32),

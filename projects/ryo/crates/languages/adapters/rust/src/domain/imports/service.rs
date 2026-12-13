@@ -7,7 +7,6 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
-use crate::domain::syntax::service::kind_bits;
 use ryo_language::{ByteSpan, StaticImportRow};
 
 use crate::domain::syntax::types::Kind;
@@ -15,7 +14,7 @@ use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
 
 /// Write the `static_import` relation using the reader and recorder chosen for this walk.
-pub(crate) struct ImportsService<V, I, R, N, T, S, C> {
+pub(crate) struct ImportsService<V, I, R, N, T, S> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
@@ -28,8 +27,6 @@ pub(crate) struct ImportsService<V, I, R, N, T, S, C> {
     symbols: T,
     /// Lexical ownership.
     scopes: S,
-    /// Node identities.
-    cells: C,
 }
 impl<
     V: ReadFile,
@@ -38,8 +35,7 @@ impl<
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> ImportsService<V, I, R, N, T, S, C>
+> ImportsService<V, I, R, N, T, S>
 {
     /// Whether the `use` tree at `use_tree` starts its path with `::`: on its first segment, or on the tree itself when it writes no path.
     fn rooting_of(&self, tree: &Tree<'_>, use_tree: ryo_language::Position) -> Rooting {
@@ -79,7 +75,6 @@ impl<
         names: N,
         symbols: T,
         scopes: S,
-        cells: C,
     ) -> Self {
         Self {
             reader,
@@ -88,7 +83,6 @@ impl<
             names,
             symbols,
             scopes,
-            cells,
         }
     }
     /// The path `prefix` followed by the path at `path` (or nothing), and a glob when `ending` is one.
@@ -212,8 +206,7 @@ impl<
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> super::interface::Imports for ImportsService<V, I, R, N, T, S, C>
+> super::interface::Imports for ImportsService<V, I, R, N, T, S>
 {
     fn static_import_rows(
         &self,
@@ -230,7 +223,7 @@ impl<
                 stringify!(ImportsService.static_import_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let use_kind = kind_bits(Kind::Node(Node::Use));
+        let use_kind = syntax.kind_bits(Kind::Node(Node::Use));
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if self.reader.element_kind(tree.elements, at) != use_kind {
                 continue;
@@ -244,7 +237,7 @@ impl<
                 };
                 let owner = self.scopes.owner(&tree, at);
                 rows.write(StaticImportRow {
-                    occurrence: self.cells.node_id(tree.file, leaf),
+                    occurrence: syntax.node_id(&tree, leaf),
                     owner: self.reader.cell(owner, symbols, tree.source, words),
                     binding: self
                         .reader

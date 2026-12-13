@@ -54,15 +54,15 @@ fn subject(scenario: Scenario) -> &'static str {
             let (mut elements, mut symbols, text) = table_of(&piece);
             let mut model = ReadIndexes::default();
             let mut file = RustFile {
-                shapes: &crate::rust_shapes(QuietKit),
+                shapes: &crate::rust_shapes(ryo_language::ElementReadsService, QuietKit),
                 elements: &mut elements,
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
                 symbols: &mut symbols,
                 model: &mut model,
             };
-            let FileParts { tree, .. } = crate::rust_reader(QuietKit).split(&mut file);
-            let count = crate::rust_reader(QuietKit)
+            let FileParts { tree, .. } = crate::fixtures::contracts::reader().split(&mut file);
+            let count = crate::fixtures::contracts::reader()
                 .visited(tree.elements, VisitScope::OwnOnly)
                 .count();
             let result = reading::<FunctionItem>("fn f() {}");
@@ -80,7 +80,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 &ryo_language::DictionaryFactory::new(QuietKit),
                 &ryo_language::FrozenDictionary::default(),
             );
-            let out_of_range = crate::rust_reader(QuietKit).cell(
+            let out_of_range = crate::fixtures::contracts::reader().cell(
                 Symbol::from(42_u32),
                 &symbols,
                 ByteSlice::from(&b"fn f() {}"[..]),

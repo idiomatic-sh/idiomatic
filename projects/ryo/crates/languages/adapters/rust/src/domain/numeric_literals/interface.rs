@@ -12,7 +12,6 @@ pub(crate) trait NumericLiterals {
         I: ryo_language::Instruments,
         L: ryo_language::Decoded,
         T: ryo_language::SymbolTable,
-        C: ryo_language::Cells,
     >: WriteNumbers;
 
     /// Decodes a raw Rust integer or floating-point token into its numeric value and suffix.

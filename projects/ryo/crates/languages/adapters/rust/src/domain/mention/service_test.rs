@@ -310,7 +310,7 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         crate::scripted_tree!(SourceFile { TokenTree { LParen("("),Ident("target"),RParen(")") } });
     let (mut elements, mut symbols, text) =
         crate::outbound::syntax::fixtures::script::table_of(&piece);
-    let shapes = crate::rust_shapes(QuietKit);
+    let shapes = crate::rust_shapes(ryo_language::ElementReadsService, QuietKit);
     let mut file = crate::domain::file_view::types::RustFile {
         shapes: &shapes,
         elements: &mut elements,
@@ -323,15 +323,14 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         .layer(&ryo_language::FrozenDictionary::default());
     let mut baseline = ColumnSink::default();
     let mut swapped = ColumnSink::default();
-    let selected = super::service::MentionService::new(
-        crate::rust_reader(QuietKit),
-        Detached(ryo_language::ElementReadsService),
-        ryo_language::CellsService,
-        crate::rust_scopes(crate::rust_reader(QuietKit), QuietKit),
-        QuietKit,
-    );
+    let selected = crate::walk_with_elements(Detached(ryo_language::ElementReadsService), QuietKit)
+        .ports
+        .mentions;
     assert!(matches!(
-        crate::mentions(QuietKit).fill(&mut file, &mut words, &mut baseline),
+        crate::build_walk(QuietKit)
+            .ports
+            .mentions
+            .fill(&mut file, &mut words, &mut baseline),
         FileRows::Complete
     ));
     assert!(matches!(

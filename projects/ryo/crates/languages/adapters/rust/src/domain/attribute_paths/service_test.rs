@@ -13,6 +13,8 @@ use ryo_language::{
 enum Scenario {
     /// Reads written attribute paths from a scripted tree with an attribute.
     AttributeMeta,
+    /// Two paths separated by punctuation, with a rooted path and trivia.
+    TokenPaths,
 }
 
 /// Case input type.
@@ -23,12 +25,20 @@ type Value = &'static str;
 type Failure = ();
 
 /// Case table for `attribute_paths`.
-const CASES: &[Case<Input, Value, Failure>] = &[Case {
-    name: CaseName("reads_attribute_meta_path_name"),
-    word: Word::Succeeds,
-    input: || Scenario::AttributeMeta,
-    expect: Expect::Value("inline"),
-}];
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("reads_attribute_meta_path_name"),
+        word: Word::Succeeds,
+        input: || Scenario::AttributeMeta,
+        expect: Expect::Value("inline"),
+    },
+    Case {
+        name: CaseName("reads_each_token_path_once_and_preserves_leading_separator"),
+        word: Word::Succeeds,
+        input: || Scenario::TokenPaths,
+        expect: Expect::Value("::first::inner,other::last"),
+    },
+];
 
 /// Extracts attribute meta path names from `tree`.
 fn collect_attr_names(tree: &Tree<'_>, symbols: &mut ryo_language::Symbols) -> Vec<String> {
@@ -52,6 +62,20 @@ fn collect_attr_names(tree: &Tree<'_>, symbols: &mut ryo_language::Symbols) -> V
 /// Runs one `attribute_paths` test scenario.
 fn subject(scenario: Input) -> Value {
     match scenario {
+        Scenario::TokenPaths => {
+            let piece = scripted_tree!(SourceFile { Attr { TokenTree {
+                LParen("("), Colon(":"), Colon(":"), Ident("first"), Whitespace(" "), Colon(":"), Colon(":"), Comment("/*skip*/"), Ident("inner"), Comma(","), Whitespace(" "), Ident("other"), Colon(":"), Colon(":"), Ident("last"), RParen(")")
+            } } });
+            let (elements, mut symbols, text) =
+                crate::outbound::syntax::fixtures::script::table_of(&piece);
+            let tree = Tree {
+                elements: &elements,
+                source: ByteSlice::from(text.as_bytes()),
+                file: FileId::from(0_u32),
+            };
+            let names = collect_attr_names(&tree, &mut symbols);
+            Box::leak(names.join(",").into_boxed_str())
+        }
         Scenario::AttributeMeta => {
             let piece = scripted_tree!(SourceFile {
                 Fn {

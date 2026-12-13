@@ -19,7 +19,7 @@ type Failure = ();
 
 /// The text of the element at `at`.
 fn text(tree: &Tree<'_>, at: Position) -> &'static str {
-    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
+    let syntax = crate::fixtures::contracts::reader();
     let (from, to) = (
         usize::try_from(u32::from(syntax.start(tree, at))).unwrap_or(0),
         usize::try_from(u32::from(syntax.end(tree, at))).unwrap_or(0),
@@ -43,8 +43,7 @@ fn subject(source: Input) -> Result<Value, Failure> {
     let root =
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
             .find(|at| {
-                crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
-                    == Kind::Node(Node::UseTree)
+                crate::fixtures::contracts::reader().kind(&tree, *at) == Kind::Node(Node::UseTree)
             })
             .ok_or(())?;
     let found: Vec<&'static str> = crate::build_walk(crate::fixtures::contract::QuietKit)

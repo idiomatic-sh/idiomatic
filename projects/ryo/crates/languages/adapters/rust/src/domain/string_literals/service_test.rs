@@ -34,7 +34,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs one `string_literals` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
-    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
+    let syntax = crate::fixtures::contracts::reader();
     match scenario {
         Scenario::LiteralString => {
             let piece = crate::scripted_tree!(SourceFile {

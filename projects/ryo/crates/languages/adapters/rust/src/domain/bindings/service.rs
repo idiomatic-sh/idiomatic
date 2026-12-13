@@ -13,7 +13,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::refinements::constants::{POSITIONAL, RECEIVER, VARIADIC};
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::scopes::types::Namelessness;
-use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::{Kind, Rootness};
 use crate::domain::tokens::types::Token;
@@ -55,25 +54,16 @@ fn is_pattern(kind: Kind) -> Patternness {
 
 /// Read bindings with the worker selected at the provider root.
 #[derive(Clone, Debug)]
-pub(crate) struct BindingsService<V, I, E, S, C> {
+pub(crate) struct BindingsService<V, I, S> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Element traversal.
-    elements: E,
     /// Lexical ownership.
     scopes: S,
-    /// Node identities.
-    cells: C,
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
-    S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> BindingsService<V, I, E, S, C>
+impl<V: ReadFile, I: ryo_language::Instruments, S: crate::domain::scopes::interface::ReadScopes>
+    BindingsService<V, I, S>
 {
     /// Whether the name node at `name` is `None`, the one name of the prelude that a pattern writes with no path: it is the variant
     /// and not a binding.
@@ -93,23 +83,16 @@ impl<
     }
     /// Bind grammar and instrumentation once for this worker.
     #[must_use = "retain the selected reader"]
-    pub(crate) const fn new(reader: V, instruments: I, elements: E, scopes: S, cells: C) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, scopes: S) -> Self {
         Self {
             reader,
             instruments,
-            elements,
             scopes,
-            cells,
         }
     }
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
-    S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> super::interface::ReadBindings for BindingsService<V, I, E, S, C>
+impl<V: ReadFile, I: ryo_language::Instruments, S: crate::domain::scopes::interface::ReadScopes>
+    super::interface::ReadBindings for BindingsService<V, I, S>
 {
     fn bound_name(
         &self,
@@ -203,12 +186,14 @@ impl<
         tree: &'a Tree<'a>,
         list: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        self.elements.children(tree.elements, list).filter(|each| {
-            matches!(
-                self.reader.syntax().kind(tree, *each),
-                Kind::Node(Node::SelfParam | Node::Param)
-            )
-        })
+        self.reader
+            .child_positions(tree.elements, list)
+            .filter(|each| {
+                matches!(
+                    self.reader.syntax().kind(tree, *each),
+                    Kind::Node(Node::SelfParam | Node::Param)
+                )
+            })
     }
 
     fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
@@ -254,8 +239,8 @@ impl<
             None
         };
         let parameters = list.into_iter().flat_map(move |list| {
-            self.elements
-                .children(tree.elements, list)
+            self.reader
+                .child_positions(tree.elements, list)
                 .filter(move |each| syntax.kind(tree, *each) == Kind::Node(Node::Param))
                 .filter_map(move |parameter| {
                     Some(Annotated {
@@ -299,13 +284,8 @@ impl<
         parameters.chain(returned).chain(declared).chain(item)
     }
 }
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
-    S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> super::interface::Bindings for BindingsService<V, I, E, S, C>
+impl<V: ReadFile, I: ryo_language::Instruments, S: crate::domain::scopes::interface::ReadScopes>
+    super::interface::Bindings for BindingsService<V, I, S>
 {
     fn parameter_rows(
         &self,
@@ -323,8 +303,8 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::Fn)),
-            kind_bits(Kind::Node(Node::ClosureExpr)),
+            syntax.kind_bits(Kind::Node(Node::Fn)),
+            syntax.kind_bits(Kind::Node(Node::ClosureExpr)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -344,12 +324,12 @@ impl<
                         syntax.interned(&tree, symbols, NameText::from(refinement_name));
                     let name = syntax.interned(&tree, symbols, NameText::from(SELF_VALUE));
                     rows.write(ParameterRow {
-                        id: self.cells.node_id(tree.file, parameter),
+                        id: syntax.node_id(&tree, parameter),
                         kind: param_kind,
                         refinement: self.reader.cell(refinement, symbols, tree.source, words),
                         name: self.reader.cell(name, symbols, tree.source, words),
                         ordinal,
-                        owner: self.cells.node_id(tree.file, at),
+                        owner: syntax.node_id(&tree, at),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
                             start: syntax.start(&tree, parameter),
@@ -365,12 +345,12 @@ impl<
                     let refinement =
                         syntax.interned(&tree, symbols, NameText::from(refinement_name));
                     rows.write(ParameterRow {
-                        id: self.cells.node_id(tree.file, bound.id),
+                        id: syntax.node_id(&tree, bound.id),
                         kind: param_kind,
                         refinement: self.reader.cell(refinement, symbols, tree.source, words),
                         name: self.reader.cell(bound.name, symbols, tree.source, words),
                         ordinal,
-                        owner: self.cells.node_id(tree.file, at),
+                        owner: syntax.node_id(&tree, at),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
                             start: syntax.start(&tree, parameter),
@@ -398,11 +378,11 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::Fn)),
-            kind_bits(Kind::Node(Node::ClosureExpr)),
-            kind_bits(Kind::Node(Node::LetStmt)),
-            kind_bits(Kind::Node(Node::Const)),
-            kind_bits(Kind::Node(Node::Static)),
+            syntax.kind_bits(Kind::Node(Node::Fn)),
+            syntax.kind_bits(Kind::Node(Node::ClosureExpr)),
+            syntax.kind_bits(Kind::Node(Node::LetStmt)),
+            syntax.kind_bits(Kind::Node(Node::Const)),
+            syntax.kind_bits(Kind::Node(Node::Static)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -416,8 +396,8 @@ impl<
                     syntax.end(&tree, annotated.annotation),
                 );
                 rows.write(AnnotatesRow {
-                    occurrence: self.cells.node_id(tree.file, annotated.annotation),
-                    owner: self.cells.node_id(tree.file, annotated.owner),
+                    occurrence: syntax.node_id(&tree, annotated.annotation),
+                    owner: syntax.node_id(&tree, annotated.owner),
                     annotation: self.reader.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
@@ -444,7 +424,7 @@ impl<
                 stringify!(BindingWriter.assigns_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let let_kind = kind_bits(Kind::Node(Node::LetStmt));
+        let let_kind = syntax.kind_bits(Kind::Node(Node::LetStmt));
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if self.reader.element_kind(tree.elements, at) != let_kind {
                 continue;
@@ -456,9 +436,9 @@ impl<
                 continue;
             };
             rows.write(AssignsRow {
-                occurrence: self.cells.node_id(tree.file, literal),
-                binding: self.cells.node_id(tree.file, name),
-                value: self.cells.node_id(tree.file, literal),
+                occurrence: syntax.node_id(&tree, literal),
+                binding: syntax.node_id(&tree, name),
+                value: syntax.node_id(&tree, literal),
                 owner: self
                     .reader
                     .cell(self.scopes.owner(&tree, at), symbols, tree.source, words),

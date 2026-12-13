@@ -4,44 +4,36 @@ use super::interface::Mention;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::scopes::interface::ReadScopes;
-use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSpan, Cells, Dictionary, ElementReads, FileRows, TableFill, Value};
+use ryo_language::{Dictionary, FileRows, TableFill, Value};
 
 /// Fills the named mention relation for one walked Rust file.
 #[derive(Debug)]
-pub(crate) struct MentionService<I, V, E, C, S> {
+pub(crate) struct MentionService<I, V, S> {
     /// Split a walked file and traverse its elements.
     view: V,
-    /// Read identifiers and source offsets.
-    elements: E,
-    /// Encode mention columns.
-    cells: C,
     /// Find the owner of each mention.
     scopes: S,
     /// The provider's measuring kit.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
+impl<I: ryo_language::Instruments, V, S> MentionService<I, V, S> {
     /// Binds the measuring kit once at provider construction.
     #[must_use = "returns the mention reader"]
-    pub(crate) const fn new(view: V, elements: E, cells: C, scopes: S, instruments: I) -> Self {
+    pub(crate) const fn new(view: V, scopes: S, instruments: I) -> Self {
         Self {
             view,
-            elements,
-            cells,
             scopes,
             instruments,
         }
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile, E: ElementReads, C: Cells, S: ReadScopes> Mention
-    for MentionService<I, V, E, C, S>
-{
+impl<I: ryo_language::Instruments, V: ReadFile, S: ReadScopes> Mention for MentionService<I, V, S> {
     fn fill(
         &self,
         file: &mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
@@ -67,29 +59,25 @@ impl<I: ryo_language::Instruments, V: ReadFile, E: ElementReads, C: Cells, S: Re
             ..
         } = self.view.split(file);
         let tree = &owned;
-        let ident_kind = kind_bits(Kind::Token(Token::Ident));
+        let syntax = self.view.syntax();
         for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.elements.kind_at(tree.elements, at) != ident_kind {
+            if syntax.kind(tree, at) != Kind::Token(Token::Ident) {
                 continue;
             }
-            let parent = self.elements.parent_at(tree.elements, at);
-            if kind_of(self.elements.kind_at(tree.elements, parent)) != Kind::Node(Node::TokenTree)
-            {
+            let parent = syntax.parent(tree, at);
+            if syntax.kind(tree, parent) != Kind::Node(Node::TokenTree) {
                 continue;
             }
-            let occurrence = self.cells.node_id(tree.file, at);
+            let occurrence = syntax.node_id(tree, at);
             let enclosing = self.scopes.owner(tree, at);
-            let raw_target = self.elements.text_at(tree.elements, at);
+            let raw_target = syntax.text(tree, at);
             let target = self.view.cell(raw_target, symbols, tree.source, words);
-            let span = ByteSpan {
-                start: self.elements.start_at(tree.elements, at),
-                end: self.elements.end_at(tree.elements, at),
-            };
-            occurrence_col.push(self.cells.to_bits(Value::Node(occurrence)));
-            owner_col.push(self.cells.to_bits(Value::Node(enclosing)));
-            target_col.push(self.cells.to_bits(Value::Symbol(target)));
-            file_col.push(self.cells.to_bits(Value::File(tree.file)));
-            span_col.push(self.cells.to_bits(Value::Span(span)));
+            let span = self.view.element_span(tree.elements, at);
+            occurrence_col.push(syntax.to_bits(Value::Node(occurrence)));
+            owner_col.push(syntax.to_bits(Value::Node(enclosing)));
+            target_col.push(syntax.to_bits(Value::Symbol(target)));
+            file_col.push(syntax.to_bits(Value::File(tree.file)));
+            span_col.push(syntax.to_bits(Value::Span(span)));
         }
 
         sink.column(occurrence_col);

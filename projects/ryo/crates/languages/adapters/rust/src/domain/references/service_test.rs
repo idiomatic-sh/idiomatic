@@ -46,8 +46,7 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
     let path: Position =
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
             .find(|at| {
-                crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
-                    == Kind::Node(Node::Path)
+                crate::fixtures::contracts::reader().kind(&tree, *at) == Kind::Node(Node::Path)
             })
             .ok_or(())?;
     Ok(match question {
@@ -118,8 +117,7 @@ fn attribute_spellings() {
         file: ryo_language::FileId::from(0),
     };
     let attributes = ElementReadsService.positions(&elements).filter(|at| {
-        crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
-            == Kind::Node(Node::Attr)
+        crate::fixtures::contracts::reader().kind(&tree, *at) == Kind::Node(Node::Attr)
     });
     let arguments = attributes
         .map(|at| {

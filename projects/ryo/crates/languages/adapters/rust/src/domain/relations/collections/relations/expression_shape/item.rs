@@ -8,7 +8,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapes;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
-use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
     Dictionary, ExpressionShape, ExpressionShapeRow, Missing, ReportText, Rows, ShapeClass,
@@ -38,7 +37,7 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<ExpressionShapeI
                 model,
             } = view.split(file);
             let syntax = view.syntax();
-            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+            let root_kind = syntax.kind_bits(Kind::Node(Node::SourceFile));
             for at in view.visited(tree.elements, VisitScope::OwnOnly) {
                 if view.element_kind(tree.elements, at) != root_kind {
                     continue;

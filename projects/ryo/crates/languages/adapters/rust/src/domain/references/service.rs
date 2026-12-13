@@ -9,7 +9,6 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::scopes::types::Namelessness;
-use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
@@ -20,63 +19,45 @@ use ryo_language::{
 
 /// Read references with the worker selected at the provider root.
 #[derive(Clone, Debug)]
-pub(crate) struct ReferencesService<V, I, E, N, T, S, C> {
+pub(crate) struct ReferencesService<V, I, N, T, S> {
     /// File traversal and cell conversion.
     reader: V,
     /// Worker measuring kit.
     instruments: I,
-    /// Element traversal.
-    elements: E,
     /// Composite name builder.
     names: N,
     /// Symbol table operations.
     symbols: T,
     /// Lexical ownership.
     scopes: S,
-    /// Node identities.
-    cells: C,
 }
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> ReferencesService<V, I, E, N, T, S, C>
+> ReferencesService<V, I, N, T, S>
 {
     /// Bind grammar and instrumentation once for this worker.
     #[must_use = "retain the selected reader"]
-    pub(crate) const fn new(
-        reader: V,
-        instruments: I,
-        elements: E,
-        names: N,
-        symbols: T,
-        scopes: S,
-        cells: C,
-    ) -> Self {
+    pub(crate) const fn new(reader: V, instruments: I, names: N, symbols: T, scopes: S) -> Self {
         Self {
             reader,
             instruments,
-            elements,
             names,
             symbols,
             scopes,
-            cells,
         }
     }
 }
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> super::interface::ReadReferences for ReferencesService<V, I, E, N, T, S, C>
+> super::interface::ReadReferences for ReferencesService<V, I, N, T, S>
 {
     fn segments(
         &self,
@@ -214,8 +195,8 @@ impl<
                 .child(tree, meta, Kind::Node(Node::TokenTree))
                 .unwrap_or(meta);
             let mut tokens = self
-                .elements
-                .children(tree.elements, delimited)
+                .reader
+                .child_positions(tree.elements, delimited)
                 .filter(|each| syntax.is_token(tree, *each) == Leaf::Token);
             let open = tokens.find(|each| OPENERS.contains(&syntax.kind(tree, *each)))?;
             let close = tokens
@@ -241,8 +222,8 @@ impl<
         attribute: ryo_language::Position,
     ) -> ryo_language::ChildOrdinal {
         let before = self
-            .elements
-            .children(tree.elements, declaration)
+            .reader
+            .child_positions(tree.elements, declaration)
             .take_while(|each| *each != attribute)
             .filter(|each| self.reader.syntax().kind(tree, *each) == Kind::Node(Node::Attr))
             .count();
@@ -263,8 +244,8 @@ impl<
                 .child(tree, call, Kind::Node(Node::ArgList))
                 .into_iter()
                 .flat_map(move |list| {
-                    self.elements
-                        .children(tree.elements, list)
+                    self.reader
+                        .child_positions(tree.elements, list)
                         .filter(move |each| {
                             syntax.is_token(tree, *each) == Leaf::Node
                                 && syntax.kind(tree, *each) != Kind::Node(Node::Attr)
@@ -309,12 +290,10 @@ impl<
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    E: ryo_language::ElementReads,
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
     S: crate::domain::scopes::interface::ReadScopes,
-    C: ryo_language::Cells,
-> super::interface::References for ReferencesService<V, I, E, N, T, S, C>
+> super::interface::References for ReferencesService<V, I, N, T, S>
 {
     fn reference_rows(
         &self,
@@ -331,7 +310,7 @@ impl<
                 stringify!(ReferenceWriter.reference_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let path_kind = kind_bits(Kind::Node(Node::Path));
+        let path_kind = syntax.kind_bits(Kind::Node(Node::Path));
         for at in self
             .reader
             .visited(tree.elements, VisitScope::WithExpansions)
@@ -347,7 +326,7 @@ impl<
             };
             let owner = self.scopes.owner(&tree, at);
             rows.write(ReferenceRow {
-                occurrence: self.cells.node_id(tree.file, at),
+                occurrence: syntax.node_id(&tree, at),
                 owner: self.reader.cell(owner, symbols, tree.source, words),
                 target: self.reader.cell(target, symbols, tree.source, words),
                 file: tree.file,
@@ -375,8 +354,8 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
+            syntax.kind_bits(Kind::Node(Node::CallExpr)),
+            syntax.kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -387,7 +366,7 @@ impl<
             };
             let owner = self.scopes.owner(&tree, at);
             rows.write(StaticCallRow {
-                occurrence: self.cells.node_id(tree.file, call.callee),
+                occurrence: syntax.node_id(&tree, call.callee),
                 owner: self.reader.cell(owner, symbols, tree.source, words),
                 target: self.reader.cell(call.target, symbols, tree.source, words),
                 file: tree.file,
@@ -415,8 +394,8 @@ impl<
             )));
         let FileParts { tree, symbols, .. } = file;
         let wanted = [
-            kind_bits(Kind::Node(Node::CallExpr)),
-            kind_bits(Kind::Node(Node::MethodCallExpr)),
+            syntax.kind_bits(Kind::Node(Node::CallExpr)),
+            syntax.kind_bits(Kind::Node(Node::MethodCallExpr)),
         ];
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
@@ -429,9 +408,9 @@ impl<
                 let position = Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
                 let passed = self.passed(&tree, argument);
                 rows.write(CallArgumentRow {
-                    call: self.cells.node_id(tree.file, call.callee),
+                    call: syntax.node_id(&tree, call.callee),
                     position,
-                    expression: self.cells.node_id(tree.file, argument),
+                    expression: syntax.node_id(&tree, argument),
                     passes: self.reader.cell(passed, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
@@ -458,7 +437,7 @@ impl<
                 stringify!(ReferenceWriter.decorates_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let attr_kind = kind_bits(Kind::Node(Node::Attr));
+        let attr_kind = syntax.kind_bits(Kind::Node(Node::Attr));
         for at in self.reader.visited(tree.elements, VisitScope::OwnOnly) {
             if self.reader.element_kind(tree.elements, at) != attr_kind {
                 continue;
@@ -477,8 +456,8 @@ impl<
             ))));
             let arguments = self.attribute_arguments(&tree, symbols, at);
             rows.write(DecoratesRow {
-                occurrence: self.cells.node_id(tree.file, at),
-                declaration: self.cells.node_id(tree.file, declaration),
+                occurrence: syntax.node_id(&tree, at),
+                declaration: syntax.node_id(&tree, declaration),
                 ordinal,
                 target: self.reader.cell(target, symbols, tree.source, words),
                 arguments: self.reader.cell(arguments, symbols, tree.source, words),

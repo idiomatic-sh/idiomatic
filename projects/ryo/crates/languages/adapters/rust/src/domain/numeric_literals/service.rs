@@ -12,7 +12,6 @@ use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
-use crate::domain::syntax::service::kind_bits;
 
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::domain::tokens::types::Token;
@@ -29,8 +28,7 @@ impl<
     I: ryo_language::Instruments,
     L: ryo_language::Decoded,
     T: ryo_language::SymbolTable,
-    C: ryo_language::Cells,
-> super::interface::WriteNumbers for super::types::NumberWriter<V, I, L, T, C>
+> super::interface::WriteNumbers for super::types::NumberWriter<V, I, L, T>
 {
     fn numeric_literal_rows(
         &self,
@@ -47,7 +45,7 @@ impl<
                 stringify!(NumberWriter.numeric_literal_rows)
             )));
         let FileParts { tree, symbols, .. } = file;
-        let literal_kind = kind_bits(Kind::Node(Node::Literal));
+        let literal_kind = syntax.kind_bits(Kind::Node(Node::Literal));
         for at in self
             .reader
             .visited(tree.elements, VisitScope::WithExpansions)
@@ -64,7 +62,7 @@ impl<
                     let kind_sym = self.symbols.intern_derived(symbols, tree.source, kind);
                     let value_sym = self.symbols.intern_derived(symbols, tree.source, value);
                     rows.write(NumericLiteralRow {
-                        id: self.cells.node_id(tree.file, at),
+                        id: syntax.node_id(&tree, at),
                         kind: self.reader.cell(kind_sym, symbols, tree.source, words),
                         value: self.reader.cell(value_sym, symbols, tree.source, words),
                         exact_digits: exact,
@@ -155,8 +153,7 @@ impl NumericLiterals for NumericLiteralsService {
         I: ryo_language::Instruments,
         L: ryo_language::Decoded,
         T: ryo_language::SymbolTable,
-        C: ryo_language::Cells,
-    > = super::types::NumberWriter<V, I, L, T, C>;
+    > = super::types::NumberWriter<V, I, L, T>;
     fn decoded<'a>(&self, written: LexemeText<'a>) -> Option<DecodedNumber<'a>> {
         let text = written.0;
         let (suffix, value) = if let Some((rest, radix)) = BASES

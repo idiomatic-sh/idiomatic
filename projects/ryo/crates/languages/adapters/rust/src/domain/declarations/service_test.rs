@@ -180,8 +180,7 @@ fn tuple_field_names() {
         file: FileId::from(0),
     };
     let fields = ElementReadsService.positions(&elements).filter(|at| {
-        crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
-            == Kind::Node(Node::TupleField)
+        crate::fixtures::contracts::reader().kind(&tree, *at) == Kind::Node(Node::TupleField)
     });
     let names = fields
         .map(|at| {
