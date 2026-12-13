@@ -3,7 +3,7 @@
 mod private_language {
     use instrumentation::Off;
     use ryo_language::project::interface::ProjectUseCase;
-    use ryo_language::walk::interface::WalkUseCase;
+    use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
     use ryo_language::{
         AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FileCompleteness,
         FileRelation, FileTree, FileTreeWriter, ParsedVisit, FillCompleteness, Fillers, KindBits,
@@ -79,6 +79,9 @@ mod private_language {
 
     impl WalkUseCase for HiddenWalk {
         type Scratch = ();
+        fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+            scratch.reset_after_file();
+        }
 
         const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 

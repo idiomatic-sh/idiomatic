@@ -1,6 +1,6 @@
 //! walk_missing_capabilities: the compiler rejects this.
 
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Count, Coverage, Expansions, FileCompleteness, FileRelation, FileTreeWriter,
     ParsedVisit, FillCompleteness, Fillers, KindBits, ParseConfigurationIdentity, ProjectUse,
@@ -55,6 +55,9 @@ impl Fillers for MissingCapabilities {
 
 impl WalkUseCase for MissingCapabilities {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = ryo_language::FLOAT_TEXT_BYTES;
 

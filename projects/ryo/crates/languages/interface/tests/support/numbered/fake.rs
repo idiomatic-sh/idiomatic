@@ -16,7 +16,7 @@ use ryo_symbols::Dictionary;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     Expansions, FileRelation, OptionalCapability, ParsedFile, ParsedVisit, ProjectUse, Recognition,
     SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
@@ -296,6 +296,9 @@ impl BatchScratch {
 
 impl<I: Instruments> WalkUseCase for BatchWalk<I> {
     type Scratch = BatchScratch;
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count =
         ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());

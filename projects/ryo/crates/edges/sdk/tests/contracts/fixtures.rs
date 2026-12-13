@@ -10,7 +10,7 @@ use ryo::query::{
     SchedulerError, SchedulerPort,
 };
 use ryo_language::author::types::RootPath;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, ByteSlice, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary,
     ElementForm, Expansions, FieldNames, FileCompleteness, FilePackageRow, FileRelation, FileTree,
@@ -238,6 +238,9 @@ impl<K: Instruments> Fillers for DemoWalk<K> {
 
 impl<K: Instruments> WalkUseCase for DemoWalk<K> {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -469,6 +472,9 @@ impl Fillers for BetaWalk {
 
 impl WalkUseCase for BetaWalk {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {

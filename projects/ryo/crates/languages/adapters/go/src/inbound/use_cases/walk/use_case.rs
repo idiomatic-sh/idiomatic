@@ -114,6 +114,9 @@ where
     I: Instruments,
 {
     type Scratch = GoScratch<S::Scratch>;
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = crate::domain::syntax::service::KIND_COUNT;
 

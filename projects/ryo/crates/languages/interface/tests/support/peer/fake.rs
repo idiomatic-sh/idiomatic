@@ -1,7 +1,7 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
 
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkScratch as _, WalkUseCase};
 use crate::subject::{
     AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness,
     FileRelation, FileTreeWriter, FillCompleteness, Fillers, FixedNames, KindBits, NO_FIELD,
@@ -79,6 +79,9 @@ impl Fillers for SecondWalk {
 
 impl WalkUseCase for SecondWalk {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 

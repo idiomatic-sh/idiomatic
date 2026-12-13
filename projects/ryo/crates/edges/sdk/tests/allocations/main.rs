@@ -14,7 +14,7 @@ use ryo::query::{
     RyoQlQuery, SourceLanguage, SourceText, ValidateRequest, Validator, WorkerPool, WrittenText,
     cache,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
     Expansions, FieldNames, FileCompleteness, FileRelation, FileTree, FileTreeWriter, Fill,
@@ -168,6 +168,9 @@ impl Fillers for AllocDemoWalk {
 
 impl WalkUseCase for AllocDemoWalk {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {

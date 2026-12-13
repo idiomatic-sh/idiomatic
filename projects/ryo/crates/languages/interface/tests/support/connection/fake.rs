@@ -4,7 +4,7 @@ use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,
 };
 use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, CellKind, Cells as _, CellsService, Column, FileColumn, FileId, FilePath,
     FileRelation, FileTreeWriter, ManifestName, ManifestReader, NodeId, Offset, OptionalCapability,
@@ -119,6 +119,9 @@ impl<I: instrumentation::Instruments> ryo_language::SyntaxRenderer<ConnWalk<I>> 
 
 impl<I: instrumentation::Instruments> WalkUseCase for ConnWalk<I> {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
 

@@ -15,7 +15,7 @@ use ryo_engine::{
     ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
     UnboundedBudget, WholeFileOpeners, WitnessRunService,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
     Expansions, FieldNames, FileCompleteness, FilePath, FileRelation, FileTree, FileTreeWriter,
@@ -365,6 +365,9 @@ impl Fillers for ExtWalk {
 
 impl WalkUseCase for ExtWalk {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {

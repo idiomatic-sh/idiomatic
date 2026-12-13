@@ -1,7 +1,7 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
 
 use crate::store_table::open_worker;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkScratch as _, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Cells as _, CellsService, ColumnNumber, ColumnRead as _, Count,
     Coverage, Demand, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, Dictionary, ElementForm,
@@ -187,6 +187,9 @@ fn library_parse(bytes: ByteSlice<'_>, tree: &mut FileTreeWriter<'_, Off>) {
 
 impl WalkUseCase for AllocatingLanguage {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::count_from_le_bytes(5_usize.to_le_bytes());
 
     compact_methods! {

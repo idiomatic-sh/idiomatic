@@ -27,10 +27,8 @@ pub trait WalkUseCase: Fillers {
 
     /// The numbered reader calls this once whenever a walk finishes, including
     /// failures and unwinding. Keep normal capacities for the next file, and
-    /// release oversized buffers. Override when cleanup needs bound services.
-    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
-        scratch.reset_after_file();
-    }
+    /// release oversized buffers using the worker’s bound services.
+    fn reset_after_file(&self, scratch: &mut Self::Scratch);
 
     /// Number of grammar kinds in this language's trees, sizing `FileTreeWriter` once per file.
     const KIND_COUNT: Count;

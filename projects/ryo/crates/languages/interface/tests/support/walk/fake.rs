@@ -1,7 +1,7 @@
 //! Primary local walk language double and `FileProject` double for `ryo_language` contract suites.
 
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::WalkUseCase;
+use crate::subject::walk::interface::{WalkScratch as _, WalkUseCase};
 use crate::subject::{
     AbsenceCause, ByteSlice, Bytes, CellKind, CellWord, Cells as _, CellsService, Column,
     Connection as _, ConnectionService, Count, Coverage, Demand, DiagnosticRows as _, Dictionary,
@@ -309,6 +309,9 @@ impl Fillers for FixtureWalk {
 
 impl WalkUseCase for FixtureWalk {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
     compact_methods! {

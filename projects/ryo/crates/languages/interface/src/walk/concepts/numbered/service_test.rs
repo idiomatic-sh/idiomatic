@@ -89,6 +89,9 @@ macro_rules! stub_walk {
 
         impl WalkUseCase for $name {
             type Scratch = ();
+            fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+                scratch.reset_after_file();
+            }
             const KIND_COUNT: Count =
                 ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
             fn capabilities(&self) -> &'static [OptionalCapability] {
@@ -387,6 +390,9 @@ impl Fillers for GatedWalk {
 
 impl WalkUseCase for GatedWalk {
     type Scratch = TrackingScratch;
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]

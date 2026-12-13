@@ -2,7 +2,7 @@
 
 use crate::screen_fixture::DEMO_IDENTIFIERS;
 use instrumentation::Instruments;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, ElementForm,
     Expansions, FieldNames, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
@@ -202,6 +202,9 @@ impl<I: Instruments> Fillers for DemoWalk<I> {
 
 impl<I: Instruments> WalkUseCase for DemoWalk<I> {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(4_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {

@@ -35,7 +35,7 @@ use crate::connection::types::{
 use crate::project::interface::{NoPerFileProject, PerFileHandle, ProjectUseCase};
 use crate::project::service::absent;
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::WalkUseCase;
+use crate::walk::interface::{WalkScratch as _, WalkUseCase};
 use crate::{FileTreeFactory, FileTrees as _};
 use instrumentation::Off;
 use ryo_operators::TextCarriage;
@@ -115,6 +115,9 @@ impl<I: instrumentation::Instruments> Fillers for FakeWalk<I> {
 
 impl<I: instrumentation::Instruments> WalkUseCase for FakeWalk<I> {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(1_usize.to_le_bytes());
 
     fn capabilities(&self) -> &'static [OptionalCapability] {

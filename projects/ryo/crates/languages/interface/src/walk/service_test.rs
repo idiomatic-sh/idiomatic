@@ -3,7 +3,7 @@
 use super::concepts::numbered::interface::LanguageRegistration;
 use super::concepts::numbered::types::NumberedWalk;
 use super::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
-use super::interface::WalkUseCase;
+use super::interface::{WalkScratch as _, WalkUseCase};
 use crate::DiagnosticRows as _;
 use crate::FillDispatch as _;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
@@ -134,6 +134,9 @@ impl<I: Instruments> Fillers for CountingWalk<I> {
 
 impl<I: Instruments> WalkUseCase for CountingWalk<I> {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count = ryo_table::table::service::count_from_le_bytes(3_usize.to_le_bytes());
 
     compact_methods! {

@@ -13,7 +13,7 @@ use ryo_language::FileSources;
 use ryo_language::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
 };
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, ElementForm, Expansions,
     FactSource as _, FileCompleteness, FilePath, FileProject, FileRelation, FileTree,
@@ -361,6 +361,9 @@ impl<I: Instruments> Fillers for ScanWalk<I> {
 }
 impl<I: Instruments> WalkUseCase for ScanWalk<I> {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
     const KIND_COUNT: Count =
         ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
     fn capabilities(&self) -> &'static [OptionalCapability] {

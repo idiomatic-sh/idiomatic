@@ -128,6 +128,9 @@ where
     I: Instruments,
 {
     type Scratch = TomlScratch;
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = ryo_language::count_from_le_bytes(
         (Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes(),

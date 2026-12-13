@@ -1,7 +1,7 @@
 //! every_filled_relation_answered: the compiler accepts this.
 
 use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkUseCase;
+use ryo_language::walk::interface::{WalkScratch as _, WalkUseCase};
 use ryo_language::{
     AbsenceCause, FillDispatch as _, Count, Coverage, Demand, Dictionary,
     Expansions, FLOAT_TEXT_BYTES, FileCompleteness, FileRelation, FileTreeWriter, ParsedVisit, Fill,
@@ -108,6 +108,9 @@ impl Fillers for CompleteLanguage {
 
 impl WalkUseCase for CompleteLanguage {
     type Scratch = ();
+    fn reset_after_file(&self, scratch: &mut Self::Scratch) {
+        scratch.reset_after_file();
+    }
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
