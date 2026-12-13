@@ -1,3 +1,7 @@
+## 0.3.4
+
+Apply the shared check for generic worker data and exposed collaborator arguments in helpers.
+
 ## 0.3.3
 
 Check dependencies in consumer types as well as construction. Discover implementations in adapter and use case modules even when neither name indicates the role.
