@@ -1,29 +1,36 @@
-//! The `bases` service: stateless implementation of `Bases` over document target resolution.
+//! The `bases` service: implementation of `Bases` over document target resolution.
 
 use super::constants::{
     BACKSLASH, CURRENT_SEGMENT, FRAGMENT, IN_DIRECTORY, PARENT_SEGMENT, PATH_DELIMITERS, QUERY,
     SEPARATOR, SLASH,
 };
 use super::interface::Bases;
-use super::types::{Base, BasePath, BaseReader, RelativePathShape, Targeting, UrlBuffer, Whose};
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::{
-    NameText, SourcePath, TargetReach, Targets as _, TargetsService, WrittenTarget,
-};
+use super::types::{Base, BasePath, RelativePathShape, Targeting, UrlBuffer, Whose};
+use ryo_language::{NameText, SourcePath, TargetReach, Targets, WrittenTarget};
 
-/// Stateless unit service implementing `Bases`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BasesService;
+/// Resolves the document base once and uses it when reading attributes.
+#[derive(Debug)]
+pub(crate) struct BasesService<B, T, I> {
+    /// Measured resolution of the document base.
+    base: B,
+    /// Resolution of individual URL attributes.
+    targets: T,
+    /// Records the complete base selection.
+    instruments: I,
+}
 
-impl Bases for BasesService {
-    type Reader<I: ryo_language::Instruments> = BaseReader<I>;
-    fn reader<I>(&self, instruments: I) -> Self::Reader<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        BaseReader { instruments }
+impl<B: Targets, T: Targets, I: ryo_language::Instruments> BasesService<B, T, I> {
+    /// Bind both resolution paths to the provider.
+    pub(crate) const fn new(base: B, targets: T, instruments: I) -> Self {
+        Self {
+            base,
+            targets,
+            instruments,
+        }
     }
+}
 
+impl<B: Targets, T: Targets, I: ryo_language::Instruments> Bases for BasesService<B, T, I> {
     fn resolved<'a>(
         &self,
         at: &Targeting<'_>,
@@ -32,7 +39,7 @@ impl Bases for BasesService {
         scratch: &'a mut UrlBuffer,
     ) -> NameText<'a> {
         let written_str = <&str>::from(written.0);
-        if written_str.is_empty() || TargetsService.reach_of(written) == TargetReach::Outside {
+        if written_str.is_empty() || self.targets.reach_of(written) == TargetReach::Outside {
             return written.0;
         }
         let located = match (&at.base, whose) {
@@ -46,10 +53,51 @@ impl Bases for BasesService {
         {
             return written.0;
         }
-        let target = TargetsService.resolve_target(SourcePath::from(located), written);
+        let target = self
+            .targets
+            .resolve_target(SourcePath::from(located), written);
         scratch.0.clear();
         scratch.0.push_str(target.as_ref());
         NameText::from(scratch.0.as_str())
+    }
+    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BaseReader.based)
+            )));
+        let base = match href {
+            None => Base::Absent,
+            Some(target) if self.base.reach_of(target) == TargetReach::Outside => Base::Outside,
+            Some(target) => {
+                // The URL without its query and fragment: they are not part of the directory the base names.
+                let raw = <&str>::from(target.0);
+                let before_fragment = raw.split_once(FRAGMENT).map_or(raw, |(path, _)| path);
+                let path = before_fragment
+                    .split_once(QUERY)
+                    .map_or(before_fragment, |(path, _)| path);
+                if path.is_empty() {
+                    // A base that names no path is the document's own address.
+                    Base::Absent
+                } else {
+                    let named = String::from(
+                        self.base
+                            .resolve_target(file, WrittenTarget(NameText::from(path))),
+                    );
+                    // A base that ends in a separator is a directory; any other is a file in its directory, which is the base.
+                    Base::Inside(BasePath(if path.ends_with(SEPARATOR) || named.is_empty() {
+                        format!("{named}{SEPARATOR}{IN_DIRECTORY}")
+                    } else {
+                        named
+                    }))
+                }
+            }
+        };
+        let result = Targeting { file, base };
+        self.instruments.leave(mark, &[]);
+        result
     }
 }
 
@@ -72,49 +120,5 @@ fn relative_path_shape(written: WrittenTarget<'_>) -> RelativePathShape {
         RelativePathShape::Normalized
     } else {
         RelativePathShape::NeedsResolve
-    }
-}
-
-impl<I: ryo_language::Instruments> super::interface::ReadBase for BaseReader<I> {
-    fn based<'a>(&self, file: SourcePath<'a>, href: Option<WrittenTarget<'_>>) -> Targeting<'a> {
-        let mark = self
-            .instruments
-            .enter(ryo_language::PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(BaseReader.based)
-            )));
-        let base = match href {
-            None => Base::Absent,
-            Some(target) if TargetsService.reach_of(target) == TargetReach::Outside => {
-                Base::Outside
-            }
-            Some(target) => {
-                // The URL without its query and fragment: they are not part of the directory the base names.
-                let raw = <&str>::from(target.0);
-                let before_fragment = raw.split_once(FRAGMENT).map_or(raw, |(path, _)| path);
-                let path = before_fragment
-                    .split_once(QUERY)
-                    .map_or(before_fragment, |(path, _)| path);
-                if path.is_empty() {
-                    // A base that names no path is the document's own address.
-                    Base::Absent
-                } else {
-                    let named = String::from(
-                        TargetResolutionService::new(&self.instruments)
-                            .resolve_target(file, WrittenTarget(NameText::from(path))),
-                    );
-                    // A base that ends in a separator is a directory; any other is a file in its directory, which is the base.
-                    Base::Inside(BasePath(if path.ends_with(SEPARATOR) || named.is_empty() {
-                        format!("{named}{SEPARATOR}{IN_DIRECTORY}")
-                    } else {
-                        named
-                    }))
-                }
-            }
-        };
-        let result = Targeting { file, base };
-        self.instruments.leave(mark, &[]);
-        result
     }
 }

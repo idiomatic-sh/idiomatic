@@ -22,7 +22,7 @@ pub(crate) struct LanguageService<I> {
     instruments: I,
 }
 
-impl<I> LanguageService<I> {
+impl<I: ryo_language::Instruments> LanguageService<I> {
     /// Binds the kit once for all path queries.
     #[must_use = "returns the language service"]
     pub(crate) const fn new(instruments: I) -> Self {

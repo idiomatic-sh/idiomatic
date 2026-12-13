@@ -8,9 +8,8 @@ use super::{
 };
 use crate::domain::{
     bases::{
-        interface::{Bases as _, ReadBase as _},
-        service::BasesService,
-        types::{BaseReader, Targeting, UrlBuffer, Whose},
+        interface::Bases,
+        types::{Targeting, UrlBuffer, Whose},
     },
     extras::types::Extra,
     nodes::types::Node,
@@ -23,8 +22,8 @@ use crate::domain::{
 };
 use crate::outbound::syntax::{interface::SyntaxPort, types::SyntaxSource};
 use ryo_language::{
-    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, SourceTextService,
-    Trees as _, WalkError, WrittenTarget,
+    ByteSlice, ByteSpan, FileTreeWriter, NO_SPAN, NameText, Offset, SourcePath, Trees, WalkError,
+    WrittenTarget,
 };
 use std::collections::HashSet;
 use swc_atoms::Atom;
@@ -38,11 +37,13 @@ use swc_html_parser::{
 
 /// The standards-compliant HTML tree builder.
 #[derive(Debug)]
-pub(crate) struct SyntaxSwcHtmlParserAdapter<I> {
+pub(crate) struct SyntaxSwcHtmlParserAdapter<I, B, T> {
     /// The instrument kit supplied by the language composition root.
     pub(crate) writer: LexicalWriter<I>,
     /// Determines the document base before URL resolution.
-    pub(crate) bases: BaseReader<I>,
+    pub(crate) bases: B,
+    /// Reads the parser input as UTF-8.
+    pub(crate) source: T,
 }
 
 impl<I: ParserInput> Iterator for Recording<'_, I> {
@@ -155,184 +156,188 @@ fn base_href(children: &[Child]) -> Option<WrittenTarget<'_>> {
     })
 }
 
-/// Emits one deduplicated attribute node and its scalar properties.
-fn emit_attribute(
-    out: &mut impl Output,
-    namespace: NameText<'_>,
-    tag_name: NameText<'_>,
-    attribute: &Attribute,
-    at: &Targeting<'_>,
-    url_scratch: &mut UrlBuffer,
-) {
-    enter(out, Node::Attribute, attribute.span);
-    let attribute_namespace = attribute
-        .namespace
-        .as_ref()
-        .map_or(EMPTY, Namespace::as_str);
-    let written = attribute.value.as_deref().unwrap_or_default();
-    properties(
-        out,
-        &[
-            PropertyValue {
-                key: Property::Name,
-                value: NameText::from(attribute.name.as_ref()),
-            },
-            PropertyValue {
-                key: Property::Namespace,
-                value: NameText::from(attribute_namespace),
-            },
-            PropertyValue {
-                key: Property::Prefix,
-                value: NameText::from(attribute.prefix.as_deref().unwrap_or_default()),
-            },
-            PropertyValue {
-                key: Property::Value,
-                value: NameText::from(written),
-            },
-        ],
-    );
-    // What a URL-valued attribute points at is resolved as a link is; its value as written stays its `value`.
-    if url_valued(
-        [namespace, tag_name],
-        [
-            NameText::from(attribute_namespace),
-            NameText::from(attribute.name.as_ref()),
-        ],
-    ) == Reference::Url
-    {
-        let whose = if <&str>::from(tag_name) == BASE {
-            Whose::Base
-        } else {
-            Whose::Other
-        };
-        let target = BasesService.resolved(
-            at,
-            WrittenTarget(NameText::from(written.trim_matches(HTML_WHITESPACE))),
-            whose,
-            url_scratch,
+impl<I: ryo_language::Instruments, B: Bases, T: Trees> SyntaxSwcHtmlParserAdapter<I, B, T> {
+    /// Emits one deduplicated attribute node and its scalar properties.
+    fn emit_attribute(
+        &self,
+        out: &mut impl Output,
+        namespace: NameText<'_>,
+        tag_name: NameText<'_>,
+        attribute: &Attribute,
+        at: &Targeting<'_>,
+        url_scratch: &mut UrlBuffer,
+    ) {
+        enter(out, Node::Attribute, attribute.span);
+        let attribute_namespace = attribute
+            .namespace
+            .as_ref()
+            .map_or(EMPTY, Namespace::as_str);
+        let written = attribute.value.as_deref().unwrap_or_default();
+        properties(
+            out,
+            &[
+                PropertyValue {
+                    key: Property::Name,
+                    value: NameText::from(attribute.name.as_ref()),
+                },
+                PropertyValue {
+                    key: Property::Namespace,
+                    value: NameText::from(attribute_namespace),
+                },
+                PropertyValue {
+                    key: Property::Prefix,
+                    value: NameText::from(attribute.prefix.as_deref().unwrap_or_default()),
+                },
+                PropertyValue {
+                    key: Property::Value,
+                    value: NameText::from(written),
+                },
+            ],
         );
-        out.property(TARGET_PROPERTY, target);
+        // What a URL-valued attribute points at is resolved as a link is; its value as written stays its `value`.
+        if url_valued(
+            [namespace, tag_name],
+            [
+                NameText::from(attribute_namespace),
+                NameText::from(attribute.name.as_ref()),
+            ],
+        ) == Reference::Url
+        {
+            let whose = if <&str>::from(tag_name) == BASE {
+                Whose::Base
+            } else {
+                Whose::Other
+            };
+            let target = self.bases.resolved(
+                at,
+                WrittenTarget(NameText::from(written.trim_matches(HTML_WHITESPACE))),
+                whose,
+                url_scratch,
+            );
+            out.property(TARGET_PROPERTY, target);
+        }
+        out.leave(end(attribute.span));
     }
-    out.leave(end(attribute.span));
-}
 
-/// Writes an element: its name and namespace, its attributes, the first of each expanded name, a URL-valued one with its target
-/// resolved against `at`, its children and its template contents.
-fn element(
-    out: &mut impl Output,
-    value: &Element,
-    at: &Targeting<'_>,
-    url_scratch: &mut UrlBuffer,
-) {
-    enter(out, Node::Element, value.span);
-    let namespace = NameText::from(value.namespace.as_str());
-    let tag_name = NameText::from(value.tag_name.as_ref());
-    properties(
-        out,
-        &[
-            PropertyValue {
-                key: Property::Name,
-                value: tag_name,
-            },
-            PropertyValue {
-                key: Property::Namespace,
-                value: namespace,
-            },
-        ],
-    );
-    // SWC retains duplicate source attributes; the DOM keeps the first expanded name.
-    if value.attributes.len() <= SMALL_ATTR_LIMIT {
-        for (idx, attribute) in value.attributes.iter().enumerate() {
-            let duplicate = value.attributes.get(..idx).is_some_and(|prior| {
-                prior.iter().any(|seen| {
-                    seen.namespace == attribute.namespace && seen.name == attribute.name
-                })
-            });
-            if !duplicate {
-                emit_attribute(out, namespace, tag_name, attribute, at, url_scratch);
+    /// Writes an element: its name and namespace, its attributes, the first of each expanded name, a URL-valued one with its target
+    /// resolved against `at`, its children and its template contents.
+    fn element(
+        &self,
+        out: &mut impl Output,
+        value: &Element,
+        at: &Targeting<'_>,
+        url_scratch: &mut UrlBuffer,
+    ) {
+        enter(out, Node::Element, value.span);
+        let namespace = NameText::from(value.namespace.as_str());
+        let tag_name = NameText::from(value.tag_name.as_ref());
+        properties(
+            out,
+            &[
+                PropertyValue {
+                    key: Property::Name,
+                    value: tag_name,
+                },
+                PropertyValue {
+                    key: Property::Namespace,
+                    value: namespace,
+                },
+            ],
+        );
+        // SWC retains duplicate source attributes; the DOM keeps the first expanded name.
+        if value.attributes.len() <= SMALL_ATTR_LIMIT {
+            for (idx, attribute) in value.attributes.iter().enumerate() {
+                let duplicate = value.attributes.get(..idx).is_some_and(|prior| {
+                    prior.iter().any(|seen| {
+                        seen.namespace == attribute.namespace && seen.name == attribute.name
+                    })
+                });
+                if !duplicate {
+                    self.emit_attribute(out, namespace, tag_name, attribute, at, url_scratch);
+                }
+            }
+        } else {
+            let mut names = HashSet::with_capacity(value.attributes.len());
+            for attribute in &value.attributes {
+                if names.insert((attribute.namespace, attribute.name.as_ref())) {
+                    self.emit_attribute(out, namespace, tag_name, attribute, at, url_scratch);
+                }
             }
         }
-    } else {
-        let mut names = HashSet::with_capacity(value.attributes.len());
-        for attribute in &value.attributes {
-            if names.insert((attribute.namespace, attribute.name.as_ref())) {
-                emit_attribute(out, namespace, tag_name, attribute, at, url_scratch);
+        for item in &value.children {
+            self.child(out, item, at, url_scratch);
+        }
+        if let Some(fragment) = &value.content {
+            enter(out, Node::DocumentFragment, fragment.span);
+            for item in &fragment.children {
+                self.child(out, item, at, url_scratch);
+            }
+            out.leave(end(fragment.span));
+        }
+        out.leave(end(value.span));
+    }
+
+    /// Writes a child of an element or of the document, in the file at `at`: an element, a doctype, a text or a comment.
+    fn child(
+        &self,
+        out: &mut impl Output,
+        value: &Child,
+        at: &Targeting<'_>,
+        url_scratch: &mut UrlBuffer,
+    ) {
+        let kind = super::schemas::child_kind(value);
+        match value {
+            Child::Element(elem) => self.element(out, elem, at, url_scratch),
+            Child::DocumentType(doctype) => {
+                enter(out, kind, doctype.span);
+                properties(
+                    out,
+                    &[
+                        PropertyValue {
+                            key: Property::Name,
+                            value: NameText::from(doctype.name.as_deref().unwrap_or_default()),
+                        },
+                        PropertyValue {
+                            key: Property::PublicId,
+                            value: NameText::from(doctype.public_id.as_deref().unwrap_or_default()),
+                        },
+                        PropertyValue {
+                            key: Property::SystemId,
+                            value: NameText::from(doctype.system_id.as_deref().unwrap_or_default()),
+                        },
+                    ],
+                );
+                out.leave(end(doctype.span));
+            }
+            Child::Text(text) => {
+                enter(out, kind, text.span);
+                properties(
+                    out,
+                    &[PropertyValue {
+                        key: Property::Value,
+                        value: NameText::from(text.data.as_ref()),
+                    }],
+                );
+                out.leave(end(text.span));
+            }
+            Child::Comment(comment) => {
+                enter(out, kind, comment.span);
+                properties(
+                    out,
+                    &[PropertyValue {
+                        key: Property::Value,
+                        value: NameText::from(comment.data.as_ref()),
+                    }],
+                );
+                out.leave(end(comment.span));
             }
         }
     }
-    for item in &value.children {
-        child(out, item, at, url_scratch);
-    }
-    if let Some(fragment) = &value.content {
-        enter(out, Node::DocumentFragment, fragment.span);
-        for item in &fragment.children {
-            child(out, item, at, url_scratch);
-        }
-        out.leave(end(fragment.span));
-    }
-    out.leave(end(value.span));
-}
 
-/// Writes a child of an element or of the document, in the file at `at`: an element, a doctype, a text or a comment.
-fn child(out: &mut impl Output, value: &Child, at: &Targeting<'_>, url_scratch: &mut UrlBuffer) {
-    let kind = super::schemas::child_kind(value);
-    match value {
-        Child::Element(elem) => element(out, elem, at, url_scratch),
-        Child::DocumentType(doctype) => {
-            enter(out, kind, doctype.span);
-            properties(
-                out,
-                &[
-                    PropertyValue {
-                        key: Property::Name,
-                        value: NameText::from(doctype.name.as_deref().unwrap_or_default()),
-                    },
-                    PropertyValue {
-                        key: Property::PublicId,
-                        value: NameText::from(doctype.public_id.as_deref().unwrap_or_default()),
-                    },
-                    PropertyValue {
-                        key: Property::SystemId,
-                        value: NameText::from(doctype.system_id.as_deref().unwrap_or_default()),
-                    },
-                ],
-            );
-            out.leave(end(doctype.span));
-        }
-        Child::Text(text) => {
-            enter(out, kind, text.span);
-            properties(
-                out,
-                &[PropertyValue {
-                    key: Property::Value,
-                    value: NameText::from(text.data.as_ref()),
-                }],
-            );
-            out.leave(end(text.span));
-        }
-        Child::Comment(comment) => {
-            enter(out, kind, comment.span);
-            properties(
-                out,
-                &[PropertyValue {
-                    key: Property::Value,
-                    value: NameText::from(comment.data.as_ref()),
-                }],
-            );
-            out.leave(end(comment.span));
-        }
-    }
-}
-
-impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
     /// Reads `text` as the library does and writes what it finds through `out`: the tree, what the library said of the file, and the
     /// tokens its tokenizer delivered.
     fn reading(&self, out: &mut impl Output, text: SyntaxSource<'_>, at: SourcePath<'_>) {
-        let source = <&str>::from(
-            SourceTextService::new(&self.writer.instruments)
-                .readable_text(ByteSlice::from(text.0))
-                .0,
-        );
+        let source = <&str>::from(self.source.readable_text(ByteSlice::from(text.0)).0);
         let readable = source.len();
         let lexer = Lexer::new(StringInput::new(
             source,
@@ -367,7 +372,7 @@ impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
                 let targeting = self.bases.based(at, base_href(&document.children));
                 let mut url_scratch = UrlBuffer::default();
                 for item in &document.children {
-                    child(out, item, &targeting, &mut url_scratch);
+                    self.child(out, item, &targeting, &mut url_scratch);
                 }
                 out.leave(end(document.span));
             }
@@ -407,7 +412,9 @@ impl<I: ryo_language::Instruments> SyntaxSwcHtmlParserAdapter<I> {
         out.leave(offset(SourceLength(text.0.len())));
     }
 }
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxSwcHtmlParserAdapter<I> {
+impl<I: ryo_language::Instruments, B: Bases + Send + Sync, T: Trees + Send + Sync> SyntaxPort
+    for SyntaxSwcHtmlParserAdapter<I, B, T>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,

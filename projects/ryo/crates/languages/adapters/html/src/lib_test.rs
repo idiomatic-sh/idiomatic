@@ -2,8 +2,15 @@
 //! `ProjectUseCase` behavior.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::{
+    interface::{FileView, OpenFile},
+    types::{HtmlFile, HtmlScratch},
+};
+use crate::domain::syntax::types::{Kind, Property};
 use crate::fixtures::contract::{QuietKit, Shape};
 use crate::fixtures::contracts::project;
+use crate::inbound::use_cases::walk::fixtures::{FillProbe, all_columns};
+use crate::outbound::syntax::types::SyntaxSource;
 use crate::types::HtmlPoint;
 use crate::{linked, register};
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -13,6 +20,9 @@ use ryo_language::{
     Instruments, LanguageBuild, LanguageName, LanguageRegistration, LinkedProject, NumberedWalk,
     ObservedEntries, ObservedEntryState, PointName, ProjectEngine, ProjectRequest,
     ProjectSearchScope, Relation, Repository, RootPath,
+};
+use ryo_language::{
+    ByteSpan, Count, Dictionary, FileId, FileTree, NameText, NodeId, Position, SourcePath, Symbol,
 };
 
 /// Test registrar verifying that `register` passes concrete walk and project implementations.
@@ -202,4 +212,103 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
+}
+
+/// Records each symbol read by a relation while retaining the normal DOM behavior.
+#[derive(Clone)]
+struct RecordingView<V> {
+    /// The production DOM reader.
+    inner: V,
+    /// Words observed in order across the worker's fills.
+    seen: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl<V: FileView> FileView for RecordingView<V> {
+    fn kind(&self, tree: &FileTree<impl Instruments>, at: Position) -> Kind {
+        self.inner.kind(tree, at)
+    }
+
+    fn children<'t, K>(
+        &self,
+        tree: &'t FileTree<K>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + use<'t, K, V>
+    where
+        K: Instruments,
+    {
+        self.inner.children(tree, at)
+    }
+
+    fn parent(&self, tree: &FileTree<impl Instruments>, at: Position) -> Position {
+        self.inner.parent(tree, at)
+    }
+
+    fn elements(&self, tree: &FileTree<impl Instruments>) -> impl Iterator<Item = Position> {
+        self.inner.elements(tree)
+    }
+
+    fn property<'t>(
+        &self,
+        tree: &'t FileTree<impl Instruments>,
+        at: Position,
+        property: Property,
+    ) -> NameText<'t> {
+        self.inner.property(tree, at, property)
+    }
+
+    fn target<'t>(&self, tree: &'t FileTree<impl Instruments>, at: Position) -> NameText<'t> {
+        self.inner.target(tree, at)
+    }
+
+    fn span_at(&self, tree: &FileTree<impl Instruments>, at: Position) -> ByteSpan {
+        self.inner.span_at(tree, at)
+    }
+
+    fn node_cell(&self, file: FileId, at: Position) -> NodeId {
+        self.inner.node_cell(file, at)
+    }
+
+    fn word(&self, words: &mut Dictionary<impl Instruments>, text: NameText<'_>) -> Symbol {
+        self.seen
+            .lock()
+            .expect("recorded words")
+            .push(<&str>::from(text).to_owned());
+        self.inner.word(words, text)
+    }
+}
+
+impl<I: Instruments, V: OpenFile<I>> OpenFile<I> for RecordingView<V> {
+    fn open<'f>(
+        &self,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        request: &ryo_language::WalkRequest<'f>,
+        scratch: &'f mut HtmlScratch,
+    ) -> HtmlFile<'f, I> {
+        self.inner.open(writer, request, scratch)
+    }
+}
+
+#[test]
+fn selected_view_reaches_direct_and_nested_relation_reads() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let view = RecordingView {
+        inner: crate::ProviderView::new(ryo_language::CellsService, QuietKit),
+        seen: std::sync::Arc::clone(&seen),
+    };
+    let walk = crate::walk_with(QuietKit, crate::build_syntax(QuietKit), view);
+    for relation in [Relation::Comment, Relation::Reference] {
+        let summary = FillProbe::new(&walk, QuietKit)
+            .fill(
+                SourcePath::from("docs/index.html"),
+                SyntaxSource(br#"<!--note--><a href="guide.html#start">Guide</a>"#),
+                relation,
+                all_columns(Count::from(5_usize)),
+            )
+            .expect("walk and fill selected HTML relation");
+        assert_eq!(summary.rows, Count::from(1_usize));
+    }
+    assert_eq!(
+        seen.lock().expect("recorded words").as_slice(),
+        ["note", "docs/guide.html#start"]
+    );
 }

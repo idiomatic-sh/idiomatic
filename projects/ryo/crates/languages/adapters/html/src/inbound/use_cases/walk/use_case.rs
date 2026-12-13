@@ -3,10 +3,10 @@
 //! caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
+use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{HtmlScratch, HtmlWalk};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::interface::Language;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -23,16 +23,13 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the HTML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, L, O> {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
+    /// Opens a finished DOM for the visitor.
+    pub(crate) views: O,
 }
 
 /// Maximum line-start offset capacity retained in `HtmlScratch` across files.
@@ -58,7 +55,7 @@ impl WalkScratch for HtmlScratch {
     }
 }
 
-impl<S, I, D> WalkUseCase for HtmlWalk<WalkPorts<S, I>, I, D>
+impl<S, L: Language, O: OpenFile<I>, I, D> WalkUseCase for HtmlWalk<WalkPorts<S, L, O>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
@@ -202,17 +199,16 @@ where
         let bytes = <&[u8]>::from(request.source);
         {
             let start = self
-                .ports
                 .instruments
                 .enter(PointName::from(HtmlPoint::WalkSyntax));
             let syntax_result = self
                 .ports
                 .syntax
                 .read(SyntaxSource(bytes), request.path, tree);
-            self.ports.instruments.leave(start, &[]);
+            self.instruments.leave(start, &[]);
             syntax_result?;
         }
-        let mut file = self.views.open(tree, &request, scratch);
+        let mut file = self.ports.views.open(tree, &request, scratch);
         let finished_tree = file.tree;
         visit.visit(ParsedFile {
             tree: finished_tree,

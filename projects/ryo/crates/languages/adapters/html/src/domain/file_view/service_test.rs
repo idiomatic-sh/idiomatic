@@ -47,6 +47,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `file_view` test scenario.
 fn subject(scenario: Scenario) -> Value {
+    let view = FileViewService::new(
+        ryo_language::CellsService,
+        crate::fixtures::contract::QuietKit,
+    );
     match scenario {
         Scenario::WalkAndRead => {
             let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
@@ -61,13 +65,12 @@ fn subject(scenario: Scenario) -> Value {
             assert_eq!(walked, Ok(()), "swc_html_parser walk must succeed");
             let finished = ryo_language::finished(&mut writer);
             let root = Position::from(0_u32);
-            let root_ok = FileViewService.kind(finished, root) == Kind::Node(Node::SourceFile)
-                && FileViewService.parent(finished, root) == root
-                && FileViewService.elements(finished).count() > 0;
-            let has_comment = FileViewService.elements(finished).any(|at| {
-                FileViewService.kind(finished, at) == Kind::Node(Node::Comment)
-                    && <&str>::from(FileViewService.property(finished, at, Property::Value))
-                        == " hi "
+            let root_ok = view.kind(finished, root) == Kind::Node(Node::SourceFile)
+                && view.parent(finished, root) == root
+                && view.elements(finished).count() > 0;
+            let has_comment = view.elements(finished).any(|at| {
+                view.kind(finished, at) == Kind::Node(Node::Comment)
+                    && <&str>::from(view.property(finished, at, Property::Value)) == " hi "
             });
             let answer = reading::<CommentItem<crate::fixtures::contract::QuietKit>>("<!-- hi -->");
             check::<CommentItem<crate::fixtures::contract::QuietKit>>(&answer);
@@ -82,7 +85,7 @@ fn subject(scenario: Scenario) -> Value {
                 &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
                 &FrozenDictionary::default(),
             );
-            let sym = FileViewService.word(&mut words, NameText::from("html"));
+            let sym = view.word(&mut words, NameText::from("html"));
             let frozen = ryo_language::share(&words);
             let raw = <&[u8]>::from(frozen.text(TextId::from(u32::from(sym))));
             if raw == b"html" { "html" } else { "mismatch" }

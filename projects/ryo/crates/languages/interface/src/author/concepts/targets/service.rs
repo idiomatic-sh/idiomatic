@@ -137,7 +137,7 @@ pub struct TargetResolutionService<'i, I: instrumentation::Instruments> {
 impl<'i, I: instrumentation::Instruments> TargetResolutionService<'i, I> {
     /// Bind target resolution to the caller's instruments.
     #[must_use = "use the bound service to resolve targets"]
-    pub fn new(instruments: &'i I) -> Self {
+    pub const fn new(instruments: &'i I) -> Self {
         Self {
             instruments: Cow::Borrowed(instruments),
         }
@@ -147,7 +147,7 @@ impl<'i, I: instrumentation::Instruments> TargetResolutionService<'i, I> {
 impl<I: instrumentation::Instruments> TargetResolutionService<'static, I> {
     /// Retain the root's kit across file visits.
     #[must_use = "use the bound service to resolve targets"]
-    pub fn owned(instruments: I) -> Self {
+    pub const fn owned(instruments: I) -> Self {
         Self {
             instruments: Cow::Owned(instruments),
         }

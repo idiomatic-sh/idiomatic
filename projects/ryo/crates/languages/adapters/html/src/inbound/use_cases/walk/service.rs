@@ -50,7 +50,7 @@ macro_rules! written {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                let instruments = &self.views.instruments;
+                let instruments = &self.instruments;
                 let start = instruments.enter(ryo_language::PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($module)
                 )));
@@ -321,7 +321,7 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: kind_names(&self.views.instruments),
+            kinds: kind_names(&self.instruments),
             fields: FieldNames(fields().map(field_name).collect()),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }

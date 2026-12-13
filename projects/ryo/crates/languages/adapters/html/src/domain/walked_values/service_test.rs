@@ -47,6 +47,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `walked_values` scenario.
 fn subject(scenario: Scenario) -> Value {
+    let view = FileViewService::new(
+        ryo_language::CellsService,
+        crate::fixtures::contract::QuietKit,
+    );
     let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
         crate::fixtures::contract::QuietKit,
     ));
@@ -58,20 +62,20 @@ fn subject(scenario: Scenario) -> Value {
     );
     assert_eq!(walked, Ok(()), "swc_html_parser walk must succeed");
     let finished = ryo_language::finished(&mut writer);
-    let values = WalkedValuesService::new(&crate::fixtures::contract::QuietKit);
+    let values = WalkedValuesService::new(view.clone(), crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::SectionAndProse => {
             let mut scratch = TextBuffer::default();
             let mut saw_title = false;
             let mut saw_prose = false;
-            for at in FileViewService.elements(finished) {
+            for at in view.elements(finished) {
                 if let Defined::Section(heading) = values.defined(finished, at) {
                     values.section_name_into(finished, heading, &mut scratch);
                     if scratch.0 == "Hello world" {
                         saw_title = true;
                     }
                 }
-                if FileViewService.kind(finished, at) == Kind::Node(Node::Element)
+                if view.kind(finished, at) == Kind::Node(Node::Element)
                     && values.run_words(finished, at) == Wording::Words
                 {
                     values.run_name_into(finished, at, &mut scratch);
@@ -87,8 +91,8 @@ fn subject(scenario: Scenario) -> Value {
             }
         }
         Scenario::UrlReference => {
-            let found = FileViewService.elements(finished).any(|at| {
-                FileViewService.kind(finished, at) == Kind::Node(Node::Attribute)
+            let found = view.elements(finished).any(|at| {
+                view.kind(finished, at) == Kind::Node(Node::Attribute)
                     && values.reference(finished, at) == Reference::Url
             });
             if found { "url" } else { "none" }

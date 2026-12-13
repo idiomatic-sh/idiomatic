@@ -9,8 +9,8 @@ pub(crate) struct HtmlWalk<P, I, D> {
     pub fills: D,
     /// The ports the walk calls.
     pub ports: P,
-    /// Opens files with the instruments selected at link time.
-    pub views: FileViews<I>,
+    /// Measures relation dispatch with the linked kit.
+    pub instruments: I,
 }
 
 /// Reusable text buffer for assembling section titles (`defines`) and prose runs (`prose`).
@@ -39,11 +39,4 @@ pub(crate) struct HtmlFile<'f, I> {
     pub line_starts: &'f mut Vec<Offset>,
     /// Reusable text assembly buffer for `defines` and `prose`.
     pub text_scratch: &'f mut TextBuffer,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }

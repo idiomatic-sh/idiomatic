@@ -1,29 +1,32 @@
-//! The `file_view` service: stateless implementation of `FileView` over a finished HTML `FileTree`.
+//! The `file_view` service: implementation of `FileView` over a finished HTML `FileTree`.
 
 use super::interface::{FileView, OpenFile};
-use super::types::{FileViews, HtmlFile, HtmlScratch};
+use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::service::{kind_of, property_id};
 use crate::domain::syntax::types::{Kind, Property};
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, FileId, FileTree, Intern as _, NameText,
-    NodeId, Position, PropertyText, Symbol, TextBytes, TreeRead as _, TreeText as _,
+    ByteSpan, Cells, Dictionary, FileId, FileTree, Intern as _, NameText, NodeId, Position,
+    PropertyText, Symbol, TextBytes, TreeRead as _, TreeText as _,
 };
 
-/// Stateless unit service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Opens files and reads the DOM with the provider's cell encoding.
+#[derive(Clone, Debug)]
+pub(crate) struct FileViewService<C, I> {
+    /// Node identifier encoding.
+    cells: C,
+    /// Measures file completion.
+    instruments: I,
+}
 
-impl FileView for FileViewService {
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
+impl<C: Cells, I: ryo_language::Instruments> FileViewService<C, I> {
+    /// Bind the provider's cells and kit before the first walk.
+    pub(crate) const fn new(cells: C, instruments: I) -> Self {
+        Self { cells, instruments }
     }
+}
 
+impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> {
     fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind {
         kind_of(tree.kind_of(at))
     }
@@ -32,7 +35,7 @@ impl FileView for FileViewService {
         &self,
         tree: &'t FileTree<K>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'t, K>
+    ) -> impl Iterator<Item = Position> + use<'t, K, C, I>
     where
         K: ryo_language::Instruments,
     {
@@ -79,7 +82,7 @@ impl FileView for FileViewService {
     }
 
     fn node_cell(&self, file: FileId, at: Position) -> NodeId {
-        CellsService.node_id(file, at)
+        self.cells.node_id(file, at)
     }
 
     fn word(
@@ -92,7 +95,7 @@ impl FileView for FileViewService {
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
+impl<C: Cells, I: ryo_language::Instruments> OpenFile<I> for FileViewService<C, I> {
     fn open<'f>(
         &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,

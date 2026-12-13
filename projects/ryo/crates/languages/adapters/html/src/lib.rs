@@ -7,57 +7,135 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
-use crate::domain::bases::{interface::Bases as _, service::BasesService};
-use crate::domain::file_view::interface::FileView as _;
+use crate::domain::bases::service::BasesService;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlWalk;
+use crate::domain::language::service::LanguageService;
+use crate::domain::relations::interface::ReadFile;
+use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::factory::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
+use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
-/// File worker and its reader for diagnostics from the parser.
-type ProviderFills<I> = ryo_language::FillService<
+/// Readers shared by all relation fills for a linked provider.
+#[derive(Debug)]
+struct FileReaders<V, W, D> {
+    /// Operations on DOM elements.
+    view: V,
+    /// Writers of HTML document relations.
+    values: W,
+    /// Reader for recovered parse errors.
+    diagnostics: D,
+}
+
+impl<V: FileView, W: WalkedValues, D: ryo_language::DiagnosticRows> ReadFile
+    for FileReaders<V, W, D>
+{
+    type View = V;
+    type Values = W;
+    type Diagnostics = D;
+
+    fn view(&self) -> &V {
+        &self.view
+    }
+    fn values(&self) -> &W {
+        &self.values
+    }
+    fn diagnostics(&self) -> &D {
+        &self.diagnostics
+    }
+}
+
+/// DOM operations selected for file completion and relation reads.
+type ProviderView<I> = FileViewService<ryo_language::CellsService, I>;
+
+/// The HTML worker with its selected parser and file readers.
+type ProviderWalk<S, I, V> = HtmlWalk<
+    WalkPorts<S, LanguageService<I>, V>,
     I,
-    ryo_language::CatalogService,
-    ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+    ryo_language::FillService<
+        I,
+        ryo_language::CatalogService,
+        FileReaders<
+            V,
+            WalkedValuesService<V, I>,
+            ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
+        >,
+    >,
 >;
 
-/// Builds the concrete HTML walk wired with its parser and measuring kit.
-fn build_walk<I>(instruments: I) -> HtmlWalk<WalkPorts<impl SyntaxPort, I>, I, ProviderFills<I>>
+/// Select the parser's source reader and document URL resolution.
+fn build_syntax<I>(instruments: I) -> impl SyntaxPort
 where
     I: Instruments,
 {
+    swc_html_parser(
+        instruments.clone(),
+        BasesService::new(
+            TargetResolutionService::owned(instruments.clone()),
+            ryo_language::TargetsService,
+            instruments.clone(),
+        ),
+        ryo_language::SourceTextService::owned(instruments),
+    )
+}
+
+/// Build the concrete HTML walk with the selected parser and kit.
+fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort, I, ProviderView<I>>
+where
+    I: Instruments,
+{
+    let view = FileViewService::new(ryo_language::CellsService, instruments.clone());
+    walk_with(instruments.clone(), build_syntax(instruments), view)
+}
+
+/// Bind the selected syntax port and relation readers for this provider.
+fn walk_with<S, I, V>(instruments: I, syntax: S, view: V) -> ProviderWalk<S, I, V>
+where
+    S: SyntaxPort,
+    I: Instruments,
+    V: FileView + domain::file_view::interface::OpenFile<I> + Clone,
+{
+    let readers = FileReaders {
+        view: view.clone(),
+        values: WalkedValuesService::new(view.clone(), instruments.clone()),
+        diagnostics: ryo_language::DiagnosticRowsService::new(
+            ryo_language::CellsService,
+            instruments.clone(),
+        ),
+    };
     HtmlWalk {
         fills: ryo_language::FillService::with_readers(
             ryo_language::CatalogService,
             instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(
-                ryo_language::CellsService,
-                instruments.clone(),
-            ),
+            readers,
         ),
-        views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
-            language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: swc_html_parser(
-                instruments.clone(),
-                BasesService.reader(instruments.clone()),
-            ),
-            instruments,
+            language: LanguageService::new(instruments.clone()),
+            syntax,
+            views: view,
         },
+        instruments,
     }
 }
 
+/// Project dependencies shared by both HTML entry points.
+type ProviderProject<I> =
+    ProjectContract<I, ryo_language::FilesService<I>, ryo_language::ProjectContextService>;
+
 /// Builds the concrete HTML project reader.
-fn build_project<I>(instruments: I) -> ProjectContract<I, ryo_language::FilesService<I>>
+fn build_project<I>(instruments: I) -> ProviderProject<I>
 where
     I: Instruments,
 {
     ProjectContract::new(
         instruments.clone(),
         ryo_language::FilesService::new(instruments),
+        ryo_language::ProjectContextService,
     )
 }
 

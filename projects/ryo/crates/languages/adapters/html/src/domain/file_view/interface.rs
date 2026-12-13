@@ -6,14 +6,6 @@ use ryo_language::{ByteSpan, Dictionary, FileId, FileTree, NameText, NodeId, Pos
 
 /// Operations reading a walked HTML `FileTree` and converting cells for relation fills.
 pub(crate) trait FileView {
-    /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
-
-    /// Bind a handle for opening files throughout the linked provider's lifetime.
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments;
-
     /// The kind of the element `at`.
     fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind;
 

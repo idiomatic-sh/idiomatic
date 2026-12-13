@@ -1,8 +1,8 @@
 //! The `source_location` relation of the language: where every element of a walked file is, by its lines, its columns and its bytes.
 
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::HtmlFile;
+use crate::domain::relations::interface::ReadFile;
 use ryo_language::{ByteSlice, Integer, Offset, SourceLocation, SourceLocationRow};
 
 /// Fills the `source_location` rows of one HTML file from its file tree.
@@ -49,13 +49,15 @@ fn place(starts: &[Offset], offset: Offset) -> SourcePoint {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => SourceLocation, file('f, HtmlFile<'f, I>) |file, _words, rows| {
+    SourceLocationItem<I> => SourceLocation, file('f, HtmlFile<'f, I>)
+    readers(readers: ReadFile) |file, _words, rows| {
+        let view = readers.view();
         let tree = file.tree;
         let bytes = <&[u8]>::from(file.source);
         let starts = &mut *file.line_starts;
         fill_line_starts(file.source, starts);
-        for id in FileViewService.elements(tree) {
-            let span = FileViewService.span_at(tree, id);
+        for id in view.elements(tree) {
+            let span = view.span_at(tree, id);
             let start_raw = u32::from(span.start);
             let end_raw = u32::from(span.end);
             if start_raw > end_raw || usize::try_from(end_raw).unwrap_or(usize::MAX) > bytes.len() {
@@ -64,7 +66,7 @@ ryo_language::fills! {
             let start_point = place(starts, span.start);
             let end_point = place(starts, span.end);
             rows.write(SourceLocationRow {
-                id: FileViewService.node_cell(file.file, id),
+                id: view.node_cell(file.file, id),
                 file: file.file,
                 span,
                 start_line: start_point.line,

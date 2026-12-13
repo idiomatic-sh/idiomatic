@@ -1,11 +1,7 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`,
 //! span-balance spy kit, and helper visitors for exercising `WalkUseCase::walk`.
 
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::HtmlWalk;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::FileSources as _;
@@ -67,32 +63,18 @@ impl SyntaxPort for FailingSyntax {
 #[must_use = "returns a walk wired with FailingSyntax and the given spy kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> HtmlWalk<WalkPorts<FailingSyntax, I>, I, crate::ProviderFills<I>>
+) -> crate::ProviderWalk<FailingSyntax, I, crate::ProviderView<I>>
 where
     I: Instruments,
 {
-    HtmlWalk {
-        fills: ryo_language::FillService::with_readers(
-            ryo_language::CatalogService,
-            instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(
-                ryo_language::CellsService,
-                instruments.clone(),
-            ),
-        ),
-        views: FileViewService.opener(instruments.clone()),
-        ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: FailingSyntax,
-            instruments,
-        },
-    }
+    let view = crate::ProviderView::new(ryo_language::CellsService, instruments.clone());
+    crate::walk_with(instruments, FailingSyntax, view)
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "returns a walk wired with FailingSyntax"]
 pub(crate) fn failing_walk()
--> HtmlWalk<WalkPorts<FailingSyntax, QuietKit>, QuietKit, crate::ProviderFills<QuietKit>> {
+-> crate::ProviderWalk<FailingSyntax, QuietKit, crate::ProviderView<QuietKit>> {
     failing_walk_with(QuietKit)
 }
 
