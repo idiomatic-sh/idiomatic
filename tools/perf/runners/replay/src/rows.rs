@@ -93,7 +93,7 @@ where
             prepared: (
                 S::Provider::open(match S::ENTRY_POINT {
                     Some(name) => kit.at_point(name),
-                    None => kit.component(),
+                    None => kit.lending(),
                 })?,
                 capture.file(S::INPUT)?.to_vec(),
             ),
@@ -251,7 +251,7 @@ where
             let bytes = fs::read(path)?;
             let root_kit = RecordingKit::default();
             let port =
-                open(root_kit.component()).map_err(|err| ReplayError::new(err.to_string()))?;
+                open(root_kit.lending()).map_err(|err| ReplayError::new(err.to_string()))?;
             root_kit.begin_sample();
             let mut rows = read(&port, selection, &shown, &bytes)?;
             root_kit.observations().and_then(|observed| observed.verify_source(&source))

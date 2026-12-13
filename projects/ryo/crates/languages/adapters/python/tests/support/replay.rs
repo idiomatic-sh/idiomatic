@@ -128,7 +128,7 @@ impl<K: KeyFixture> ReplayCase<RecordingKit> for KeyFill<K> {
 
 /// Register the typed key, its independent value, its source and the actual coded oracle.
 macro_rules! keyed {
-    (@component $kit:ident) => { $kit.component() };
+    (@component $kit:ident) => { $kit.lending() };
     (@component $kit:ident, $point:literal) => { $kit.at_point($point) };
     ($suite:ident, $root:ident; $( $case:ident $(at $point:literal)? => ($op:literal, $rel:ident, $col:ident::$field:ident, $folder:literal, $input:literal, $shown:literal, $key_file:literal) ),+ $(,)?) => {
         $(

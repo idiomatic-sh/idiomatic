@@ -69,8 +69,9 @@ macro_rules! fills {
         }
     };
     (@measure $kit:ident, $item:ident.$method:ident, $body:block) => {
-        $kit.measure(
+        $kit.measure_component(
             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.$method)).into(),
+            &[],
             || $body,
         )
     };
@@ -166,7 +167,7 @@ macro_rules! fills {
                     };
                     if <usize as ::core::convert::From<_>>::from(selected) == inventory.2 {
                         let ($file, $words, $key, $rows) = (file, words, key, rows);
-                        return instruments.measure_with_counts(
+                        return instruments.measure_component(
                             ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
                             &[
                                 $crate::MeasurementCount {

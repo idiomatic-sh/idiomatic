@@ -16,6 +16,19 @@ pub trait Instruments: Clone + Send + Sync + 'static {
         self.measure_with_counts(point, &[], operation)
     }
 
+    /// Measure one component dispatched by a lending callback, including its child work.
+    /// A recorder can distinguish this dispatch from ordinary spans before or inside the callback.
+    #[track_caller]
+    #[inline]
+    fn measure_component<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        self.measure_with_counts(point, counts, operation)
+    }
+
     /// Run a fine-grained operation that only an explicitly interested observer should time.
     ///
     /// A shared outer measurement can include millions of such calls. By default the

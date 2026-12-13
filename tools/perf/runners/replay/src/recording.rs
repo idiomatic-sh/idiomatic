@@ -58,15 +58,26 @@ struct Lent {
     point: Option<PointName>,
 }
 
+/// How a replay selects its production dispatch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Selection {
+    /// A standalone operation using the ordinary measurement API.
+    Operation,
+    /// An explicitly marked dispatch in a visit that also measures worker operations.
+    Lending,
+    /// A particular production span, including a nested one.
+    Named(PointName),
+}
+
 /// Recorder for a component reached through a lending callback. Setup and decoding run outside
 /// its measurement. Select either one lending dispatch or one named enclosing production span.
 #[derive(Clone, Debug)]
-pub struct ComponentKit(RecordingKit, Option<PointName>);
+pub struct ComponentKit(RecordingKit, Selection);
 
 impl ComponentKit {
     /// Whether a point belongs to the component executing on the calling thread.
     fn active(&self, point: PointName) -> bool {
-        if let Some(selected) = self.1 {
+        if let Selection::Named(selected) = self.1 {
             return point == selected;
         }
         let recording = self
@@ -83,7 +94,7 @@ impl ComponentKit {
         if !self.active(point) {
             return false;
         }
-        if self.1.is_some() {
+        if matches!(self.1, Selection::Named(_)) {
             // A named span is a single dispatch too. The recorder checks completion
             // and the suite uses its component clock to verify the declared count.
             let mut state = self
@@ -112,7 +123,7 @@ impl Instruments for ComponentKit {
     fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
         // A row-level call cannot claim its parent's lending dispatch. Only the
         // explicitly selected point uses the existing single-dispatch checks.
-        if self.1 == Some(point) {
+        if self.1 == Selection::Named(point) {
             self.measure(point, operation)
         } else {
             operation()
@@ -149,7 +160,22 @@ impl Instruments for ComponentKit {
         counts: &[MeasurementCount],
         operation: impl FnOnce() -> T,
     ) -> T {
-        if self.1.is_some() {
+        if self.1 == Selection::Operation {
+            return self.measure_component(point, counts, operation);
+        }
+        let start = self.enter(point);
+        let result = operation();
+        self.leave(start, counts);
+        result
+    }
+
+    fn measure_component<T>(
+        &self,
+        point: PointName,
+        counts: &[MeasurementCount],
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        if matches!(self.1, Selection::Named(_)) {
             let start = self.enter(point);
             let result = operation();
             self.leave(start, counts);
@@ -447,7 +473,7 @@ impl Observations {
 }
 
 impl RecordingKit {
-    /// Inject this adapter when only the production call inside a lending callback is the workload.
+    /// Observe a single standalone operation measured through the ordinary measurement API.
     #[must_use]
     pub fn component(&self) -> ComponentKit {
         let _scope = self
@@ -456,7 +482,15 @@ impl RecordingKit {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .boundary
             .get_or_insert_with(Lent::default);
-        ComponentKit(self.clone(), None)
+        ComponentKit(self.clone(), Selection::Operation)
+    }
+
+    /// Select only an explicit component dispatch, while retaining its nested measurements.
+    #[must_use]
+    pub fn lending(&self) -> ComponentKit {
+        let mut component = self.component();
+        component.1 = Selection::Lending;
+        component
     }
 
     /// Observe this production point alone, preserving its real source and inclusive clocks.
@@ -464,7 +498,7 @@ impl RecordingKit {
     #[must_use]
     pub fn at_point(&self, name: &'static str) -> ComponentKit {
         let mut component = self.component();
-        component.1 = Some(PointName::from(name));
+        component.1 = Selection::Named(PointName::from(name));
         component
     }
 
