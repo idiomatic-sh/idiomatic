@@ -154,7 +154,7 @@ pub(crate) struct FillSummary {
 /// Visitor recording a relation fill's `FactAnswer` and row count.
 pub(crate) struct DemandVisitor<I> {
     /// Worker words selected by the fixture.
-    words: ryo_language::Dictionary<I>,
+    words: Dictionary<I>,
     /// Relation to request during the visit.
     pub(crate) relation: Relation,
     /// Demand passed to `facts.fill`.
@@ -192,7 +192,7 @@ pub(crate) struct FillProbe<'a, W, I> {
     /// Tree storage for the worker.
     tree: ryo_language::FileTree<I>,
     /// Words for the fill.
-    words: ryo_language::Dictionary<I>,
+    words: Dictionary<I>,
 }
 
 impl<'a, W: WalkUseCase<Instruments = I>, I: Instruments> FillProbe<'a, W, I> {
@@ -366,7 +366,7 @@ impl ReadFile for TracedReader<'_> {
         value: T,
         symbols: &Symbols,
         source: ByteSlice<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
+        words: &mut Dictionary<impl Instruments>,
     ) -> T
     where
         T: FileCell,
