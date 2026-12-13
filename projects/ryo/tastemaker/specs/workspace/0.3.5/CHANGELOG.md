@@ -1,3 +1,7 @@
+## 0.3.5
+
+Require receivers on executable trait operations across all Ryo production crates. Keep the sealed relation schema under its declarative checks.
+
 ## 0.3.4
 
 Apply the shared check for generic worker data and exposed collaborator arguments in helpers.
