@@ -1,0 +1,35 @@
+# domain-adapter-crate 0.4.2
+
+Inherit public API enforcement from the domain-adapter spec.
+
+# domain-adapter-crate 0.4.1
+
+Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
+
+# domain-adapter-crate 0.4.0
+
+Expose construction through a contract and keep concrete implementations private.
+
+# domain-adapter-crate 0.3.4
+
+Link the flat module and its roles on first writing. Keep benchmark builder captures separate from source and suite names.
+
+# domain-adapter-crate 0.3.3
+
+Require service port implementations throughout the crate.
+
+# 0.3.2
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+# 0.3.1
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
+# 0.3.0
+
+Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
+
+# 0.2.0
+
+Require independently runnable captured operations at the executable placements of this crate.

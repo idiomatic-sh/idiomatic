@@ -1,0 +1,33 @@
+## 0.4.1
+
+Enforce module visibility and reject forwarded implementation names in every instance, including standalone use.
+
+## 0.4.0
+
+Expose the concept's contract modules and keep its service crate-visible. Check public types and
+errors for implementation details. Allow a crate-level composition module to construct services.
+
+## 0.3.4
+
+Own the flat concept module locally. A new module declares only its own placed interface and service.
+
+## 0.3.3
+
+Use the service and collection scaffolds of concept 0.3.4.
+
+## 0.3.2
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+## 0.3.1
+
+- Replace RyoQL `in [...]` with `glob_any` and pin tm 0.1.4-compatible child versions.
+
+# domain-adapter 0.3.0
+
+- Remove Cargo.toml dependency-mirroring parameters (`normal-packages`, `dev-packages`, `internal-packages`) and redundant `internal-package-allowlist`; dependency direction and adapter isolation remain enforced by workspace `layer-order` and `no-adapter-dependencies@0.1.0`.
+- Pin `idiomatic.arch/concept@0.3.3`.
+
+# domain-adapter 0.2.1
+
+Pin `no-adapter-dependencies@0.1.0`, `replay-covers-interface-methods@0.1.0`, `types-shape@0.1.0`, `schema-shape@0.1.0`, `no-process-globals@0.2.0`.
