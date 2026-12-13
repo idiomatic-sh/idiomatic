@@ -47,8 +47,8 @@ fn key_row(
     }
 }
 
-/// Borrow the independent parts of the current file for either fill route.
-fn borrow_keys(
+/// Ask the shared key pass to populate this file once for both fill routes.
+fn ensure_keys(
     file: &mut PythonFile<'_, impl ryo_language::Instruments>,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
 ) {
@@ -67,7 +67,7 @@ fn borrow_keys(
 // the file's keys give it.
 ryo_language::fills! {
     ConstantKeyItem<I> => ryo_language::ConstantKey, file('f, PythonFile<'f, I>) |file, words, rows| {
-        borrow_keys(file, words);
+        ensure_keys(file, words);
         if file.buffers.keys.state == KeyTableState::Partial {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;
@@ -82,7 +82,7 @@ ryo_language::fills! {
         told_incomplete(file, rows);
     }
     key(ryo_language::Column::ConstantKey(ryo_language::ConstantKeyColumn::Id)) |file, words, key, rows| {
-        borrow_keys(file, words);
+        ensure_keys(file, words);
         if file.buffers.keys.state == KeyTableState::Partial {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;

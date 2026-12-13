@@ -177,7 +177,7 @@ impl<
         state: &mut PartState,
         build: &mut KeyBuild<'_, impl ryo_language::Instruments>,
     ) {
-        if *state == PartState::Ready {
+        if *state != PartState::Pending {
             return;
         }
         let mark = self

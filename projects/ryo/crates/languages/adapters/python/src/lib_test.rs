@@ -292,6 +292,7 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
         )
         .expect("read relation");
         assert!(
+            // Reject even an unfinished provider event on the tree recorder.
             !tree_kit
                 .0
                 .lock()

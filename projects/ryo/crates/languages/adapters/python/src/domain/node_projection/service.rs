@@ -280,9 +280,11 @@ impl<I: Instruments, C: Cells + Clone, L: Labels + Clone> super::interface::Writ
         /// One row of the relation.
         type Row = <ryo_language::Identifier as ryo_language::RelationsItem>::Row;
         // Keep the original identifier writer clock across the move to node_projection.
-        let mark = self.instruments.enter(ryo_language::PointName::from(
-            "ryo_python::domain::node::service::IdentifierWriter.identifier_rows",
-        ));
+        let mark = self
+            .instruments
+            .enter(ryo_language::PointName::from(stringify!(
+                ryo_python::domain::node::service::IdentifierWriter.identifier_rows
+            )));
         if syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
             rows.partial(
                 ryo_language::ReportText::from(IDENTIFIERS_INCOMPLETE),
