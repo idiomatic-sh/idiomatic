@@ -549,9 +549,9 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
         hosted: &[],
         languages: &languages,
     }];
-    let canonical =
-        PackKeyService::new(CatalogService, Off).compute_group_key(V1, &build, &groups[0]);
-    let marked = PackKeyService::new(CatalogService, Off).compute_group_key(
+    let canonical = PackKeyService::new(CatalogService, CatalogService, Off)
+        .compute_group_key(V1, &build, &groups[0]);
+    let marked = PackKeyService::new(CatalogService, CatalogService, Off).compute_group_key(
         PackVersion {
             frame: VersionLabel(*b"TEST1"),
             payload: VersionLabel(*b"TEST2"),
@@ -574,7 +574,11 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             directory: directory.clone(),
             build: PackBuild::Explicit(build),
         }),
-        AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
+        AlternateKeys(PackKeyService::new(
+            CatalogService,
+            CatalogService,
+            recorder.clone(),
+        )),
         MarkedFrame(FrameCodecService::new(
             crate::outbound::load::adapters::programs::types::PostcardEnvelope,
             MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
@@ -665,9 +669,9 @@ fn numbering_and_each_codec_version_partition_even_an_empty_group() {
         languages: &[],
     };
     let build = PackBuildIdentity::from("test");
-    let keys = PackKeyService::new(CatalogService, Off);
+    let keys = PackKeyService::new(CatalogService, CatalogService, Off);
     let canonical = keys.compute_group_key(V1, &build, &group);
-    let other = PackKeyService::new(OffsetRelations::<128>, Off);
+    let other = PackKeyService::new(OffsetRelations::<32768>, CatalogService, Off);
     assert_ne!(canonical, other.compute_group_key(V1, &build, &group));
     for version in [
         PackVersion {
@@ -701,7 +705,7 @@ impl PackRelations for CollidingRelations {
 
 #[test]
 fn colliding_ordinals_cannot_alias_distinct_language_supplies() {
-    let keys = PackKeyService::new(CollidingRelations, Off);
+    let keys = PackKeyService::new(CollidingRelations, CatalogService, Off);
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let key = |relation| {
         let mut language = sample_language();
@@ -763,15 +767,17 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let dir = tempdir().expect("catalog directory");
     let directory = PackCacheDirectory::from(dir.path().to_path_buf());
     let (loader, calls) = CountingRealLoad::new();
-    let adapter = PackFormat::new(OffsetRelations::<128>, Off).cached(
+    let adapter = PackFormat::new(OffsetRelations::<32768>, Off).cached(
         loader,
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: directory.clone(),
             build: PackBuild::Explicit(build.clone()),
         }),
     );
-    let key = PackKeyService::new(OffsetRelations::<128>, Off).compute_group_key(V1, build, &group);
-    let canonical = PackKeyService::new(CatalogService, Off).compute_group_key(V1, build, &group);
+    let key = PackKeyService::new(OffsetRelations::<32768>, CatalogService, Off)
+        .compute_group_key(V1, build, &group);
+    let canonical = PackKeyService::new(CatalogService, CatalogService, Off)
+        .compute_group_key(V1, build, &group);
     assert_ne!(key, canonical);
     let first = adapter.load(LoadGroups { groups: &[group] });
     let bytes = read(pack_file_path(&directory, key)).expect("key uses selected catalog");
@@ -889,7 +895,8 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 0_u64);
     assert_single_snapshot(&recorder, 1);
 
-    let key = PackKeyService::new(CatalogService, Off).compute_group_key(V1, &build, &group);
+    let key = PackKeyService::new(CatalogService, CatalogService, Off)
+        .compute_group_key(V1, &build, &group);
     let pack_path = pack_file_path(&cache_dir, key);
     let frame = check_captured_frame(&cache_dir, &pack_path);
     let second = adapter.load(LoadGroups { groups: &[group] });
@@ -1010,7 +1017,8 @@ fn refused_rules_are_never_cached() {
     assert!(
         !pack_file_path(
             &cache_dir,
-            PackKeyService::new(CatalogService, Off).compute_group_key(V1, &build, &bad_group)
+            PackKeyService::new(CatalogService, CatalogService, Off)
+                .compute_group_key(V1, &build, &bad_group)
         )
         .exists(),
         "refused group must never be written to disk"
@@ -1063,7 +1071,8 @@ fn eviction_caps_packs_dir() {
             hosted: &[],
             languages: &languages,
         };
-        let key = PackKeyService::new(CatalogService, Off).compute_group_key(V1, &build, &group);
+        let key = PackKeyService::new(CatalogService, CatalogService, Off)
+            .compute_group_key(V1, &build, &group);
         let _loaded = adapter.load(LoadGroups { groups: &[group] });
         let path = pack_file_path(&cache_dir, key);
         let anchor = *base_time.get_or_insert_with(|| {
@@ -1131,7 +1140,8 @@ fn rechecksummed_payload_truncations_and_mutations_never_panic() {
         hosted: &[],
         languages: &languages,
     };
-    let key = PackKeyService::new(CatalogService, Off).compute_group_key(V1, &build, &group);
+    let key = PackKeyService::new(CatalogService, CatalogService, Off)
+        .compute_group_key(V1, &build, &group);
     let path = pack_file_path(&cache_dir, key);
 
     let initial = adapter.load(LoadGroups { groups: &[group] });

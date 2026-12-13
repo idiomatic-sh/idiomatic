@@ -14,7 +14,7 @@ pub(in crate::outbound::load) trait FrameEnvelope: Send + Sync {
     /// Validate the complete envelope before borrowing its payload.
     fn checked_payload<'a>(
         &self,
-        frame: &'a [u8],
+        frame: WireBytes<'a>,
         expected_build: &PackBuildIdentity,
         expected_key: PackGroupKey,
     ) -> Result<WireBytes<'a>, PackFrameFault>;
@@ -153,7 +153,7 @@ impl<
             concat!(module_path!(), stringify!(::decode_pack)).into(),
             || {
                 let payload = self.envelope.checked_payload(
-                    frame.0.as_slice(),
+                    WireBytes(frame.0.as_slice()),
                     expected_build,
                     expected_key,
                 )?;

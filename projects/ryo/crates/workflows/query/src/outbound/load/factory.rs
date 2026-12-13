@@ -85,7 +85,11 @@ where
         LoadProgramsAdapter::with_cache(
             loader,
             cache,
-            PackKeyService::new(self.catalog.clone(), kit.clone()),
+            PackKeyService::new(
+                self.catalog.clone(),
+                ryo_relations::CatalogService,
+                kit.clone(),
+            ),
             FrameCodecService::new(
                 super::adapters::programs::types::PostcardEnvelope,
                 self.codec_with(snapshots.clone()),

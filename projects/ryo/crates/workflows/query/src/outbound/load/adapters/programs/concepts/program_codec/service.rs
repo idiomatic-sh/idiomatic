@@ -525,12 +525,13 @@ impl<
         let rule_hosted = self.wire.read_vec(reader, |cur| {
             Ok(HostedNumber::from(self.wire.read_u32(cur)?.0))
         })?;
-        let rule_admission = ryo_programs::Admission::try_from(AdmissionTags([
+        let rule_admission = AdmissionTags([
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
-        ]))?;
+        ])
+        .decode()?;
         let remapped_cut = match self.wire.read_tag(reader)?.0 {
             0_u8 => OptionalRuleCut::Absent,
             1_u8 => OptionalRuleCut::Cut(self.dec_cut(reader)?),
@@ -611,6 +612,8 @@ impl<
         &self,
         programs: &ryo_programs::Programs,
     ) -> Result<WireOwnedBytes, PackFrameFault> {
+        // Snapshot extraction owns its own outcome. Only count wire encoding
+        // after a persistable snapshot exists, including any ordinal failures.
         let snap = self
             .snapshots
             .snapshot_programs(programs)

@@ -35,7 +35,7 @@ macro_rules! ordinals {
 macro_rules! catalog {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )*) => {
         /// Public relation identities in declaration order.
-        pub const ALL_RELATIONS: &[Relation] = &[$($(Relation::$item,)*)*];
+        const ALL_RELATIONS: &[Relation] = &[$($(Relation::$item,)*)*];
         /// Borrowed spellings at the corresponding catalog positions.
         const RELATION_NAMES: [NameRef<'static>; ALL_RELATIONS.len()] = [$($(relations::$module::constants::NAME,)*)*];
         impl Catalog for CatalogService {
