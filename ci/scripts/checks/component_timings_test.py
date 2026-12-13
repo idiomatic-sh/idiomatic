@@ -106,6 +106,60 @@ probe = 1
     assert captures(tmp_path)["probe"][FIXTURE].workload != original.workload
 
 
+def test_literal_capture_storage_rename_keeps_only_identical_work_priceable(tmp_path):
+    path = tmp_path / "tests/fixtures" / FIXTURE
+    path.parent.mkdir(parents=True)
+    original = """[[files]]
+path = "source/input.ts"
+roles = ["input"]
+sha256 = "source"
+[[files]]
+path = "expected.txt"
+roles = ["expected"]
+sha256 = "answer"
+[components]
+probe = "src/probe/service.rs"
+[operations]
+probe = 1
+"""
+
+    def read(manifest):
+        path.write_text(manifest)
+        return captures(tmp_path)["probe"]
+
+    baseline = read(original)
+    partial = original.replace(
+        'path = "source/input.ts"',
+        'path = "source/input.ts.capture"\nliteral_path = "source/input.ts"',
+    )
+    assert timings.common_captures(baseline, read(partial)) == {FIXTURE: FIXTURE}
+    renamed = partial.replace(
+        'path = "expected.txt"',
+        'path = "expected.txt.capture"\nliteral_path = "expected.txt"',
+    )
+    stored = read(renamed.replace("literal_path", "unused"))
+    assert not timings.common_captures(baseline, stored)
+    candidate = read(renamed)
+    assert timings.common_captures(stored, candidate) == {FIXTURE: FIXTURE}
+    assert baseline[FIXTURE].digest != candidate[FIXTURE].digest
+    assert timings.common_captures(baseline, candidate) == {FIXTURE: FIXTURE}
+
+    for old, new in [
+        ('sha256 = "source"', 'sha256 = "other"'),
+        ('sha256 = "answer"', 'sha256 = "other"'),
+        ('["expected"]', '["input"]'),
+        ("source/", "other/"),
+        ("input.ts", "input.js"),
+        ("expected.txt", "other.txt"),
+        ("probe = 1", "probe = 2"),
+    ]:
+        assert not timings.common_captures(baseline, read(renamed.replace(old, new)))
+    with pytest.raises(ValueError, match="ambiguous workload artifact"):
+        read(renamed.replace("expected.txt", "source/input.ts"))
+    with pytest.raises(ValueError, match="invalid literal_path"):
+        read(renamed.replace("input.ts.capture", "input.ts.capture.capture"))
+
+
 def test_missing_and_unstable_points_fail_closed():
     with pytest.raises(ValueError, match="timed points"):
         timings.window(lambda arm: {KEY: 10} if arm else {POINT: 10}, {FIXTURE}, 0)

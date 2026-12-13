@@ -25,10 +25,12 @@ counts = {}
 
 [[files]]
 path = "kind.txt.capture"
+literal_path = "kind.txt"
 roles = ["input"]
 sha256 = "6171b2a461207d19928471284b296dd163f75b99d814fb458b7ed7f2b1c9c8eb"
 
 [[files]]
 path = "word.txt.capture"
+literal_path = "word.txt"
 roles = ["expected"]
 sha256 = "b111c6e1d318f203063e5c16bab43c108326af0aa2f7b65760c95547a43dbe52"

@@ -30,10 +30,12 @@ sha256 = "e078cb80a315c1545d5396567810bf94dc360f30bfdaae14ca6aad6cf9fe768d"
 
 [[files]]
 path = "request.txt.capture"
+literal_path = "request.txt"
 roles = ["input"]
 sha256 = "08790312fd8cdd9e82656521667d5cc80d11c87c4244c57972fa9f7390df41a5"
 
 [[files]]
 path = "report.txt.capture"
+literal_path = "report.txt"
 roles = ["expected"]
 sha256 = "5258a075091f00ed2753c4b9034ac6e6e39b5b0bda36ac7eddcbda88412fe7e9"

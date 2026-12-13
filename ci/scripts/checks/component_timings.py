@@ -84,6 +84,7 @@ def common_captures(before, after):
         name: name
         for name in before.keys() & after.keys()
         if before[name].workload == after[name].workload
+        or before[name].workload == after[name].stored_workload
     }
 
     def remaining(fixtures, used):

@@ -25,16 +25,19 @@ counts = {}
 
 [[files]]
 path = "source.txt.capture"
+literal_path = "source.txt"
 roles = ["input"]
 sha256 = "d5a9c2430264360d0e7e57b83bbba303565fa98b6ff5ddcd80d4272ceb59ba7e"
 
 [[files]]
 path = "prefix.txt.capture"
+literal_path = "prefix.txt"
 roles = ["input"]
 sha256 = "79f076abdd19a752db7267bfff2f9022161d120dea919fdaca2ffdfc24ca8c96"
 
 [[files]]
 path = "existing.txt.capture"
+literal_path = "existing.txt"
 roles = ["input"]
 sha256 = "61074630ff374ceee50023e43ff613fff9481536bf6e079cfd4e93628a35dd4a"
 
@@ -45,10 +48,12 @@ sha256 = "a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222"
 
 [[files]]
 path = "spelling.txt.capture"
+literal_path = "spelling.txt"
 roles = ["expected"]
 sha256 = "61074630ff374ceee50023e43ff613fff9481536bf6e079cfd4e93628a35dd4a"
 
 [[files]]
 path = "retained.txt.capture"
+literal_path = "retained.txt"
 roles = ["expected"]
 sha256 = "11e49f0689e0901be51c4f5556c47ea00e4262212aa379051b8ba0c52aa7f7fa"
