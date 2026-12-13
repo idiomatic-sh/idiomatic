@@ -162,13 +162,16 @@ where
 }
 
 /// Fill a single relation through a linked provider using the selected instruments.
-pub(crate) fn read_relation<I: Instruments>(
+pub(crate) fn read_relation<I>(
     language: &LanguageConnection<I>,
     kit: I,
     path: ryo_language::SourcePath<'_>,
     source: SampleText,
     relation: ryo_language::Relation,
-) -> Result<Reading, ryo_language::WalkError> {
+) -> Result<Reading, ryo_language::WalkError>
+where
+    I: Instruments,
+{
     use ryo_language::Catalog as _;
     let walk = language.walk();
     let mut reader = walk.open();

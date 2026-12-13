@@ -20,18 +20,6 @@ use ryo_language::{Missing, ReportText};
 pub(crate) struct RawFormatService;
 
 impl RawFormat for RawFormatService {
-    type Writer<'i, I: ryo_language::Instruments + 'i, S: SegmentStream> =
-        super::types::RawFieldWriter<'i, I, S>;
-    fn writer<'i, I, S>(&self, instruments: &'i I, strings: S) -> Self::Writer<'i, I, S>
-    where
-        I: ryo_language::Instruments,
-        S: SegmentStream,
-    {
-        super::types::RawFieldWriter {
-            instruments,
-            strings,
-        }
-    }
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
         let unavailable = |parsed: &Option<FormatParseResult>| {
@@ -88,11 +76,18 @@ impl RawFormat for RawFormatService {
     }
 }
 
-impl<I, S> WriteRawFields for super::types::RawFieldWriter<'_, I, S>
+impl<'i, I, S> WriteRawFields<'i, I, S> for super::types::RawFieldWriter<'i, I, S>
 where
     I: ryo_language::Instruments,
     S: SegmentStream,
 {
+    fn new(instruments: &'i I, strings: S) -> Self {
+        Self {
+            instruments,
+            strings,
+        }
+    }
+
     fn field_rows(
         &mut self,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,

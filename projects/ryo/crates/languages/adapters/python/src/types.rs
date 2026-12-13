@@ -35,6 +35,8 @@ impl From<PythonPoint> for PointName {
 
 /// Static type selection for the linked provider's borrowed semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+    /// Raw field pass bound to the per-file lending stream and the worker's instruments.
+    type RawFields<'i, S: crate::domain::raw_format::interface::SegmentStream>: crate::domain::raw_format::interface::WriteRawFields<'i, I, S> where I: 'i;
     /// Bound evaluations pass.
     type AnnotationEvaluation: crate::domain::annotation_evaluation::interface::AnnotationEvaluation
         + Send

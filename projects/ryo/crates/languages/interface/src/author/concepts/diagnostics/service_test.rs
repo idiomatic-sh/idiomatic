@@ -299,3 +299,73 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
         assert_eq!(first.code, second.code);
     }
 }
+
+/// Uses the file number and ordinal directly to distinguish this codec from the native layout.
+struct SelectedCells;
+
+impl ryo_relations::Cells for SelectedCells {
+    fn to_bits(&self, value: ryo_relations::Value) -> ryo_table::CellWord {
+        ryo_relations::CellsService.to_bits(value)
+    }
+    fn decode(&self, kind: ryo_table::CellKind, word: ryo_table::CellWord) -> ryo_relations::Value {
+        ryo_relations::CellsService.decode(kind, word)
+    }
+    fn node_id(
+        &self,
+        file: ryo_relations::FileId,
+        position: ryo_table::Position,
+    ) -> ryo_relations::NodeId {
+        ryo_relations::CellsService.node_id(file, position)
+    }
+    fn node_file(&self, node: ryo_relations::NodeId) -> ryo_relations::FileId {
+        ryo_relations::CellsService.node_file(node)
+    }
+    fn node_position(&self, node: ryo_relations::NodeId) -> ryo_table::Position {
+        ryo_relations::CellsService.node_position(node)
+    }
+    fn diagnostic_id(
+        &self,
+        file: ryo_relations::FileId,
+        ordinal: ryo_tree::ChildOrdinal,
+    ) -> ryo_relations::NodeId {
+        ryo_relations::NodeId::from(
+            100 * u64::from(u32::from(file)) + u64::from(u32::from(ordinal)),
+        )
+    }
+    fn location(&self, span: ryo_table::ByteSpan) -> ryo_relations::Locatedness {
+        ryo_relations::CellsService.location(span)
+    }
+}
+
+#[test]
+fn diagnostic_ids_follow_the_selected_cell_encoding() {
+    use super::interface::DiagnosticRows as _;
+    let service = super::service::DiagnosticRowsService::new(SelectedCells, instrumentation::Off);
+    let mut words = DictionaryFactory::new(instrumentation::Off)
+        .layer(&ryo_symbols::FrozenDictionary::default());
+    let mut tree = FileTreeFactory::new(instrumentation::Off).empty();
+    let mut sink = writer(&mut tree, Count::from(1));
+    sink.enter_node(0_u16.into(), 0_u16.into(), Offset::from(0));
+    for text in ["first", "second"] {
+        sink.diagnose(
+            Offset::from(0),
+            Offset::from(1),
+            ryo_table::NameText::from(text),
+        );
+    }
+    sink.leave_node(Offset::from(1));
+    let mut rows = Kept::default();
+    service.write_diagnostics(
+        finished(&mut sink),
+        ryo_relations::FileId::from(7),
+        &mut words,
+        &mut rows,
+    );
+    assert_eq!(
+        rows.0
+            .iter()
+            .map(|row| u64::from(row.id))
+            .collect::<Vec<_>>(),
+        [700, 701]
+    );
+}

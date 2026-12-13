@@ -315,6 +315,102 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
     }
 }
 
+#[test]
+fn malformed_input_records_one_diagnostic_batch_per_shared_reader() {
+    use ryo_language::{
+        ByteSlice, FieldRequest, FileId, FileTrees as _, LanguageNaming, NoteRequest, SourcePath,
+        Symbols, VisitRequest, WalkRequest, WordRequest,
+    };
+
+    use ryo_language::{Catalog as _, CatalogService, Relation};
+    use ryo_store::{ColumnPoolService, Stores};
+    use ryo_table::{
+        Count, Shape, ShapeColumn, StoreFactory as _, StoredRead as _, Tables as _, WorkerShare,
+    };
+
+    let kit = instrumentation::recording::Recorder::default();
+    let registered = LanguageRegistry::new(kit.clone())
+        .connect()
+        .expect("all registered languages link");
+
+    let stores = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
+    let shape = Shape::from(
+        CatalogService
+            .columns(Relation::SyntaxError)
+            .iter()
+            .map(|&column| ShapeColumn {
+                name: <&str>::from(CatalogService.column_name(column))
+                    .to_owned()
+                    .into(),
+                kind: CatalogService.kind(column),
+            })
+            .collect::<Vec<_>>(),
+    );
+    let prepared = store.prepare(&shape);
+
+    for connection in &registered.languages.0 {
+        let name: &str = connection.name().as_ref();
+        // Rust projects diagnostics from its native syntax tree in a separate reader.
+        if name == "rust" {
+            continue;
+        }
+        let (path, clean) = clean_sample_for(name);
+        let mut source = clean.to_vec();
+        source.push(0xff);
+        let calls = || -> u64 {
+            kit.snapshot()
+                .expect("balanced provider spans")
+                .threads
+                .values()
+                .filter_map(|thread| thread.points.get("language.diagnostics.rows"))
+                .map(|point| point.calls)
+                .sum()
+        };
+        let before = calls();
+        let mut reader = connection.walk().open();
+        let mut tree = registered.trees.empty();
+        let mut symbols = Symbols::default();
+        let visit = VisitRequest {
+            request: WalkRequest {
+                path: SourcePath::from(path),
+                file: FileId::from(7_u32),
+                source: ByteSlice::from(source.as_slice()),
+                fields: FieldRequest::Unwanted,
+            },
+            naming: LanguageNaming::Detected,
+            notes: NoteRequest::Unwanted,
+            words: WordRequest::Unwanted,
+        };
+        reader
+            .visit(visit, &mut tree, &mut symbols, &mut |file, _| {
+                let mut output = store.write_filled(&prepared);
+                let answer = file.facts.fill(
+                    Relation::SyntaxError,
+                    &ryo_language::Demand::Exists,
+                    file.fact_words,
+                    &mut output,
+                );
+                assert_eq!(
+                    answer,
+                    ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked),
+                    "{name}"
+                );
+                let written = store.filled(output).expect("valid syntax error columns");
+                assert!(
+                    usize::from(store.raw(&written).rows()) > 0,
+                    "diagnostics for {name}"
+                );
+            })
+            .unwrap_or_else(|err| panic!("walk failed for {name}: {err:?}"));
+        assert_eq!(
+            calls(),
+            before + 1,
+            "one diagnostic batch on the selected recorder for {name}"
+        );
+    }
+}
+
 /// HTML fragments include implied nodes and properties without source bytes.
 #[test]
 fn source_locations_report_the_html_fragment_file() {

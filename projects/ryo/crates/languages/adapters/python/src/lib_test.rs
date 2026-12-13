@@ -180,6 +180,10 @@ impl Instruments for RecordingKit {
         self.0.lock().expect("points").push(start);
     }
 
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.measure(point, operation)
+    }
+
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 

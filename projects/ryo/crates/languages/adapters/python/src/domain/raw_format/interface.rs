@@ -9,13 +9,6 @@ use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 
 /// The `raw_format` concept interface.
 pub(crate) trait RawFormat {
-    /// Field projection over a lending token stream.
-    type Writer<'i, I: ryo_language::Instruments + 'i, S: SegmentStream>: WriteRawFields;
-    /// Bind the parser stream and worker for one file.
-    fn writer<'i, I, S>(&self, instruments: &'i I, strings: S) -> Self::Writer<'i, I, S>
-    where
-        I: ryo_language::Instruments,
-        S: SegmentStream;
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness;
     /// Whether the file was read whole by its parser and lexer.
@@ -35,7 +28,9 @@ pub(crate) trait SegmentStream {
 }
 
 /// Write a complete raw field request.
-pub(crate) trait WriteRawFields {
+pub(crate) trait WriteRawFields<'i, I: ryo_language::Instruments, S: SegmentStream> {
+    /// Bind the selected worker and lending stream for this file.
+    fn new(instruments: &'i I, strings: S) -> Self;
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &mut self,

@@ -488,6 +488,8 @@ fn check_writer_batches<const N: usize>(
 ) -> Result<(), String> {
     for (source, expected) in cases {
         let log = PointLog::default();
+        // The tree and the provider must not accidentally share their recorder.
+        let tree_log = PointLog::default();
         let linked = crate::support::contract::FixtureLanguage::linked(log.clone())
             .map_err(|err| format!("writer link: {err}"))?;
         let request = VisitRequest {
@@ -507,7 +509,7 @@ fn check_writer_batches<const N: usize>(
             .visit(
                 request,
                 &mut ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-                    PointLog::default(),
+                    tree_log.clone(),
                 )),
                 &mut Symbols::default(),
                 &mut |file, _| {
@@ -536,6 +538,9 @@ fn check_writer_batches<const N: usize>(
                 },
             )
             .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        let tree_events = tree_log.snapshot()?;
+        assert_all_points_paired(&tree_events);
+        assert!(!tree_events.iter().any(|event| matches!(event, Event::Enter(name) if writers.iter().any(|(_, point)| point == name))), "provider recorded on tree kit for {source}");
         let events = log.snapshot()?;
         assert_all_points_paired(&events);
         let actual: Vec<_> = events

@@ -11,6 +11,7 @@ use crate::domain::raw_format::interface::{RawFormat as _, SegmentStream, WriteR
 use crate::domain::raw_format::service::RawFormatService;
 use crate::domain::raw_format::types::RawSegments;
 use crate::domain::relations::types::PythonFile;
+use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::format_syntax::types::{
     DynamicInput, FormatDialect, FormatInput, FormatParseResult,
@@ -292,8 +293,7 @@ where
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };
-        RawFormatService
-            .writer(self.instruments, strings)
+        <PythonSemantics as SemanticProvider<I>>::RawFields::new(self.instruments, strings)
             .field_rows(&syntax, words, &mut file.model.words.get_mut().fixed, rows);
     }
 }
