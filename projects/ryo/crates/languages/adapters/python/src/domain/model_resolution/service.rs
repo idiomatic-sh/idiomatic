@@ -1,4 +1,4 @@
-//! The `resolution` service of the model: free functions named by verb, with no IO and no ports.
+//! The `resolution` service of the model: bound whole-file pass and read operations.
 //!
 //! `resolved_at` and what reads it (the `resolves` and `qualified-name` relations) give each name that is read ONE definition,
 //! by a static rule: the last definition of the name before the read in source order, in the nearest namespace the read can
@@ -13,7 +13,7 @@ use crate::domain::model_declarations::interface::ModelDeclarations as _;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
 use crate::domain::model_definitions::service::ModelDefinitionsService;
-use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
@@ -68,14 +68,8 @@ fn bound(
 pub(crate) struct ModelResolutionService;
 
 impl ModelResolution for ModelResolutionService {
-    type Builder<I: ryo_language::Instruments> = super::types::ResolutionBuilder<I>;
-
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::ResolutionBuilder { instruments }
-    }
+    type Builder<I: ryo_language::Instruments, L: ModelLexical> =
+        super::types::ResolutionBuilder<I, L, Self>;
 
     fn resolve(
         &self,
@@ -205,8 +199,8 @@ impl ModelResolution for ModelResolutionService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::BuildResolution
-    for super::types::ResolutionBuilder<I>
+impl<I: ryo_language::Instruments, L: ModelLexical, R: ModelResolution>
+    super::interface::BuildResolution for super::types::ResolutionBuilder<I, L, R>
 {
     fn build(
         &self,
@@ -227,19 +221,19 @@ impl<I: ryo_language::Instruments> super::interface::BuildResolution
         model.resolved.resize(count, NO_NODE);
         for number in 0..u32::try_from(count).unwrap_or(u32::MAX) {
             let at = Position::from(number);
-            if ModelLexicalService.entry(&lexical.class, at) == NodeClass::Name
-                && ModelLexicalService.entry(&lexical.usage, at) == NameUse::Load
+            if self.lexical.entry(&lexical.class, at) == NodeClass::Name
+                && self.lexical.entry(&lexical.usage, at) == NameUse::Load
             {
-                let found = ModelResolutionService.resolve(
+                let found = self.resolution.resolve(
                     definitions,
                     lexical,
                     tree,
                     at,
-                    ModelLexicalService.name_of(lexical, at),
+                    self.lexical.name_of(lexical, at),
                 );
                 if let Some(slot) = model
                     .resolved
-                    .get_mut(usize::from(ModelLexicalService.index_of(at)))
+                    .get_mut(usize::from(self.lexical.index_of(at)))
                 {
                     *slot = found.unwrap_or(NO_NODE);
                 }

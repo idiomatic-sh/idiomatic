@@ -10,6 +10,24 @@ mod types;
 
 use domain::binding_facts::interface::BindingFacts as _;
 use domain::lexical_facts::interface::LexicalFacts as _;
+use domain::model_declarations::interface::ModelDeclarations;
+use domain::model_declarations::service::ModelDeclarationsService;
+use domain::model_declarations::types::DeclarationsBuilder;
+use domain::model_definitions::interface::ModelDefinitions;
+use domain::model_definitions::service::ModelDefinitionsService;
+use domain::model_definitions::types::DefinitionsBuilder;
+use domain::model_flow::service::ModelFlowService;
+use domain::model_frames::service::ModelFramesService;
+use domain::model_lexical::interface::ModelLexical;
+use domain::model_lexical::service::ModelLexicalService;
+use domain::model_lexical::types::LexicalBuilder;
+use domain::model_names::service::ModelNamesService;
+use domain::model_reaching::service::ModelReachingService;
+use domain::model_resolution::interface::ModelResolution;
+use domain::model_resolution::service::ModelResolutionService;
+use domain::model_resolution::types::ResolutionBuilder;
+use domain::model_schedule::service::ModelScheduleService;
+use domain::model_view::types::ModelBuilder;
 pub use types::PythonPoint;
 use types::{PythonSemantics, SemanticProvider};
 
@@ -288,68 +306,82 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
-    type Builder = domain::model_view::types::ModelBuilder<
+    type Builder = ModelBuilder<
         I,
-        domain::model_lexical::types::LexicalBuilder<I>,
-        domain::model_declarations::types::DeclarationsBuilder<I>,
-        domain::model_definitions::types::DefinitionsBuilder<I>,
-        domain::model_resolution::types::ResolutionBuilder<I>,
-        domain::model_schedule::service::ModelScheduleService<
+        <ModelLexicalService as ModelLexical>::Builder<I, ModelNamesService>,
+        <ModelDeclarationsService as ModelDeclarations>::Builder<I, ModelLexicalService>,
+        <ModelDefinitionsService as ModelDefinitions>::Builder<
             I,
-            domain::model_lexical::service::ModelLexicalService,
-            domain::model_definitions::service::ModelDefinitionsService,
+            ModelLexicalService,
+            ModelDeclarationsService,
+            ModelNamesService,
         >,
-        domain::model_flow::service::ModelFlowService<
+        <ModelResolutionService as ModelResolution>::Builder<I, ModelLexicalService>,
+        ModelScheduleService<I, ModelLexicalService, ModelDefinitionsService>,
+        ModelFlowService<
             I,
-            domain::model_lexical::service::ModelLexicalService,
-            domain::model_definitions::service::ModelDefinitionsService,
-            domain::model_declarations::service::ModelDeclarationsService,
-            domain::model_frames::service::ModelFramesService<I>,
-            domain::model_reaching::service::ModelReachingService<
+            ModelLexicalService,
+            ModelDefinitionsService,
+            ModelDeclarationsService,
+            ModelFramesService<I>,
+            ModelReachingService<
                 I,
-                domain::model_lexical::service::ModelLexicalService,
-                domain::model_definitions::service::ModelDefinitionsService,
-                domain::model_declarations::service::ModelDeclarationsService,
-                domain::model_frames::service::ModelFramesService<I>,
-                domain::model_names::service::ModelNamesService,
+                ModelLexicalService,
+                ModelDefinitionsService,
+                ModelDeclarationsService,
+                ModelFramesService<I>,
+                ModelNamesService,
             >,
         >,
-        domain::model_names::service::ModelNamesService,
-        domain::model_definitions::service::ModelDefinitionsService,
+        ModelNamesService,
+        ModelDefinitionsService,
     >;
 }
+
 /// Bind all semantic stages once when linking a Python provider.
 fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
 where
     I: Instruments,
 {
-    use domain::model_declarations::interface::ModelDeclarations as _;
-    use domain::model_definitions::interface::ModelDefinitions as _;
-    use domain::model_lexical::interface::ModelLexical as _;
-    use domain::model_resolution::interface::ModelResolution as _;
-
-    let lexical = domain::model_lexical::service::ModelLexicalService;
-    let declarations = domain::model_declarations::service::ModelDeclarationsService;
-    let definitions = domain::model_definitions::service::ModelDefinitionsService;
-    let names = domain::model_names::service::ModelNamesService;
-    let frames = domain::model_frames::service::ModelFramesService::new(instruments.clone());
-    domain::model_view::types::ModelBuilder {
-        lexical: lexical.builder(instruments.clone()),
-        declarations: declarations.builder(instruments.clone()),
-        definitions: definitions.builder(instruments.clone()),
-        resolution: domain::model_resolution::service::ModelResolutionService
-            .builder(instruments.clone()),
-        schedule: domain::model_schedule::service::ModelScheduleService::new(
-            lexical,
-            definitions,
-            instruments.clone(),
-        ),
-        flow: domain::model_flow::service::ModelFlowService::new(
+    let resolution = ModelResolutionService;
+    let lexical = ModelLexicalService;
+    let declarations = ModelDeclarationsService;
+    let definitions = ModelDefinitionsService;
+    let names = ModelNamesService;
+    let frames = ModelFramesService::new(instruments.clone());
+    let lexical_pass = LexicalBuilder {
+        lexical,
+        names,
+        instruments: instruments.clone(),
+    };
+    let declarations_pass = DeclarationsBuilder {
+        lexical,
+        declarations,
+        instruments: instruments.clone(),
+    };
+    let definitions_pass = DefinitionsBuilder {
+        lexical,
+        declarations,
+        names,
+        instruments: instruments.clone(),
+    };
+    let resolution_pass = ResolutionBuilder {
+        lexical,
+        resolution,
+        instruments: instruments.clone(),
+    };
+    ModelBuilder {
+        lexical: lexical_pass,
+        declarations: declarations_pass,
+        definitions: definitions_pass,
+        resolution: resolution_pass,
+        schedule: ModelScheduleService::new(lexical, definitions, instruments.clone()),
+        flow: ModelFlowService::new(
             lexical,
             definitions,
             declarations,
             frames.clone(),
-            domain::model_reaching::service::ModelReachingService::new(
+            ModelReachingService::new(
                 lexical,
                 definitions,
                 declarations,
@@ -361,7 +393,6 @@ where
         ),
         names,
         routing: definitions,
-
         instruments,
     }
 }

@@ -2,19 +2,15 @@
 
 use super::types::{OriginProof, ResolutionModel};
 use crate::domain::model_definitions::types::DefinitionModel;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ryo_language::Position;
 
 /// The `model_resolution` concept interface.
 pub(crate) trait ModelResolution {
-    /// Bound whole-file operations.
-    type Builder<I: ryo_language::Instruments>: BuildResolution;
-
-    /// Bind the provider's measuring kit at link time.
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments;
+    /// Linked whole-file pass over the provider's selected semantic operations.
+    type Builder<I: ryo_language::Instruments, L: ModelLexical>: BuildResolution;
 
     /// The one definition the name `name` read at `at` resolves to, by the static rule this file's header states.
     #[must_use = "returns a value that should be used by the caller"]

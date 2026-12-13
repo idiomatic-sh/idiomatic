@@ -1,18 +1,14 @@
 //! The `model_declarations` concept's interface.
 
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, ScopeRedirect, TypedTree};
 use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
 /// The `model_declarations` concept interface.
 pub(crate) trait ModelDeclarations {
-    /// Bound whole-file operations.
-    type Builder<I: ryo_language::Instruments>: BuildDeclarations;
-
-    /// Bind the provider's measuring kit at link time.
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments;
+    /// Linked whole-file pass over the provider's selected semantic operations.
+    type Builder<I: ryo_language::Instruments, L: ModelLexical>: BuildDeclarations;
 
     /// The scope whose namespace the node `at` binds in, before any `global` or `nonlocal`: a named expression's target binds
     /// outside the comprehensions around it.

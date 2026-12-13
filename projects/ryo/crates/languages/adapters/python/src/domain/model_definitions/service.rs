@@ -1,18 +1,17 @@
-//! The `definitions` service of the model: free functions named by verb, with no IO and no ports.
+//! The `definitions` service of the model: bound whole-file pass and read operations.
 
 use super::constants::NO_DEFINITION;
-use super::interface::ModelDefinitions;
+use super::interface::{DefinitionRules, ModelDefinitions};
 use super::types::{
     DefinitionCode, DefinitionModel, DefinitionRange, DefinitionWord, NameDefinition,
     PlacedParameter, Routing,
 };
-use crate::domain::model_declarations::interface::ModelDeclarations as _;
+use crate::domain::model_declarations::interface::ModelDeclarations;
 use crate::domain::model_declarations::service::ModelDeclarationsService;
 use crate::domain::model_lexical::constants::{MODULE, NO_NODE, WILDCARD};
-use crate::domain::model_lexical::interface::ModelLexical as _;
+use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::syntax::constants::DOT;
 
 use crate::domain::model_lexical::types::{
@@ -23,287 +22,6 @@ use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::{AnyNodeRef, Identifier, ParameterWithDefault};
 use ryo_language::{ByteSpan, Count, DeclarationKind, NameText, Offset, Position};
-
-/// The bytes of the node `at`.
-fn span_at(tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
-    ModelLexicalService.span_of(tree, at)
-}
-
-/// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
-fn named(
-    lexical: &LexicalModel,
-    tree: TypedTree<'_, '_>,
-    at: Position,
-    identifier: &Identifier,
-    kind: DeclarationKind,
-    word: DefinitionWord,
-) -> NameDefinition {
-    let place = ModelLexicalService.id_of(identifier);
-    let name = ModelLexicalService.name_of(lexical, place);
-    NameDefinition {
-        at,
-        name,
-        owner: ModelDeclarationsService.binding_scope(lexical, tree, at, name),
-        kind,
-        word,
-        named: span_at(tree, place),
-    }
-}
-
-/// How the parameter `at` takes its argument, and the callable it belongs to.
-fn placed(
-    lexical: &LexicalModel,
-    tree: TypedTree<'_, '_>,
-    at: Position,
-) -> Option<PlacedParameter> {
-    let holder = ModelLexicalService.parent_of(tree, at);
-    let element =
-        if ModelLexicalService.entry(&lexical.class, holder) == NodeClass::ParameterWithDefault {
-            holder
-        } else {
-            at
-        };
-    let parameters = ModelLexicalService.parent_of(tree, element);
-    let Some(AnyNodeRef::Parameters(typed)) = ModelLexicalService.node_at(tree, parameters) else {
-        return None;
-    };
-    let is = |parameter: &ParameterWithDefault| ModelLexicalService.id_of(parameter) == element;
-    let word = if typed.posonlyargs.iter().any(is) {
-        DefinitionWord::PositionalOnly
-    } else if typed.args.iter().any(is) {
-        DefinitionWord::PositionalOrKeyword
-    } else if typed.kwonlyargs.iter().any(is) {
-        DefinitionWord::KeywordOnly
-    } else if typed
-        .vararg
-        .as_deref()
-        .is_some_and(|parameter| ModelLexicalService.id_of(parameter) == element)
-    {
-        DefinitionWord::VarPositional
-    } else if typed
-        .kwarg
-        .as_deref()
-        .is_some_and(|parameter| ModelLexicalService.id_of(parameter) == element)
-    {
-        DefinitionWord::VarKeyword
-    } else {
-        return None;
-    };
-    Some(PlacedParameter {
-        word,
-        callable: ModelLexicalService.parent_of(tree, parameters),
-    })
-}
-
-/// The definition a type parameter makes: its owner is the definition the parameters belong to.
-fn type_parameter(
-    lexical: &LexicalModel,
-    tree: TypedTree<'_, '_>,
-    at: Position,
-    identifier: &Identifier,
-    word: DefinitionWord,
-) -> NameDefinition {
-    let place = ModelLexicalService.id_of(identifier);
-    NameDefinition {
-        at,
-        name: ModelLexicalService.name_of(lexical, place),
-        owner: ModelLexicalService.parent_of(tree, ModelLexicalService.parent_of(tree, at)),
-        kind: DeclarationKind::TypeParameter,
-        word,
-        named: span_at(tree, place),
-    }
-}
-
-/// The definition an imported name makes: `import a.b` binds `a`, an `as` binds its name, `*` binds names unknown here.
-fn imported(
-    lexical: &LexicalModel,
-    names: &NameTable,
-    tree: TypedTree<'_, '_>,
-    at: Position,
-    alias: &ruff_python_ast::Alias,
-) -> Option<NameDefinition> {
-    let from = ModelLexicalService.entry(&lexical.class, ModelLexicalService.parent_of(tree, at))
-        == NodeClass::ImportFrom;
-    let word = if from {
-        DefinitionWord::FromImport
-    } else {
-        DefinitionWord::Import
-    };
-    let written = alias.name.as_str();
-    let start = Offset::from(alias.name.range.start().to_u32());
-    let (name, span) = if written == <&str>::from(WILDCARD) {
-        (
-            UNKNOWN_NAME,
-            ByteSpan {
-                start,
-                end: Offset::from(alias.name.range.end().to_u32()),
-            },
-        )
-    } else if let Some(renamed) = &alias.asname {
-        let place = ModelLexicalService.id_of(renamed);
-        (
-            ModelLexicalService.name_of(lexical, place),
-            span_at(tree, place),
-        )
-    } else {
-        let head = written.split(DOT).next().unwrap_or_default();
-        let length = u32::try_from(head.len()).unwrap_or(u32::MAX);
-        (
-            ModelNamesService.find(names, NameText::from(head))?,
-            ByteSpan {
-                start,
-                end: Offset::from(u32::from(start).saturating_add(length)),
-            },
-        )
-    };
-    Some(NameDefinition {
-        at,
-        name,
-        owner: ModelDeclarationsService.binding_scope(lexical, tree, at, name),
-        kind: DeclarationKind::Import,
-        word,
-        named: span,
-    })
-}
-
-/// The definition made by a pattern capture or PEP 695 type parameter node, when `node` is one.
-fn pattern_or_type_param_definition(
-    lexical: &LexicalModel,
-    tree: TypedTree<'_, '_>,
-    at: Position,
-    node: AnyNodeRef<'_>,
-) -> Option<NameDefinition> {
-    if let AnyNodeRef::PatternMatchAs(pattern) = node {
-        Some(named(
-            lexical,
-            tree,
-            at,
-            pattern.name.as_ref()?,
-            DeclarationKind::Variable,
-            DefinitionWord::Pattern,
-        ))
-    } else if let AnyNodeRef::PatternMatchStar(pattern) = node {
-        Some(named(
-            lexical,
-            tree,
-            at,
-            pattern.name.as_ref()?,
-            DeclarationKind::Variable,
-            DefinitionWord::Pattern,
-        ))
-    } else if let AnyNodeRef::PatternMatchMapping(pattern) = node {
-        Some(named(
-            lexical,
-            tree,
-            at,
-            pattern.rest.as_ref()?,
-            DeclarationKind::Variable,
-            DefinitionWord::Pattern,
-        ))
-    } else if let AnyNodeRef::TypeParamTypeVar(typed) = node {
-        Some(type_parameter(
-            lexical,
-            tree,
-            at,
-            &typed.name,
-            DefinitionWord::TypeVar,
-        ))
-    } else if let AnyNodeRef::TypeParamTypeVarTuple(typed) = node {
-        Some(type_parameter(
-            lexical,
-            tree,
-            at,
-            &typed.name,
-            DefinitionWord::TypeVarTuple,
-        ))
-    } else if let AnyNodeRef::TypeParamParamSpec(typed) = node {
-        Some(type_parameter(
-            lexical,
-            tree,
-            at,
-            &typed.name,
-            DefinitionWord::ParamSpec,
-        ))
-    } else {
-        None
-    }
-}
-
-/// The definition the node `at` makes, when it makes one.
-fn definition(
-    lexical: &LexicalModel,
-    names: &NameTable,
-    tree: TypedTree<'_, '_>,
-    at: Position,
-) -> Option<NameDefinition> {
-    let node = ModelLexicalService.node_at(tree, at)?;
-    if let AnyNodeRef::StmtFunctionDef(function) = node {
-        let method = ModelLexicalService
-            .entry(&lexical.class, ModelLexicalService.scope_at(lexical, at))
-            == NodeClass::ClassDef;
-        let (kind, word) = match (method, function.is_async) {
-            (true, true) => (DeclarationKind::Method, DefinitionWord::AsyncMethod),
-            (true, false) => (DeclarationKind::Method, DefinitionWord::Method),
-            (false, true) => (DeclarationKind::Function, DefinitionWord::AsyncFunction),
-            (false, false) => (DeclarationKind::Function, DefinitionWord::Function),
-        };
-        Some(named(lexical, tree, at, &function.name, kind, word))
-    } else if let AnyNodeRef::StmtClassDef(class) = node {
-        Some(named(
-            lexical,
-            tree,
-            at,
-            &class.name,
-            DeclarationKind::Class,
-            DefinitionWord::Class,
-        ))
-    } else if let AnyNodeRef::ExceptHandlerExceptHandler(handler) = node {
-        Some(named(
-            lexical,
-            tree,
-            at,
-            handler.name.as_ref()?,
-            DeclarationKind::Variable,
-            DefinitionWord::Exception,
-        ))
-    } else if let AnyNodeRef::Alias(alias) = node {
-        imported(lexical, names, tree, at, alias)
-    } else if matches!(node, AnyNodeRef::ExprName(_)) {
-        if ModelLexicalService.entry(&lexical.usage, at) != NameUse::Store {
-            return None;
-        }
-        let name = ModelLexicalService.name_of(lexical, at);
-        let parent = ModelLexicalService.parent_of(tree, at);
-        let alias = ModelLexicalService.entry(&lexical.class, parent) == NodeClass::TypeAlias
-            && u32::from(parent).saturating_add(1) == u32::from(at);
-        let (kind, word) = if alias {
-            (DeclarationKind::TypeAlias, DefinitionWord::TypeAlias)
-        } else {
-            (DeclarationKind::Variable, DefinitionWord::Variable)
-        };
-        Some(NameDefinition {
-            at,
-            name,
-            owner: ModelDeclarationsService.binding_scope(lexical, tree, at, name),
-            kind,
-            word,
-            named: span_at(tree, at),
-        })
-    } else if let AnyNodeRef::Parameter(parameter) = node {
-        let PlacedParameter { word, callable } = placed(lexical, tree, at)?;
-        let place = ModelLexicalService.id_of(&parameter.name);
-        Some(NameDefinition {
-            at,
-            name: ModelLexicalService.name_of(lexical, place),
-            owner: callable,
-            kind: DeclarationKind::Parameter,
-            word,
-            named: span_at(tree, place),
-        })
-    } else {
-        pattern_or_type_param_definition(lexical, tree, at, node)
-    }
-}
 
 /// The scope whose block binds the definition `definition` before any `global` or `nonlocal`: a parameter's and a type
 /// parameter's is their owner.
@@ -360,14 +78,12 @@ fn nonlocal_target(
 pub(crate) struct ModelDefinitionsService;
 
 impl ModelDefinitions for ModelDefinitionsService {
-    type Builder<I: ryo_language::Instruments> = super::types::DefinitionsBuilder<I>;
-
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
+    type Builder<
         I: ryo_language::Instruments,
-    {
-        super::types::DefinitionsBuilder { instruments }
-    }
+        L: ModelLexical,
+        D: ModelDeclarations,
+        N: ModelNames,
+    > = super::types::DefinitionsBuilder<I, L, D, N>;
 
     fn definition_of<'a>(
         &self,
@@ -442,8 +158,280 @@ impl ModelDefinitions for ModelDefinitionsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::BuildDefinitions
-    for super::types::DefinitionsBuilder<I>
+impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDeclarations, N: ModelNames>
+    DefinitionRules for super::types::DefinitionsBuilder<I, L, D, N>
+{
+    /// A definition named by the identifier `identifier`, owned by the namespace the node `at` binds in.
+    fn named(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        identifier: &Identifier,
+        kind: DeclarationKind,
+        word: DefinitionWord,
+    ) -> NameDefinition {
+        let place = self.lexical.id_of(identifier);
+        let name = self.lexical.name_of(lexical, place);
+        NameDefinition {
+            at,
+            name,
+            owner: self.declarations.binding_scope(lexical, tree, at, name),
+            kind,
+            word,
+            named: self.lexical.span_of(tree, place),
+        }
+    }
+
+    /// How the parameter `at` takes its argument, and the callable it belongs to.
+    fn placed(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+    ) -> Option<PlacedParameter> {
+        let holder = self.lexical.parent_of(tree, at);
+        let element =
+            if self.lexical.entry(&lexical.class, holder) == NodeClass::ParameterWithDefault {
+                holder
+            } else {
+                at
+            };
+        let parameters = self.lexical.parent_of(tree, element);
+        let Some(AnyNodeRef::Parameters(typed)) = self.lexical.node_at(tree, parameters) else {
+            return None;
+        };
+        let is = |parameter: &ParameterWithDefault| self.lexical.id_of(parameter) == element;
+        let word = if typed.posonlyargs.iter().any(is) {
+            DefinitionWord::PositionalOnly
+        } else if typed.args.iter().any(is) {
+            DefinitionWord::PositionalOrKeyword
+        } else if typed.kwonlyargs.iter().any(is) {
+            DefinitionWord::KeywordOnly
+        } else if typed
+            .vararg
+            .as_deref()
+            .is_some_and(|parameter| self.lexical.id_of(parameter) == element)
+        {
+            DefinitionWord::VarPositional
+        } else if typed
+            .kwarg
+            .as_deref()
+            .is_some_and(|parameter| self.lexical.id_of(parameter) == element)
+        {
+            DefinitionWord::VarKeyword
+        } else {
+            return None;
+        };
+        Some(PlacedParameter {
+            word,
+            callable: self.lexical.parent_of(tree, parameters),
+        })
+    }
+
+    /// The definition a type parameter makes: its owner is the definition the parameters belong to.
+    fn type_parameter(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        identifier: &Identifier,
+        word: DefinitionWord,
+    ) -> NameDefinition {
+        let place = self.lexical.id_of(identifier);
+        NameDefinition {
+            at,
+            name: self.lexical.name_of(lexical, place),
+            owner: self
+                .lexical
+                .parent_of(tree, self.lexical.parent_of(tree, at)),
+            kind: DeclarationKind::TypeParameter,
+            word,
+            named: self.lexical.span_of(tree, place),
+        }
+    }
+
+    /// The definition an imported name makes: `import a.b` binds `a`, an `as` binds its name, `*` binds names unknown here.
+    fn imported(
+        &self,
+        lexical: &LexicalModel,
+        names: &NameTable,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        alias: &ruff_python_ast::Alias,
+    ) -> Option<NameDefinition> {
+        let from = self
+            .lexical
+            .entry(&lexical.class, self.lexical.parent_of(tree, at))
+            == NodeClass::ImportFrom;
+        let word = if from {
+            DefinitionWord::FromImport
+        } else {
+            DefinitionWord::Import
+        };
+        let written = alias.name.as_str();
+        let start = Offset::from(alias.name.range.start().to_u32());
+        let (name, span) = if written == <&str>::from(WILDCARD) {
+            (
+                UNKNOWN_NAME,
+                ByteSpan {
+                    start,
+                    end: Offset::from(alias.name.range.end().to_u32()),
+                },
+            )
+        } else if let Some(renamed) = &alias.asname {
+            let place = self.lexical.id_of(renamed);
+            (
+                self.lexical.name_of(lexical, place),
+                self.lexical.span_of(tree, place),
+            )
+        } else {
+            let head = written.split(DOT).next().unwrap_or_default();
+            let length = u32::try_from(head.len()).unwrap_or(u32::MAX);
+            (
+                self.names.find(names, NameText::from(head))?,
+                ByteSpan {
+                    start,
+                    end: Offset::from(u32::from(start).saturating_add(length)),
+                },
+            )
+        };
+        Some(NameDefinition {
+            at,
+            name,
+            owner: self.declarations.binding_scope(lexical, tree, at, name),
+            kind: DeclarationKind::Import,
+            word,
+            named: span,
+        })
+    }
+
+    /// The definition made by a pattern capture or PEP 695 type parameter node, when `node` is one.
+    fn pattern_or_type_param_definition(
+        &self,
+        lexical: &LexicalModel,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+        node: AnyNodeRef<'_>,
+    ) -> Option<NameDefinition> {
+        if let AnyNodeRef::PatternMatchAs(pattern) = node {
+            Some(self.named(
+                lexical,
+                tree,
+                at,
+                pattern.name.as_ref()?,
+                DeclarationKind::Variable,
+                DefinitionWord::Pattern,
+            ))
+        } else if let AnyNodeRef::PatternMatchStar(pattern) = node {
+            Some(self.named(
+                lexical,
+                tree,
+                at,
+                pattern.name.as_ref()?,
+                DeclarationKind::Variable,
+                DefinitionWord::Pattern,
+            ))
+        } else if let AnyNodeRef::PatternMatchMapping(pattern) = node {
+            Some(self.named(
+                lexical,
+                tree,
+                at,
+                pattern.rest.as_ref()?,
+                DeclarationKind::Variable,
+                DefinitionWord::Pattern,
+            ))
+        } else if let AnyNodeRef::TypeParamTypeVar(typed) = node {
+            Some(self.type_parameter(lexical, tree, at, &typed.name, DefinitionWord::TypeVar))
+        } else if let AnyNodeRef::TypeParamTypeVarTuple(typed) = node {
+            Some(self.type_parameter(lexical, tree, at, &typed.name, DefinitionWord::TypeVarTuple))
+        } else if let AnyNodeRef::TypeParamParamSpec(typed) = node {
+            Some(self.type_parameter(lexical, tree, at, &typed.name, DefinitionWord::ParamSpec))
+        } else {
+            None
+        }
+    }
+
+    /// The definition the node `at` makes, when it makes one.
+    fn definition(
+        &self,
+        lexical: &LexicalModel,
+        names: &NameTable,
+        tree: TypedTree<'_, '_>,
+        at: Position,
+    ) -> Option<NameDefinition> {
+        let node = self.lexical.node_at(tree, at)?;
+        if let AnyNodeRef::StmtFunctionDef(function) = node {
+            let method = self
+                .lexical
+                .entry(&lexical.class, self.lexical.scope_at(lexical, at))
+                == NodeClass::ClassDef;
+            let (kind, word) = match (method, function.is_async) {
+                (true, true) => (DeclarationKind::Method, DefinitionWord::AsyncMethod),
+                (true, false) => (DeclarationKind::Method, DefinitionWord::Method),
+                (false, true) => (DeclarationKind::Function, DefinitionWord::AsyncFunction),
+                (false, false) => (DeclarationKind::Function, DefinitionWord::Function),
+            };
+            Some(self.named(lexical, tree, at, &function.name, kind, word))
+        } else if let AnyNodeRef::StmtClassDef(class) = node {
+            Some(self.named(
+                lexical,
+                tree,
+                at,
+                &class.name,
+                DeclarationKind::Class,
+                DefinitionWord::Class,
+            ))
+        } else if let AnyNodeRef::ExceptHandlerExceptHandler(handler) = node {
+            Some(self.named(
+                lexical,
+                tree,
+                at,
+                handler.name.as_ref()?,
+                DeclarationKind::Variable,
+                DefinitionWord::Exception,
+            ))
+        } else if let AnyNodeRef::Alias(alias) = node {
+            self.imported(lexical, names, tree, at, alias)
+        } else if matches!(node, AnyNodeRef::ExprName(_)) {
+            if self.lexical.entry(&lexical.usage, at) != NameUse::Store {
+                return None;
+            }
+            let name = self.lexical.name_of(lexical, at);
+            let parent = self.lexical.parent_of(tree, at);
+            let alias = self.lexical.entry(&lexical.class, parent) == NodeClass::TypeAlias
+                && u32::from(parent).saturating_add(1) == u32::from(at);
+            let (kind, word) = if alias {
+                (DeclarationKind::TypeAlias, DefinitionWord::TypeAlias)
+            } else {
+                (DeclarationKind::Variable, DefinitionWord::Variable)
+            };
+            Some(NameDefinition {
+                at,
+                name,
+                owner: self.declarations.binding_scope(lexical, tree, at, name),
+                kind,
+                word,
+                named: self.lexical.span_of(tree, at),
+            })
+        } else if let AnyNodeRef::Parameter(parameter) = node {
+            let PlacedParameter { word, callable } = self.placed(lexical, tree, at)?;
+            let place = self.lexical.id_of(&parameter.name);
+            Some(NameDefinition {
+                at,
+                name: self.lexical.name_of(lexical, place),
+                owner: callable,
+                kind: DeclarationKind::Parameter,
+                word,
+                named: self.lexical.span_of(tree, place),
+            })
+        } else {
+            self.pattern_or_type_param_definition(lexical, tree, at, node)
+        }
+    }
+}
+impl<I: ryo_language::Instruments, L: ModelLexical, D: ModelDeclarations, N: ModelNames>
+    super::interface::BuildDefinitions for super::types::DefinitionsBuilder<I, L, D, N>
 {
     fn build(
         &self,
@@ -466,11 +454,11 @@ impl<I: ryo_language::Instruments> super::interface::BuildDefinitions
         let count = lexical.class.len();
         model.of_node.resize(count, NO_DEFINITION);
         for at in &lexical.binders {
-            if let Some(found) = definition(lexical, names, tree, *at) {
+            if let Some(found) = self.definition(lexical, names, tree, *at) {
                 let code = DefinitionCode(u32::try_from(model.all.len()).unwrap_or(u32::MAX));
                 if let Some(slot) = model
                     .of_node
-                    .get_mut(usize::from(ModelLexicalService.index_of(*at)))
+                    .get_mut(usize::from(self.lexical.index_of(*at)))
                 {
                     *slot = code;
                 }
