@@ -14,6 +14,8 @@ use crate::outbound::syntax::fixtures::trees::tree_of;
 /// What a row asks.
 #[derive(Clone, Copy)]
 enum Question {
+    /// Codes, meanings and vocabulary use the same selected grammar.
+    Grammar,
     /// Whether the first element of a kind of a source has a child of a kind.
     Child(&'static str, Kind, Kind),
     /// Whether the node after the first token of a kind under the first element of a kind of a source is a type.
@@ -62,6 +64,22 @@ fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
 fn subject(question: Input) -> Result<Value, Failure> {
     let syntax = crate::fixtures::contracts::reader();
     match question {
+        Question::Grammar => {
+            use std::sync::atomic::Ordering;
+            let grammar = crate::fixtures::kinds::GrammarProbe::default();
+            let reader = crate::composition::reader_with_grammar(
+                ryo_language::ElementReadsService,
+                grammar.clone(),
+                crate::fixtures::contract::QuietKit,
+            );
+            let expected = Kind::Node(Node::Fn);
+            let actual = reader.kind_of(reader.kind_bits(expected));
+            let _names = reader.kind_names();
+            assert_eq!(grammar.encoded.load(Ordering::Relaxed), 1);
+            assert_eq!(grammar.decoded.load(Ordering::Relaxed), 1);
+            assert_eq!(grammar.names.load(Ordering::Relaxed), 1);
+            Ok(Answer::Found(actual == expected))
+        }
         Question::Child(source, parent, wanted) => with_tree(source, |tree| {
             Some(Answer::Found(
                 syntax.child(tree, first(tree, parent)?, wanted).is_some(),
@@ -102,6 +120,12 @@ fn subject(question: Input) -> Result<Value, Failure> {
 
 /// The rows of this part's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("codes_kind_lookups_and_vocabulary_use_the_bound_grammar"),
+        word: Word::Succeeds,
+        input: || Question::Grammar,
+        expect: Expect::Value(Answer::Found(true)),
+    },
     Case {
         name: CaseName("a_child_is_found_by_its_kind"),
         word: Word::Succeeds,

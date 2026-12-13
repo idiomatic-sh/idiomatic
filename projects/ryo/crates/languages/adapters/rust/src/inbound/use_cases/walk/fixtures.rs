@@ -50,7 +50,6 @@ where
             hydration: crate::composition::hydration(QuietKit, marks),
             vocabulary: selected.vocabulary,
             files: selected.files,
-
             fields: selected.fields,
             mentions: selected.mentions,
             shapes: selected.shapes,
@@ -125,7 +124,6 @@ where
             hydration: selected.hydration,
             vocabulary: selected.vocabulary,
             files: selected.files,
-
             fields: selected.fields,
             mentions: selected.mentions,
             shapes: selected.shapes,

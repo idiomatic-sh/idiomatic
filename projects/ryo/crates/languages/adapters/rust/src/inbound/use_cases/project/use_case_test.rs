@@ -67,11 +67,12 @@ fn verify_row_readers(input: &PreparedCase) -> Result<(), Failure> {
     use crate::fixtures::contract::QuietKit;
     let rows = crate::composition::cargo_rows(QuietKit, RewrittenNames);
     let project = super::use_case::ProjectContract::new(
-        crate::fixtures::project::project_ports_with_rows(input.held.clone(), rows.clone()),
+        crate::fixtures::project::project_ports_with_rows(input.held.clone(), rows),
         crate::domain::link_state::service::LinkStateService::new(QuietKit),
     );
+    let dispatch = project.readers().clone();
     let linked = ryo_language::LinkedProject::<_, _, super::use_case::RustManifests>::with_readers(
-        project, QuietKit, rows,
+        project, QuietKit, dispatch,
     );
     let mut out = Collect::default();
     let relation = ryo_language::Relation::SourceDependency;
@@ -473,12 +474,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
         verify_project_demands(&prepared)?;
         verify_row_readers(&prepared)?;
     }
-    let contract =
-        ryo_language::LinkedProject::<_, _, super::use_case::RustManifests>::with_readers(
-            use_case(prepared.held),
-            crate::fixtures::contract::QuietKit,
-            crate::cargo_rows(crate::fixtures::contract::QuietKit),
-        );
+    let contract = crate::fixtures::project::registered(prepared.held);
     let listed: Vec<String> = prepared
         .files
         .iter()

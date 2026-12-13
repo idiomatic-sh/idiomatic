@@ -22,6 +22,26 @@ let rust = ryo_rust::linked(Quiet).unwrap_or_else(|err| panic!("fixed names inva
 assert_eq!(rust.name().as_ref(), "rust");
 ```
 
+## Measurement points
+
+The Rust provider records eight additional operations on the kit selected by `linked` or `register`.
+The table uses point suffixes. The complete names include the Rust module path.
+
+| Point | Recorded work |
+| --- | --- |
+| `walk::service::vocabulary` | Assemble the walk vocabulary, including grammar and field names. |
+| `TokenWriterService.numeric` | Write a numeric token's properties, including decoding. |
+| `NumericLiteralsService.decoded` | Decode one numeric spelling inside the writer's span. |
+| `PackagesService.named` | Intern one derived name. A manifest row can require several names. |
+| `DependenciesService.exactness` | Inspect a dependency's version comparators for an exact pin. |
+| `RustTargetsService.crate_name` | Normalize a renamed dependency's crate name for linking. |
+| `PathsService.entries_among` | Enumerate one directory from the supplied inventory. |
+| `LinksService.declared_in` | Extract module declarations from one deserialized file note. |
+
+These operations add recorder calls. Parent spans include child work, so adding their durations would count that work twice.
+The historical `RustLineIndex.line_starts` and `PlatformBatch.resolve` identifiers remain stable for replay.
+Plain field accessors and per-element expansion marks have no new points. Expansion adoption is measured once per segment.
+
 ## Differences from the standard
 
 The standard is rust-analyzer's parser, pinned in `tests/fixtures/standard/` (see its README): the Rust Reference defines no tree, so the

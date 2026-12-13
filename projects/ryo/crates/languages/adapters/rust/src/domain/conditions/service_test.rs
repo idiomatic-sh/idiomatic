@@ -1,6 +1,6 @@
 //! Unit tests for the `conditions` domain service.
 
-use super::interface::{Batch as _, Conditions as _};
+use super::interface::Conditions as _;
 use super::service::ConditionsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 

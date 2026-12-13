@@ -27,12 +27,9 @@ where
 /// The `project` use case over the language's real outbound adapters.
 #[must_use = "builds the concrete Rust project reader for crate unit tests"]
 pub(crate) fn project() -> impl ryo_language::ProjectEngine {
-    let readers = crate::cargo_rows(QuietKit);
-    ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(
-        crate::build_project(QuietKit, readers.clone()),
-        QuietKit,
-        readers,
-    )
+    let project = crate::build_project(QuietKit);
+    let readers = project.readers().clone();
+    ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(project, QuietKit, readers)
 }
 
 /// Bind a syntax reader through the production assembly for scripted trees.

@@ -19,7 +19,7 @@ use ryo_language::{ByteSpan, Missing, NumericLiteralRow, ReportText};
 use ryo_language::{DecodedText, Flag, FloatBits, NameText, Position, Tree};
 use std::borrow::Cow;
 
-/// Pure decoder shared by the syntax adapter and file reader.
+/// Measured numeric decoding shared by the syntax adapter and file reader.
 #[derive(Clone, Debug)]
 pub(crate) struct NumericLiteralsService<Kit> {
     /// Recorder selected by the provider.

@@ -391,6 +391,14 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
 fn probe_worker_kit() -> Result<Value, WalkError> {
     for (relation, point) in [
         (
+            Relation::NumericLiteral,
+            "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::TokenWriterService.numeric",
+        ),
+        (
+            Relation::NumericLiteral,
+            "ryo_rust::domain::numeric_literals::service::NumericLiteralsService.decoded",
+        ),
+        (
             Relation::SourceLocation,
             "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder",
         ),
@@ -414,7 +422,11 @@ fn probe_worker_kit() -> Result<Value, WalkError> {
         };
         let summary = FillProbe::new(&walk_with(kit.clone()), caller.clone()).fill(
             SourcePath::from("sample.rs"),
-            SyntaxSource(b"fn f() {\r\n m!(x + 1);\n }"),
+            if relation == Relation::NumericLiteral {
+                SyntaxSource(b"fn f() { let x = 1.5; }")
+            } else {
+                SyntaxSource(b"fn f() {\r\n m!(x + 1);\n }")
+            },
             relation,
             Demand::Exists,
         )?;

@@ -3,7 +3,7 @@
 //! `ProjectPorts`, spreads parallel note analysis on the caller's worker pool, and answers every
 //! manifest relation of ryo's catalog.
 
-use crate::domain::conditions::interface::Batch as _;
+use crate::domain::conditions::interface::Conditions as _;
 use crate::domain::language::constants::COUNT_JOBS;
 use crate::domain::link_state::interface::LinkState;
 use crate::domain::links::collections::links::{
@@ -89,7 +89,7 @@ pub(crate) trait ProjectPorts: Send + Sync {
     /// Repository path semantics.
     fn paths(&self) -> &Self::Paths;
     /// Cargo platform batches.
-    type Platforms: crate::domain::conditions::interface::Batch + Send + Sync;
+    type Platforms: crate::domain::conditions::interface::Conditions + Send + Sync;
     /// Cargo platform batches.
     fn platforms(&self) -> &Self::Platforms;
     /// Project receipt construction.
@@ -165,6 +165,11 @@ impl<E: ProjectPorts, L: LinkState> ProjectContract<E, L> {
     #[must_use = "discarding the returned value drops computed data"]
     pub(crate) const fn new(env: E, listing: L) -> Self {
         Self { env, listing }
+    }
+
+    /// Borrow the resolution policies for the manifest dispatcher at registration.
+    pub(crate) fn readers(&self) -> &E::Rows {
+        self.env.readers()
     }
 
     /// Runs `each` over `items` on the scheduler's worker pool, recording `rust.project.spread`.
@@ -493,6 +498,8 @@ fn dedup_consulted(reads: Vec<ConsultedRead>) -> Vec<ProjectDependency> {
 
 impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
     type Derived = Linked;
+    // The shared interface also supports projects that use the caller's kit directly.
+    // Rust selects a complete, instrumented worker once through ProjectPorts.
     type Worker<Kit: Instruments> = E::Rows;
     type PerFile = NoPerFileProject;
 

@@ -91,40 +91,50 @@ impl<I: Instruments> Shapes for ShapeWorker<I> {
     }
 }
 
-/// Operations bound to the Rust manifest plan.
-#[derive(Clone, Debug)]
-pub(crate) struct CargoRows<I, S = ryo_language::SymbolTableService> {
-    /// Link identifiers.
-    links: LinksService<I>,
-    /// Diagnostic policy and derived names.
-    packages: PackagesService<I, S>,
-    /// Cargo requirement and checkout formatting.
-    dependencies: domain::dependencies::service::DependenciesService<I>,
-}
-
-impl<I: Instruments, S: domain::packages::interface::DerivedNames + Send + Sync + 'static>
-    domain::links::interface::RowReaders for CargoRows<I, S>
-{
-    fn links(&self) -> &impl domain::links::interface::Links {
-        &self.links
-    }
-    fn packages(&self) -> &impl domain::packages::interface::Packages {
-        &self.packages
-    }
-    fn dependencies(&self) -> &impl domain::dependencies::interface::Dependencies {
-        &self.dependencies
-    }
-}
-
 /// Use the same link policy for resolution and for the emitted rows.
-pub(crate) fn cargo_rows<I, S>(kit: I, names: S) -> CargoRows<I, S>
+pub(crate) fn cargo_rows<I, S>(
+    kit: I,
+    names: S,
+) -> <LinksService<I> as domain::links::interface::Links>::Readers<
+    PackagesService<I, S>,
+    domain::dependencies::service::DependenciesService<I>,
+>
 where
     I: Instruments,
-    S: domain::packages::interface::DerivedNames,
+    S: domain::packages::interface::DerivedNames + Send + Sync + 'static,
 {
-    CargoRows {
+    domain::links::types::RowParts {
         links: LinksService::new(kit.clone()),
         packages: PackagesService::new(kit.clone(), names),
         dependencies: domain::dependencies::service::DependenciesService::new(kit),
     }
+}
+
+/// Use the same grammar for element codes, interpretations and vocabulary.
+pub(crate) fn reader_with_grammar<I, E, G>(
+    elements: E,
+    grammar: G,
+    kit: I,
+) -> crate::RustReader<I, E, G>
+where
+    I: Instruments,
+    E: ryo_language::ElementReads + Clone,
+    G: domain::syntax::interface::Syntax,
+{
+    let tokens = ryo_language::author::concepts::element_reads::service::FirstTokenService::new(
+        elements.clone(),
+        kit.clone(),
+    );
+    crate::RustReader::new(
+        elements,
+        ryo_language::NamesService,
+        ryo_language::SymbolTableService,
+        ryo_language::CellsService,
+        kit.clone(),
+        domain::rust_syntax::types::SyntaxReaders {
+            tokens,
+            grammar,
+            model: domain::model::service::ModelService::new(kit.clone(), shape_worker(kit)),
+        },
+    )
 }

@@ -79,12 +79,13 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
+    let grammar = crate::fixtures::kinds::GrammarProbe::default();
     let swapped = super::service::RustShapesService::new(
         ryo_language::ElementReadsService,
         RewrittenText(&count),
         ryo_language::SymbolTableService,
         crate::composition::shape_worker(QuietKit),
-        crate::domain::syntax::service::SyntaxService::new(QuietKit),
+        grammar.clone(),
         QuietKit,
     );
     assert!(
@@ -92,6 +93,7 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
             .prepare(&tree, &ReadIndexes::default(), &mut symbols)
             .is_some()
     );
+    assert!(grammar.decoded.load(Ordering::Relaxed) > 0);
     assert!(count.load(Ordering::Relaxed) > 0);
     "selected"
 }

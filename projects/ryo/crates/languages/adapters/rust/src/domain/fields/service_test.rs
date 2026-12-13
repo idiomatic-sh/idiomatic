@@ -50,14 +50,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 file: FileId::from(0_u32),
             };
             let labels = LabelsService::new(QuietKit);
-            let fields = FieldsService::new(
-                labels.clone(),
-                crate::domain::syntax::service::SyntaxService::new(QuietKit),
-                QuietKit,
-            );
+            let grammar = crate::fixtures::kinds::GrammarProbe::default();
+            let fields = FieldsService::new(labels.clone(), grammar.clone(), QuietKit);
             let has_name = ElementReadsService
                 .positions(&elements)
                 .any(|pos| fields.field_of(&tree, pos) == Field::Name);
+            assert!(grammar.decoded.load(std::sync::atomic::Ordering::Relaxed) > 0);
             let label = <&str>::from(labels.field_name(Field::Name));
             let status = if has_name { "found" } else { "missing" };
             Box::leak(format!("{label},{status}").into_boxed_str())

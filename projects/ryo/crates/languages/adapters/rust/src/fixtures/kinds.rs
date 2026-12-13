@@ -28,3 +28,37 @@ pub(crate) const fn sample(kind: Kind) -> Sample {
         Kind::Extra(extra) => extra::sample(extra),
     }
 }
+
+/// Record grammar operations independently of the provider's normal decoder.
+#[derive(Clone, Default)]
+pub(crate) struct GrammarProbe {
+    /// Conversions from kinds to file-tree codes.
+    pub(crate) encoded: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Conversions from codes to kinds.
+    pub(crate) decoded: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// Complete vocabulary requests.
+    pub(crate) names: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl crate::domain::syntax::interface::Syntax for GrammarProbe {
+    fn bits(&self, kind: Kind) -> ryo_language::KindBits {
+        let _previous = self
+            .encoded
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        kind_bits(kind)
+    }
+
+    fn kind(&self, bits: ryo_language::KindBits) -> Kind {
+        let _previous = self
+            .decoded
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::domain::syntax::service::kind_of(bits)
+    }
+
+    fn names(&self) -> ryo_language::WalkKinds {
+        let _previous = self
+            .names
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        crate::domain::syntax::service::kind_names(&super::contract::QuietKit)
+    }
+}

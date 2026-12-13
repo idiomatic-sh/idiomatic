@@ -18,6 +18,12 @@ use ryo_language::FilePath;
 
 /// Operations provided by the `links` domain concept.
 pub(crate) trait Links {
+    /// Bind this link policy to the package and dependency readers used in projections.
+    type Readers<
+        P: crate::domain::packages::interface::Packages + Send + Sync + 'static,
+        D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
+    >: RowReaders;
+
     /// The merger bound to the collaborators chosen for this provider.
     type Merger<
         I: ryo_language::Instruments,

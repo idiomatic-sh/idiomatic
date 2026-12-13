@@ -365,6 +365,17 @@ fn externs() -> Value {
 /// Use a recognizable spelling for the default dependency condition.
 struct AlternateConditions;
 impl crate::domain::conditions::interface::Conditions for AlternateConditions {
+    fn resolve(
+        &self,
+        _pending: &mut crate::domain::paths::types::Asked<
+            Platform,
+            crate::domain::conditions::types::PlatformCondition,
+        >,
+        _show: impl FnMut(&Platform) -> crate::domain::conditions::types::PlatformCondition,
+    ) {
+        panic!("declaration reading cannot resolve pending platform requests")
+    }
+
     fn unconditional(&self) -> crate::domain::conditions::types::PlatformCondition {
         crate::domain::conditions::types::PlatformCondition("selected".into())
     }

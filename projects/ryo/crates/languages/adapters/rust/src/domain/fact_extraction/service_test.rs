@@ -88,13 +88,16 @@ fn module_path_uses_the_injected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
+    let grammar = crate::fixtures::kinds::GrammarProbe::default();
     let swapped = super::service::FactExtractionService::new(
         ryo_language::ElementReadsService,
         RewrittenText(&count),
-        crate::domain::syntax::service::SyntaxService::new(QuietKit),
+        grammar.clone(),
         QuietKit,
     );
     let note = swapped.note_of(&tree);
+    assert!(grammar.decoded.load(Ordering::Relaxed) > 0);
+    assert!(grammar.encoded.load(Ordering::Relaxed) > 0);
     assert_eq!(count.load(Ordering::Relaxed), 1);
     assert_eq!(
         note.declared

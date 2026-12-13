@@ -110,6 +110,8 @@ const SOFT_CAP_TOKEN_BITS: usize = 1_024;
 /// Maximum hydrate stack capacity retained in `RustScratch` across files.
 const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
 
+// Only plain buffers are reset here. WalkUseCase clears tables, symbols and
+// indexes with its bound services before this capacity pass.
 impl WalkScratch for RustScratch {
     fn reset_after_file(&mut self) {
         if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
@@ -420,13 +422,12 @@ where
 {
     /// Writes lazy semantic elements.
     pub(crate) builders: B,
-    /// Attaches macro origins to replayed elements.
+    /// Builds lazy tables and selects separate segment adoption and element marking.
     pub(crate) hydration: X,
-    /// Publishes grammar field names in field-code order.
+    /// Assembles the walk vocabulary from the selected grammar and field labels.
     pub(crate) vocabulary: R,
     /// Splits the file for relation and note readers.
     pub(crate) files: V,
-
     /// Reads named mentions from macro token trees.
     pub(crate) mentions: M,
     /// Prepares the structural index on demand.

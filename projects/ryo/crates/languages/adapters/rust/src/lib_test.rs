@@ -20,15 +20,128 @@ impl<I: Instruments> LanguageRegistration<I> for CaptureRegistrar {
         name: LanguageName,
         _build: LanguageBuild,
         _walk: NumberedWalk<W, I, D>,
-        _project: P,
+        project: P,
     ) -> Self::Registered
     where
         W: WalkUseCase<Instruments = I>,
         D: ryo_language::Dictionaries<Instruments = I>,
         P: ProjectEngine + 'static,
     {
+        verify_manifest_routes(&project);
         name
     }
+}
+
+/// Exercise the same supplied workspace through both public registration paths.
+/// A renamed dependency requests crate-name normalization during source linking.
+fn verify_manifest_routes<P>(project: &P)
+where
+    P: ProjectEngine + ?Sized,
+{
+    use crate::fixtures::{
+        contract::Collect,
+        project::{linked as linked_files, manifest, with_request},
+    };
+    use ryo_language::{Relation, Repository, Symbols};
+    let manifests = [
+        manifest("Cargo.toml", "[workspace]\nmembers = ['a', 'b']"),
+        manifest(
+            "a/Cargo.toml",
+            "[package]\nname = 'a'\n[dependencies]\nrenamed-b = { package = 'b', path = '../b' }",
+        ),
+        manifest("b/Cargo.toml", "[package]\nname = 'b'"),
+    ];
+    let (mut notes, mut files) = linked_files();
+    files.push(ryo_language::FilePath::from("b/src/lib.rs".to_owned()));
+    notes.push(ryo_language::Bytes::default());
+    let wanted = [
+        Relation::PackageDependency,
+        Relation::WorkspaceMember,
+        Relation::FilePackage,
+        Relation::SourceDependency,
+        Relation::AnalyzedSource,
+    ];
+    let mut out = Collect::default();
+    let workspace = with_request(
+        &manifests,
+        &notes,
+        &files,
+        Relation::PackageDependency,
+        |request| {
+            let given = ryo_language::ProjectRequest {
+                repository: Repository::Given,
+                wanted: &wanted,
+                ..*request
+            };
+            project.project(&given, &mut Symbols::default(), &mut out)
+        },
+    )
+    .expect("read the supplied workspace");
+    assert_eq!(workspace.refused.len(), 0);
+    for (relation, count) in wanted.into_iter().zip([1, 2, 7, 1, 3]) {
+        assert_eq!(
+            out.by_relation.get(&relation).map(Vec::len),
+            Some(count),
+            "{relation:?}"
+        );
+    }
+    let broken = [manifest("Cargo.toml", "[package\nbroken")];
+    let mut diagnostics = Collect::default();
+    let refused = with_request(
+        &broken,
+        &notes[..1],
+        &files[..1],
+        Relation::ManifestDiagnostic,
+        |request| {
+            let given = ryo_language::ProjectRequest {
+                repository: Repository::Given,
+                ..*request
+            };
+            project.project(&given, &mut Symbols::default(), &mut diagnostics)
+        },
+    )
+    .expect("report the malformed manifest");
+    assert_eq!(refused.refused.len(), 1);
+    assert_eq!(
+        diagnostics
+            .by_relation
+            .get(&Relation::ManifestDiagnostic)
+            .map(Vec::len),
+        Some(1)
+    );
+}
+
+/// Check that each newly observed project operation runs on the provider's recorder.
+fn registered_points() -> Result<(), FixedNamesError> {
+    use crate::inbound::use_cases::walk::fixtures::CountingKit;
+    use std::sync::atomic::Ordering;
+    for point in [
+        "ryo_rust::inbound::use_cases::walk::service::vocabulary",
+        "ryo_rust::domain::dependencies::service::DependenciesService.exactness",
+        "ryo_rust::domain::links::service::LinksService.declared_in",
+        "ryo_rust::domain::packages::service::PackagesService.named",
+        "ryo_rust::domain::paths::service::PathsService.entries_among",
+        "ryo_rust::domain::rust_targets::service::RustTargetsService.crate_name",
+    ] {
+        let kit = CountingKit {
+            point: Some(point.into()),
+            ..CountingKit::default()
+        };
+        let name = register(
+            kit.clone(),
+            ryo_language::DictionaryFactory::new(kit.clone()),
+            &mut CaptureRegistrar,
+        )?;
+        assert_eq!(name.as_ref(), "rust");
+        let entries = kit.enters.load(Ordering::Relaxed);
+        assert!(entries > 0, "missing {point}");
+        assert_eq!(
+            kit.leaves.load(Ordering::Relaxed),
+            entries,
+            "unbalanced {point}"
+        );
+    }
+    Ok(())
 }
 
 /// Scenarios exercising the crate's public boundary.
@@ -79,6 +192,7 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
     match scenario {
         Scenario::Linked => {
             let connection = linked(QuietKit)?;
+            verify_manifest_routes(connection.project());
             Ok(if connection.name().as_ref() == "rust" {
                 "rust"
             } else {
@@ -86,17 +200,8 @@ fn subject(scenario: Scenario) -> Result<&'static str, FixedNamesError> {
             })
         }
         Scenario::Registered => {
-            let mut registrar = CaptureRegistrar;
-            let name = register(
-                QuietKit,
-                ryo_language::DictionaryFactory::new(QuietKit),
-                &mut registrar,
-            )?;
-            Ok(if name.as_ref() == "rust" {
-                "rust"
-            } else {
-                "other"
-            })
+            registered_points()?;
+            Ok("rust")
         }
         Scenario::Points => {
             let exact = <&str>::from(PointName::from(RustPoint::WalkSyntax)) == "rust.walk.syntax"

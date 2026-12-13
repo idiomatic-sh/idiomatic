@@ -10,6 +10,9 @@ use crate::domain::workspaces::types::Looking;
 
 /// Operations provided by the `packages` domain concept.
 pub(crate) trait Packages {
+    /// Name policy shared by all generated package fields.
+    fn symbols(&self) -> &impl DerivedNames;
+
     /// The reader bound to the collaborators chosen for this provider.
     type Reader<
         I: ryo_language::Instruments,

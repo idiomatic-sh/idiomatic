@@ -620,7 +620,6 @@ impl<I: ryo_language::Instruments, L: Labels, G: Syntax> ClassifyFields for Fiel
             self.field_bits(self.field_of(
                 &WrittenFieldTree {
                     tree: table,
-
                     token_bits,
                 },
                 at,

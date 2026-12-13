@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
+use super::interface::DerivedNames as _;
 use super::types::{
     Analysis, Cause, Diagnosed, PackageReader, PackageRefusal, Packages, Stage,
     WorkspacePackageMembership,
@@ -117,6 +118,9 @@ impl<K: ryo_language::Instruments, S: super::interface::DerivedNames> super::int
         T: crate::domain::rust_targets::interface::DiscoverTargets,
         D: crate::domain::dependencies::interface::ReadDeclarations,
     > = PackageReader<I, P, W, T, D>;
+    fn symbols(&self) -> &impl super::interface::DerivedNames {
+        &self.symbols
+    }
     fn named(
         &self,
         symbols: &mut ryo_language::Symbols,
@@ -128,7 +132,7 @@ impl<K: ryo_language::Instruments, S: super::interface::DerivedNames> super::int
                 stringify!(::),
                 stringify!(PackagesService.named)
             )),
-            || self.symbols.intern_name(symbols, text),
+            || self.symbols().intern_name(symbols, text),
         )
     }
 

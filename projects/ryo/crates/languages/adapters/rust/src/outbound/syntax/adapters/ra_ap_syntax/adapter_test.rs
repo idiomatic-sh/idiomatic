@@ -387,12 +387,13 @@ fn selected_decoder() -> Value {
     use ryo_language::{Decoded as _, DecodedService, DecodedText};
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = AtomicUsize::new(0);
+    let grammar = crate::fixtures::kinds::GrammarProbe::default();
     let adapter = crate::outbound::syntax::factory::ra_ap_syntax(
         OpaqueMacros(&OPAQUE_MACROS),
         QuietKit,
         crate::domain::numeric_literals::service::NumericLiteralsService::new(QuietKit),
         RewrittenText(&calls),
-        crate::domain::syntax::service::SyntaxService::new(QuietKit),
+        grammar.clone(),
     );
     let source = b"fn run() { let x = 1.5; m!(inner!(2.5)); stringify!(3.5); }";
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
@@ -423,6 +424,7 @@ fn selected_decoder() -> Value {
         })
         .collect();
     assert_eq!(values, ["42.5", "42.5"]);
+    assert!(grammar.encoded.load(Ordering::Relaxed) > 0);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     "selected"
 }

@@ -205,6 +205,10 @@ impl<Kit: ryo_language::Instruments> LinksService<Kit> {
 }
 
 impl<Kit: ryo_language::Instruments> super::interface::Links for LinksService<Kit> {
+    type Readers<
+        P: crate::domain::packages::interface::Packages + Send + Sync + 'static,
+        D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
+    > = super::types::RowParts<Self, P, D>;
     type Merger<
         I: ryo_language::Instruments,
         N: FactNotes,
@@ -492,4 +496,21 @@ fn external_library<'a>(
             .is_some_and(|roots| roots.contains(&library.root))
     })?;
     Some(tree)
+}
+
+impl<L, P, D> super::interface::RowReaders for super::types::RowParts<L, P, D>
+where
+    L: super::interface::Links + Send + Sync + 'static,
+    P: crate::domain::packages::interface::Packages + Send + Sync + 'static,
+    D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
+{
+    fn links(&self) -> &impl super::interface::Links {
+        &self.links
+    }
+    fn packages(&self) -> &impl crate::domain::packages::interface::Packages {
+        &self.packages
+    }
+    fn dependencies(&self) -> &impl crate::domain::dependencies::interface::Dependencies {
+        &self.dependencies
+    }
 }

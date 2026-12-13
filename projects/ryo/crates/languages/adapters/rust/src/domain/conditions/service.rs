@@ -24,9 +24,7 @@ impl<Kit: ryo_language::Instruments, P: Paths> Conditions for ConditionsService<
     fn unconditional(&self) -> PlatformCondition {
         PlatformCondition::default()
     }
-}
 
-impl<I: ryo_language::Instruments, P: Paths> super::interface::Batch for ConditionsService<I, P> {
     fn resolve(
         &self,
         pending: &mut crate::domain::paths::types::Asked<

@@ -6,10 +6,7 @@ use super::types::PlatformCondition;
 pub(crate) trait Conditions {
     /// Returns the empty platform condition used for unconditional dependencies.
     fn unconditional(&self) -> PlatformCondition;
-}
 
-/// Resolve the new platforms discovered in one project pass.
-pub(crate) trait Batch {
     /// Resolve the outstanding platform conditions, retaining earlier answers.
     fn resolve(
         &self,

@@ -6,7 +6,7 @@ pub(crate) mod outbound;
 
 mod composition;
 mod domain;
-use crate::composition::{CargoRows, HydrationWorker, ShapeWorker};
+use crate::composition::{HydrationWorker, ShapeWorker};
 mod types;
 
 pub use types::RustPoint;
@@ -55,37 +55,27 @@ use ryo_language::{
 };
 
 /// One traversal supplies file iteration, syntax queries and measured token lookups.
-type RustReader<I, E> = domain::rust_syntax::service::RustSyntaxService<
-    E,
-    ryo_language::NamesService,
-    ryo_language::SymbolTableService,
-    ryo_language::CellsService,
-    I,
-    FirstTokenService<E, I>,
-    domain::syntax::service::SyntaxService<I>,
-    domain::model::service::ModelService<I, ShapeWorker<I>>,
->;
+type RustReader<I, E, G = domain::syntax::service::SyntaxService<I>> =
+    domain::rust_syntax::service::RustSyntaxService<
+        E,
+        ryo_language::NamesService,
+        ryo_language::SymbolTableService,
+        ryo_language::CellsService,
+        I,
+        FirstTokenService<E, I>,
+        G,
+        domain::model::service::ModelService<I, ShapeWorker<I>>,
+    >;
 /// Bind every operation on the syntax tree to the same selected traversal.
 fn rust_reader<I, E>(elements: E, kit: I) -> RustReader<I, E>
 where
     I: Instruments,
     E: ryo_language::ElementReads + Clone,
 {
-    let tokens = FirstTokenService::new(elements.clone(), kit.clone());
-    RustReader::new(
+    composition::reader_with_grammar(
         elements,
-        ryo_language::NamesService,
-        ryo_language::SymbolTableService,
-        ryo_language::CellsService,
-        kit.clone(),
-        domain::rust_syntax::types::SyntaxReaders {
-            tokens,
-            grammar: domain::syntax::service::SyntaxService::new(kit.clone()),
-            model: domain::model::service::ModelService::new(
-                kit.clone(),
-                composition::shape_worker(kit),
-            ),
-        },
+        domain::syntax::service::SyntaxService::new(kit.clone()),
+        kit,
     )
 }
 
@@ -339,6 +329,13 @@ where
     )
 }
 
+/// The Rust manifest projections combine link, package and dependency operations.
+type CargoRows<I> = domain::links::types::RowParts<
+    LinksService<I>,
+    PackagesService<I, ryo_language::SymbolTableService>,
+    domain::dependencies::service::DependenciesService<I>,
+>;
+
 /// Supply source-independent symbol interning for generated Cargo rows.
 fn cargo_rows<I>(kit: I) -> CargoRows<I>
 where
@@ -512,7 +509,6 @@ where
     package_reader: CargoReader<I>,
     /// Repository path semantics.
     paths: PathsService<I>,
-
     /// Cargo platform batches.
     platforms: CargoPlatforms<I>,
     /// Project receipt construction.
@@ -689,7 +685,6 @@ where
 /// Builds the concrete Rust project reader wired with its outbound adapters and measuring kit.
 fn build_project<I>(
     instruments: I,
-    readers: CargoRows<I>,
 ) -> ProjectContract<
     impl ProjectPorts<Rows = CargoRows<I>>,
     impl domain::link_state::interface::LinkState,
@@ -701,11 +696,10 @@ where
     ProjectContract::new(
         RustProjectPorts {
             manifest_roles: cargo_manifests(instruments.clone()),
-            readers,
+            readers: cargo_rows(instruments.clone()),
             indexer: package_index(instruments.clone()),
             selector: CargoSelection::new(instruments.clone()),
             paths: PathsService::new(instruments.clone()),
-
             platforms: platform_batch(instruments.clone()),
             context: ProjectContextService,
             package_reader: package_reader(instruments.clone()),
@@ -731,8 +725,8 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone());
-    let readers = cargo_rows(instruments.clone());
-    let project = build_project(instruments.clone(), readers.clone());
+    let project = build_project(instruments.clone());
+    let readers = project.readers().clone();
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -759,8 +753,8 @@ where
     R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone());
-    let readers = cargo_rows(instruments.clone());
-    let project = build_project(instruments.clone(), readers.clone());
+    let project = build_project(instruments.clone());
+    let readers = project.readers().clone();
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,

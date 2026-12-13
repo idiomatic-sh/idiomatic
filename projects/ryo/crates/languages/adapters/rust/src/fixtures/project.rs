@@ -47,7 +47,6 @@ pub(crate) struct FakeProjectPorts<M, P, C, N, R> {
     package_reader: crate::CargoReader<QuietKit>,
     /// Repository path semantics.
     paths: PathsService<QuietKit>,
-
     /// Cargo platform batches.
     platforms: crate::CargoPlatforms<QuietKit>,
     /// Project receipt construction.
@@ -409,6 +408,16 @@ pub(crate) fn use_case(
     )
 }
 
+/// Register the real manifest plan with the readers selected for this fixture.
+pub(crate) fn registered(
+    held: Vec<(&'static str, &'static str)>,
+) -> impl ryo_language::ProjectEngine {
+    use crate::inbound::use_cases::project::use_case::RustManifests;
+    let project = use_case(held);
+    let readers = project.readers().clone();
+    ryo_language::LinkedProject::<_, _, RustManifests>::with_readers(project, QuietKit, readers)
+}
+
 /// Supply the same repository and selected domain workers to alternative numbering policies.
 pub(crate) fn project_ports(
     held: Vec<(&'static str, &'static str)>,
@@ -576,21 +585,32 @@ where
         .iter()
         .map(|(path, text)| manifest(path, text))
         .collect();
-    let project = use_case(held);
     let relation = Item::Relation::relation();
     with_request(&manifests, &notes, &files, relation, |request| {
-        let resolved = project.resolve(request)?;
         let mut symbols = ryo_language::Symbols::default();
         let mut out = super::contract::Collect::default();
-        (Item::READER.read)(
-            &crate::cargo_rows(QuietKit),
-            &ryo_language::ManifestInput {
-                request,
-                derived: &resolved.derived,
-            },
-            &mut symbols,
-            &mut out,
-        );
+        // The original inventory exercises this item directly. Shifted file IDs
+        // exercise the registered manifest plan against the same expectations.
+        let unlisted = match inventory {
+            Inventory::Original => {
+                let project = use_case(held);
+                let resolved = project.resolve(request)?;
+                (Item::READER.read)(
+                    project.readers(),
+                    &ryo_language::ManifestInput {
+                        request,
+                        derived: &resolved.derived,
+                    },
+                    &mut symbols,
+                    &mut out,
+                );
+                resolved.unlisted
+            }
+            Inventory::WithUnrelatedFile => {
+                super::contract::read_project(&registered(held), request, &mut symbols, &mut out)?
+                    .unlisted
+            }
+        };
         // The aggregate formatter deduplicates causes. Inspect raw reports before formatting.
         if matches!(case, RepositoryCase::Broken) {
             assert_eq!(out.partials_at, []);
@@ -608,7 +628,7 @@ where
         }
         let paths: Vec<_> = files
             .iter()
-            .chain(&resolved.unlisted)
+            .chain(&unlisted)
             .map(AsRef::<str>::as_ref)
             .collect();
         Ok(Wrote {

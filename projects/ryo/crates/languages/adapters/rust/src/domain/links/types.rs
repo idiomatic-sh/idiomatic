@@ -149,3 +149,16 @@ pub(crate) struct LinkMerger<I, N, P, D, X, M> {
     /// Measuring kit selected by the provider root.
     pub(crate) instruments: I,
 }
+
+/// Operations bound to the Rust manifest plan.
+/// Dispatch owns a clone of the resolution policies. Each policy holds the same
+/// worker kit handle and immutable rules, with no per-request state to copy.
+#[derive(Clone, Debug)]
+pub(crate) struct RowParts<L, P, D> {
+    /// Link identifiers.
+    pub(crate) links: L,
+    /// Diagnostic policy and derived names.
+    pub(crate) packages: P,
+    /// Cargo requirement and checkout formatting.
+    pub(crate) dependencies: D,
+}
