@@ -1,5 +1,5 @@
 //! Linear links over the completed native token prefix, never a second lexer.
-//! Historical writer and scanner point identifiers are fixed for replay compatibility.
+//! Historical scanner point identifiers are fixed for replay compatibility.
 use super::constants;
 use super::interface::TokenLinks;
 use super::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};

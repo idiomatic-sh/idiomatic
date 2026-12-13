@@ -1,5 +1,5 @@
 //! Reconstruct preserved logical string carriers and cache only syntactic outcomes.
-//! Historical writer and scanner point identifiers are fixed for replay compatibility.
+//! Historical writer point identifiers are fixed for replay compatibility.
 use super::constants;
 use super::interface::LiteralExpressionParsing;
 use super::types::{LiteralAnswer, LiteralParseOutcome};

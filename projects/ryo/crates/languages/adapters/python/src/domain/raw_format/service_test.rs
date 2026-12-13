@@ -49,5 +49,32 @@ fn subject(token: Input) -> &'static str {
 
 #[test]
 fn succeeds() {
+    shared_format();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A raw-format reader lends one vocabulary to successive segment and field projections.
+fn shared_format() {
+    use crate::domain::format_syntax::interface::FormatSyntax as _;
+    use crate::domain::format_syntax::types::{FormatFlags, FormatProperty};
+    use crate::domain::model_names::service::ModelNamesService;
+    use crate::fixtures::contract::QuietKit;
+    let grammar = super::service::RawFormatService::new(
+        crate::domain::node::service::NodeService,
+        ModelNamesService,
+        crate::composition::format_syntax(ModelNamesService, QuietKit),
+        QuietKit,
+    );
+    let format = grammar.format();
+    assert!(core::ptr::eq(format, grammar.format()));
+    assert_eq!(
+        format
+            .flag_text(FormatFlags {
+                alternate_form: FormatProperty::Present,
+                sign: FormatProperty::Present,
+                ..FormatFlags::default()
+            })
+            .0,
+        "#+"
+    );
 }

@@ -67,7 +67,6 @@ impl<N, I: Instruments, M, J> PythonWalkFile<'_, N, I, M, J> {
             builder: self.builder,
             nodes: self.nodes,
             children: self.children,
-
             unresolved: self.unresolved,
             lexical: self.lexical,
             shape_rows: self.shape_rows,
@@ -77,13 +76,11 @@ impl<N, I: Instruments, M, J> PythonWalkFile<'_, N, I, M, J> {
             identifiers: self.identifiers,
             numbers: self.numbers,
             literals: self.literals,
-
             evaluations: self.evaluations,
             terminals: self.terminals,
             shapes: self.shapes,
             keys: self.keys,
             types: self.types,
-
             syntax: SyntaxFile {
                 table: self.table,
                 nodes: index.nodes.get(..own).unwrap_or_default(),

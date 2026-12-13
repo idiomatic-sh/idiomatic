@@ -1,5 +1,5 @@
 //! Grammar vocabulary and whole-file projection of decoded percent-format outcomes.
-//! Historical writer and scanner point identifiers are fixed for replay compatibility.
+//! Historical writer point identifiers are fixed for replay compatibility.
 use super::constants::INCOMPLETE;
 use super::constants::{
     DECODED_PERCENT_STRING, DOT_QUANTITY, FIXED_QUANTITY, INCOMPLETE_FORMAT, MAPPING, NO_CHARACTER,

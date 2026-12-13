@@ -491,7 +491,6 @@ where
                     indexer: &self.ports.indexer,
                     nodes: &self.ports.nodes,
                     children: &self.ports.children,
-
                     unresolved: &self.ports.unresolved,
                     lexical: &self.ports.lexical,
                     shape_rows: &self.ports.shape_rows,
@@ -501,13 +500,11 @@ where
                     identifiers: &self.ports.identifiers,
                     numbers: &self.ports.numbers,
                     literals: &self.ports.literals,
-
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,
                     shapes: &self.ports.shapes,
                     keys: &self.ports.keys,
                     types: &self.ports.types,
-
                     indentation: &self.ports.indentation,
                     notes: &self.ports.notes,
                 };

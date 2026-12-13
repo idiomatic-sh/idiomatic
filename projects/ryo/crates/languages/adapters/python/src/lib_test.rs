@@ -212,6 +212,10 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
             "ryo_python::domain::node_categories::service::NodeCategoriesService.category",
         ),
         (
+            Relation::SourceLocation,
+            "ryo_python::inbound::use_cases::walk::readers::source_location::composition::SourceLocationItem.fill",
+        ),
+        (
             Relation::TokenLink,
             "ryo_python::domain::token_links::service::TokenScanner.scan",
         ),

@@ -77,6 +77,7 @@ fn subject((future, version): Input) -> Value {
 
 #[test]
 fn succeeds() {
+    module_flag_metadata();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     run(CHECKS, Word::Succeeds, |check| {
         check();
@@ -135,3 +136,40 @@ const CHECKS: &[Case<fn(), (), ()>] = &[Case {
     input: || selected_fields_determine_which_subtree_is_evaluated,
     expect: Expect::Value(()),
 }];
+
+/// Unknown module metadata must never be treated as an explicit negative.
+fn module_flag_metadata() {
+    use crate::domain::nodes::types::Node;
+    use crate::domain::syntax::{
+        constants::MODULE_FUTURE_ANNOTATIONS,
+        service::{kind_bits, kinds},
+        types::Kind,
+    };
+    use crate::fixtures::contract::QuietKit;
+    use ryo_language::{Count, FieldCode, FileTrees as _, NameText, Offset, TreeWrite as _};
+    let reader =
+        AnnotationEvaluationService::new(crate::domain::node::service::NodeService, QuietKit);
+    for (property, expected) in [
+        (None, None),
+        (Some("mistyped"), None),
+        (Some("enabled"), Some(Flag::Raised)),
+        (Some("disabled"), Some(Flag::Lowered)),
+    ] {
+        let mut table = ryo_language::FileTreeFactory::new(QuietKit).empty();
+        let mut tree = ryo_language::writer(&mut table, Count::from(kinds().count()));
+        tree.enter_node(
+            kind_bits(Kind::Node(Node::Module)),
+            FieldCode::from(0_u16),
+            Offset::from(0_u32),
+        );
+        if let Some(value) = property {
+            tree.node_property(MODULE_FUTURE_ANNOTATIONS, NameText::from(value));
+        }
+        tree.leave_node(Offset::from(0_u32));
+        assert_eq!(
+            reader.future_annotations(ryo_language::finished(&mut tree)),
+            expected,
+            "{property:?}"
+        );
+    }
+}

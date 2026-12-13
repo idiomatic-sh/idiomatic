@@ -10,8 +10,8 @@ pub mod settings;
 mod types;
 
 use composition::{
-    ProviderWalk, format_syntax, indent_region, layout_facts, literal_expression_parsing,
-    semantic_syntax,
+    format_syntax, indent_region, layout_facts, literal_expression_parsing, name_facts,
+    semantic_syntax, standard,
 };
 use domain::annotation_evaluation::service::AnnotationEvaluationService;
 use domain::binding_facts::interface::BindingFacts;
@@ -356,21 +356,46 @@ where
     ExpressionTypesService::new(NodeService, ModelNamesService, instruments)
 }
 
-/// Bind name facts to the provider kit.
-fn name_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::NameFacts
-where
-    I: Instruments,
-{
-    NameFactsService::new(NodeService, instruments)
-}
+/// Concrete worker graph selected for Python at the provider root.
+type ProviderWalk<I, S, N, B, F, L, R, A, W> = PythonWalk<
+    WalkPorts<
+        S,
+        N,
+        I,
+        B,
+        F,
+        L,
+        <PythonSemantics as SemanticProvider<I>>::Builder,
+        ryo_language::FillService<I, ryo_language::CatalogService, R>,
+        A,
+        domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>,
+        Percent<I, W>,
+        domain::literal_expression_parsing::service::LiteralExpressionParsingService<
+            I,
+            NodeService,
+            W,
+        >,
+        W,
+        Indentation<I, W>,
+    >,
+>;
+/// Token traversal and row projection for the selected vocabulary.
+type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
+    I,
+    NodeService,
+    domain::token_links::service::TokenLinksService<I, NodeService, W>,
+>;
 
-/// Bind standard library to the provider kit.
-fn standard<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::StandardLibrary
-where
-    I: Instruments,
-{
-    StandardLibraryService::new(NodeService, name_facts(instruments.clone()), instruments)
-}
+/// Named indentation projection over the same physical layout policy.
+type Indentation<I, W> = domain::indent_region::service::IndentRegionService<
+    I,
+    Layout<I, W>,
+    NodeService,
+    ryo_language::CellsService,
+>;
+
+/// The selected percent-format projection.
+type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
 
 /// Bind the syntax worker and its semantic passes for both entry points.
 fn build_walk<I, W>(

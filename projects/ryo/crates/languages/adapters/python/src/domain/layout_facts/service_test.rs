@@ -79,16 +79,8 @@ fn subject(source: Input) -> &'static str {
             }));
         }
         let mut lines = FileLines::default();
-        crate::composition::layout_facts(
-            crate::domain::model_names::service::ModelNamesService,
-            crate::fixtures::contract::QuietKit,
-        )
-        .line_starts(file, &mut lines);
-        let last = crate::composition::layout_facts(
-            crate::domain::model_names::service::ModelNamesService,
-            crate::fixtures::contract::QuietKit,
-        )
-        .line_place(
+        layout.line_starts(file, &mut lines);
+        let last = layout.line_place(
             &lines,
             Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
         );

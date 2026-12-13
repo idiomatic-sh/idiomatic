@@ -1,10 +1,11 @@
 //! Syntax projections selected by the Python provider root.
+use super::{Indentation, Layout, Percent};
 use crate::domain;
 use crate::domain::model_names::interface::ModelNames;
-use crate::domain::model_view::types::PythonWalk;
+use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::RowProjection;
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
+use crate::domain::standard_library::service::StandardLibraryService;
 use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::Instruments;
 
@@ -15,24 +16,6 @@ fn projection<W>(names: W) -> RowProjection<NodeService, W> {
         names,
     }
 }
-
-/// Token traversal and row projection for the selected vocabulary.
-type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
-    I,
-    NodeService,
-    domain::token_links::service::TokenLinksService<I, NodeService, W>,
->;
-
-/// Named indentation projection over the same physical layout policy.
-type Indentation<I, W> = domain::indent_region::service::IndentRegionService<
-    I,
-    Layout<I, W>,
-    NodeService,
-    ryo_language::CellsService,
->;
-
-/// The selected percent-format projection.
-type Percent<I, W> = domain::format_syntax::service::FormatSyntaxService<I, NodeService, W>;
 
 /// Select physical token traversal and pairing together.
 pub(crate) fn layout_facts<I, W>(names: W, instruments: I) -> Layout<I, W>
@@ -100,26 +83,20 @@ where
     domain::semantic_syntax::service::SemanticSyntaxService::new(projection(names), instruments)
 }
 
-/// Concrete worker graph selected for Python at the provider root.
-pub(crate) type ProviderWalk<I, S, N, B, F, L, R, A, W> = PythonWalk<
-    WalkPorts<
-        S,
-        N,
-        I,
-        B,
-        F,
-        L,
-        <PythonSemantics as SemanticProvider<I>>::Builder,
-        ryo_language::FillService<I, ryo_language::CatalogService, R>,
-        A,
-        domain::raw_format::service::RawFormatService<I, NodeService, W, Percent<I, W>>,
-        Percent<I, W>,
-        domain::literal_expression_parsing::service::LiteralExpressionParsingService<
-            I,
-            NodeService,
-            W,
-        >,
-        W,
-        Indentation<I, W>,
-    >,
->;
+/// Bind name facts to the provider kit.
+pub(crate) fn name_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::NameFacts
+where
+    I: Instruments,
+{
+    NameFactsService::new(NodeService, instruments)
+}
+
+/// Bind standard library to the provider kit.
+pub(crate) fn standard<I>(
+    instruments: I,
+) -> <PythonSemantics as SemanticProvider<I>>::StandardLibrary
+where
+    I: Instruments,
+{
+    StandardLibraryService::new(NodeService, name_facts(instruments.clone()), instruments)
+}

@@ -40,6 +40,8 @@ impl<T> Rows<T> for KeyedSink<T> {
 /// A transparent name policy whose clones observe both dictionary writes and index lookups.
 #[derive(Clone, Default)]
 struct ObservedNames {
+    /// Fixed labels emitted by each selected projection.
+    fixed: Arc<std::sync::Mutex<Vec<&'static str>>>,
     /// Model name lookups initiated by keyed requests.
     finds: Arc<AtomicUsize>,
     /// Name cells written through the selected dictionary policy.
@@ -99,6 +101,10 @@ impl ModelNames for ObservedNames {
         known: &mut FixedWords,
         text: NameText<'static>,
     ) -> Symbol {
+        self.fixed
+            .lock()
+            .expect("fixed labels")
+            .push(<&str>::from(text));
         if <&str>::from(text) == "abs" {
             let _before = self.abs.fetch_add(1, Ordering::Relaxed);
         }
@@ -252,6 +258,9 @@ fn subject(source: Input) -> usize {
 fn succeeds() {
     check_selected_diagnostics();
     check_selected_names();
+    check_selected_projection_names();
+    syntax_only_reads();
+    annotation_cells();
     check_selected_builtin();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     viewed(
@@ -331,4 +340,111 @@ fn check_selected_diagnostics() {
         assert_eq!(file.built, before);
     });
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+}
+
+/// Exercise the actual walk and row dispatch, including expanded string annotations.
+fn check_selected_projection_names() {
+    use crate::fixtures::contract::{SampleText, read_relation};
+    let names = ObservedNames::default();
+    let walk = crate::build_walk(
+        crate::settings::parser_settings::value::PythonParserSettings::default(),
+        QuietKit,
+        names.clone(),
+        ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
+    );
+    let language = ryo_language::link!(
+        crate::domain::language::constants::NAME,
+        walk: walk,
+        project: crate::build_project(QuietKit),
+        manifests: crate::inbound::use_cases::project::use_case::PythonManifests,
+        dictionaries: ryo_language::DictionaryFactory::new(QuietKit),
+        instruments: QuietKit,
+    )
+    .expect("linked Python provider");
+    for (relation, label) in [
+        (Relation::FormatParse, "decoded-string"),
+        (Relation::FormatField, "positional"),
+        (Relation::RawFormatField, "positional"),
+        (Relation::RawFormatSegment, "percent-string"),
+        (Relation::LiteralExpressionParse, "python-string-annotation"),
+        (Relation::EmbeddedExpression, "deferred-type-expression"),
+        (Relation::TokenLink, "next-token"),
+        (Relation::CompilerFeature, "python.future-annotations"),
+        (Relation::Parameter, "positional-or-keyword"),
+        (Relation::AnnotationEvaluation, "postponed"),
+    ] {
+        names.fixed.lock().expect("fixed labels").clear();
+        let read = read_relation(
+            &language,
+            QuietKit,
+            ryo_language::SourcePath::from("input.py"),
+            SampleText("from __future__ import annotations\nx: 'Widget'\nname = '%s' % value\ndef show(value: int): pass\n"),
+            relation,
+        )
+        .expect("syntax rows");
+        assert!(read.rows > 0, "empty {relation:?}");
+        let fixed = names.fixed.lock().expect("fixed labels");
+        assert!(
+            fixed.contains(&label),
+            "{relation:?} skipped {label:?} in {fixed:?}"
+        );
+    }
+}
+
+/// Physical layout readers must not trigger semantic passes.
+fn syntax_only_reads() {
+    let walk = crate::fixtures::contracts::walk();
+    with_parsed(&walk, "f(x) # call\n", |file| {
+        let before = file.built;
+        let mut words = crate::fixtures::walking::walk_words(&walk).expect("fixed vocabulary");
+        for relation in [
+            Relation::Comment,
+            Relation::TokenLink,
+            Relation::SourceLocation,
+        ] {
+            let mut sink = ColumnSink::default();
+            let answer = WalkFiles::new(&walk, &QuietKit).file_source(file).fill(
+                relation,
+                &whole_demand(relation),
+                &mut words,
+                &mut sink,
+            );
+            assert_eq!(answer, FactAnswer::Answered(FillExtent::Asked));
+            assert!(sink.columns.first().is_some_and(|ids| !ids.is_empty()));
+            assert_eq!(file.built, before, "{relation:?}");
+        }
+    });
+}
+
+/// One quoted annotation has one host and one embedded root. Both relations must agree on their cells.
+fn annotation_cells() {
+    let walk = crate::fixtures::contracts::walk();
+    with_parsed(&walk, "x: 'Widget'\n", |file| {
+        let [segment] = file.ast.segments.as_slice() else {
+            panic!("expected one embedded annotation")
+        };
+        let root = CellWord::from(u64::from(CellsService.node_id(file.file_id, segment.root)));
+        let host = CellWord::from(u64::from(CellsService.node_id(file.file_id, segment.host)));
+        let mut words = crate::fixtures::walking::walk_words(&walk).expect("fixed vocabulary");
+        let before = file.built;
+        for (relation, expected) in [
+            (Relation::EmbeddedExpression, [root, host]),
+            (Relation::AnnotationEvaluation, [host, host]),
+        ] {
+            let mut sink = ColumnSink::default();
+            let answer = WalkFiles::new(&walk, &QuietKit).file_source(file).fill(
+                relation,
+                &whole_demand(relation),
+                &mut words,
+                &mut sink,
+            );
+            assert_eq!(answer, FactAnswer::Answered(FillExtent::Asked));
+            let [first, second, ..] = sink.columns.as_slice() else {
+                panic!("missing identity columns")
+            };
+            assert_eq!(first.as_slice(), &expected[..1], "{relation:?}");
+            assert_eq!(second.as_slice(), &expected[1..], "{relation:?}");
+            assert_eq!(file.built, before);
+        }
+    });
 }

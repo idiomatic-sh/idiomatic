@@ -1,6 +1,7 @@
 //! Parse preserved logical token spellings without decoding or concatenating bodies.
+//! The `RawFieldWriter` point is a stable replay identifier.
 use super::constants::INCOMPLETE;
-use super::interface::{RawFormat, SegmentStream, WriteRawFields};
+use super::interface::{RawFormat, SegmentStream};
 use super::types::RawSegments;
 use super::types::{RawFormatBody, RawFormatToken};
 use crate::domain::format_syntax::interface::FormatSyntax;
@@ -40,11 +41,6 @@ impl<I: ryo_language::Instruments, N, W, F> RawFormatService<I, N, W, F> {
 impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames, F: FormatSyntax>
     RawFormat for RawFormatService<I, N, W, F>
 {
-    type Writer<'i, S: SegmentStream>
-        = super::types::RawFieldWriter<'i, S, Self>
-    where
-        Self: 'i;
-
     fn format(&self) -> &impl FormatSyntax {
         &self.format
     }
@@ -103,41 +99,26 @@ impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames, F: Fo
         }
         quoted.get(width..end).map(RawFormatBody)
     }
-}
-
-impl<
-    'i,
-    I: ryo_language::Instruments,
-    N: NodeRows + NodeWords,
-    W: ModelNames,
-    F: FormatSyntax,
-    S: SegmentStream,
-> WriteRawFields<'i, S> for super::types::RawFieldWriter<'i, S, RawFormatService<I, N, W, F>>
-{
-    type Policy = RawFormatService<I, N, W, F>;
-    fn new(policy: &'i Self::Policy, strings: S) -> Self {
-        Self { policy, strings }
-    }
 
     fn field_rows(
-        &mut self,
+        &self,
+        mut strings: impl SegmentStream,
         syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
         words: &mut Dictionary<impl ryo_language::Instruments>,
         memo: &mut FixedWords,
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
         let mark = self
-            .policy
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(RawFieldWriter.field_rows)
             )));
-        let source = self.policy.source_whole(syntax);
+        let source = self.source_whole(syntax);
         let mut whole = source;
-        while let Some(RawSegments { id, tokens, parses }) = self.strings.next_segments() {
-            if self.policy.segments_whole(parses) == SyntaxCompleteness::Incomplete {
+        while let Some(RawSegments { id, tokens, parses }) = strings.next_segments() {
+            if self.segments_whole(parses) == SyntaxCompleteness::Incomplete {
                 whole = SyntaxCompleteness::Incomplete;
                 continue;
             }
@@ -156,8 +137,8 @@ impl<
                     let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                     let among = first_field.saturating_add(field.ordinal.0);
                     rows.write(RawFormatFieldRow {
-                        id: self.policy.nodes.node_cell(syntax, id),
-                        segment: self.policy.nodes.node_cell(syntax, *token),
+                        id: self.nodes.node_cell(syntax, id),
+                        segment: self.nodes.node_cell(syntax, *token),
                         segment_ordinal: ryo_language::Integer::from(
                             i64::try_from(segment_index).unwrap_or(i64::MAX),
                         ),
@@ -167,37 +148,33 @@ impl<
                         segment_field_ordinal: ryo_language::Integer::from(
                             i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                         ),
-                        argument_kind: self.policy.names.fixed_word(
+                        argument_kind: self.names.fixed_word(
                             words,
                             memo,
-                            self.policy.format.argument_kind(&field.argument),
+                            self.format.argument_kind(&field.argument),
                         ),
                         mapping_key: self
-                            .policy
                             .nodes
-                            .word(words, self.policy.format.mapping_key(&field.argument)),
+                            .word(words, self.format.mapping_key(&field.argument)),
                         conversion: self
-                            .policy
                             .nodes
                             .word(words, ryo_language::NameText::from(conversion)),
-                        width_mode: self.policy.names.fixed_word(
+                        width_mode: self.names.fixed_word(
                             words,
                             memo,
-                            self.policy.format.quantity_mode(field.width),
+                            self.format.quantity_mode(field.width),
                         ),
-                        precision_mode: self.policy.names.fixed_word(
+                        precision_mode: self.names.fixed_word(
                             words,
                             memo,
-                            self.policy.format.quantity_mode(field.precision),
+                            self.format.quantity_mode(field.precision),
                         ),
                         file: syntax.file,
-                        span: self.policy.nodes.span_at(syntax, *token),
-                        flags: self.policy.names.fixed_word(
+                        span: self.nodes.span_at(syntax, *token),
+                        flags: self.names.fixed_word(
                             words,
                             memo,
-                            ryo_language::NameText::from(
-                                self.policy.format.flag_text(field.flags).0,
-                            ),
+                            ryo_language::NameText::from(self.format.flag_text(field.flags).0),
                         ),
                     });
                 }
@@ -207,6 +184,6 @@ impl<
         if whole == SyntaxCompleteness::Incomplete {
             rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
-        self.policy.instruments.leave(mark, &[]);
+        self.instruments.leave(mark, &[]);
     }
 }

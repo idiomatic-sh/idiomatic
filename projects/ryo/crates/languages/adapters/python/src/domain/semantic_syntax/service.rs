@@ -1,5 +1,5 @@
 //! Select parsed annotation expressions using lexical typing context, never lint rules.
-//! Historical writer and scanner point identifiers are fixed for replay compatibility.
+//! Historical writer point identifiers are fixed for replay compatibility.
 use super::constants::{
     ANNOTATED, CAST, LITERAL, NEW_TYPE, TYPE_ALIAS, TYPE_VAR, TYPING, TYPING_EXTENSIONS,
 };

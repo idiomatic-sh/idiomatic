@@ -11,7 +11,7 @@ use ryo_language::project::interface::ProjectUseCase;
 
 /// Walk Python with default parser settings and a quiet worker.
 #[must_use = "caller walks Python files through this use case"]
-pub(crate) fn walk() -> crate::composition::ProviderWalk<
+pub(crate) fn walk() -> crate::ProviderWalk<
     QuietKit,
     impl SyntaxPort<QuietKit>,
     impl NotesPort,
