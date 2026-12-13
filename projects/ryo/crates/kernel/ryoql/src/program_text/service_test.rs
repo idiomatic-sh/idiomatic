@@ -544,3 +544,73 @@ fn selected_binder_receives_both_original_and_desugared_steps() {
         StepIdentified::Assigned(400_u64.into())
     );
 }
+
+/// Assemble previously parsed statements from single-character document markers.
+struct StatementMarkers {
+    root: crate::WrittenProgram,
+    module: crate::FragmentProgram,
+}
+impl
+    crate::program_line::interface::ProgramLines<
+        winnow::stream::LocatingSlice<&str>,
+        winnow::error::ErrMode<winnow::error::ContextError>,
+    > for StatementMarkers
+{
+    fn line(
+        &self,
+        input: &mut winnow::stream::LocatingSlice<&str>,
+    ) -> winnow::ModalResult<crate::program_line::types::ProgramLine> {
+        use crate::program_line::types::ProgramLine;
+        use winnow::stream::Stream as _;
+        Ok(match input.next_token() {
+            Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
+            Some('e') => ProgramLine::Emit(self.root.emit.clone()),
+            other => panic!("unexpected root marker {other:?}"),
+        })
+    }
+    fn fragment_line(
+        &self,
+        input: &mut winnow::stream::LocatingSlice<&str>,
+    ) -> winnow::ModalResult<crate::program_line::types::FragmentLine> {
+        use crate::program_line::types::FragmentLine;
+        use winnow::stream::Stream as _;
+        Ok(match input.next_token() {
+            Some('o') => FragmentLine::Output {
+                signature: self.module.output.clone(),
+                span: self.module.output_span,
+            },
+            Some('s') => FragmentLine::Step(self.module.steps[0].clone()),
+            Some('r') => FragmentLine::Return(self.module.result.clone()),
+            other => panic!("unexpected module marker {other:?}"),
+        })
+    }
+}
+
+#[test]
+fn document_assembly_uses_the_selected_statement_reader() {
+    use crate::ReadDocuments as _;
+    use instrumentation::Off;
+    let standard = crate::cases::grammar(Off);
+    let root = standard
+        .read_program(crate::cases::ROOT.into())
+        .expect("fixture root");
+    let module = standard
+        .read_module(crate::cases::FRAGMENT.into())
+        .expect("fixture fragment");
+    let reader = crate::ProgramTextService::new(
+        StatementMarkers {
+            root: root.clone(),
+            module: module.clone(),
+        },
+        crate::ProgramIdentityService::new(Off),
+        Off,
+    );
+    assert_eq!(
+        reader.read_program("s e".into()).expect("marker root"),
+        root
+    );
+    assert_eq!(
+        reader.read_module("o s r".into()).expect("marker fragment"),
+        module
+    );
+}
