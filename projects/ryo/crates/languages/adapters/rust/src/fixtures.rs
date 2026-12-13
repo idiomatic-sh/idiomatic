@@ -6,6 +6,7 @@ pub(crate) mod consulted_test;
 pub(crate) mod contract;
 pub(crate) mod contracts;
 pub(crate) mod decode;
+pub(crate) mod detached;
 mod invalid_manifest;
 pub(crate) mod kinds;
 #[cfg(test)]

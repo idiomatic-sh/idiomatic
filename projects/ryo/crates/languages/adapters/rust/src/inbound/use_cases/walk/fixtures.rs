@@ -316,13 +316,13 @@ use crate::domain::relations::collections::relations::visibility::item::Visibili
 use crate::fixtures::contract::Collect;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
-use ryo_language::{
-    ByteSpan, Diagnostic, Dictionary, ElementReadsService, Elements, KindBits, Position, Symbols,
-};
+use ryo_language::{ByteSpan, Diagnostic, Dictionary, Elements, KindBits, Position, Symbols};
 
 /// Records visits and conversions independently of the dispatcher's instrumentation.
 #[derive(Clone)]
 struct TracedReader<'a> {
+    /// Production file reader.
+    reader: crate::RustReader<QuietKit>,
     /// Calls to the selected traversal.
     visits: &'a AtomicUsize,
     /// Calls to the selected cell conversion.
@@ -334,20 +334,23 @@ struct TracedReader<'a> {
 }
 
 impl ReadFile for TracedReader<'_> {
+    fn syntax(&self) -> &impl crate::domain::rust_syntax::interface::RustSyntax {
+        self.reader.syntax()
+    }
     fn split<'a>(
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
     ) -> FileParts<'a> {
-        ElementReadsService.split(file)
+        self.reader.split(file)
     }
 
     fn element_kind(&self, elements: &Elements, at: Position) -> KindBits {
-        ElementReadsService.element_kind(elements, at)
+        self.reader.element_kind(elements, at)
     }
 
     fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
         let _previous = self.spans.fetch_add(1, Ordering::Relaxed);
-        ElementReadsService.element_span(elements, at)
+        self.reader.element_span(elements, at)
     }
 
     fn file_diagnostics<'e>(
@@ -355,7 +358,7 @@ impl ReadFile for TracedReader<'_> {
         elements: &'e Elements,
     ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
         let _previous = self.diagnostics.fetch_add(1, Ordering::Relaxed);
-        ElementReadsService.file_diagnostics(elements)
+        self.reader.file_diagnostics(elements)
     }
 
     fn child_positions<'e>(
@@ -363,12 +366,12 @@ impl ReadFile for TracedReader<'_> {
         elements: &'e Elements,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'e {
-        ElementReadsService.child_positions(elements, at)
+        self.reader.child_positions(elements, at)
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
         let _previous = self.visits.fetch_add(1, Ordering::Relaxed);
-        ElementReadsService.visited(elements, scope)
+        self.reader.visited(elements, scope)
     }
 
     fn cell<T>(
@@ -382,7 +385,7 @@ impl ReadFile for TracedReader<'_> {
         T: FileCell,
     {
         let _previous = self.conversions.fetch_add(1, Ordering::Relaxed);
-        ElementReadsService.cell(value, symbols, source, words)
+        self.reader.cell(value, symbols, source, words)
     }
 }
 
@@ -421,6 +424,7 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     let lookups = AtomicUsize::new(0);
     let worker = traced_worker(
         TracedReader {
+            reader: crate::rust_reader(QuietKit),
             visits: &visits,
             conversions: &conversions,
             spans: &spans,
@@ -430,7 +434,7 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
     );
     let piece = tree_of(source)?;
     let (mut elements, mut symbols, text) = table_of(&piece);
-    let positions = ElementReadsService
+    let positions = crate::rust_reader(QuietKit)
         .visited(&elements, VisitScope::WithExpansions)
         .count();
     let mut file = RustFile {

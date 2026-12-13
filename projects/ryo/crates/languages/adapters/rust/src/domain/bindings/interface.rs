@@ -38,7 +38,7 @@ pub(crate) trait ReadBindings {
 
     /// The receiver and the parameters of the parameter list at `list`, in order.
     fn parameters_of<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         list: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a;

@@ -4,6 +4,7 @@
 
 use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{WalkFile, WalkPorts};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 use crate::domain::file_view::types::{FileParts, RustWalk};
 use crate::domain::mention::constants::MENTION;
@@ -18,7 +19,7 @@ use crate::domain::relations::collections::relations::{
     static_import::item::StaticImportItem, string_literal::item::StringLiteralItem,
     syntax_error::item::SyntaxErrorItem, visibility::item::VisibilityItem,
 };
-use crate::domain::syntax::service::{kind_names, kind_of};
+
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -352,7 +353,7 @@ where
     }
 
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        match kind_of(kind) {
+        match self.ports.files.syntax().kind_of(kind) {
             Kind::Token(token) => {
                 if token == Token::Error {
                     TextCarriage::Omitted
@@ -366,7 +367,7 @@ where
 
     fn vocabulary(&self) -> WalkVocabulary {
         WalkVocabulary {
-            kinds: kind_names(&self.ports.instruments),
+            kinds: self.ports.files.syntax().kind_names(),
             fields: self.ports.vocabulary.names(),
             fixed: FixedNames(Vec::<NameText<'static>>::new()),
         }

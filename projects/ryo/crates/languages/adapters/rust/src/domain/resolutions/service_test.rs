@@ -3,7 +3,8 @@
 use super::interface::Resolutions as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
@@ -32,6 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs one `resolutions` test scenario.
 fn subject(scenario: Input) -> Value {
+    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::PlainStructType => {
             let piece = crate::scripted_tree!(SourceFile {
@@ -66,11 +68,11 @@ fn subject(scenario: Input) -> Value {
                 .resolutions;
             let resolved = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::PathType))
+                .find(|at| syntax.kind(&tree, *at) == Kind::Node(Node::PathType))
                 .and_then(|at| {
                     let sym = resolutions.plain_type_name(&tree, at)?;
                     let def = resolutions.binding_of(&tree, at, sym)?;
-                    Some(kind(&tree, def) == Kind::Node(Node::Struct))
+                    Some(syntax.kind(&tree, def) == Kind::Node(Node::Struct))
                 })
                 .unwrap_or(false);
             if resolved { "resolved" } else { "unresolved" }

@@ -8,8 +8,13 @@ use ryo_language::{
     Rows, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols, TextBytes, Tree,
 };
 
-/// Add Rust-specific file operations to the worker’s element reader.
-impl<E: ryo_language::ElementReads> ReadFile for E {
+impl<E: ryo_language::ElementReads, Q: crate::domain::rust_syntax::interface::RustSyntax> ReadFile
+    for super::types::TreeReaderParts<E, Q>
+{
+    fn syntax(&self) -> &impl crate::domain::rust_syntax::interface::RustSyntax {
+        &self.syntax
+    }
+
     fn split<'a>(
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,
@@ -26,13 +31,13 @@ impl<E: ryo_language::ElementReads> ReadFile for E {
     }
 
     fn element_kind(&self, elements: &Elements, at: Position) -> ryo_language::KindBits {
-        self.kind_at(elements, at)
+        self.elements.kind_at(elements, at)
     }
 
     fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
         ByteSpan {
-            start: self.start_at(elements, at),
-            end: self.end_at(elements, at),
+            start: self.elements.start_at(elements, at),
+            end: self.elements.end_at(elements, at),
         }
     }
 
@@ -40,7 +45,7 @@ impl<E: ryo_language::ElementReads> ReadFile for E {
         &self,
         elements: &'e Elements,
     ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        self.diagnostics(elements)
+        self.elements.diagnostics(elements)
     }
 
     fn child_positions<'e>(
@@ -48,13 +53,13 @@ impl<E: ryo_language::ElementReads> ReadFile for E {
         elements: &'e Elements,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'e {
-        self.children(elements, at)
+        self.elements.children(elements, at)
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        let own = u32::try_from(self.positions(elements).count()).unwrap_or(u32::MAX);
+        let own = u32::try_from(self.elements.positions(elements).count()).unwrap_or(u32::MAX);
         let end = match scope {
-            VisitScope::WithExpansions => u32::from(self.end_of(elements)),
+            VisitScope::WithExpansions => u32::from(self.elements.end_of(elements)),
             VisitScope::OwnOnly => own,
         };
         (0_u32..end).map(Position::from)
@@ -96,6 +101,9 @@ impl<I: ryo_language::Instruments, V, W> FileViewService<I, V, W> {
 }
 
 impl<I: ryo_language::Instruments, V: ReadFile, W> ReadFile for FileViewService<I, V, W> {
+    fn syntax(&self) -> &impl crate::domain::rust_syntax::interface::RustSyntax {
+        self.reader.syntax()
+    }
     fn split<'a>(
         &self,
         file: &'a mut RustFile<'_, impl crate::domain::rust_shapes::interface::RustShapes>,

@@ -6,48 +6,13 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::references::constants::SEPARATOR;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use crate::domain::syntax::service::kind_bits;
 use ryo_language::{ByteSpan, StaticImportRow};
 
-use crate::domain::syntax::service::{
-    child, end, kind, kind_bits, last_descendant, name_text, parent, start,
-};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
-
-/// Whether the `use` tree at `use_tree` starts its path with `::`: on its first segment, or on the tree itself when it writes no path.
-fn rooting_of(tree: &Tree<'_>, use_tree: ryo_language::Position) -> Rooting {
-    let Some(mut path) = child(tree, use_tree, Kind::Node(Node::Path)) else {
-        return if child(tree, use_tree, Kind::Token(Token::Colon2)).is_some() {
-            Rooting::Absolute
-        } else {
-            Rooting::Relative
-        };
-    };
-    while let Some(inner) = child(tree, path, Kind::Node(Node::Path)) {
-        path = inner;
-    }
-    if child(tree, path, Kind::Node(Node::PathSegment))
-        .is_some_and(|segment| child(tree, segment, Kind::Token(Token::Colon2)).is_some())
-    {
-        Rooting::Absolute
-    } else {
-        Rooting::Relative
-    }
-}
-
-/// The leaves of the `use` tree at `use_tree`, in source order: the trees that name what they bring in, none of the groups above them.
-fn leaves<'a>(
-    tree: &'a Tree<'a>,
-    use_tree: ryo_language::Position,
-) -> impl Iterator<Item = ryo_language::Position> + 'a {
-    (u32::from(use_tree)..=u32::from(last_descendant(tree, use_tree)))
-        .map(ryo_language::Position::from)
-        .filter(|at| {
-            kind(tree, *at) == Kind::Node(Node::UseTree)
-                && child(tree, *at, Kind::Node(Node::UseTreeList)).is_none()
-        })
-}
 
 /// Write the `static_import` relation using the reader and recorder chosen for this walk.
 pub(crate) struct ImportsService<V, I, R, N, T, S, C> {
@@ -76,6 +41,35 @@ impl<
     C: ryo_language::Cells,
 > ImportsService<V, I, R, N, T, S, C>
 {
+    /// Whether the `use` tree at `use_tree` starts its path with `::`: on its first segment, or on the tree itself when it writes no path.
+    fn rooting_of(&self, tree: &Tree<'_>, use_tree: ryo_language::Position) -> Rooting {
+        let syntax = self.reader.syntax();
+        let Some(mut path) = syntax.child(tree, use_tree, Kind::Node(Node::Path)) else {
+            return if syntax
+                .child(tree, use_tree, Kind::Token(Token::Colon2))
+                .is_some()
+            {
+                Rooting::Absolute
+            } else {
+                Rooting::Relative
+            };
+        };
+        while let Some(inner) = syntax.child(tree, path, Kind::Node(Node::Path)) {
+            path = inner;
+        }
+        if syntax
+            .child(tree, path, Kind::Node(Node::PathSegment))
+            .is_some_and(|segment| {
+                syntax
+                    .child(tree, segment, Kind::Token(Token::Colon2))
+                    .is_some()
+            })
+        {
+            Rooting::Absolute
+        } else {
+            Rooting::Relative
+        }
+    }
     /// Bind the readers selected for this worker.
     #[must_use = "keep the selected worker"]
     pub(crate) const fn new(
@@ -160,12 +154,13 @@ impl<
         symbols: &mut ryo_language::Symbols,
         use_tree: ryo_language::Position,
     ) -> Option<Imported> {
-        let list = parent(tree, use_tree);
-        if kind(tree, list) != Kind::Node(Node::UseTreeList) {
+        let syntax = self.reader.syntax();
+        let list = syntax.parent(tree, use_tree);
+        if syntax.kind(tree, list) != Kind::Node(Node::UseTreeList) {
             return None;
         }
-        let group = parent(tree, list);
-        (kind(tree, group) == Kind::Node(Node::UseTree))
+        let group = syntax.parent(tree, list);
+        (syntax.kind(tree, group) == Kind::Node(Node::UseTree))
             .then(|| self.through(tree, symbols, group))?
     }
     /// The path the `use` tree at `use_tree` names, with the groups above it: a `self` and a tree that writes no path name the group.
@@ -176,7 +171,10 @@ impl<
         use_tree: ryo_language::Position,
     ) -> Option<Imported> {
         let prefix = self.above(tree, symbols, use_tree);
-        let path = child(tree, use_tree, Kind::Node(Node::Path));
+        let path = self
+            .reader
+            .syntax()
+            .child(tree, use_tree, Kind::Node(Node::Path));
         let (mut count, mut only) = (0_i32, ryo_language::NO_SYMBOL);
         if let Some(path) = path {
             self.references.segments(tree, path, &mut |segment| {
@@ -201,7 +199,7 @@ impl<
                 symbols,
                 prefix,
                 path,
-                rooting_of(tree, use_tree),
+                self.rooting_of(tree, use_tree),
                 Ending::Name,
             )
         }
@@ -223,6 +221,7 @@ impl<
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StaticImportRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -236,7 +235,7 @@ impl<
             if self.reader.element_kind(tree.elements, at) != use_kind {
                 continue;
             }
-            let Some(use_tree) = child(&tree, at, Kind::Node(Node::UseTree)) else {
+            let Some(use_tree) = syntax.child(&tree, at, Kind::Node(Node::UseTree)) else {
                 continue;
             };
             for leaf in self.leaves(&tree, use_tree) {
@@ -253,8 +252,8 @@ impl<
                     target: self.reader.cell(import.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
-                        start: start(&tree, leaf),
-                        end: end(&tree, leaf),
+                        start: syntax.start(&tree, leaf),
+                        end: syntax.end(&tree, leaf),
                     },
                 });
             }
@@ -263,11 +262,19 @@ impl<
     }
 
     fn leaves<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         use_tree: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        leaves(tree, use_tree)
+        let syntax = self.reader.syntax();
+        (u32::from(use_tree)..=u32::from(syntax.last_descendant(tree, use_tree)))
+            .map(ryo_language::Position::from)
+            .filter(|at| {
+                syntax.kind(tree, *at) == Kind::Node(Node::UseTree)
+                    && syntax
+                        .child(tree, *at, Kind::Node(Node::UseTreeList))
+                        .is_none()
+            })
     }
 
     fn import_of(
@@ -276,23 +283,25 @@ impl<
         symbols: &mut ryo_language::Symbols,
         leaf: ryo_language::Position,
     ) -> Option<Import> {
+        let syntax = self.reader.syntax();
         let target = self.through(tree, symbols, leaf);
-        let target = if child(tree, leaf, Kind::Token(Token::Star)).is_some() {
+        let target = if syntax.child(tree, leaf, Kind::Token(Token::Star)).is_some() {
             self.joined(
                 tree,
                 symbols,
                 target,
                 None,
-                rooting_of(tree, leaf),
+                self.rooting_of(tree, leaf),
                 Ending::Glob,
             )
         } else {
             target
         }?;
-        let binding = match child(tree, leaf, Kind::Node(Node::Rename)) {
+        let binding = match syntax.child(tree, leaf, Kind::Node(Node::Rename)) {
             Some(rename) => {
-                match child(tree, rename, Kind::Node(Node::Name))
-                    .and_then(|name| name_text(tree, name))
+                match syntax
+                    .child(tree, rename, Kind::Node(Node::Name))
+                    .and_then(|name| syntax.name_text(tree, name))
                 {
                     Some(name) => name,
                     None => self.symbols.intern_derived(

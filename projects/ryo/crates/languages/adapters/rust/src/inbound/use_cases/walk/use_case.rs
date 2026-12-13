@@ -4,6 +4,7 @@
 //! file to the caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 use crate::domain::fields::types::TokenBitWord;
 use crate::domain::file_view::types::{RustFile, RustWalk};
@@ -16,7 +17,7 @@ use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-use crate::domain::syntax::service::kind_of;
+
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -241,6 +242,7 @@ impl<I: Instruments> Output for DirectSink<'_, '_, I> {
 impl<S, N, I, F, H, M, B, X, R, V, D, L, A> WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>
 where
     I: Instruments,
+    V: crate::domain::file_view::interface::ReadFile,
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
     A: crate::domain::fields::interface::ClassifyFields,
@@ -287,7 +289,7 @@ where
                 }
             } else {
                 self.builders.enter_node(table_builder, kind, span.start);
-                if kind_of(kind) == Kind::Node(Node::Literal) {
+                if self.files.syntax().kind_of(kind) == Kind::Node(Node::Literal) {
                     for prop in [NUMERIC_KIND, NUMERIC_VALUE, NUMERIC_SUFFIX] {
                         if let PropertyText::Recorded(val) = tree.property_of(pos, prop) {
                             self.builders.node_property(table_builder, prop, val);
@@ -308,6 +310,7 @@ where
 impl<S, N, I, F, H, M, B, X, R, V, D, L, A>
     WalkFile<'_, WalkPorts<S, N, I, F, H, M, B, X, R, V, D, L, A>, I, H>
 where
+    V: crate::domain::file_view::interface::ReadFile,
     B: ryo_language::Builders,
     X: ryo_language::ExpansionMarks,
     A: crate::domain::fields::interface::ClassifyFields,

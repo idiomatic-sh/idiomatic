@@ -6,12 +6,12 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapes;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
-use crate::domain::syntax::service::{is_token, kind_bits};
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    Cells as _, CellsService, Dictionary, ExpressionShape, ExpressionShapeRow, Missing, ReportText,
-    Rows, ShapeClass, Shapes as _, ShapesService as KernelShapesService,
+    Dictionary, ExpressionShape, ExpressionShapeRow, Missing, ReportText, Rows, ShapeClass,
 };
 
 /// The reader implementing the `expression_shape` relation's rows; a tree the parser could not read completely gives none.
@@ -37,6 +37,7 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<ExpressionShapeI
                 symbols,
                 model,
             } = view.split(file);
+            let syntax = view.syntax();
             let root_kind = kind_bits(Kind::Node(Node::SourceFile));
             for at in view.visited(tree.elements, VisitScope::OwnOnly) {
                 if view.element_kind(tree.elements, at) != root_kind {
@@ -45,17 +46,17 @@ impl<I: ryo_language::Instruments, V: ReadFile, W> RustFillRows<ExpressionShapeI
                 match shapes.prepare(&tree, model, symbols) {
                     Some(index) => {
                         for expression in view.visited(tree.elements, VisitScope::OwnOnly) {
-                            if is_token(&tree, expression) != Leaf::Node || expression == at {
+                            if syntax.is_token(&tree, expression) != Leaf::Node || expression == at {
                                 continue;
                             }
                             let ShapeClass::Class(shape) =
-                                KernelShapesService.shape_class_at(&index, expression)
+                                shapes.shape_class_at(&index, expression)
                             else {
                                 continue;
                             };
                             rows.write(ExpressionShapeRow {
-                                id: CellsService.node_id(tree.file, expression),
-                                shape: CellsService.node_id(tree.file, shape),
+                                id: syntax.node_id(&tree, expression),
+                                shape: syntax.node_id(&tree, shape),
                                 file: tree.file,
                                 span: view.element_span(tree.elements, expression),
                             });

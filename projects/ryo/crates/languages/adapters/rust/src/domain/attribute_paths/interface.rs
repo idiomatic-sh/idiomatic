@@ -17,7 +17,7 @@ pub(crate) trait AttributePaths {
     /// its qualifiers), or every path written among the tokens directly in a token tree, a run of segments joined by `::` with an
     /// optional leading `::`. Any other element writes none.
     fn written_paths<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         at: Position,
     ) -> impl Iterator<Item = PathExtent> + 'a;

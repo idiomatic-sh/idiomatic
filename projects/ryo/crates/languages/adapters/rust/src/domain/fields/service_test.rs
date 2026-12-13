@@ -6,7 +6,8 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
-use crate::domain::syntax::service::{is_token, kind, parent};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script::table_of;
@@ -67,15 +68,15 @@ fn succeeds() {
 
 impl FieldTree for Tree<'_> {
     fn parent(&self, at: Position) -> Position {
-        parent(self, at)
+        crate::rust_syntax(QuietKit).parent(self, at)
     }
 
     fn kind(&self, at: Position) -> Kind {
-        kind(self, at)
+        crate::rust_syntax(QuietKit).kind(self, at)
     }
 
     fn leaf(&self, at: Position) -> Leaf {
-        is_token(self, at)
+        crate::rust_syntax(QuietKit).is_token(self, at)
     }
 
     fn children(&self, at: Position) -> impl Iterator<Item = Position> + '_ {

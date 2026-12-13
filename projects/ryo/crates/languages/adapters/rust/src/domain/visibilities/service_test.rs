@@ -3,7 +3,8 @@
 use super::interface::Visibilities as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script::table_of;
 use ryo_language::{ByteSlice, ElementReads as _, ElementReadsService, FileId, Tree};
@@ -32,6 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs one `visibilities` test scenario.
 fn subject(scenario: Input) -> Value {
+    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::PublicFunction => {
             let piece = crate::scripted_tree!(SourceFile {
@@ -54,7 +56,7 @@ fn subject(scenario: Input) -> Value {
             };
             let found = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Visibility))
+                .find(|at| syntax.kind(&tree, *at) == Kind::Node(Node::Visibility))
                 .and_then(|at| {
                     crate::build_walk(crate::fixtures::contract::QuietKit)
                         .ports
@@ -64,7 +66,7 @@ fn subject(scenario: Input) -> Value {
                         .visible(&tree, at)
                         .next()
                 })
-                .is_some_and(|decl| kind(&tree, decl) == Kind::Node(Node::Fn));
+                .is_some_and(|decl| syntax.kind(&tree, decl) == Kind::Node(Node::Fn));
             if found { "fn" } else { "none" }
         }
     }

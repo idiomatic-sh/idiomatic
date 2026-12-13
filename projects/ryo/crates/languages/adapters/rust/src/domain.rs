@@ -30,6 +30,7 @@ pub(crate) mod refinements;
 pub(crate) mod relations;
 pub(crate) mod resolutions;
 pub(crate) mod rust_shapes;
+pub(crate) mod rust_syntax;
 pub(crate) mod rust_targets;
 pub(crate) mod scopes;
 pub(crate) mod string_literals;

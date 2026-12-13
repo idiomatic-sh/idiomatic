@@ -3,7 +3,8 @@
 use super::interface::StringLiterals as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::fixtures::script::table_of;
@@ -33,6 +34,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Runs one `string_literals` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
+    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::LiteralString => {
             let piece = crate::scripted_tree!(SourceFile {
@@ -46,7 +48,7 @@ fn subject(scenario: Scenario) -> &'static str {
             };
             let found = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Literal))
+                .find(|at| syntax.kind(&tree, *at) == Kind::Node(Node::Literal))
                 .and_then(|at| {
                     crate::build_walk(crate::fixtures::contract::QuietKit)
                         .ports
@@ -55,7 +57,7 @@ fn subject(scenario: Scenario) -> &'static str {
                         .string_literals
                         .string_token(&tree, at)
                 })
-                .is_some_and(|tok| kind(&tree, tok) == Kind::Token(Token::String));
+                .is_some_and(|tok| syntax.kind(&tree, tok) == Kind::Token(Token::String));
             if found { "string" } else { "none" }
         }
     }

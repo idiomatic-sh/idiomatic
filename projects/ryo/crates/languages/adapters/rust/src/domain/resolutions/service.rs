@@ -3,11 +3,10 @@
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use crate::domain::syntax::service::kind_bits;
 use ryo_language::{ByteSpan, ResolvesRow};
 
-use crate::domain::syntax::service::{
-    ancestors, child, end, kind, kind_bits, last_descendant, name_text, start,
-};
 use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
 
@@ -62,23 +61,26 @@ impl<
         scope: ryo_language::Position,
         name: ryo_language::Symbol,
     ) -> Option<ryo_language::Position> {
+        let syntax = self.reader.syntax();
         let named = |item: ryo_language::Position| {
-            child(tree, item, Kind::Node(Node::Name)).and_then(|each| name_text(tree, each))
+            syntax
+                .child(tree, item, Kind::Node(Node::Name))
+                .and_then(|each| syntax.name_text(tree, each))
                 == Some(name)
         };
-        match kind(tree, scope) {
+        match syntax.kind(tree, scope) {
             Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => self
                 .elements
                 .children(tree.elements, scope)
-                .find_map(|item| match kind(tree, item) {
+                .find_map(|item| match syntax.kind(tree, item) {
                     Kind::Node(
                         Node::Struct | Node::Enum | Node::Union | Node::TypeAlias | Node::Trait,
                     ) => named(item).then_some(item),
                     Kind::Node(Node::Use) => (u32::from(item) + 1
-                        ..=u32::from(last_descendant(tree, item)))
+                        ..=u32::from(syntax.last_descendant(tree, item)))
                         .map(ryo_language::Position::from)
                         .find(|each| {
-                            kind(tree, *each) == Kind::Node(Node::UseTree)
+                            syntax.kind(tree, *each) == Kind::Node(Node::UseTree)
                                 && self
                                     .declarations
                                     .imported(tree, *each)
@@ -95,10 +97,10 @@ impl<
                 | Node::TypeAlias
                 | Node::Impl,
             ) => {
-                let list = child(tree, scope, Kind::Node(Node::GenericParamList))?;
-                self.elements
-                    .children(tree.elements, list)
-                    .find(|each| kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each))
+                let list = syntax.child(tree, scope, Kind::Node(Node::GenericParamList))?;
+                self.elements.children(tree.elements, list).find(|each| {
+                    syntax.kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each)
+                })
             }
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
         }
@@ -119,6 +121,7 @@ impl<
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ResolvesRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -146,8 +149,8 @@ impl<
                 definition: self.cells.node_id(tree.file, definition),
                 file: tree.file,
                 span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
+                    start: syntax.start(&tree, at),
+                    end: syntax.end(&tree, at),
                 },
             });
         }
@@ -159,7 +162,10 @@ impl<
         tree: &Tree<'_>,
         at: ryo_language::Position,
     ) -> Option<ryo_language::Symbol> {
-        let path = child(tree, at, Kind::Node(Node::Path))?;
+        let path = self
+            .reader
+            .syntax()
+            .child(tree, at, Kind::Node(Node::Path))?;
         let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
         self.references.segments(tree, path, &mut |segment| {
             counted += 1_i32;
@@ -174,16 +180,21 @@ impl<
         at: ryo_language::Position,
         name: ryo_language::Symbol,
     ) -> Option<ryo_language::Position> {
-        ancestors(tree, at).find_map(|scope| self.binds(tree, scope, name))
+        self.reader
+            .syntax()
+            .ancestors(tree, at)
+            .find_map(|scope| self.binds(tree, scope, name))
     }
 
     fn holder(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
+        let syntax = self.reader.syntax();
         self.cells.node_id(
             tree.file,
-            ancestors(tree, at)
+            syntax
+                .ancestors(tree, at)
                 .find(|each| {
                     matches!(
-                        kind(tree, *each),
+                        syntax.kind(tree, *each),
                         Kind::Node(
                             Node::Struct
                                 | Node::Enum

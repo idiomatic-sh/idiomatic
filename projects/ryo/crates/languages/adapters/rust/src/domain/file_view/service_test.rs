@@ -10,10 +10,10 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::reading;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
-use ryo_language::ElementReadsService;
+
 use ryo_language::{ByteSlice, FileId, NO_SYMBOL, Symbol, Symbols};
 
-/// Scenarios exercising `ElementReadsService`.
+/// Scenarios exercising the file reader.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Splits a `RustFile` and counts visited own elements.
@@ -61,8 +61,8 @@ fn subject(scenario: Scenario) -> &'static str {
                 symbols: &mut symbols,
                 model: &mut model,
             };
-            let FileParts { tree, .. } = ElementReadsService.split(&mut file);
-            let count = ElementReadsService
+            let FileParts { tree, .. } = crate::rust_reader(QuietKit).split(&mut file);
+            let count = crate::rust_reader(QuietKit)
                 .visited(tree.elements, VisitScope::OwnOnly)
                 .count();
             let result = reading::<FunctionItem>("fn f() {}");
@@ -80,7 +80,7 @@ fn subject(scenario: Scenario) -> &'static str {
                 &ryo_language::DictionaryFactory::new(QuietKit),
                 &ryo_language::FrozenDictionary::default(),
             );
-            let out_of_range = ElementReadsService.cell(
+            let out_of_range = crate::rust_reader(QuietKit).cell(
                 Symbol::from(42_u32),
                 &symbols,
                 ByteSlice::from(&b"fn f() {}"[..]),

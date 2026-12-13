@@ -7,93 +7,16 @@ use super::types::{Called, Singleness, Usage};
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::scopes::types::Namelessness;
-use crate::domain::syntax::service::{
-    child, end, first_body, first_node, is_inside, is_token, kind, kind_bits, name_text,
-    node_after, parent, start, written,
-};
+use crate::domain::syntax::service::kind_bits;
+
 use crate::domain::syntax::types::{Containment, Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     ByteSpan, CallArgumentRow, DecoratesRow, Dictionary, Integer, ReferenceRow, Rows,
     StaticCallRow, Tree,
 };
-
-/// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
-/// first. A segment that is no name (`<T as Trait>`) has none.
-fn segments(
-    tree: &Tree<'_>,
-    path: ryo_language::Position,
-    each: &mut impl FnMut(ryo_language::Symbol),
-) {
-    if let Some(qualifier) = child(tree, path, Kind::Node(Node::Path)) {
-        segments(tree, qualifier, each);
-    }
-    if let Some(name) = child(tree, path, Kind::Node(Node::PathSegment))
-        .and_then(|segment| child(tree, segment, Kind::Node(Node::NameRef)))
-        .and_then(|name| name_text(tree, name))
-    {
-        each(name);
-    }
-}
-
-/// Whether the path at `path` writes exactly one name.
-#[must_use = "discarding the returned value drops computed data"]
-fn is_single(tree: &Tree<'_>, path: ryo_language::Position) -> Singleness {
-    let mut counted = 0_i32;
-    segments(tree, path, &mut |_| counted += 1_i32);
-    if counted == 1 {
-        Singleness::Single
-    } else {
-        Singleness::Several
-    }
-}
-
-/// Whether the path at `at` is a use of a name: `a::b::c` parses as nested qualifier paths, and only the outermost is a reference, and
-/// the paths of a `use` are imports.
-#[must_use = "discarding the returned value drops computed data"]
-fn is_written_use(tree: &Tree<'_>, at: ryo_language::Position) -> Usage {
-    if kind(tree, parent(tree, at)) != Kind::Node(Node::Path)
-        && is_inside(tree, at, Kind::Node(Node::UseTree)) == Containment::Outside
-    {
-        Usage::Written
-    } else {
-        Usage::Skipped
-    }
-}
-
-/// The name the argument at `argument` hands on: the one name it writes, behind a reference, a dereference or parentheses; the
-/// unknown value when it is anything else (a call, a field, a literal, a path of several names).
-#[must_use = "discarding the returned value drops computed data"]
-fn passed(tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol {
-    let mut current = argument;
-    loop {
-        match kind(tree, current) {
-            Kind::Node(Node::PathExpr) => {
-                let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
-                if let Some(path) = child(tree, current, Kind::Node(Node::Path)) {
-                    segments(tree, path, &mut |segment| {
-                        counted += 1_i32;
-                        only = segment;
-                    });
-                }
-                return if counted == 1 {
-                    only
-                } else {
-                    ryo_language::NO_SYMBOL
-                };
-            }
-            Kind::Node(Node::RefExpr | Node::ParenExpr) => {}
-            Kind::Node(Node::PrefixExpr)
-                if child(tree, current, Kind::Token(Token::Star)).is_some() => {}
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return ryo_language::NO_SYMBOL,
-        }
-        match first_body(tree, current) {
-            Some(inner) => current = inner,
-            None => return ryo_language::NO_SYMBOL,
-        }
-    }
-}
 
 /// Read references with the worker selected at the provider root.
 #[derive(Clone, Debug)]
@@ -161,11 +84,27 @@ impl<
         path: ryo_language::Position,
         each: &mut impl FnMut(ryo_language::Symbol),
     ) {
-        segments(tree, path, each);
+        let syntax = self.reader.syntax();
+        if let Some(qualifier) = syntax.child(tree, path, Kind::Node(Node::Path)) {
+            self.segments(tree, qualifier, each);
+        }
+        if let Some(name) = syntax
+            .child(tree, path, Kind::Node(Node::PathSegment))
+            .and_then(|segment| syntax.child(tree, segment, Kind::Node(Node::NameRef)))
+            .and_then(|name| syntax.name_text(tree, name))
+        {
+            each(name);
+        }
     }
 
     fn is_single(&self, tree: &Tree<'_>, path: ryo_language::Position) -> Singleness {
-        is_single(tree, path)
+        let mut counted = 0_i32;
+        self.segments(tree, path, &mut |_| counted += 1_i32);
+        if counted == 1 {
+            Singleness::Single
+        } else {
+            Singleness::Several
+        }
     }
 
     fn name(
@@ -199,7 +138,14 @@ impl<
     }
 
     fn is_written_use(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Usage {
-        is_written_use(tree, at)
+        let syntax = self.reader.syntax();
+        if syntax.kind(tree, syntax.parent(tree, at)) != Kind::Node(Node::Path)
+            && syntax.is_inside(tree, at, Kind::Node(Node::UseTree)) == Containment::Outside
+        {
+            Usage::Written
+        } else {
+            Usage::Skipped
+        }
     }
 
     fn called(
@@ -208,17 +154,20 @@ impl<
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Called> {
-        if kind(tree, at) == Kind::Node(Node::CallExpr) {
-            let callee = first_body(tree, at)
-                .filter(|each| kind(tree, *each) == Kind::Node(Node::PathExpr))?;
-            let target = child(tree, callee, Kind::Node(Node::Path))
+        let syntax = self.reader.syntax();
+        if syntax.kind(tree, at) == Kind::Node(Node::CallExpr) {
+            let callee = syntax
+                .first_body(tree, at)
+                .filter(|each| syntax.kind(tree, *each) == Kind::Node(Node::PathExpr))?;
+            let target = syntax
+                .child(tree, callee, Kind::Node(Node::Path))
                 .and_then(|path| self.name(tree, symbols, path))?;
             Some(Called { callee, target })
         } else {
-            let callee = child(tree, at, Kind::Node(Node::NameRef))?;
+            let callee = syntax.child(tree, at, Kind::Node(Node::NameRef))?;
             Some(Called {
                 callee,
-                target: name_text(tree, callee)?,
+                target: syntax.name_text(tree, callee)?,
             })
         }
     }
@@ -229,8 +178,9 @@ impl<
         symbols: &mut ryo_language::Symbols,
         attribute: ryo_language::Position,
     ) -> Option<ryo_language::Symbol> {
-        let meta = first_node(tree, attribute)?;
-        match kind(tree, meta) {
+        let syntax = self.reader.syntax();
+        let meta = syntax.first_node(tree, attribute)?;
+        match syntax.kind(tree, meta) {
             Kind::Node(Node::CfgMeta) => Some(self.symbols.intern_derived(
                 symbols,
                 tree.source,
@@ -242,7 +192,7 @@ impl<
                 ryo_language::NameText::from(CFG_ATTR),
             )),
             Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => {
-                let path = child(tree, meta, Kind::Node(Node::Path))?;
+                let path = syntax.child(tree, meta, Kind::Node(Node::Path))?;
                 self.name(tree, symbols, path)
             }
         }
@@ -254,24 +204,27 @@ impl<
         symbols: &mut ryo_language::Symbols,
         attribute: ryo_language::Position,
     ) -> ryo_language::Symbol {
-        let arguments = first_node(tree, attribute).and_then(|meta| {
-            if kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
-                let value = node_after(tree, meta, Kind::Token(Token::Eq))?;
-                return Some((start(tree, value), end(tree, value)));
+        let syntax = self.reader.syntax();
+        let arguments = syntax.first_node(tree, attribute).and_then(|meta| {
+            if syntax.kind(tree, meta) == Kind::Node(Node::KeyValueMeta) {
+                let value = syntax.node_after(tree, meta, Kind::Token(Token::Eq))?;
+                return Some((syntax.start(tree, value), syntax.end(tree, value)));
             }
-            let delimited = child(tree, meta, Kind::Node(Node::TokenTree)).unwrap_or(meta);
+            let delimited = syntax
+                .child(tree, meta, Kind::Node(Node::TokenTree))
+                .unwrap_or(meta);
             let mut tokens = self
                 .elements
                 .children(tree.elements, delimited)
-                .filter(|each| is_token(tree, *each) == Leaf::Token);
-            let open = tokens.find(|each| OPENERS.contains(&kind(tree, *each)))?;
+                .filter(|each| syntax.is_token(tree, *each) == Leaf::Token);
+            let open = tokens.find(|each| OPENERS.contains(&syntax.kind(tree, *each)))?;
             let close = tokens
-                .filter(|each| CLOSERS.contains(&kind(tree, *each)))
+                .filter(|each| CLOSERS.contains(&syntax.kind(tree, *each)))
                 .last()?;
-            Some((end(tree, open), start(tree, close)))
+            Some((syntax.end(tree, open), syntax.start(tree, close)))
         });
         match arguments {
-            Some((from, to)) => written(tree, symbols, from, to),
+            Some((from, to)) => syntax.written(tree, symbols, from, to),
             // A path-only attribute has an empty argument spelling, with no source range.
             None => self.symbols.intern_derived(
                 symbols,
@@ -291,7 +244,7 @@ impl<
             .elements
             .children(tree.elements, declaration)
             .take_while(|each| *each != attribute)
-            .filter(|each| kind(tree, *each) == Kind::Node(Node::Attr))
+            .filter(|each| self.reader.syntax().kind(tree, *each) == Kind::Node(Node::Attr))
             .count();
         ryo_language::ChildOrdinal::from(u32::try_from(before).unwrap_or(u32::MAX))
     }
@@ -301,24 +254,56 @@ impl<
         tree: &'a Tree<'a>,
         call: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        let receiver =
-            first_body(tree, call).filter(|_| kind(tree, call) == Kind::Node(Node::MethodCallExpr));
+        let syntax = self.reader.syntax();
+        let receiver = syntax
+            .first_body(tree, call)
+            .filter(|_| syntax.kind(tree, call) == Kind::Node(Node::MethodCallExpr));
         receiver.into_iter().chain(
-            child(tree, call, Kind::Node(Node::ArgList))
+            syntax
+                .child(tree, call, Kind::Node(Node::ArgList))
                 .into_iter()
                 .flat_map(move |list| {
                     self.elements
                         .children(tree.elements, list)
                         .filter(move |each| {
-                            is_token(tree, *each) == Leaf::Node
-                                && kind(tree, *each) != Kind::Node(Node::Attr)
+                            syntax.is_token(tree, *each) == Leaf::Node
+                                && syntax.kind(tree, *each) != Kind::Node(Node::Attr)
                         })
                 }),
         )
     }
 
     fn passed(&self, tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol {
-        passed(tree, argument)
+        let syntax = self.reader.syntax();
+        let mut current = argument;
+        loop {
+            match syntax.kind(tree, current) {
+                Kind::Node(Node::PathExpr) => {
+                    let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
+                    if let Some(path) = syntax.child(tree, current, Kind::Node(Node::Path)) {
+                        self.segments(tree, path, &mut |segment| {
+                            counted += 1_i32;
+                            only = segment;
+                        });
+                    }
+                    return if counted == 1 {
+                        only
+                    } else {
+                        ryo_language::NO_SYMBOL
+                    };
+                }
+                Kind::Node(Node::RefExpr | Node::ParenExpr) => {}
+                Kind::Node(Node::PrefixExpr)
+                    if syntax
+                        .child(tree, current, Kind::Token(Token::Star))
+                        .is_some() => {}
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return ryo_language::NO_SYMBOL,
+            }
+            match syntax.first_body(tree, current) {
+                Some(inner) => current = inner,
+                None => return ryo_language::NO_SYMBOL,
+            }
+        }
     }
 }
 impl<
@@ -337,6 +322,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ReferenceRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -366,8 +352,8 @@ impl<
                 target: self.reader.cell(target, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
+                    start: syntax.start(&tree, at),
+                    end: syntax.end(&tree, at),
                 },
             });
         }
@@ -379,6 +365,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<StaticCallRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -405,8 +392,8 @@ impl<
                 target: self.reader.cell(call.target, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
-                    start: start(&tree, call.callee),
-                    end: end(&tree, call.callee),
+                    start: syntax.start(&tree, call.callee),
+                    end: syntax.end(&tree, call.callee),
                 },
             });
         }
@@ -418,6 +405,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<CallArgumentRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -447,8 +435,8 @@ impl<
                     passes: self.reader.cell(passed, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
-                        start: start(&tree, argument),
-                        end: end(&tree, argument),
+                        start: syntax.start(&tree, argument),
+                        end: syntax.end(&tree, argument),
                     },
                 });
             }
@@ -461,6 +449,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<DecoratesRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -474,7 +463,7 @@ impl<
             if self.reader.element_kind(tree.elements, at) != attr_kind {
                 continue;
             }
-            let declaration = parent(&tree, at);
+            let declaration = syntax.parent(&tree, at);
             if self.scopes.is_nameless_function(&tree, declaration) != Namelessness::Named {
                 continue;
             }
@@ -495,8 +484,8 @@ impl<
                 arguments: self.reader.cell(arguments, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
+                    start: syntax.start(&tree, at),
+                    end: syntax.end(&tree, at),
                 },
             });
         }

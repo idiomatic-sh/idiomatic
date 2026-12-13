@@ -5,7 +5,9 @@ use crate::domain::fact_extraction::constants::PATH_ATTRIBUTE;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{child, end, is_inside, kind, kind_bits, parent, start};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use crate::domain::syntax::service::kind_bits;
+
 use crate::domain::syntax::types::{Containment, Kind};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, DecodedText, StringLiteralRow};
@@ -35,6 +37,25 @@ impl<
     C: ryo_language::Cells,
 > StringLiteralsService<V, I, L, S, T, C>
 {
+    /// Whether the string supplies the source file of a module in a path attribute.
+    fn specifier(&self, tree: &Tree<'_>, at: Position) -> ryo_language::Flag {
+        let syntax = self.reader.syntax();
+        let meta = syntax.parent(tree, at);
+        let loads = syntax.kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
+            && syntax
+                .child(tree, meta, Kind::Node(Node::Path))
+                .is_some_and(|path| {
+                    <&str>::from(
+                        tree.source
+                            .row_text(syntax.start(tree, path), syntax.end(tree, path)),
+                    ) == PATH_ATTRIBUTE
+                });
+        if loads {
+            ryo_language::Flag::Raised
+        } else {
+            ryo_language::Flag::Lowered
+        }
+    }
     /// Bind the readers selected for this worker.
     #[must_use = "keep the selected worker"]
     pub(crate) const fn new(
@@ -70,6 +91,7 @@ impl<
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<StringLiteralRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -103,42 +125,29 @@ impl<
                 value: self.reader.cell(value, symbols, tree.source, words),
                 file: tree.file,
                 span: ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
+                    start: syntax.start(&tree, at),
+                    end: syntax.end(&tree, at),
                 },
-                import: specifier(&tree, at),
+                import: self.specifier(&tree, at),
             });
         }
         self.instruments.leave(start_point, &[]);
     }
 
     fn string_token(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
-        let written = kind(tree, at);
+        let syntax = self.reader.syntax();
+        let written = syntax.kind(tree, at);
         if written == Kind::Node(Node::Literal) {
-            return child(tree, at, Kind::Token(Token::String));
+            return syntax.child(tree, at, Kind::Token(Token::String));
         }
         if written != Kind::Token(Token::String) {
             return None;
         }
-        let holder = kind(tree, parent(tree, at));
+        let holder = syntax.kind(tree, syntax.parent(tree, at));
         let read = holder == Kind::Node(Node::CfgAtom)
             || holder == Kind::Node(Node::Abi)
             || (holder == Kind::Node(Node::TokenTree)
-                && is_inside(tree, at, Kind::Node(Node::Attr)) == Containment::Inside);
+                && syntax.is_inside(tree, at, Kind::Node(Node::Attr)) == Containment::Inside);
         read.then_some(at)
-    }
-}
-
-/// Whether the string supplies the source file of a module in a path attribute.
-fn specifier(tree: &Tree<'_>, at: Position) -> ryo_language::Flag {
-    let meta = parent(tree, at);
-    let loads = kind(tree, meta) == Kind::Node(Node::KeyValueMeta)
-        && child(tree, meta, Kind::Node(Node::Path)).is_some_and(|path| {
-            <&str>::from(tree.source.row_text(start(tree, path), end(tree, path))) == PATH_ATTRIBUTE
-        });
-    if loads {
-        ryo_language::Flag::Raised
-    } else {
-        ryo_language::Flag::Lowered
     }
 }

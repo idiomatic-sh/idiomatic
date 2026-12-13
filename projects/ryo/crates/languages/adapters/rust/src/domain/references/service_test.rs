@@ -2,11 +2,12 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::ReadReferences as _;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 use ryo_language::{Position, Tree};
 
 use super::types::{Singleness, Usage};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::service::kind;
+
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -44,7 +45,10 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
     };
     let path: Position =
         ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-            .find(|at| kind(&tree, *at) == Kind::Node(Node::Path))
+            .find(|at| {
+                crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
+                    == Kind::Node(Node::Path)
+            })
             .ok_or(())?;
     Ok(match question {
         Question::Single => Answer::Singleness(
@@ -113,9 +117,10 @@ fn attribute_spellings() {
         source: ryo_language::ByteSlice::from(source.as_bytes()),
         file: ryo_language::FileId::from(0),
     };
-    let attributes = ElementReadsService
-        .positions(&elements)
-        .filter(|at| kind(&tree, *at) == Kind::Node(Node::Attr));
+    let attributes = ElementReadsService.positions(&elements).filter(|at| {
+        crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
+            == Kind::Node(Node::Attr)
+    });
     let arguments = attributes
         .map(|at| {
             crate::build_walk(crate::fixtures::contract::QuietKit)

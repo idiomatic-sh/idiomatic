@@ -1,10 +1,11 @@
 //! Unit tests for the `implementations` domain service.
 
 use super::interface::{Implementations as _, Index as _};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind;
+
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -55,6 +56,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `implementations` test scenario.
 fn subject(scenario: Input) -> Value {
+    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::Unique | Scenario::Duplicate => {
             let piece = if matches!(scenario, Scenario::Unique) {
@@ -70,19 +72,19 @@ fn subject(scenario: Input) -> Value {
             };
             let Some(at) = ElementReadsService
                 .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Struct))
+                .find(|at| syntax.kind(&tree, *at) == Kind::Node(Node::Struct))
             else {
                 return "missing struct";
             };
             let Some(name) = ElementReadsService
                 .positions(&elements)
-                .find(|pos| kind(&tree, *pos) == Kind::Node(Node::Name))
-                .and_then(|pos| crate::domain::syntax::service::name_text(&tree, pos))
+                .find(|pos| syntax.kind(&tree, *pos) == Kind::Node(Node::Name))
+                .and_then(|pos| syntax.name_text(&tree, pos))
             else {
                 return "missing name";
             };
             let log = IndexLog::default();
-            let reader = crate::rust_implementations(log.clone());
+            let reader = crate::rust_implementations(crate::rust_reader(log.clone()), log.clone());
             let first = reader.declared_once(&tree, &mut symbols, name);
             let next = reader.declared_once(&tree, &mut symbols, name);
             let expected_notes = if matches!(scenario, Scenario::Unique) {
@@ -124,20 +126,22 @@ fn subject(scenario: Input) -> Value {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let found =
-                ElementReadsService
-                    .positions(&elements)
-                    .find(|at| kind(&tree, *at) == Kind::Node(Node::Impl))
-                    .and_then(|at| {
-                        crate::rust_implementations(crate::fixtures::contract::QuietKit)
-                            .implemented(&tree, &mut symbols, at)
-                    })
-                    .is_some_and(|header| {
-                        matches!(
-                            SymbolTableService.text_of(&symbols, tree.source, header.name),
-                            SymbolText::Text(name) if !<&str>::from(name).is_empty()
-                        )
-                    });
+            let found = ElementReadsService
+                .positions(&elements)
+                .find(|at| syntax.kind(&tree, *at) == Kind::Node(Node::Impl))
+                .and_then(|at| {
+                    crate::rust_implementations(
+                        crate::rust_reader(crate::fixtures::contract::QuietKit),
+                        crate::fixtures::contract::QuietKit,
+                    )
+                    .implemented(&tree, &mut symbols, at)
+                })
+                .is_some_and(|header| {
+                    matches!(
+                        SymbolTableService.text_of(&symbols, tree.source, header.name),
+                        SymbolText::Text(name) if !<&str>::from(name).is_empty()
+                    )
+                });
             if found { "nonempty" } else { "empty" }
         }
     }

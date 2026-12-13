@@ -41,6 +41,9 @@ where
 
 /// Operations over a walked Rust file view.
 pub(crate) trait ReadFile {
+    /// Rust grammar operations bound to this reader.
+    fn syntax(&self) -> &impl crate::domain::rust_syntax::interface::RustSyntax;
+
     /// Splits `file` into independent borrows of its tree, symbols, model, and finished `FileTree`.
     fn split<'a>(
         &self,

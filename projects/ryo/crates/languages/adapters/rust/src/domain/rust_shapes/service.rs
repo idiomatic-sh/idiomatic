@@ -50,6 +50,10 @@ impl<I: ryo_language::Instruments, E, D, T, S> RustShapesService<I, E, D, T, S> 
 impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, S: Shapes>
     RustShapes for RustShapesService<I, E, D, T, S>
 {
+    fn shape_class_at(&self, classes: &ShapeClasses<'_>, at: Position) -> ShapeClass {
+        self.shapes.shape_class_at(classes, at)
+    }
+
     fn prepare<'a>(
         &self,
         tree: &Tree<'_>,

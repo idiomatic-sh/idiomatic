@@ -15,7 +15,7 @@ pub(crate) trait Imports {
 
     /// The leaves of the `use` tree at `use_tree`, in source order: the trees that name what they bring in, none of the groups above them.
     fn leaves<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         use_tree: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a;

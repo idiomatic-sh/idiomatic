@@ -10,8 +10,10 @@ use super::types::{
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALUE};
-use crate::domain::syntax::service::{child, end, kind_bits, start};
+use crate::domain::syntax::service::kind_bits;
+
 use crate::domain::syntax::types::{Kind, LexemeText};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Missing, NumericLiteralRow, ReportText};
@@ -36,6 +38,7 @@ impl<
         words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<NumericLiteralRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -67,8 +70,8 @@ impl<
                         exact_digits: exact,
                         file: tree.file,
                         span: ByteSpan {
-                            start: start(&tree, at),
-                            end: end(&tree, at),
+                            start: syntax.start(&tree, at),
+                            end: syntax.end(&tree, at),
                         },
                     });
                 }
@@ -79,7 +82,12 @@ impl<
     fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a> {
         let number = [Token::IntNumber, Token::FloatNumber]
             .into_iter()
-            .any(|token| child(tree, at, Kind::Token(token)).is_some());
+            .any(|token| {
+                self.reader
+                    .syntax()
+                    .child(tree, at, Kind::Token(token))
+                    .is_some()
+            });
         if !number {
             return LiteralNumber::NotNumeric;
         }
@@ -104,6 +112,7 @@ impl<
         kind: NameText<'_>,
         value: NameText<'_>,
     ) -> Flag {
+        let syntax = self.reader.syntax();
         if <&str>::from(kind) != FLOAT_NUMBER {
             return Flag::Raised;
         }
@@ -116,8 +125,8 @@ impl<
         let source: &[u8] = tree.source.into();
         let written = source
             .get(
-                usize::try_from(u32::from(start(tree, at))).unwrap_or(usize::MAX)
-                    ..usize::try_from(u32::from(end(tree, at))).unwrap_or(usize::MAX),
+                usize::try_from(u32::from(syntax.start(tree, at))).unwrap_or(usize::MAX)
+                    ..usize::try_from(u32::from(syntax.end(tree, at))).unwrap_or(usize::MAX),
             )
             .unwrap_or_default();
         let mut digits = [0_u8; WRITTEN_DIGITS_CAPACITY];

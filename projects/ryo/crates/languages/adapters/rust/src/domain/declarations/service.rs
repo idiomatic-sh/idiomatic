@@ -8,6 +8,8 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::types::Declared;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Offspring;
 use crate::domain::tokens::types::Token;
 
@@ -18,10 +20,6 @@ use crate::domain::bindings::types::{Constness, LetPattern};
 
 use crate::domain::references::types::Singleness;
 
-use crate::domain::syntax::service::{
-    ancestors, child, end, has_child, is_token, kind, kind_bits, name_text, parent, start,
-};
-use crate::domain::syntax::service::{first_node, interned, is_type};
 use crate::domain::syntax::types::{Kind, Leaf, Typeness};
 use ryo_language::{DefinesRow, Dictionary, InheritsRow, Missing, ReportText, Rows, Tree};
 
@@ -59,21 +57,6 @@ fn named_kind(node: Kind) -> Option<Declared> {
         .map(|(_, declared)| *declared)
 }
 
-/// A declaration whose name is the node `named`, written where it is.
-fn written(
-    tree: &Tree<'_>,
-    declared: Declared,
-    named: ryo_language::Position,
-) -> Option<Declaration> {
-    Some(Declaration {
-        declared,
-        name: name_text(tree, named)?,
-        named,
-        from: start(tree, named),
-        to: end(tree, named),
-    })
-}
-
 /// The element a declaration is known by: a binding by where its name is, any other declaration by where it starts.
 #[must_use = "discarding the returned value drops computed data"]
 fn identity(declaration: &Declaration, at: ryo_language::Position) -> ryo_language::Position {
@@ -90,15 +73,6 @@ fn declaration_span(declaration: &Declaration) -> ryo_language::ByteSpan {
     ryo_language::ByteSpan {
         start: declaration.from,
         end: declaration.to,
-    }
-}
-
-/// The path a type is, when it is a path type.
-fn path_of(tree: &Tree<'_>, ty: ryo_language::Position) -> Option<ryo_language::Position> {
-    if kind(tree, ty) == Kind::Node(Node::PathType) {
-        child(tree, ty, Kind::Node(Node::Path))
-    } else {
-        None
     }
 }
 
@@ -139,6 +113,55 @@ impl<
     F: crate::domain::refinements::interface::Refinements,
 > DeclarationsService<V, I, E, T, B, R, H, S, C, F>
 {
+    /// Classify functions by their surrounding item list and receiver.
+    fn function_kind(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Declared {
+        let syntax = self.reader.syntax();
+        if syntax.kind(tree, syntax.parent(tree, at)) != Kind::Node(Node::AssocItemList) {
+            return Declared::Function;
+        }
+        if syntax
+            .child(tree, at, Kind::Node(Node::ParamList))
+            .is_some_and(|list| {
+                syntax
+                    .child(tree, list, Kind::Node(Node::SelfParam))
+                    .is_some()
+            })
+        {
+            Declared::Method
+        } else {
+            Declared::AssociatedFunction
+        }
+    }
+
+    /// A declaration whose name is the node `named`, written where it is.
+    fn written(
+        &self,
+        tree: &Tree<'_>,
+        declared: Declared,
+        named: ryo_language::Position,
+    ) -> Option<Declaration> {
+        let syntax = self.reader.syntax();
+        Some(Declaration {
+            declared,
+            name: syntax.name_text(tree, named)?,
+            named,
+            from: syntax.start(tree, named),
+            to: syntax.end(tree, named),
+        })
+    }
+    /// The path a type is, when it is a path type.
+    fn path_of(
+        &self,
+        tree: &Tree<'_>,
+        ty: ryo_language::Position,
+    ) -> Option<ryo_language::Position> {
+        let syntax = self.reader.syntax();
+        if syntax.kind(tree, ty) == Kind::Node(Node::PathType) {
+            syntax.child(tree, ty, Kind::Node(Node::Path))
+        } else {
+            None
+        }
+    }
     /// Bind grammar and instrumentation once for this worker.
     #[must_use = "retain the selected reader"]
     pub(crate) fn new(
@@ -212,41 +235,45 @@ impl<
     }
 
     fn imported(&self, tree: &Tree<'_>, node: ryo_language::Position) -> Option<Declaration> {
-        if child(tree, node, Kind::Node(Node::UseTreeList)).is_some()
-            || child(tree, node, Kind::Token(Token::Star)).is_some()
+        let syntax = self.reader.syntax();
+        if syntax
+            .child(tree, node, Kind::Node(Node::UseTreeList))
+            .is_some()
+            || syntax.child(tree, node, Kind::Token(Token::Star)).is_some()
         {
             return None;
         }
-        if let Some(rename) = child(tree, node, Kind::Node(Node::Rename)) {
-            return written(
+        if let Some(rename) = syntax.child(tree, node, Kind::Node(Node::Rename)) {
+            return self.written(
                 tree,
                 Declared::Use,
-                child(tree, rename, Kind::Node(Node::Name))?,
+                syntax.child(tree, rename, Kind::Node(Node::Name))?,
             );
         }
-        let segment = child(
+        let segment = syntax.child(
             tree,
-            child(tree, node, Kind::Node(Node::Path))?,
+            syntax.child(tree, node, Kind::Node(Node::Path))?,
             Kind::Node(Node::PathSegment),
         )?;
-        let mut name = child(tree, segment, Kind::Node(Node::NameRef))?;
+        let mut name = syntax.child(tree, segment, Kind::Node(Node::NameRef))?;
         if self.elements.children(tree.elements, name).any(|token| {
-            (is_token(tree, token) == Leaf::Token)
-                && kind(tree, token) == Kind::Token(Token::SelfKw)
+            (syntax.is_token(tree, token) == Leaf::Token)
+                && syntax.kind(tree, token) == Kind::Token(Token::SelfKw)
         }) {
-            let outer = ancestors(tree, node)
-                .find(|each| kind(tree, *each) == Kind::Node(Node::UseTree))?;
-            name = child(
+            let outer = syntax
+                .ancestors(tree, node)
+                .find(|each| syntax.kind(tree, *each) == Kind::Node(Node::UseTree))?;
+            name = syntax.child(
                 tree,
-                child(
+                syntax.child(
                     tree,
-                    child(tree, outer, Kind::Node(Node::Path))?,
+                    syntax.child(tree, outer, Kind::Node(Node::Path))?,
                     Kind::Node(Node::PathSegment),
                 )?,
                 Kind::Node(Node::NameRef),
             )?;
         }
-        written(tree, Declared::Use, name)
+        self.written(tree, Declared::Use, name)
     }
 
     fn declaration(
@@ -255,9 +282,10 @@ impl<
         symbols: &mut ryo_language::Symbols,
         at: ryo_language::Position,
     ) -> Option<Declaration> {
-        let element = kind(tree, at);
+        let syntax = self.reader.syntax();
+        let element = syntax.kind(tree, at);
         if element == Kind::Node(Node::LetStmt) {
-            return written(
+            return self.written(
                 tree,
                 Declared::Variable,
                 self.bindings.bound_name(tree, at)?,
@@ -268,31 +296,25 @@ impl<
             if self.bindings.in_let_pattern(tree, at) == LetPattern::Outside {
                 return None;
             }
-            let name = child(tree, at, Kind::Node(Node::Name))?;
+            let name = syntax.child(tree, at, Kind::Node(Node::Name))?;
             if self.bindings.looks_like_constant(tree, name) == Constness::Constant {
                 return None;
             }
-            return written(tree, Declared::Variable, name);
+            return self.written(tree, Declared::Variable, name);
         }
         if element == Kind::Node(Node::Fn) {
-            let declared = if kind(tree, parent(tree, at)) == Kind::Node(Node::AssocItemList) {
-                let receives = child(tree, at, Kind::Node(Node::ParamList))
-                    .is_some_and(|list| child(tree, list, Kind::Node(Node::SelfParam)).is_some());
-                if receives {
-                    Declared::Method
-                } else {
-                    Declared::AssociatedFunction
-                }
-            } else {
-                Declared::Function
-            };
-            return written(tree, declared, child(tree, at, Kind::Node(Node::Name))?);
+            let declared = self.function_kind(tree, at);
+            return self.written(
+                tree,
+                declared,
+                syntax.child(tree, at, Kind::Node(Node::Name))?,
+            );
         }
         if element == Kind::Node(Node::TupleField) {
             let index = self
                 .elements
-                .children(tree.elements, parent(tree, at))
-                .filter(|each| is_token(tree, *each) == Leaf::Node)
+                .children(tree.elements, syntax.parent(tree, at))
+                .filter(|each| syntax.is_token(tree, *each) == Leaf::Node)
                 .position(|each| each == at)?;
             return Some(Declaration {
                 declared: Declared::TupleField,
@@ -302,22 +324,22 @@ impl<
                     ryo_language::ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX)),
                 ),
                 named: at,
-                from: start(tree, at),
-                to: end(tree, at),
+                from: syntax.start(tree, at),
+                to: syntax.end(tree, at),
             });
         }
         if element == Kind::Node(Node::Label) {
-            return written(
+            return self.written(
                 tree,
                 Declared::Label,
-                child(tree, at, Kind::Node(Node::Lifetime))?,
+                syntax.child(tree, at, Kind::Node(Node::Lifetime))?,
             );
         }
         if element == Kind::Node(Node::LifetimeParam) {
-            return written(
+            return self.written(
                 tree,
                 Declared::LifetimeParameter,
-                child(tree, at, Kind::Node(Node::Lifetime))?,
+                syntax.child(tree, at, Kind::Node(Node::Lifetime))?,
             );
         }
         if element == Kind::Node(Node::UseTree) {
@@ -336,16 +358,16 @@ impl<
                 });
         }
         if element == Kind::Node(Node::ExternCrate) {
-            let name = match child(tree, at, Kind::Node(Node::Rename)) {
-                Some(rename) => child(tree, rename, Kind::Node(Node::Name))?,
-                None => child(tree, at, Kind::Node(Node::NameRef))?,
+            let name = match syntax.child(tree, at, Kind::Node(Node::Rename)) {
+                Some(rename) => syntax.child(tree, rename, Kind::Node(Node::Name))?,
+                None => syntax.child(tree, at, Kind::Node(Node::NameRef))?,
             };
-            return written(tree, Declared::ExternCrate, name);
+            return self.written(tree, Declared::ExternCrate, name);
         }
-        written(
+        self.written(
             tree,
             named_kind(element)?,
-            child(tree, at, Kind::Node(Node::Name))?,
+            syntax.child(tree, at, Kind::Node(Node::Name))?,
         )
     }
 
@@ -366,12 +388,14 @@ impl<
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        child(tree, at, Kind::Node(Node::TypeBoundList))
+        let syntax = self.reader.syntax();
+        syntax
+            .child(tree, at, Kind::Node(Node::TypeBoundList))
             .into_iter()
             .flat_map(move |bounds| {
                 self.elements
                     .children(tree.elements, bounds)
-                    .filter(move |each| kind(tree, *each) == Kind::Node(Node::TypeBound))
+                    .filter(move |each| syntax.kind(tree, *each) == Kind::Node(Node::TypeBound))
             })
     }
 
@@ -381,12 +405,12 @@ impl<
         symbols: &mut ryo_language::Symbols,
         bound: ryo_language::Position,
     ) -> Option<Supertrait> {
-        let contract = first_node(tree, bound)?;
+        let contract = self.reader.syntax().first_node(tree, bound)?;
         Some(Supertrait {
             contract,
             target: self
                 .references
-                .name(tree, symbols, path_of(tree, contract)?)?,
+                .name(tree, symbols, self.path_of(tree, contract)?)?,
         })
     }
 }
@@ -449,7 +473,7 @@ impl<
             }
             match self.declaration(&tree, symbols, at) {
                 Some(declared) => {
-                    let refinement = interned(
+                    let refinement = self.reader.syntax().interned(
                         &tree,
                         symbols,
                         self.refinements.refinement_name(declared.declared),
@@ -485,6 +509,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<InheritsRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -501,8 +526,8 @@ impl<
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            if kind(&tree, at) == Kind::Node(Node::Trait) {
-                if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
+            if syntax.kind(&tree, at) == Kind::Node(Node::Trait) {
+                if syntax.has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
                     continue;
                 }
                 for raw_bound in self.supertrait_bounds(&tree, at) {
@@ -515,21 +540,21 @@ impl<
                         target: self.reader.cell(bound.target, symbols, tree.source, words),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
-                            start: start(&tree, bound.contract),
-                            end: end(&tree, bound.contract),
+                            start: syntax.start(&tree, bound.contract),
+                            end: syntax.end(&tree, bound.contract),
                         },
                     });
                 }
             } else {
                 // The trait precedes `for`, the implementing type follows it.
-                let Some(written_for) = child(&tree, at, Kind::Token(Token::ForKw)) else {
+                let Some(written_for) = syntax.child(&tree, at, Kind::Token(Token::ForKw)) else {
                     continue;
                 };
                 let Some(before) = self
                     .reader
                     .child_positions(tree.elements, at)
                     .take_while(|each| *each != written_for)
-                    .find(|each| is_type(&tree, *each) == Typeness::Type)
+                    .find(|each| syntax.is_type(&tree, *each) == Typeness::Type)
                 else {
                     continue;
                 };
@@ -537,17 +562,19 @@ impl<
                     .reader
                     .child_positions(tree.elements, at)
                     .skip_while(|each| *each != written_for)
-                    .find(|each| is_type(&tree, *each) == Typeness::Type)
+                    .find(|each| syntax.is_type(&tree, *each) == Typeness::Type)
                 else {
                     continue;
                 };
-                let Some(target) = path_of(&tree, before)
+                let Some(target) = self
+                    .path_of(&tree, before)
                     .and_then(|path| self.references.name(&tree, symbols, path))
                 else {
                     continue;
                 };
                 let mut only = ryo_language::NO_SYMBOL;
-                if let Some(path) = path_of(&tree, after)
+                if let Some(path) = self
+                    .path_of(&tree, after)
                     .filter(|path| self.references.is_single(&tree, *path) == Singleness::Single)
                 {
                     self.references
@@ -570,8 +597,8 @@ impl<
                         .cell(implemented.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
-                        start: start(&tree, implemented.contract),
-                        end: end(&tree, implemented.contract),
+                        start: syntax.start(&tree, implemented.contract),
+                        end: syntax.end(&tree, implemented.contract),
                     },
                 });
             }

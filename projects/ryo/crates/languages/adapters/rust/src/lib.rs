@@ -52,6 +52,41 @@ use ryo_language::{
     FixedNamesError, Instruments, LanguageConnection, LanguageRegistration, RootPath,
 };
 
+/// Syntax services shared by all readers of the worker's tree.
+type RustSyntax<I> = domain::rust_syntax::service::RustSyntaxService<
+    ryo_language::ElementReadsService,
+    ryo_language::NamesService,
+    ryo_language::SymbolTableService,
+    ryo_language::CellsService,
+    I,
+>;
+/// Bind syntax collaborators at the provider boundary.
+fn rust_syntax<I>(kit: I) -> RustSyntax<I>
+where
+    I: Instruments,
+{
+    RustSyntax::new(
+        ryo_language::ElementReadsService,
+        ryo_language::NamesService,
+        ryo_language::SymbolTableService,
+        ryo_language::CellsService,
+        kit,
+    )
+}
+/// Reader selected for the walk and relation writers.
+type RustReader<I> =
+    domain::file_view::types::TreeReaderParts<ryo_language::ElementReadsService, RustSyntax<I>>;
+/// Use the same grammar and measurement kit throughout file traversal.
+fn rust_reader<I>(kit: I) -> RustReader<I>
+where
+    I: Instruments,
+{
+    RustReader {
+        elements: ryo_language::ElementReadsService,
+        syntax: rust_syntax(kit),
+    }
+}
+
 /// Selected Rust scopes reader.
 type RustScopes<I, V> = domain::scopes::service::ScopesService<
     V,
@@ -85,13 +120,14 @@ type RustDeclarations<I, V, F> = domain::declarations::service::DeclarationsServ
     ryo_language::SymbolTableService,
     RustBindings<I, V>,
     RustReferences<I, V>,
-    RustImplementations<I>,
+    RustImplementations<I, V>,
     RustScopes<I, V>,
     ryo_language::CellsService,
     F,
 >;
 /// Selected Rust implementations reader.
-type RustImplementations<I> = domain::implementations::service::ImplementationsService<
+type RustImplementations<I, V> = domain::implementations::service::ImplementationsService<
+    V,
     ryo_language::ElementReadsService,
     ryo_language::NamesService,
     NoteAssignmentService<ryo_language::NotesService, I>,
@@ -112,11 +148,13 @@ where
     )
 }
 /// Share the worker between the implementation index and its note assignments.
-fn rust_implementations<I>(instruments: I) -> RustImplementations<I>
+fn rust_implementations<I, V>(reader: V, instruments: I) -> RustImplementations<I, V>
 where
+    V: domain::file_view::interface::ReadFile,
     I: Instruments,
 {
     domain::implementations::service::ImplementationsService::new(
+        reader,
         ryo_language::ElementReadsService,
         ryo_language::NamesService,
         NoteAssignmentService::new(ryo_language::NotesService, instruments.clone()),
@@ -214,7 +252,7 @@ where
             symbols: ryo_language::SymbolTableService,
             bindings: bindings.clone(),
             references: references.clone(),
-            implementations: rust_implementations(instruments.clone()),
+            implementations: rust_implementations(reader.clone(), instruments.clone()),
             scopes: scopes.clone(),
             cells: ryo_language::CellsService,
             refinements,
@@ -287,11 +325,7 @@ type RustWalkPorts<S, N, I> = WalkPorts<
     ryo_language::BuildersService,
     ryo_language::ExpansionMarksService,
     LabelsService<I>,
-    RustFiles<
-        I,
-        ryo_language::ElementReadsService,
-        domain::refinements::service::RefinementsService<I>,
-    >,
+    RustFiles<I, RustReader<I>, domain::refinements::service::RefinementsService<I>>,
     domain::model::service::ModelService,
     domain::language::service::LanguageService<I>,
     FieldsService<I, LabelsService<I>>,
@@ -299,10 +333,10 @@ type RustWalkPorts<S, N, I> = WalkPorts<
 /// Macro mention readers for one worker.
 type RustMentions<I> = domain::mention::service::MentionService<
     I,
-    ryo_language::ElementReadsService,
+    RustReader<I>,
     ryo_language::ElementReadsService,
     ryo_language::CellsService,
-    RustScopes<I, ryo_language::ElementReadsService>,
+    RustScopes<I, RustReader<I>>,
 >;
 /// Structural shape readers for one worker.
 type RustShapeReader<I> = domain::rust_shapes::service::RustShapesService<
@@ -325,10 +359,10 @@ where
     I: Instruments,
 {
     RustMentions::new(
-        ryo_language::ElementReadsService,
+        rust_reader(kit.clone()),
         ryo_language::ElementReadsService,
         ryo_language::CellsService,
-        rust_scopes(ryo_language::ElementReadsService, kit.clone()),
+        rust_scopes(rust_reader(kit.clone()), kit.clone()),
         kit,
     )
 }
@@ -621,7 +655,7 @@ where
             expansion_marks: ryo_language::ExpansionMarksService,
             vocabulary: labels.clone(),
             files: build_files(
-                ryo_language::ElementReadsService,
+                rust_reader(instruments.clone()),
                 instruments.clone(),
                 domain::refinements::service::RefinementsService::new(instruments.clone()),
             ),

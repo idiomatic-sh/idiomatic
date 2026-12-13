@@ -6,7 +6,6 @@ use ryo_language::Tree;
 /// Operations provided by the `scopes` domain concept.
 pub(crate) trait ReadScopes {
     /// The nearest function that encloses the element at `at`, itself not counted.
-    #[cfg(test)]
     fn enclosing_function(
         &self,
         tree: &Tree<'_>,

@@ -5,44 +5,13 @@ use super::types::Namelessness;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::{ancestors, child, end, kind, kind_bits, start};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use crate::domain::syntax::service::kind_bits;
+
 use crate::domain::syntax::types::Kind;
 use ryo_language::{Dictionary, FunctionRow, Rows, ScopeRow, Tree};
 
 use super::constants::FILE_OWNER;
-
-/// The nearest function that encloses the element at `at`, itself not counted.
-#[must_use = "discarding the returned value drops computed data"]
-fn enclosing_function(
-    tree: &Tree<'_>,
-    at: ryo_language::Position,
-) -> Option<ryo_language::Position> {
-    ancestors(tree, at).find(|each| kind(tree, *each) == Kind::Node(Node::Fn))
-}
-
-/// The scope that directly encloses the scope at `at`: the nearest function, `impl`, trait or module that holds it, or the module of the
-/// file, which is the root and encloses itself.
-#[must_use = "discarding the returned value drops computed data"]
-fn enclosing_scope(tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::Position {
-    ancestors(tree, at)
-        .find(|each| {
-            matches!(
-                kind(tree, *each),
-                Kind::Node(Node::Fn | Node::Impl | Node::Trait | Node::Module)
-            )
-        })
-        .unwrap_or(FILE_OWNER)
-}
-
-/// Whether the element at `at` is a `fn` that writes no name: what the parser makes of a broken one, which declares nothing.
-#[must_use = "discarding the returned value drops computed data"]
-fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
-    if kind(tree, at) == Kind::Node(Node::Fn) && child(tree, at, Kind::Node(Node::Name)).is_none() {
-        Namelessness::Nameless
-    } else {
-        Namelessness::Named
-    }
-}
 
 /// Read scopes with the worker selected at the provider root.
 #[derive(Clone, Debug)]
@@ -81,13 +50,15 @@ impl<
     P: ryo_language::FirstTokens,
 > super::interface::ReadScopes for ScopesService<V, I, C, P>
 {
-    #[cfg(test)]
     fn enclosing_function(
         &self,
         tree: &Tree<'_>,
         at: ryo_language::Position,
     ) -> Option<ryo_language::Position> {
-        enclosing_function(tree, at)
+        let syntax = self.reader.syntax();
+        syntax
+            .ancestors(tree, at)
+            .find(|each| syntax.kind(tree, *each) == Kind::Node(Node::Fn))
     }
 
     fn enclosing_scope(
@@ -95,18 +66,34 @@ impl<
         tree: &Tree<'_>,
         at: ryo_language::Position,
     ) -> ryo_language::Position {
-        enclosing_scope(tree, at)
+        let syntax = self.reader.syntax();
+        syntax
+            .ancestors(tree, at)
+            .find(|each| {
+                matches!(
+                    syntax.kind(tree, *each),
+                    Kind::Node(Node::Fn | Node::Impl | Node::Trait | Node::Module)
+                )
+            })
+            .unwrap_or(FILE_OWNER)
     }
 
     fn owner(&self, tree: &Tree<'_>, at: ryo_language::Position) -> ryo_language::NodeId {
         self.cells.node_id(
             tree.file,
-            enclosing_function(tree, at).unwrap_or(FILE_OWNER),
+            self.enclosing_function(tree, at).unwrap_or(FILE_OWNER),
         )
     }
 
     fn is_nameless_function(&self, tree: &Tree<'_>, at: ryo_language::Position) -> Namelessness {
-        is_nameless_function(tree, at)
+        let syntax = self.reader.syntax();
+        if syntax.kind(tree, at) == Kind::Node(Node::Fn)
+            && syntax.child(tree, at, Kind::Node(Node::Name)).is_none()
+        {
+            Namelessness::Nameless
+        } else {
+            Namelessness::Named
+        }
     }
 }
 impl<
@@ -117,6 +104,7 @@ impl<
 > super::interface::Scopes for ScopesService<V, I, C, P>
 {
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -145,8 +133,8 @@ impl<
                 child: self.cells.node_id(tree.file, at),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
+                    start: syntax.start(&tree, at),
+                    end: syntax.end(&tree, at),
                 },
             });
         }
@@ -158,6 +146,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<FunctionRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -171,7 +160,7 @@ impl<
             if self.reader.element_kind(tree.elements, at) != fn_kind {
                 continue;
             }
-            let Some(node) = child(&tree, at, Kind::Node(Node::Name)) else {
+            let Some(node) = syntax.child(&tree, at, Kind::Node(Node::Name)) else {
                 continue;
             };
             let ryo_language::FirstToken::Text(name) =
@@ -184,8 +173,8 @@ impl<
                 name: self.reader.cell(name, symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
-                    start: start(&tree, at),
-                    end: end(&tree, at),
+                    start: syntax.start(&tree, at),
+                    end: syntax.end(&tree, at),
                 },
             });
         }

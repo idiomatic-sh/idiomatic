@@ -3,6 +3,7 @@
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::declarations::interface::ReadDeclarations as _;
 use crate::domain::refinements::types::Declared;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 
 /// What Rust declares.
 type Input = Declared;
@@ -162,10 +163,7 @@ fn succeeds() {
 }
 
 fn tuple_field_names() {
-    use crate::domain::{
-        nodes::types::Node,
-        syntax::{service::kind, types::Kind},
-    };
+    use crate::domain::{nodes::types::Node, syntax::types::Kind};
     use crate::outbound::syntax::fixtures::script::{node, table_of};
     use ryo_language::{
         ByteSlice, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
@@ -181,9 +179,10 @@ fn tuple_field_names() {
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let fields = ElementReadsService
-        .positions(&elements)
-        .filter(|at| kind(&tree, *at) == Kind::Node(Node::TupleField));
+    let fields = ElementReadsService.positions(&elements).filter(|at| {
+        crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(&tree, *at)
+            == Kind::Node(Node::TupleField)
+    });
     let names = fields
         .map(|at| {
             let field = crate::build_walk(crate::fixtures::contract::QuietKit)

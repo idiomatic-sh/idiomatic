@@ -11,27 +11,15 @@ use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::constants::{POSITIONAL, RECEIVER, VARIADIC};
+use crate::domain::rust_syntax::interface::RustSyntax as _;
 use crate::domain::scopes::types::Namelessness;
-use crate::domain::syntax::service::{
-    child, end, first_body, first_node, interned, is_root, kind, kind_bits, name_text, node_after,
-    parent, start, written,
-};
+use crate::domain::syntax::service::kind_bits;
+
 use crate::domain::syntax::types::{Kind, Rootness};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
     AnnotatesRow, AssignsRow, Dictionary, Integer, NameText, ParameterRow, Rows, Tree,
 };
-
-/// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
-/// destructuring or a wildcard.
-#[must_use = "discarding the returned value drops computed data"]
-fn bound_name(tree: &Tree<'_>, owner: ryo_language::Position) -> Option<ryo_language::Position> {
-    let pattern = first_body(tree, owner)?;
-    if kind(tree, pattern) != Kind::Node(Node::IdentPat) {
-        return None;
-    }
-    child(tree, pattern, Kind::Node(Node::Name))
-}
 
 /// Whether a kind of node is a pattern, or a part of one.
 fn is_pattern(kind: Kind) -> Patternness {
@@ -65,112 +53,6 @@ fn is_pattern(kind: Kind) -> Patternness {
     }
 }
 
-/// Whether the name pattern at `at` is nested in the pattern of a `let`, and not the whole pattern: it binds one of the names a
-/// destructuring `let` binds.
-#[must_use = "discarding the returned value drops computed data"]
-fn in_let_pattern(tree: &Tree<'_>, at: ryo_language::Position) -> LetPattern {
-    let mut up = at;
-    while is_root(tree, up) == Rootness::Inner {
-        up = parent(tree, up);
-        let here = kind(tree, up);
-        if here == Kind::Node(Node::LetStmt) {
-            return if first_body(tree, up).is_some_and(|whole| whole != at) {
-                LetPattern::In
-            } else {
-                LetPattern::Outside
-            };
-        }
-        if is_pattern(here) == Patternness::NotPattern {
-            return LetPattern::Outside;
-        }
-    }
-    LetPattern::Outside
-}
-
-/// Whether the name node at `name` starts as a constant, a unit struct or a variant is written: such a name in a pattern may be one
-/// of those and not a binding, which the syntax alone does not say.
-#[must_use = "discarding the returned value drops computed data"]
-fn looks_like_constant(tree: &Tree<'_>, name: ryo_language::Position) -> Constness {
-    <&str>::from(tree.source.row_text(start(tree, name), end(tree, name)))
-        .chars()
-        .next()
-        .map_or(Constness::NotConstant, |first| {
-            if first.is_uppercase() {
-                Constness::Constant
-            } else {
-                Constness::NotConstant
-            }
-        })
-}
-
-/// Whether the name node at `name` is `None`, the one name of the prelude that a pattern writes with no path: it is the variant
-/// and not a binding.
-#[must_use = "discarding the returned value drops computed data"]
-fn is_prelude_variant(tree: &Tree<'_>, name: ryo_language::Position) -> Preludeness {
-    let (from, to) = (
-        usize::try_from(u32::from(start(tree, name))).unwrap_or(usize::MAX),
-        usize::try_from(u32::from(end(tree, name))).unwrap_or(usize::MAX),
-    );
-    let source: &[u8] = tree.source.into();
-    if source.get(from..to) == Some(NONE) {
-        Preludeness::Prelude
-    } else {
-        Preludeness::NotPrelude
-    }
-}
-
-/// The value a single-name `let` at `at` binds, when it is a string literal.
-#[must_use = "discarding the returned value drops computed data"]
-fn assigned_string(tree: &Tree<'_>, at: ryo_language::Position) -> Option<ryo_language::Position> {
-    node_after(tree, at, Kind::Token(Token::Eq)).filter(|each| {
-        kind(tree, *each) == Kind::Node(Node::Literal)
-            && child(tree, *each, Kind::Token(Token::String)).is_some()
-    })
-}
-
-/// Whether the element at `at` is a name in a destructuring `let` that starts as a constant does: it may be one, and then it binds
-/// nothing.
-#[must_use = "discarding the returned value drops computed data"]
-fn names_a_possible_constant(tree: &Tree<'_>, at: ryo_language::Position) -> PossibleConstant {
-    if kind(tree, at) == Kind::Node(Node::IdentPat)
-        && in_let_pattern(tree, at) == LetPattern::In
-        && child(tree, at, Kind::Node(Node::Name)).is_some_and(|name| {
-            looks_like_constant(tree, name) == Constness::Constant
-                && is_prelude_variant(tree, name) == Preludeness::NotPrelude
-        })
-    {
-        PossibleConstant::Possible
-    } else {
-        PossibleConstant::Impossible
-    }
-}
-
-/// How many arguments the parameter at `parameter` takes: the arguments left over when it is written `...` (the Rust Reference,
-/// "External blocks": variadic functions), else one.
-#[must_use = "discarding the returned value drops computed data"]
-fn spread(tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
-    if child(tree, parameter, Kind::Token(Token::Dot3)).is_some() {
-        BindingSpread::Rest
-    } else {
-        BindingSpread::One
-    }
-}
-
-/// What the parameter at `parameter` binds: its name when its pattern is one name, and with it the name's element; otherwise the
-/// parameter, which has no name (a destructuring pattern, a wildcard, no pattern at all).
-#[must_use = "discarding the returned value drops computed data"]
-fn binding_of(tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
-    match bound_name(tree, parameter)
-        .and_then(|name| name_text(tree, name).map(|text| (name, text)))
-    {
-        Some((id, name)) => Binding { id, name },
-        None => Binding {
-            id: parameter,
-            name: ryo_language::NO_SYMBOL,
-        },
-    }
-}
-
 /// Read bindings with the worker selected at the provider root.
 #[derive(Clone, Debug)]
 pub(crate) struct BindingsService<V, I, E, S, C> {
@@ -193,6 +75,22 @@ impl<
     C: ryo_language::Cells,
 > BindingsService<V, I, E, S, C>
 {
+    /// Whether the name node at `name` is `None`, the one name of the prelude that a pattern writes with no path: it is the variant
+    /// and not a binding.
+    #[must_use = "discarding the returned value drops computed data"]
+    fn is_prelude_variant(&self, tree: &Tree<'_>, name: ryo_language::Position) -> Preludeness {
+        let syntax = self.reader.syntax();
+        let (from, to) = (
+            usize::try_from(u32::from(syntax.start(tree, name))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(syntax.end(tree, name))).unwrap_or(usize::MAX),
+        );
+        let source: &[u8] = tree.source.into();
+        if source.get(from..to) == Some(NONE) {
+            Preludeness::Prelude
+        } else {
+            Preludeness::NotPrelude
+        }
+    }
     /// Bind grammar and instrumentation once for this worker.
     #[must_use = "retain the selected reader"]
     pub(crate) const fn new(reader: V, instruments: I, elements: E, scopes: S, cells: C) -> Self {
@@ -218,15 +116,49 @@ impl<
         tree: &Tree<'_>,
         owner: ryo_language::Position,
     ) -> Option<ryo_language::Position> {
-        bound_name(tree, owner)
+        let syntax = self.reader.syntax();
+        let pattern = syntax.first_body(tree, owner)?;
+        if syntax.kind(tree, pattern) != Kind::Node(Node::IdentPat) {
+            return None;
+        }
+        syntax.child(tree, pattern, Kind::Node(Node::Name))
     }
 
     fn in_let_pattern(&self, tree: &Tree<'_>, at: ryo_language::Position) -> LetPattern {
-        in_let_pattern(tree, at)
+        let syntax = self.reader.syntax();
+        let mut up = at;
+        while syntax.is_root(tree, up) == Rootness::Inner {
+            up = syntax.parent(tree, up);
+            let here = syntax.kind(tree, up);
+            if here == Kind::Node(Node::LetStmt) {
+                return if syntax.first_body(tree, up).is_some_and(|whole| whole != at) {
+                    LetPattern::In
+                } else {
+                    LetPattern::Outside
+                };
+            }
+            if is_pattern(here) == Patternness::NotPattern {
+                return LetPattern::Outside;
+            }
+        }
+        LetPattern::Outside
     }
 
     fn looks_like_constant(&self, tree: &Tree<'_>, name: ryo_language::Position) -> Constness {
-        looks_like_constant(tree, name)
+        let syntax = self.reader.syntax();
+        <&str>::from(
+            tree.source
+                .row_text(syntax.start(tree, name), syntax.end(tree, name)),
+        )
+        .chars()
+        .next()
+        .map_or(Constness::NotConstant, |first| {
+            if first.is_uppercase() {
+                Constness::Constant
+            } else {
+                Constness::NotConstant
+            }
+        })
     }
 
     fn assigned_string(
@@ -234,7 +166,15 @@ impl<
         tree: &Tree<'_>,
         at: ryo_language::Position,
     ) -> Option<ryo_language::Position> {
-        assigned_string(tree, at)
+        let syntax = self.reader.syntax();
+        syntax
+            .node_after(tree, at, Kind::Token(Token::Eq))
+            .filter(|each| {
+                syntax.kind(tree, *each) == Kind::Node(Node::Literal)
+                    && syntax
+                        .child(tree, *each, Kind::Token(Token::String))
+                        .is_some()
+            })
     }
 
     fn names_a_possible_constant(
@@ -242,25 +182,61 @@ impl<
         tree: &Tree<'_>,
         at: ryo_language::Position,
     ) -> PossibleConstant {
-        names_a_possible_constant(tree, at)
+        let syntax = self.reader.syntax();
+        if syntax.kind(tree, at) == Kind::Node(Node::IdentPat)
+            && self.in_let_pattern(tree, at) == LetPattern::In
+            && syntax
+                .child(tree, at, Kind::Node(Node::Name))
+                .is_some_and(|name| {
+                    self.looks_like_constant(tree, name) == Constness::Constant
+                        && self.is_prelude_variant(tree, name) == Preludeness::NotPrelude
+                })
+        {
+            PossibleConstant::Possible
+        } else {
+            PossibleConstant::Impossible
+        }
     }
 
     fn parameters_of<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         list: ryo_language::Position,
     ) -> impl Iterator<Item = ryo_language::Position> + 'a {
-        self.elements
-            .children(tree.elements, list)
-            .filter(|each| matches!(kind(tree, *each), Kind::Node(Node::SelfParam | Node::Param)))
+        self.elements.children(tree.elements, list).filter(|each| {
+            matches!(
+                self.reader.syntax().kind(tree, *each),
+                Kind::Node(Node::SelfParam | Node::Param)
+            )
+        })
     }
 
     fn spread(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> BindingSpread {
-        spread(tree, parameter)
+        if self
+            .reader
+            .syntax()
+            .child(tree, parameter, Kind::Token(Token::Dot3))
+            .is_some()
+        {
+            BindingSpread::Rest
+        } else {
+            BindingSpread::One
+        }
     }
 
     fn binding_of(&self, tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
-        binding_of(tree, parameter)
+        match self.bound_name(tree, parameter).and_then(|name| {
+            self.reader
+                .syntax()
+                .name_text(tree, name)
+                .map(|text| (name, text))
+        }) {
+            Some((id, name)) => Binding { id, name },
+            None => Binding {
+                id: parameter,
+                name: ryo_language::NO_SYMBOL,
+            },
+        }
     }
 
     fn annotations<'a>(
@@ -268,28 +244,34 @@ impl<
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = Annotated> + 'a {
-        let element = kind(tree, at);
-        let function =
-            element == Kind::Node(Node::Fn) && child(tree, at, Kind::Node(Node::Name)).is_some();
+        let syntax = self.reader.syntax();
+        let element = syntax.kind(tree, at);
+        let function = element == Kind::Node(Node::Fn)
+            && syntax.child(tree, at, Kind::Node(Node::Name)).is_some();
         let list = if function || element == Kind::Node(Node::ClosureExpr) {
-            child(tree, at, Kind::Node(Node::ParamList))
+            syntax.child(tree, at, Kind::Node(Node::ParamList))
         } else {
             None
         };
         let parameters = list.into_iter().flat_map(move |list| {
             self.elements
                 .children(tree.elements, list)
-                .filter(move |each| kind(tree, *each) == Kind::Node(Node::Param))
+                .filter(move |each| syntax.kind(tree, *each) == Kind::Node(Node::Param))
                 .filter_map(move |parameter| {
                     Some(Annotated {
-                        owner: bound_name(tree, parameter).unwrap_or(parameter),
-                        annotation: node_after(tree, parameter, Kind::Token(Token::Colon))?,
+                        owner: self.bound_name(tree, parameter).unwrap_or(parameter),
+                        annotation: syntax.node_after(
+                            tree,
+                            parameter,
+                            Kind::Token(Token::Colon),
+                        )?,
                     })
                 })
         });
         let returned = if function {
-            child(tree, at, Kind::Node(Node::RetType))
-                .and_then(|returned| first_node(tree, returned))
+            syntax
+                .child(tree, at, Kind::Node(Node::RetType))
+                .and_then(|returned| syntax.first_node(tree, returned))
         } else {
             None
         }
@@ -298,15 +280,15 @@ impl<
             annotation,
         });
         let declared = if element == Kind::Node(Node::LetStmt) {
-            bound_name(tree, at)
-                .or_else(|| first_body(tree, at))
-                .zip(node_after(tree, at, Kind::Token(Token::Colon)))
+            self.bound_name(tree, at)
+                .or_else(|| syntax.first_body(tree, at))
+                .zip(syntax.node_after(tree, at, Kind::Token(Token::Colon)))
         } else {
             None
         }
         .map(|(owner, annotation)| Annotated { owner, annotation });
         let item = if matches!(element, Kind::Node(Node::Const | Node::Static)) {
-            node_after(tree, at, Kind::Token(Token::Colon))
+            syntax.node_after(tree, at, Kind::Token(Token::Colon))
         } else {
             None
         }
@@ -331,6 +313,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<ParameterRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -350,15 +333,16 @@ impl<
             if self.scopes.is_nameless_function(&tree, at) != Namelessness::Named {
                 continue;
             }
-            let Some(list) = child(&tree, at, Kind::Node(Node::ParamList)) else {
+            let Some(list) = syntax.child(&tree, at, Kind::Node(Node::ParamList)) else {
                 continue;
             };
             for (index, parameter) in self.parameters_of(&tree, list).enumerate() {
                 let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
-                if kind(&tree, parameter) == Kind::Node(Node::SelfParam) {
+                if syntax.kind(&tree, parameter) == Kind::Node(Node::SelfParam) {
                     let (param_kind, refinement_name) = RECEIVER;
-                    let refinement = interned(&tree, symbols, NameText::from(refinement_name));
-                    let name = interned(&tree, symbols, NameText::from(SELF_VALUE));
+                    let refinement =
+                        syntax.interned(&tree, symbols, NameText::from(refinement_name));
+                    let name = syntax.interned(&tree, symbols, NameText::from(SELF_VALUE));
                     rows.write(ParameterRow {
                         id: self.cells.node_id(tree.file, parameter),
                         kind: param_kind,
@@ -368,8 +352,8 @@ impl<
                         owner: self.cells.node_id(tree.file, at),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
-                            start: start(&tree, parameter),
-                            end: end(&tree, parameter),
+                            start: syntax.start(&tree, parameter),
+                            end: syntax.end(&tree, parameter),
                         },
                     });
                 } else {
@@ -378,7 +362,8 @@ impl<
                         BindingSpread::Rest => VARIADIC,
                         BindingSpread::One => POSITIONAL,
                     };
-                    let refinement = interned(&tree, symbols, NameText::from(refinement_name));
+                    let refinement =
+                        syntax.interned(&tree, symbols, NameText::from(refinement_name));
                     rows.write(ParameterRow {
                         id: self.cells.node_id(tree.file, bound.id),
                         kind: param_kind,
@@ -388,8 +373,8 @@ impl<
                         owner: self.cells.node_id(tree.file, at),
                         file: tree.file,
                         span: ryo_language::ByteSpan {
-                            start: start(&tree, parameter),
-                            end: end(&tree, parameter),
+                            start: syntax.start(&tree, parameter),
+                            end: syntax.end(&tree, parameter),
                         },
                     });
                 }
@@ -403,6 +388,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<AnnotatesRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -423,11 +409,11 @@ impl<
                 continue;
             }
             for annotated in self.annotations(&tree, at) {
-                let text = written(
+                let text = syntax.written(
                     &tree,
                     symbols,
-                    start(&tree, annotated.annotation),
-                    end(&tree, annotated.annotation),
+                    syntax.start(&tree, annotated.annotation),
+                    syntax.end(&tree, annotated.annotation),
                 );
                 rows.write(AnnotatesRow {
                     occurrence: self.cells.node_id(tree.file, annotated.annotation),
@@ -435,8 +421,8 @@ impl<
                     annotation: self.reader.cell(text, symbols, tree.source, words),
                     file: tree.file,
                     span: ryo_language::ByteSpan {
-                        start: start(&tree, annotated.annotation),
-                        end: end(&tree, annotated.annotation),
+                        start: syntax.start(&tree, annotated.annotation),
+                        end: syntax.end(&tree, annotated.annotation),
                     },
                 });
             }
@@ -449,6 +435,7 @@ impl<
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl Rows<AssignsRow>,
     ) {
+        let syntax = self.reader.syntax();
         let start_point = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -477,8 +464,8 @@ impl<
                     .cell(self.scopes.owner(&tree, at), symbols, tree.source, words),
                 file: tree.file,
                 span: ryo_language::ByteSpan {
-                    start: start(&tree, literal),
-                    end: end(&tree, literal),
+                    start: syntax.start(&tree, literal),
+                    end: syntax.end(&tree, literal),
                 },
             });
         }

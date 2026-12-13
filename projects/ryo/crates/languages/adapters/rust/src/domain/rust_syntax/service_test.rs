@@ -2,14 +2,15 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
+use crate::domain::rust_syntax::interface::RustSyntax as _;
+use crate::domain::syntax::service::{kind_bits, kind_of, kinds};
 use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::Sample;
 use ryo_language::{KindBits, Position, Tree};
 
-use super::service::{ancestors, child, is_type, kind, kind_bits, kind_of, kinds, node_after};
-use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::types::Kind;
 use crate::fixtures::kinds::sample;
 use crate::outbound::syntax::fixtures::script::table_of;
 use crate::outbound::syntax::fixtures::trees::tree_of;
@@ -64,11 +65,13 @@ fn with_tree<T>(source: &str, ask: impl FnOnce(&Tree<'_>) -> Option<T>) -> Resul
 
 /// The first element of kind `wanted`.
 fn first(tree: &Tree<'_>, wanted: Kind) -> Option<Position> {
-    ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements)
-        .find(|at| kind(tree, *at) == wanted)
+    ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, tree.elements).find(
+        |at| crate::rust_syntax(crate::fixtures::contract::QuietKit).kind(tree, *at) == wanted,
+    )
 }
 
 fn subject(question: Input) -> Result<Value, Failure> {
+    let syntax = crate::rust_syntax(crate::fixtures::contract::QuietKit);
     match question {
         Question::KindsLostByTheirNumber => Ok(Answer::Count(
             kinds()
@@ -83,21 +86,22 @@ fn subject(question: Input) -> Result<Value, Failure> {
         )),
         Question::Child(source, parent, wanted) => with_tree(source, |tree| {
             Some(Answer::Found(
-                child(tree, first(tree, parent)?, wanted).is_some(),
+                syntax.child(tree, first(tree, parent)?, wanted).is_some(),
             ))
         }),
         Question::TypeAfter(source, parent, marker) => with_tree(source, |tree| {
-            let annotation = node_after(tree, first(tree, parent)?, marker)?;
-            Some(Answer::Type(is_type(tree, annotation)))
+            let annotation = syntax.node_after(tree, first(tree, parent)?, marker)?;
+            Some(Answer::Type(syntax.is_type(tree, annotation)))
         }),
         Question::Above(source, wanted) => with_tree(source, |tree| {
-            let above: Vec<Kind> = ancestors(tree, first(tree, wanted)?)
-                .map(|each| kind(tree, each))
+            let above: Vec<Kind> = syntax
+                .ancestors(tree, first(tree, wanted)?)
+                .map(|each| syntax.kind(tree, each))
                 .collect();
             Some(Answer::Above(Box::leak(above.into_boxed_slice())))
         }),
         Question::IsType(source, wanted) => with_tree(source, |tree| {
-            Some(Answer::Type(is_type(tree, first(tree, wanted)?)))
+            Some(Answer::Type(syntax.is_type(tree, first(tree, wanted)?)))
         }),
     }
 }
