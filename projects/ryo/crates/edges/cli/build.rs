@@ -155,13 +155,19 @@ fn main() -> Result<(), String> {
     }
     text.push_str(TAIL);
     text.push_str(
-        "\n/// Standalone links from the same provider list as the production registry.\n#[cfg(test)]\npub(crate) fn standalone_links()\n-> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {\n    Ok(vec![\n",
+        "
+#[cfg(test)]
+impl<I: Instruments> LanguageRegistry<I> {
+    /// Standalone links from the same provider list as the production registry.
+    pub(crate) fn standalone_links(&self) -> Result<Vec<LanguageConnection<I>>, FixedNamesError> {
+        Ok(vec![
+",
     );
     for name in &names {
-        writeln!(text, "        ryo_{name}::linked(instrumentation::Off)?,")
+        writeln!(text, "            ryo_{name}::linked(self.kit.clone())?,")
             .map_err(|error| error.to_string())?;
     }
-    text.push_str("    ])\n}\n");
+    text.push_str("        ])\n    }\n}\n");
     let file = crate_dir.join("src/languages.rs");
     let written = match std::fs::read_to_string(&file) {
         Ok(written) => Some(written),
