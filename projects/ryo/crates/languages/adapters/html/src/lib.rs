@@ -7,21 +7,19 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
-use crate::domain::bases::service::BasesService;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::language::service::LanguageService;
 use crate::domain::relations::interface::ReadFile;
-use crate::domain::syntax::interface::{Attributes, Properties, Syntax};
+use crate::domain::syntax::interface::{Attributes, Syntax};
 use crate::domain::syntax::service::SyntaxService;
 use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValuesService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::service::HtmlVocabularyService;
 use crate::inbound::use_cases::walk::use_case::HtmlWalk;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
-use crate::outbound::syntax::factory::swc_html_parser;
+use crate::outbound::syntax::composition::build_syntax;
 use crate::outbound::syntax::interface::SyntaxPort;
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
 /// Readers shared by all relation fills for a linked provider.
@@ -70,26 +68,6 @@ type ProviderWalk<S, I, V, A = SyntaxService<I>> = HtmlWalk<
         >,
     >,
 >;
-
-/// Select the parser's source reader and document URL resolution.
-fn build_syntax<I>(
-    instruments: I,
-    grammar: impl Attributes + Properties + Send + Sync,
-) -> impl SyntaxPort
-where
-    I: Instruments,
-{
-    swc_html_parser(
-        instruments.clone(),
-        grammar,
-        BasesService::new(
-            TargetResolutionService::owned(instruments.clone()),
-            ryo_language::TargetsService,
-            instruments.clone(),
-        ),
-        ryo_language::SourceTextService::owned(instruments),
-    )
-}
 
 /// Build the concrete HTML walk with the selected parser and kit.
 fn build_walk<I>(

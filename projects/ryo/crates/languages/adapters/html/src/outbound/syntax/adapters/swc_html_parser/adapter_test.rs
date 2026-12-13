@@ -295,8 +295,10 @@ fn selected_last_token() -> Result<String, String> {
         QuietKit,
         CommentWriter,
         crate::SyntaxService::new(QuietKit),
-        crate::BasesService::new(
-            crate::TargetResolutionService::owned(QuietKit),
+        crate::domain::bases::service::BasesService::new(
+            ryo_language::author::concepts::targets::service::TargetResolutionService::owned(
+                QuietKit,
+            ),
             ryo_language::TargetsService,
             QuietKit,
         ),
