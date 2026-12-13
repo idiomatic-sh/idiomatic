@@ -11,9 +11,9 @@ use ryo_engine::{
     CrossFileError, CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers,
     FileRead, Handover, Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs,
     ProjectPopulation, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs,
-    ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+    ScanResult, ScanWorkers, SerialSpread, UnboundedBudget, WorkerState,
 };
-use ryo_language::{FilePath, FileProject, RootPath, SymbolTableService, ToolMessage, TypedReader};
+use ryo_language::{FilePath, FileProject, RootPath, SymbolTableService, ToolMessage};
 use ryo_operators::{
     CompareService, KernelsService, OperatorCall, OperatorCatalogService, Prepare as _,
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
@@ -280,21 +280,6 @@ impl<I: Instruments> Scan for ReplayScan<I> {
                 },
             });
         }
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        _file: WorkerFile<'_, '_, Self::Store, Self::Locate, Self::Host, Self::Project, O, I>,
-        _reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: TypedReader<Instruments = I>,
-    {
         ScanResult {
             counters: ScanCounters::default(),
             status: Ok(()),

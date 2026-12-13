@@ -1,4 +1,4 @@
-//! End-to-end unit tests for `ScanService`, `ScanWorkers`, `WorkerState`, and `Scan::visit_file`.
+//! End-to-end unit tests for `ScanService`, `ScanWorkers`, and `WorkerState`.
 
 #[cfg(test)]
 #[path = "../../tests/support/tables/fake.rs"]

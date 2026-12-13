@@ -9,7 +9,7 @@ use core::fmt;
 use ryo_table::{Count, Tables};
 
 /// Borrows one file delivery's arguments and worker state until the language visit returns.
-pub struct WorkerFile<'a, 's, S, L, H, P, O, I>
+pub(crate) struct WorkerFile<'a, 's, S, L, H, P, O, I>
 where
     S: Tables,
 {

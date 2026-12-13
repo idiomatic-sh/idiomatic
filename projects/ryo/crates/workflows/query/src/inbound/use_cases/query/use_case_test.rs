@@ -201,30 +201,6 @@ impl Scan for RichScan {
             status: Ok(()),
         }
     }
-
-    fn visit_file<O, R>(
-        &self,
-        _file: ryo_engine::WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        _reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
-    {
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
 }
 
 /// Generic `QueryEnv` wiring `RichScan` with real adapters or test doubles.

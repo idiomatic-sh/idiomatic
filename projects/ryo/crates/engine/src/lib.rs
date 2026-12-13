@@ -47,7 +47,6 @@ pub use scan::concepts::crossing_origins::types::{
 pub use scan::concepts::fact_access::interface::FactAccess;
 pub use scan::concepts::fact_access::types::NoFactSource;
 pub use scan::concepts::file_lend::interface::WholeFileOpeners;
-pub use scan::concepts::file_lend::types::WorkerFile;
 pub use scan::concepts::file_relations::interface::HostTables;
 pub use scan::concepts::file_visit::types::{FrozenScan, ScanScratch, SharedScan};
 pub use scan::concepts::outcomes::types::{

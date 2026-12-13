@@ -20,7 +20,7 @@ use super::types::{
 };
 use crate::screen::interface::Screen;
 use instrumentation::Instruments;
-use ryo_language::{FileProject, LanguageNumber, SymbolTable, TypedReader};
+use ryo_language::{FileProject, LanguageNumber, SymbolTable};
 use ryo_operators::{OperatorCatalog, Run};
 use ryo_programs::Bind;
 use ryo_relations::{Catalog, Terms};
@@ -388,7 +388,7 @@ where
                             findings,
                             sink: &mut sink_fn,
                         };
-                        self.visit_file(wf, worker)
+                        self.lend.visit_with_reader(wf, worker)
                     }
                     None => self.lend.evaluate_no_lend(
                         &file,
@@ -409,27 +409,6 @@ where
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
         self.lend.leave_scan_window(scan_start, rules_in, added);
         result
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            E::Instruments,
-        >,
-        reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: TypedReader<Instruments = E::Instruments>,
-    {
-        self.lend.visit_with_reader(file, reader)
     }
 }
 

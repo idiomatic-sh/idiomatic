@@ -219,7 +219,7 @@ impl Default for ScanCounters {
     }
 }
 
-/// Result returned by `Scan::scan` and `Scan::visit_file`.
+/// Result returned by `Scan::scan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanResult {
     /// Counters accumulated before return (merged by caller on both `Ok` and `Err`).

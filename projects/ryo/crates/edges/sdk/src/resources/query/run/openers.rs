@@ -3,7 +3,7 @@
 
 use ryo_engine::{
     CrossFileSink, FileAnswers, JobRules, Scan, ScanFile, ScanInputs, ScanResult, ScanWorkers,
-    WholeFileOpeners, WorkerFile,
+    WholeFileOpeners,
 };
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FileProject,
@@ -74,27 +74,6 @@ impl<T: Scan> Scan for SharedScan<T> {
         O: FileProject,
     {
         self.0.scan(file, scratch, findings, cross_file)
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: TypedReader<Instruments = Self::Instruments>,
-    {
-        self.0.visit_file(file, reader)
     }
 }
 
