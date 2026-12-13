@@ -1,96 +1,102 @@
 # Ryo architecture inventory
 
-Hosted TM 0.1.4 checked [ce8bc2a8f](https://github.com/idiomatic-sh/idiomatic/commit/ce8bc2a8f5f149b0689ab6f587195ef73cb6565b) with the revised manifest and versioned rules. The production tree is identical to [the earlier scan](https://github.com/idiomatic-sh/idiomatic/blob/8a86dc4d5d6b1f6ed0c18905175682b0145c7762/tools/perf/e2e-gate/specs/inventory.md). This is the committed checkpoint. Earlier local production edits are excluded.
+Hosted TM 0.1.4 scanned the untouched [#808 crate sources](https://github.com/idiomatic-sh/idiomatic/tree/65f1a23b39d0110bd9c12457f4a09ff2fb20057b/projects/ryo/crates) with [the earlier definitions](https://github.com/idiomatic-sh/idiomatic/commit/ee351337d44af3ad9687e9497e4fd3fe732a7bde) and [the revised definitions](https://github.com/idiomatic-sh/idiomatic/commit/56432ed2a40b45af0116767cd3c519b7ca7e6942). The source tree hash was identical for both runs. The development checkpoint's 10,400 findings came from a different source tree.
 
-There are **10,400 findings across 2,092 paths** and **94 suppressions**. One component can trigger multiple checks. The earlier total was 10,377. Matching by rule, path and fingerprint shows 77 additions and 54 removals. Fifty-four constructor findings changed their rule identity. The other 23 additions are nine provider-local interfaces and seven top-level adapter interfaces reported by both the filename rule and the closed spec. These counts measure changes in enforcement. Earlier checkpoints recorded 7,310 and 9,947 findings. A fresh scan with the next hosted TM binary is still required before migration.
+The same-source scan moved from **12,749 to 12,816 findings across 2,086 paths**. TM separately reported 98 suppressions. A single defect can trigger several findings. The table compares the rule, path and fingerprint, so a changed diagnostic identity appears on both sides.
 
 ## Crate inventory
 
 | Crate family | Crate | Findings |
 |---|---|---:|
-| cli-crate | `crates/edges/cli` | 429 |
+| cli-crate | `crates/edges/cli` | 385 |
 | domain-adapter-crate | `crates/engine` | 833 |
-| domain-adapter-crate | `crates/kernel/table/adapters/store` | 145 |
-| domain-adapter-crate | `crates/languages/interface` | 643 |
-| domain-crate | `crates/kernel/operators` | 1,419 |
-| domain-crate | `crates/kernel/plan` | 390 |
+| domain-adapter-crate | `crates/kernel/table/adapters/store` | 278 |
+| domain-adapter-crate | `crates/languages/interface` | 659 |
+| domain-crate | `crates/kernel/operators` | 1,469 |
+| domain-crate | `crates/kernel/plan` | 413 |
 | domain-crate | `crates/kernel/programs` | 114 |
 | domain-crate | `crates/kernel/relations` | 375 |
 | domain-crate | `crates/kernel/ryoql` | 176 |
 | domain-crate | `crates/kernel/symbols` | 65 |
 | domain-crate | `crates/kernel/table/interface` | 102 |
 | domain-crate | `crates/kernel/tree` | 77 |
-| language-crate | `crates/languages/adapters/css` | 197 |
-| language-crate | `crates/languages/adapters/go` | 487 |
-| language-crate | `crates/languages/adapters/html` | 206 |
-| language-crate | `crates/languages/adapters/json` | 166 |
-| language-crate | `crates/languages/adapters/markdown` | 219 |
-| language-crate | `crates/languages/adapters/python` | 1,139 |
-| language-crate | `crates/languages/adapters/rust` | 878 |
-| language-crate | `crates/languages/adapters/toml` | 252 |
-| language-crate | `crates/languages/adapters/typescript` | 553 |
-| sdk-crate | `crates/edges/sdk` | 570 |
-| workflow-crate | `crates/workflows/query` | 889 |
-| workflow-crate | `crates/workflows/validate` | 76 |
-| **Total** | **24 crates** | **10,400** |
+| language-crate | `crates/languages/adapters/css` | 267 |
+| language-crate | `crates/languages/adapters/go` | 858 |
+| language-crate | `crates/languages/adapters/html` | 271 |
+| language-crate | `crates/languages/adapters/json` | 217 |
+| language-crate | `crates/languages/adapters/markdown` | 273 |
+| language-crate | `crates/languages/adapters/python` | 2,009 |
+| language-crate | `crates/languages/adapters/rust` | 1,150 |
+| language-crate | `crates/languages/adapters/toml` | 344 |
+| language-crate | `crates/languages/adapters/typescript` | 978 |
+| sdk-crate | `crates/edges/sdk` | 534 |
+| workflow-crate | `crates/workflows/query` | 895 |
+| workflow-crate | `crates/workflows/validate` | 74 |
+| **Total** | **24 crates** | **12,816** |
 
 ## Changes by rule and template
 
 | Rule or template | Before | Added | Removed | Current |
 |---|---:|---:|---:|---:|
-| `idiomatic.arch/no-operation-dependency-params` | 1,586 | 0 | 0 | 1,586 |
-| `idiomatic.arch/role-construction-at-root` | 1,291 | 0 | 0 | 1,291 |
-| `idiomatic.arch/service-operations-on-traits` | 1,207 | 0 | 0 | 1,207 |
-| `idiomatic.arch/component-construction-at-root` | 758 | 0 | 0 | 758 |
-| `idiomatic.arch/behavior-role-name` | 733 | 0 | 0 | 733 |
-| `idiomatic.arch/crate-public-surface` | 697 | 0 | 0 | 697 |
-| `idiomatic.arch/component-constructor(component-construction)#count` | 517 | 0 | 36 | 481 |
-| `idiomatic.arch/concrete-service-implementation` | 457 | 0 | 0 | 457 |
-| `idiomatic.arch/no-dependencies-in-data` | 399 | 0 | 0 | 399 |
-| `idiomatic.arch/component-module` | 359 | 0 | 0 | 359 |
+| `idiomatic.arch/component-construction-at-root` | 2,361 | 0 | 0 | 2,361 |
+| `idiomatic.arch/no-operation-dependency-params` | 1,693 | 0 | 0 | 1,693 |
+| `idiomatic.arch/service-operations-on-traits` | 1,645 | 0 | 0 | 1,645 |
+| `idiomatic.arch/role-construction-at-root` | 1,065 | 0 | 0 | 1,065 |
+| `idiomatic.arch/crate-public-surface` | 676 | 0 | 0 | 676 |
+| `idiomatic.arch/behavior-role-name` | 628 | 0 | 0 | 628 |
+| `idiomatic.arch/component-constructor(component-construction)#count` | 480 | 0 | 0 | 480 |
+| `idiomatic.arch/concrete-service-implementation` | 476 | 0 | 0 | 476 |
+| `idiomatic.arch/no-dependencies-in-data` | 390 | 0 | 0 | 390 |
+| `idiomatic.arch/component-module` | 345 | 0 | 0 | 345 |
 | `idiomatic.ryo/contract/contract#template` | 324 | 0 | 0 | 324 |
-| `idiomatic.arch/domain-service-module` | 233 | 0 | 0 | 233 |
-| `idiomatic.arch/contract-type-ownership` | 204 | 0 | 0 | 204 |
-| `idiomatic.ryo/language-crate/service-factory` | 174 | 0 | 0 | 174 |
-| `idiomatic.arch/kind-suffix` | 163 | 0 | 0 | 163 |
+| `idiomatic.arch/domain-service-module` | 234 | 0 | 0 | 234 |
+| `idiomatic.arch/kind-suffix` | 198 | 0 | 0 | 198 |
+| `idiomatic.arch/no-collaborator-params` | 198 | 0 | 0 | 198 |
+| `idiomatic.arch/contract-type-ownership` | 190 | 0 | 0 | 190 |
+| `idiomatic.ryo/service-constructor-kit` | 175 | 0 | 0 | 175 |
+| `idiomatic.ryo/language-crate/service-factory` | 172 | 0 | 0 | 172 |
 | `idiomatic.arch/domain-collection/member-construction` | 136 | 0 | 0 | 136 |
+| `idiomatic.arch/executable-implements-role` | 133 | 0 | 0 | 133 |
 | `idiomatic.ryo/benchmark/language-bench-provider#template` | 108 | 0 | 0 | 108 |
-| `idiomatic.arch/executable-implements-role` | 99 | 0 | 0 | 99 |
-| `idiomatic.arch/idiomatic-rust/forbidden-suppression` | 63 | 0 | 0 | 63 |
+| `idiomatic.arch/idiomatic-rust/forbidden-suppression` | 66 | 0 | 0 | 66 |
+| `idiomatic.arch/no-ignored-port-params` | 63 | 0 | 0 | 63 |
 | `idiomatic.arch/collection/item-module#template` | 53 | 0 | 0 | 53 |
 | `idiomatic.arch/port-layout` | 51 | 0 | 0 | 51 |
-| `idiomatic.arch/no-ignored-port-params` | 42 | 0 | 0 | 42 |
+| `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template` | 41 | 0 | 0 | 41 |
+| `idiomatic.arch/component-unit` | 0 | 39 | 0 | 39 |
 | `idiomatic.arch/no-dyn-trait` | 39 | 0 | 0 | 39 |
 | `idiomatic.arch/single-factory` | 38 | 0 | 0 | 38 |
+| `idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template` | 36 | 0 | 0 | 36 |
+| `idiomatic.ryo/language/language-project-adapter#template` | 35 | 0 | 0 | 35 |
 | `idiomatic.arch/adapter/adapter#template` | 34 | 0 | 0 | 34 |
+| `idiomatic.ryo/language/adapter-name` | 34 | 0 | 0 | 34 |
 | `idiomatic.arch/factory-calls` | 26 | 0 | 0 | 26 |
-| `idiomatic.arch/behavior-implementation-name` | 25 | 0 | 0 | 25 |
+| `idiomatic.ryo/language/schemas-members` | 25 | 0 | 0 | 25 |
+| `idiomatic.ryo/provider-fill-receivers` | 25 | 0 | 0 | 25 |
 | `idiomatic.arch/factory-boundary` | 24 | 0 | 0 | 24 |
-| `idiomatic.ryo/language/language-project-adapter#template` | 24 | 0 | 0 | 24 |
-| `idiomatic.ryo/service-constructor-kit` | 22 | 0 | 0 | 22 |
+| `idiomatic.arch/behavior-implementation-name` | 23 | 0 | 0 | 23 |
 | `idiomatic.arch/collection-members` | 20 | 0 | 0 | 20 |
 | `idiomatic.arch/test-shape` | 20 | 0 | 0 | 20 |
-| `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template` | 19 | 0 | 0 | 19 |
-| `idiomatic.ryo/contract/contract-factory(component-construction)#count` | 0 | 18 | 0 | 18 |
+| `idiomatic.ryo/contract/contract-factory(component-construction)#count` | 18 | 0 | 0 | 18 |
 | `idiomatic.ryo/contract/contract-implements` | 18 | 0 | 0 | 18 |
 | `idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter-test#template` | 18 | 0 | 0 | 18 |
-| `idiomatic.ryo/language/language-outbound-syntax-fixtures-fake#template` | 18 | 0 | 0 | 18 |
 | `idiomatic.arch/adapter-module#template` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/adapter/adapter-binding` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/adapter/adapter-name` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/port/adapters#template` | 17 | 0 | 0 | 17 |
 | `idiomatic.arch/crate-factory/constructor(boundary-construction)#count` | 15 | 0 | 0 | 15 |
-| `idiomatic.arch/sdk/entry-module#template` | 14 | 0 | 0 | 14 |
-| `idiomatic.arch/sdk/reexport-boundary` | 13 | 0 | 0 | 13 |
+| `idiomatic.arch/sdk/reexport-boundary` | 12 | 0 | 0 | 12 |
 | `idiomatic.arch/nu-hex/outbound#template` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/nu-hex/role-filenames` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/port#closed` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/port/fake#template` | 11 | 0 | 0 | 11 |
 | `idiomatic.arch/port/interface#template` | 11 | 0 | 0 | 11 |
+| `idiomatic.arch/sdk/entry-module#template` | 8 | 3 | 0 | 11 |
 | `idiomatic.ryo/language/language-project-adapter-module#template` | 10 | 0 | 0 | 10 |
+| `idiomatic.arch/no-unwrap-or-default` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/contract(walk-contract)#closed` | 9 | 0 | 0 | 9 |
-| `idiomatic.ryo/file-recognition#closed` | 0 | 9 | 0 | 9 |
-| `idiomatic.ryo/file-recognition/recognition-factory(component-construction)#count` | 0 | 9 | 0 | 9 |
+| `idiomatic.ryo/file-recognition#closed` | 9 | 0 | 0 | 9 |
+| `idiomatic.ryo/file-recognition/recognition-factory(component-construction)#count` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/contract-module(project-module)#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/contract-module(walk-module)#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/language-domain-language#template` | 9 | 0 | 0 | 9 |
@@ -100,20 +106,23 @@ There are **10,400 findings across 2,092 paths** and **94 suppressions**. One co
 | `idiomatic.ryo/language/language-lib#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/language-outbound-syntax-adapters#template` | 9 | 0 | 0 | 9 |
 | `idiomatic.ryo/language/language-outbound-syntax-adapters-library#template` | 9 | 0 | 0 | 9 |
-| `idiomatic.ryo/language/parser-factory(component-construction)#count` | 0 | 9 | 0 | 9 |
-| `idiomatic.ryo/language/parser-factory(component-construction)#missing` | 0 | 9 | 0 | 9 |
-| `idiomatic.ryo/language/syntax-factory(syntax-component-construction)#count` | 0 | 9 | 0 | 9 |
-| `idiomatic.arch/domain-adapter/role-filenames` | 1 | 7 | 0 | 8 |
-| `idiomatic.arch/no-unwrap-or-default` | 8 | 0 | 0 | 8 |
-| `idiomatic.arch/concept-roles#closed` | 0 | 7 | 0 | 7 |
-| `idiomatic.ryo/language/language-embedded-adapter#template` | 6 | 0 | 0 | 6 |
+| `idiomatic.ryo/language/parser-factory(component-construction)#count` | 9 | 0 | 0 | 9 |
+| `idiomatic.ryo/language/parser-factory(component-construction)#missing` | 9 | 0 | 0 | 9 |
+| `idiomatic.ryo/language/recognition-owner` | 9 | 0 | 0 | 9 |
+| `idiomatic.ryo/language/syntax-factory(syntax-component-construction)#count` | 9 | 0 | 0 | 9 |
+| `idiomatic.ryo/workspace/provider-registration` | 0 | 9 | 0 | 9 |
+| `idiomatic.arch/contract-operation-receiver` | 8 | 0 | 0 | 8 |
+| `idiomatic.ryo/language/language-embedded-adapter#template` | 8 | 0 | 0 | 8 |
+| `idiomatic.arch/concept-roles#closed` | 7 | 0 | 0 | 7 |
+| `idiomatic.arch/domain-adapter/role-filenames` | 7 | 0 | 0 | 7 |
+| `idiomatic.arch/cli/command-module#template` | 4 | 2 | 0 | 6 |
 | `idiomatic.arch/subconcept/role(service-test)#count` | 5 | 0 | 0 | 5 |
-| `idiomatic.arch/cli/command-module#template` | 4 | 0 | 0 | 4 |
 | `idiomatic.arch/entry/factory(component-construction)#count` | 4 | 0 | 0 | 4 |
 | `idiomatic.arch/entry/interface#count` | 4 | 0 | 0 | 4 |
-| `idiomatic.arch/idiomatic-rust/module-cycles` | 4 | 0 | 0 | 4 |
-| `idiomatic.arch/no-reexports` | 4 | 0 | 0 | 4 |
 | `idiomatic.arch/sdk/verb-resolves` | 4 | 0 | 0 | 4 |
+| `idiomatic.arch/entry/composition-test#count` | 0 | 3 | 0 | 3 |
+| `idiomatic.arch/entry/connections#template` | 0 | 3 | 0 | 3 |
+| `idiomatic.arch/entry/connections-test#count` | 0 | 3 | 0 | 3 |
 | `idiomatic.arch/idiomatic-rust/variants-benched` | 3 | 0 | 0 | 3 |
 | `idiomatic.arch/nu-hex/public-application-service` | 3 | 0 | 0 | 3 |
 | `idiomatic.arch/nu-hex/use-case-module#template` | 3 | 0 | 0 | 3 |
@@ -121,33 +130,24 @@ There are **10,400 findings across 2,092 paths** and **94 suppressions**. One co
 | `idiomatic.arch/use-case#closed` | 3 | 0 | 0 | 3 |
 | `idiomatic.arch/use-case/use-case-fixture(use-case-contract)#count` | 3 | 0 | 0 | 3 |
 | `idiomatic.arch/use-case/use-case-ports` | 3 | 0 | 0 | 3 |
+| `idiomatic.ryo/file-recognition/language-recognition-constants#template` | 3 | 0 | 0 | 3 |
 | `tastemaker#ignore` | 3 | 0 | 0 | 3 |
 | `idiomatic.arch/adapter/schemas-members` | 2 | 0 | 0 | 2 |
 | `idiomatic.arch/cli/outcome-remedy#template` | 2 | 0 | 0 | 2 |
+| `idiomatic.arch/command/composition-test#count` | 0 | 2 | 0 | 2 |
 | `idiomatic.arch/command/factory(component-construction)#count` | 2 | 0 | 0 | 2 |
 | `idiomatic.arch/command/interface#count` | 2 | 0 | 0 | 2 |
-| `idiomatic.arch/no-collaborator-params` | 2 | 0 | 0 | 2 |
 | `idiomatic.arch/use-case/use-case-fixtures#count` | 2 | 0 | 0 | 2 |
 | `idiomatic.ryo/language/language-embedded-adapter-module#template` | 2 | 0 | 0 | 2 |
-| `idiomatic.arch/adapter/adapter-owns-no-adapter` | 1 | 0 | 0 | 1 |
 | `idiomatic.arch/cli/entry-dispatch` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/domain-adapter#closed` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/file-length` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/idiomatic-rust/no-string-literals` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/import-directions` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/sdk/resource#template` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/test-imports` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/validation-at-edges` | 1 | 0 | 0 | 1 |
+| `idiomatic.arch/command/connections#template` | 0 | 1 | 0 | 1 |
+| `idiomatic.arch/command/connections-test#count` | 0 | 1 | 0 | 1 |
+| `idiomatic.ryo/cli-crate/generate-registry` | 0 | 1 | 0 | 1 |
 | `idiomatic.ryo/contract(project-contract)#closed` | 1 | 0 | 0 | 1 |
-| `idiomatic.ryo/domain-benchmarks#closed` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/language/config-in-factory` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/language/language-test-support(support-root)#template` | 1 | 0 | 0 | 1 |
-| `idiomatic.arch/component-constructor(component-construction)#missing` | 9 | 0 | 9 | 0 |
-| `idiomatic.arch/component-constructor(syntax-component-construction)#count` | 9 | 0 | 9 | 0 |
-| **Total** | **10,377** | **77** | **54** | **10,400** |
+| **Total** | **12,749** | **67** | **0** | **12,816** |
 
 ## Separate compiled evidence
 
-In both default and all-feature runs the external Rust consumer reached 4,376 import paths. The proposed contracts exclude 3,556 of them (81.3%). The 32 missing publications include all 24 crate factories. The signature check independently identified 4,666 references outside their owning contracts. Do not add these totals to the TM scan. The production migration has yet to remove those paths.
-
-The [project plan](../PLAN.md) tracks release checks and the required rescan using the next hosted TM binary.
+In both default and all-feature runs the external Rust consumer reached 4,247 paths across 24 libraries. The proposed contracts exclude 3,426 paths (80.7%) and require 32 missing publications. The code has yet to remove these exports. The signature audit stopped before counting because the operators crate failed rustdoc on 62 unresolved or private links. Keep these results separate from the TM diagnostics.

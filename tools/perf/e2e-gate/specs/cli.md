@@ -45,6 +45,7 @@ apps/prism
 │   │   │   │   ├── composition.rs
 │   │   │   │   ├── composition_test.rs
 │   │   │   │   ├── connections.rs
+│   │   │   │   ├── connections_test.rs
 │   │   │   │   ├── factory.rs
 │   │   │   │   ├── interface.rs
 │   │   │   │   ├── fixtures.rs
@@ -196,3 +197,30 @@ fn main() {
 A separate filled scaffold compiled with warnings denied. An external caller ran two choices through the generated runner and confirmed refusal before connection setup. The compiled API check accepted seven imports and found no missing publications. The parser, output and workflow were simplified for this trial.
 
 The single-file example compiled with warnings denied and passed the caller assertions. Importing the private command from the caller failed with E0603. This checks Rust visibility and execution. The generated multi-file layout and the complete product build still need verification.
+
+## Ryo provider registration
+
+The generic command spec owns the command, its unit cases and its composition test. If the domain needs a connection, its connection test is mandatory too. The [Ryo CLI spec](../../../../projects/ryo/tastemaker/specs/cli-crate) adds a build script, the registry module and a test of the linked providers. Only the build script writes `src/languages.rs`. Cargo packages reuse the generated file.
+
+The edge supplies named inputs. The generated code takes care of the generic parameters and calls each discovered provider once. Adding another directory requires an entry in Cargo dependencies and a value for its field at the call site. There is no separate provider list in TM.
+
+```rust
+let providers = languages::Providers {
+    falcon: (falcon(), Dict),
+    wren: (ChooseSyntax(wren()), Dict),
+};
+let connections = languages::register(kit.clone(), &mut registrar, providers)?;
+```
+
+The example substitutes one syntax service. The generated call remains the same.
+
+```rust
+ryo_wren::factory::new(
+    kit.clone(),
+    providers.wren.0,
+    providers.wren.1,
+    registrar,
+)?
+```
+
+The local two-provider proof compiled the generated registry with warnings denied. Both configurations returned `[[10, 12, 10], [19, 21, 19]]`. Recorder counts distinguished the substitution. Rust rejected the wrong dictionary instrument type and a private import. The build rejected a third provider missing from Cargo dependencies, linked it after the declaration and refused to overwrite an authored file. This used stand-in providers. The production CLI still needs migration.

@@ -4,7 +4,23 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
-### Component factory review
+### Ownership of tests and profiling
+
+| Area | Evidence | Remaining work |
+|---|---|---|
+| Published | [Skills](https://github.com/idiomatic-sh/idiomatic/commit/dce5836c55ba41d3a8ef979336a56544f6c9751f) and [14 revised specs plus the unit rule](https://github.com/idiomatic-sh/idiomatic/commit/56432ed2a40b45af0116767cd3c519b7ca7e6942) on the development checkpoint | These commits have no Ryo PR verdict. Keep the stack unmerged. |
+| Local checks | TM 0.1.4 validated 371 Ryo versions, 311 root versions and 338 in each sibling. Asymptote 0.2.4 passed the CI tooling tests and boundary unit tests. | Repeat with hosted TM 0.1.6. Fix the operators rustdoc errors before counting signature violations. |
+| [Same-source scan](specs/inventory.md) | On the unchanged #808 crate tree the total moved from 12,749 to 12,816. The unit rule flagged 39 placements. Both consumer configurations found 3,458 contract violations each. | Findings are open. Keep production refactoring and optimization on hold until the spec audit and inventory are complete. |
+| Scaffold | Six crate designs reject a missing unit test, replay and expected comparison. Deleting a command test in a new CLI failed both placement and ownership checks. An unfilled replay reported all 15 slots. The [generated registry](specs/cli.md#ryo-provider-registration) passed a two-provider substitution proof. | Reconcile discovery with executed tests, replay comparisons, production points and resource measurements. Extend shared behavioral tests to all interfaces and memory measurement beyond six engine suites. |
+| Releases | [Ryo 0.2.1](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.1) installed after digest checks. [TM 0.1.6](https://github.com/idiomatic-sh/idiomatic/pull/814) passed five checks and merged after Opus review. | Verify publication and install the hosted binary. No production benchmark result is implied. |
+
+The 67 newly exposed obligations comprise 39 missing service tests, nine provider calls and 19 CLI or SDK test, module and generator findings. The first registry query returned 5,545 inconclusive results. Restricting discovery to provider manifests and library roots cleared them all. A malformed parser fixture now guards the fix.
+
+The replay inventory read 356 manifests across all 24 Cargo crates. It found 920 component selectors and 61 workflow selectors, covering 1,791 operation and capture pairs. All 772 distinct source paths exist. These are declarations. Execution and wrong-answer coverage must be reported separately.
+
+Opus found that the unit and replay lists could drift, that a trivial test could satisfy the ownership check, and that registry generation could silently discard errors. Address these in the spec assets before migrating production code. The existing CLI still needs to adopt the generated factory calls.
+
+### Earlier component factory review
 
 | Area | Verified locally | Published evidence and next gate |
 |---|---|---|
@@ -12,13 +28,14 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 | [External DI proof](specs/composition.md) | The same three compiled libraries passed six result and trace checks with three caller-selected graphs. Four faulty bindings or results failed. Five private imports failed with E0603. | Isolated Rust evidence. Apply the rule at the intended caller boundary and verify each real implementation. |
 | Factory cost | Atlas produced identical optimized assembly. Median paired library compilation cost increased by 0.96 ms across 40 pairs. | No Ryo-wide timing claim. The one- and ten-worker baselines remain open. |
 | Static dispatch | The 7,310 baseline omitted 59 suppressed `no-dyn-trait` diagnostics. 17 match the upstream TOML event trait, 17 are in language interfaces, 15 in CLI, eight in SDK and two in the engine. | The scan reports 63 attempts to suppress static dispatch checks, including all 59, plus 39 direct dynamic dispatch findings. Resolve these during migration and validate the replacement parser integration. |
-| Ryo 0.2.1 | The tagged maintenance commit changes no Rust sources relative to 0.2.0. | [All 15 checks passed](https://github.com/idiomatic-sh/idiomatic/actions/runs/49152699334). Verify [publication](https://github.com/idiomatic-sh/idiomatic/actions/runs/49163352878), then run fresh SDK resolution before releasing TM. |
 
 The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks and limits of each change.
 
 **Active work is the TM release and boundary design. Ryo migration, profiling and optimization are paused.**
 
 ### Spec work queue
+
+The following evidence is from the earlier development checkpoint. Use the current inventory above for the #808 source tree.
 
 The six crate designs are the delivery list. Check shared components as part of their parent design. A shared fix applies to every instance. Benchmarks, packaging and replay tools retain their existing gates and do not expand this migration. Follow the [authoring and acceptance criteria](../../../.agents/skills/enforce-with-tools/SKILL.md#writing-tastemaker-specs-templates-and-rules).
 

@@ -1,67 +1,37 @@
 # Ryo crate designs
 
-Start with [the external caller experiment](composition.md) to see the edge swap an entire service and a nested dependency. [Atlas](workflow.md#public-contract-and-construction) shows the original single-crate graph. The final caller chooses the dependencies on the public contract, the settings and the instruments. Production, replay and profiling enter through the same constructor.
+The final caller chooses implementations, settings and instruments. The public factory accepts typed dependencies, and each private factory binds only the inputs its component uses. Keep concrete implementations private. The caller can substitute either the archive or the weighing service through the same production entry. See [construction and recording](composition.md) for the complete experiment.
 
 ```rust
-// The edge opens the client and selects the offset and kit.
-let planner = atlas::factory::new(client, offset, kit);
-let report = planner.plan(request)?;
+// At the edge
+let archive = storage::factory::new(source, ArchivePosition(1), kit.clone());
+let operation = weighing::factory::new(archive, kit.clone());
+let plan = atlas::factory::new(operation, kit);
+let result = plan.plan(request)?;
 ```
 
-```rust
-// atlas/src/factory.rs
-pub fn new(
-    client: impl std::io::Read + std::io::Seek,
-    offset: ArchiveOffset,
-    kit: impl Instruments,
-) -> impl PlanUseCase {
-    let archive = positional::factory::new(client, ArchivePosition(offset.0), kit.clone());
-    let operation = weigh::factory::new(archive, kit.clone());
-    plan::factory::new(operation, kit)
-}
-```
+## What each spec must prove
 
-```rust
-// atlas/src/application/weigh.rs
-pub(crate) mod factory;
-pub(crate) mod interface;
-mod service;
-#[cfg(test)]
-mod service_test;
+The spec owns the behavior, its boundary and the evidence for both. Discover the implementation once. Every new sibling must inherit the same checks. The [testing skill](../../../../.agents/skills/testing-contracts/SKILL.md) describes the checks and the [tooling skill](../../../../.agents/skills/enforce-with-tools/SKILL.md) describes how to prove the spec rejects omissions.
 
-// atlas/src/application/weigh/factory.rs
-pub(crate) fn new(
-    archive: impl ArchiveOutboundPort,
-    kit: impl Instruments,
-) -> impl WeighServicePort {
-    super::service::WeighService::new(archive, kit)
-}
-```
-
-The crate exports one `factory::new`. Each injectable component exposes one crate-private `factory::new`, and its implementation module stays private. The component returns a contract. Callers cannot select a concrete service by importing an internal file. Operations receive runtime data only. Borrow inputs when the caller retains ownership, use nominal types for settings, and keep dispatch static. The layers themselves require no runtime registry or heap allocation. Individual collaborators may allocate. The [instrumentation contract](../../instrumentation/interface/src/interface.rs) requires `Clone + Send + Sync + 'static`, so each component can receive a handle to the same recorder.
-
-## Where the original Atlas example stops
-
-| Scope | What the caller supplies | What stays fixed |
+| Obligation | What a new role owes | How to verify it |
 |---|---|---|
-| Program or crate | A file or cursor, the starting offset and the instruments | Atlas binds its positional adapter, weighing service and use case |
-| Application service test | An implementation of `ArchiveOutboundPort` and the instruments | The real weighing service |
-| Inbound component test | An implementation of `WeighServicePort` and the instruments | The real plan use case |
+| Unit behavior | Cases for real inputs, failures and each fixed defect | Delete the role’s unit test. TM must identify the owner. Run the reduced regression before and after its fix. |
+| Shared behavior | Each implementation runs its contract with independent expectations | Add another adapter or item. Verify skipping the shared checker fails. |
+| Construction | The real factory receives the chosen dependencies | Change only the injected instance. Assert the result and the recorder trace, including child calls. |
+| Replay | A distinct selector, production path, checked artifacts, named comparisons and points | Run the operation alone. The replay audit must reject a changed expected answer. |
+| Performance | Attributable timings, counts and allocation measurements | Compare with the same workload on the parent and confirm the effect on the full program. |
+| Tooling | Checks selected locally and on the PR | Check the actual Asymptote plan. Removing a required runner or silently skipping an implementation must fail. |
 
-The operation is an instance passed to `plan::factory::new`. The edge cannot pass a different weighing algorithm to the current public Atlas constructor. The [external caller experiment](composition.md#construction) fixes this by accepting the public domain contract. Never export an application module merely to make a test possible.
+Each Ryo crate spec requires unit evidence, an operation for each executable role and pinned expected comparisons. A single manifest can serve several selectors. The capture layout belongs to the [shared Ryo component spec](../../../../projects/ryo/tastemaker/specs/injected-components). From `projects/ryo`, scaffold a new capture only when existing fixtures cannot represent the workload.
 
-```rust
-// src/application/weigh/service_test.rs
-use super::interface::WeighServicePort;
-use super::types::{WeighReport, WeighRequest};
-
-#[test]
-fn doubles_the_first_byte() {
-    let archive = crate::outbound::archive::fixtures::fake::ArchiveFake;
-    let operation = super::factory::new(archive, instrumentation::Off);
-    assert_eq!(operation.weigh(WeighRequest(0)), Ok(WeighReport(84)));
-}
+```sh
+tm scaffold replay-case --at crates/edges/sdk --set case=ports/anchor
 ```
+
+The scaffold marks inputs, output provenance, hashes, operation names, production source, point counts and comparisons for completion. The runner checks the actual bytes and recorded behavior. A passing TM scenario establishes a structural obligation. Executed evidence remains necessary.
+
+The [PR tools](../../../../projects/ryo/asymptote.toml) run port and collection contracts, individual replays, wrong-answer checks, timings and public API checks. Allocation coverage is currently limited to six engine suites. Complete behavioral coverage for every interface, full-program profiling and reconciliation of discovered roles against executed evidence remain open. See [the tracker](../PLAN.md).
 
 ## Review by role
 
@@ -78,7 +48,7 @@ fn doubles_the_first_byte() {
 
 ## Evidence
 
-The [versioned rules and scaffolds](https://github.com/idiomatic-sh/idiomatic/commit/ce8bc2a8f5f149b0689ab6f587195ef73cb6565b) now accompany these proposals. See the [inventory](inventory.md) for the change from 10,377 to 10,400 findings on unchanged production code. The [work queue](../PLAN.md#spec-work-queue) separates local verification, remote checks and migration.
+See the [current inventory](inventory.md) for before and after counts on the same source tree and the [work queue](../PLAN.md#ownership-of-tests-and-profiling) for execution and publication status.
 
 The workflow, domain and domain adapter guides include isolated Rust checks. The language smoke test substitutes a parser and registration code. The CLI and SDK examples compile as single files. These checks do not establish a passing Ryo build.
 
