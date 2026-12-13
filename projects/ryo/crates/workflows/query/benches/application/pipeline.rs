@@ -19,12 +19,10 @@ use ryo_operators::{
     PrepareService, RelationInput, RuleOrdinal, RunService, StepNumber, StepScope, StopsService,
 };
 use ryo_plan::{
-    ArgumentsService, LowerEnv, OperatorsService, ParsersService, PartitionService, PassesService,
-    TextOpsService,
-};
-use ryo_plan::{
-    BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerParts, LowerService, Plan, PlanEmit,
-    PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice, WorkerRule,
+    ArgumentsService, BindingNumber, BindingSlice, EmitSubject, Lower as _, LowerEnv, LowerParts,
+    LowerService, OperatorsService, ParsersService, PartitionService, PassesService, Plan,
+    PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleCut, RuleEmit, RuleSlice,
+    TextOpsService, WorkerRule,
 };
 use ryo_programs::{
     Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, Load, LoadEntry,
@@ -37,8 +35,7 @@ use ryo_query::outbound::cache::errors::CacheError;
 use ryo_query::outbound::cache::factory::memory as memory_cache;
 use ryo_query::outbound::cache::interface::CachePort;
 use ryo_query::outbound::cache::types::{CachePersistence, Kept};
-use ryo_query::outbound::corpus::factory::ignore as ignore_corpus;
-use ryo_query::outbound::corpus::factory::memory as memory_corpus;
+use ryo_query::outbound::corpus::factory::{ignore as ignore_corpus, memory as memory_corpus};
 use ryo_query::outbound::corpus::interface::CorpusPort;
 use ryo_query::outbound::corpus::types::SkippedDirectories;
 use ryo_query::outbound::load::factory::programs as programs_load;
@@ -301,6 +298,9 @@ impl MissingContribution for ReplayMissing {
 /// Internal `CrossFileEnv` used by [`ReplayCrossFile::project_population`].
 struct CfEnv<I>(PhantomData<I>);
 
+/// Scalar and selection policies shared by preparation and execution.
+type ReplayKernels<I> =
+    KernelsService<CompareService<I>, I, ryo_operators::SelectExecutionService<I>>;
 impl<I: Instruments> CrossFileEnv for CfEnv<I> {
     type Trees = ryo_tree::FileTreeFactory<I>;
     type Dictionaries = ryo_symbols::DictionaryFactory<I>;
@@ -328,11 +328,7 @@ impl<I: Instruments> CrossFileEnv for CfEnv<I> {
         ryo_relations::row_writer::service::RowWriterService<Self::Instruments>,
         Self::Instruments,
     >;
-    type Run = RunService<
-        KernelsService<CompareService<I>, I, ryo_operators::SelectExecutionService<I>>,
-        StopsService<I>,
-        I,
-    >;
+    type Run = RunService<ReplayKernels<I>, StopsService<I>, I>;
     type Locate = LocateService<I>;
     type Spread = SerialSpread<I>;
     type Budget = UnboundedBudget<I>;
@@ -352,12 +348,8 @@ impl<I: Instruments> ReplayCrossFile<I> {
         let functions = ryo_operators::FunctionItems::all();
         let compare = CompareService::new(functions.clone(), kit.clone());
         let operators = OperatorCatalogService::new(items, kit.clone());
-        let kernels = KernelsService::new(
-            &operators,
-            compare,
-            ryo_operators::SelectExecutionService::new(kit.clone()),
-            kit.clone(),
-        );
+        let select = ryo_operators::SelectExecutionService::new(kit.clone());
+        let kernels = KernelsService::new(&operators, compare, select, kit.clone());
         let stops = StopsService::new(functions, kit.clone());
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
             language: ryo_language::LanguagePortService::new(
@@ -525,12 +517,8 @@ fn admit_replay_rules(
     let functions = ryo_operators::FunctionItems::all();
     let operators = OperatorCatalogService::new(items, InnerOff);
     let compare = CompareService::new(functions, InnerOff);
-    let kernels = KernelsService::new(
-        &operators,
-        compare.clone(),
-        ryo_operators::SelectExecutionService::new(InnerOff),
-        InnerOff,
-    );
+    let select = ryo_operators::SelectExecutionService::new(InnerOff);
+    let kernels = KernelsService::new(&operators, compare.clone(), select, InnerOff);
     let lower = LowerService::<ReplayLowerEnv>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),
