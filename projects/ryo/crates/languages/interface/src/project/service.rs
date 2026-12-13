@@ -98,18 +98,18 @@ where
 }
 
 /// Declares how a language reads a manifest relation from its derived project model.
-/// An optional third binding in `|input, symbols, worker|` borrows the instruments
-/// supplied by the linked project, including while evaluating the model expression.
-/// A declaration such as `Members<R: MemberReaders>` binds the third name
-/// to the provider's row worker, independently of the derived project data.
+/// The optional third binding in `|input, symbols, worker|` borrows the linked
+/// instruments for plain declarations. A generic declaration such as
+/// `Members<R: MemberReaders>` borrows the selected worker of type `R` instead.
+/// Both forms expose the binding while evaluating the model expression.
 #[macro_export]
 macro_rules! reads {
     (
-        $item:ident => $relation:ty, manifests ($derived:ty)
+        $item:ident $(<$reader:ident: $contract:path>)? => $relation:ty, manifests ($derived:ty)
         |$input:ident, $symbols:ident| $($tail:tt)*
     ) => {
         $crate::reads! {
-            $item => $relation, manifests ($derived)
+            $item $(<$reader: $contract>)? => $relation, manifests ($derived)
             |$input, $symbols, _| $($tail)*
         }
     };

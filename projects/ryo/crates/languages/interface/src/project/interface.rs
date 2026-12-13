@@ -91,6 +91,9 @@ pub enum ProjectEntrySource<'p, P: ?Sized> {
 pub trait ProjectUseCase: Send + Sync {
     /// Worker bound to manifest items at registration. A project without
     /// specialized row policies uses its linked instruments directly.
+    /// A provider with specialized policies constructs `Worker<Kit>` alongside
+    /// the project, using the same kit for any measured operations, then
+    /// supplies that value to `link!` through the `readers` argument.
     type Worker<Kit: instrumentation::Instruments>: Send + Sync;
 
     /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.

@@ -19,7 +19,7 @@ macro_rules! no_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: ryo_language::Instruments {
+            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Self::Worker<Worker>>> where Worker: ryo_language::Instruments {
                 absent(AbsenceCause::NoManifests)
             }
         )*
@@ -128,8 +128,18 @@ impl WalkUseCase for WordsWalk {
 
 struct WordsProject;
 
+struct WordReaders;
+trait WordPolicy: Send + Sync {}
+impl WordPolicy for WordReaders {}
+struct WordMembers<R>(core::marker::PhantomData<fn() -> R>);
+
+ryo_language::reads! {
+    WordMembers<R: WordPolicy> => ryo_language::WorkspaceMember, manifests(()) |input, _symbols|
+    model _words: () = (Some(*input.derived)) {}
+}
+
 impl ProjectUseCase for WordsProject {
-    type Worker<Kit: ryo_language::Instruments> = Kit;
+    type Worker<Kit: ryo_language::Instruments> = WordReaders;
     type Derived = ();
 
     type PerFile = ryo_language::NoPerFileProject;
@@ -160,6 +170,8 @@ fn main() {
         "words",
         walk: WordsWalk,
         project: WordsProject,
+        manifests: ryo_language::RegisteredManifest,
+        readers: WordReaders,
         dictionaries: ryo_language::DictionaryFactory::new(Off),
         instruments: Off,
     )

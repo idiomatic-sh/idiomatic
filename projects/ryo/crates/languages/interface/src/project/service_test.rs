@@ -248,18 +248,20 @@ trait Members: Send + Sync + 'static {
     fn target(&self, workspace: FileId) -> FileId;
 }
 
-struct RelativeMembers(u32);
+struct RelativeMembers(std::sync::atomic::AtomicU32);
 
 impl Members for RelativeMembers {
     fn target(&self, workspace: FileId) -> FileId {
-        FileId::from(u32::from(workspace) + self.0)
+        FileId::from(
+            u32::from(workspace) + self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        )
     }
 }
 
-struct BoundMembers<R>(core::marker::PhantomData<R>);
+struct BoundMembers<R>(core::marker::PhantomData<fn() -> R>);
 
 crate::reads! {
-    BoundMembers<R: Members> => WorkspaceMember, manifests(FileId) |input, _symbols,readers|
+    BoundMembers<R: Members> => WorkspaceMember, manifests(FileId) |input, _symbols, readers|
     model workspace: FileId = (Some(*input.derived)) {
         row {
             workspace: value(*workspace),
@@ -268,12 +270,73 @@ crate::reads! {
     }
 }
 
+struct MemberProject;
+
+macro_rules! member_support {
+    (workspace_member) => {
+        reads_manifests::<BoundMembers<RelativeMembers>, _>()
+    };
+    ($other:ident) => {
+        absent(AbsenceCause::NoManifests)
+    };
+}
+
+macro_rules! member_readers {
+    (
+        syntax { $( $syntax:tt )* }
+        manifest { $( $variant:ident $module:ident $row:ident $column:ident ; )* }
+        engine { $( $engine:tt )* }
+    ) => {
+        $(fn $module<Kit>(&self) -> crate::Support<crate::ManifestReader<crate::$variant, Self::Derived, Self::Worker<Kit>>> where Kit: instrumentation::Instruments {
+            member_support!($module)
+        })*
+    };
+}
+
+impl crate::project::interface::ProjectUseCase for MemberProject {
+    type Worker<Kit: instrumentation::Instruments> = RelativeMembers;
+    type Derived = FileId;
+    type PerFile = crate::NoPerFileProject;
+
+    fn per_file(&self) -> crate::PerFileHandle<'_, Self::PerFile> {
+        crate::PerFileHandle::Unsupported
+    }
+    fn manifests(&self) -> &'static [crate::ManifestName] {
+        &[]
+    }
+    fn primary_role(&self, _: crate::SourcePath<'_>) -> crate::PrimaryFileRole {
+        crate::PrimaryFileRole::Source
+    }
+    fn entry_source(&self) -> crate::ProjectEntrySource<'_, Self> {
+        crate::ProjectEntrySource::Absent
+    }
+    fn resolve(
+        &self,
+        _: &ProjectRequest<'_>,
+    ) -> Result<crate::Resolved<FileId>, crate::ProjectError> {
+        Ok(crate::Resolved {
+            derived: FileId::from(2_u32),
+            refused: vec![],
+            unlisted: vec![],
+            consulted: vec![],
+            observed_entries: vec![],
+        })
+    }
+    ryo_relations::each_relation!(member_readers);
+}
+
 #[test]
 fn generic_manifest_item_borrows_the_readers_bound_for_this_project() {
-    let support = reads_manifests::<BoundMembers<RelativeMembers>, _>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
-        panic!("bound item must be registered");
+    use crate::ProjectEngine as _;
+    let link = |offset: u32| {
+        crate::LinkedProject::<_, _, crate::RegisteredManifest>::with_readers(
+            MemberProject,
+            instrumentation::Off,
+            RelativeMembers(offset.into()),
+        )
     };
+    let first = link(3);
+    let second = link(7);
     let request = ProjectRequest {
         root: &RootPath::from("/repo".to_owned()),
         repository: Repository::Given,
@@ -285,24 +348,16 @@ fn generic_manifest_item_borrows_the_readers_bound_for_this_project() {
         notes: &[],
         wanted: &[ryo_relations::Relation::WorkspaceMember],
     };
-    let mut kept = KeptMembers::default();
-    for offset in [3, 7] {
-        let input = ManifestInput {
-            request: &request,
-            derived: &FileId::from(2_u32),
-        };
-        (reader.read)(
-            &RelativeMembers(offset),
-            &input,
-            &mut Symbols::default(),
-            &mut kept,
-        );
-    }
-    assert_eq!(
-        kept.rows,
-        [5, 9].map(|package: u32| WorkspaceMemberRow {
+    let mut actual = crate::ProjectFileRows::default();
+    let mut expected = crate::ProjectFileRows::default();
+    for (engine, package) in [(&first, 5_u32), (&second, 9), (&first, 6)] {
+        let _resolved = engine
+            .project(&request, &mut Symbols::default(), &mut actual)
+            .expect("bound project reads members");
+        expected.write(WorkspaceMemberRow {
             workspace: FileId::from(2_u32),
-            package: FileId::from(package)
-        })
-    );
+            package: FileId::from(package),
+        });
+    }
+    assert_eq!(actual, expected);
 }
