@@ -896,7 +896,7 @@ fn check_semantic_passes(
                 );
             }
             if relation == Relation::Resolves {
-                assert_eq!(keyed, first.columns, "keyed and whole resolution columns");
+                compare_resolutions(&keyed, &first);
             }
         }
     });
@@ -916,13 +916,33 @@ fn check_semantic_passes(
     log.assert_balanced_and_reset("lazy semantic passes");
 }
 
+/// Compare the existing buffers in order without making a second copy of any column.
+fn compare_resolutions(keyed: &[ColumnSink], whole: &ColumnSink) {
+    for selected in keyed {
+        assert_eq!(
+            selected.columns.len(),
+            whole.columns.len(),
+            "resolution width"
+        );
+    }
+    for (ordinal, column) in whole.columns.iter().enumerate() {
+        let cells = keyed
+            .iter()
+            .flat_map(|sink| sink.columns.get(ordinal).into_iter().flatten());
+        assert!(
+            cells.eq(column),
+            "keyed and whole resolution column {ordinal}"
+        );
+    }
+}
+
 /// Check populated keys before resolution of the complete file.
 fn check_keyed_resolutions(
     file: &mut ryo_language::NumberedFile<'_, PointLog>,
     first: &ColumnSink,
     log: &PointLog,
     expected: &[&str],
-    keyed: &mut Vec<Vec<ryo_language::CellWord>>,
+    keyed: &mut Vec<ColumnSink>,
 ) -> Result<(), &'static str> {
     use ryo_language::{Catalog as _, CatalogService, Column, ColumnNumber, FillExtent};
     // Use a real occurrence before the whole-file resolution pass. A keyed
@@ -950,7 +970,6 @@ fn check_keyed_resolutions(
         .get(reference)
         .ok_or("missing reference column")?;
     let mut resolved = 0_usize;
-    keyed.resize_with(CatalogService.columns(Relation::Resolves).len(), Vec::new);
     let scope = "ryo_python::domain::keyed_rows::service::KeyedRowsService.resolves_rows_of";
     let before = log.scope_count(scope);
     for &key in keys {
@@ -981,17 +1000,17 @@ fn check_keyed_resolutions(
         );
         assert_eq!(
             selected.columns.len(),
-            keyed.len(),
+            CatalogService.columns(Relation::Resolves).len(),
             "all resolution columns"
         );
-        for (target, cells) in keyed.iter_mut().zip(&selected.columns) {
+        for cells in &selected.columns {
             assert_eq!(cells.len(), matches.len(), "unaligned resolution columns");
-            target.extend_from_slice(cells);
         }
         for &returned in matches {
             assert_eq!(returned, key, "resolution of another occurrence");
             resolved += 1;
         }
+        keyed.push(selected);
     }
     assert_eq!(
         log.scope_count(scope),
