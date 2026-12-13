@@ -1,5 +1,6 @@
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
 
+use super::concepts::clauses::interface::Clauses as _;
 use super::concepts::clauses::service::ClausesService;
 use super::concepts::clauses::types::{
     BindingClausePlan, ClauseTable, CutStatus, EarlyRetireEligibility, UnsatisfiableFlag,
@@ -9,9 +10,8 @@ use super::concepts::compile::types::{
 };
 use super::concepts::cost::service::PriceService;
 use super::concepts::evaluate::interface::WitnessRun as _;
-use super::concepts::evaluate::service::{WitnessEvaluator, WitnessRunService};
+use super::concepts::evaluate::service::WitnessRunService;
 use super::concepts::exact::service::ExactService;
-use super::concepts::fact_words::service::DirectFactWords;
 use super::interface::{Screen as _, ScreenFile};
 use super::service::{ScreenEnv, ScreenParts, ScreenService};
 use super::types::{
@@ -68,7 +68,7 @@ use std::sync::{Arc, Mutex};
 
 /// Recording `Instruments` double checking balanced enter/leave pairs and outcomes.
 #[derive(Clone, Debug, Default)]
-struct RecordingKit {
+pub(crate) struct RecordingKit {
     /// Tag the exact analyzer's events in the shared recorder to prove its injection.
     source: &'static str,
     events: Arc<Mutex<Vec<String>>>,
@@ -325,15 +325,21 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
 }
 
 #[test]
-fn empty_screens_direct_helpers_leave_bindings_run() {
+fn empty_screens_without_recording_leave_bindings_run() {
     let file = BlankFile {
         tree: FileTreeFactory::new(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
     let mut verdicts = [Verdict::Run];
-    Screens::empty().contents(&[binding], &file, &mut scratch, &mut verdicts);
-    WitnessEvaluator::new(DirectFactWords).checks(
+    ClausesService::new(Off).contents(
+        &Screens::empty(),
+        &[binding],
+        &file,
+        &mut scratch,
+        &mut verdicts,
+    );
+    WitnessRunService::new(Off).checks(
         &Screens::empty(),
         &[binding],
         &file,
@@ -343,7 +349,7 @@ fn empty_screens_direct_helpers_leave_bindings_run() {
     assert_eq!(
         verdicts,
         [Verdict::Run],
-        "Screens::empty direct pass helpers must leave bindings Run"
+        "Empty screen passes must leave bindings Run"
     );
 }
 
@@ -695,13 +701,14 @@ fn intern_kind_words(dict: &mut Dictionary<Off>, kind_names: &[&str]) -> Cow<'st
     )
 }
 
-struct ParityEnv;
-impl ScreenEnv for ParityEnv {
+type CatalogExact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
+struct ParityEnv<A = CatalogExact>(std::marker::PhantomData<A>);
+impl<A: crate::ExactAnalysis + Send + Sync> ScreenEnv for ParityEnv<A> {
     type Price = PriceService<Off>;
     type Clauses = ClausesService<Off>;
     type WitnessRun = WitnessRunService<Off>;
     type Compare = CompareService<Off>;
-    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
+    type Exact = A;
     type Description = DescriptionService;
     type Instruments = Off;
 }
@@ -731,17 +738,28 @@ fn col(name: &str) -> ColumnName {
     ColumnName::from(name.to_owned())
 }
 
+fn catalog_exact() -> CatalogExact {
+    ExactService::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    )
+}
+
 fn new_screen_service() -> ScreenService<ParityEnv> {
-    ScreenService::<ParityEnv>::new(ScreenParts {
+    with_analysis(catalog_exact())
+}
+
+fn with_analysis<A>(exact: A) -> ScreenService<ParityEnv<A>>
+where
+    A: crate::ExactAnalysis + Send + Sync,
+{
+    ScreenService::<ParityEnv<A>>::new(ScreenParts {
         price: PriceService::new(Off),
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        exact: ExactService::new(
-            CatalogService,
-            crate::scan::service_test::test_catalog(),
-            Off,
-        ),
+        exact,
         description: DescriptionService,
         instruments: Off,
     })
@@ -932,7 +950,7 @@ fn build_and_bind(
 }
 
 fn prepare_claimed_screens(
-    service: &ScreenService<ParityEnv>,
+    service: &impl crate::Screen,
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
@@ -1254,7 +1272,7 @@ fn eval_spans_screen_off(
 }
 
 fn eval_spans_screen_on(
-    service: &ScreenService<ParityEnv>,
+    service: &impl crate::Screen,
     screens: &Screens,
     programs: &Programs,
     bound: &BoundPrograms,
@@ -1741,7 +1759,7 @@ fn build_and_bind_c3a(
 }
 
 fn prepare_c3a_screens(
-    service: &ScreenService<ParityEnv>,
+    service: &impl crate::Screen,
     programs: &Programs,
     bound: &BoundPrograms,
     admitted: &[RuleOrdinal],
@@ -2020,7 +2038,7 @@ fn c3a_lazy_antijoin_skips_rhs_when_left_is_not_exact() {
 }
 
 fn screen_single_binding(
-    service: &ScreenService<ParityEnv>,
+    service: &impl crate::Screen,
     screens: &Screens,
     binding: BindingNumber,
     file: &ParityFile,
@@ -2627,5 +2645,55 @@ fn c3a_two_source_select_scalar_filter_after_join_narrows_certified_domain() {
         domain_contains_fact_scalar(&screens.program, cert.nodes),
         Presence::Present,
         "certified SameNode domain must include FactScalar filter appearing after join conjunct"
+    );
+}
+
+/// A second exact policy uses the same provenance rules but withholds certificates.
+/// The real evaluator must still be able to produce every result.
+mod uncertified;
+
+#[test]
+fn selected_analysis_can_withhold_a_valid_root_certificate() {
+    let rule = local_rule(
+        0,
+        vec![
+            OperatorCall::Base(RelationInput::from(0_u32)),
+            sel(
+                0,
+                project_id_file_span(),
+                RowCondition::Tested(col_eq("kind", "function").into()),
+            ),
+        ],
+        1,
+    );
+    let (programs, bound, mut owner, _) = build_and_bind_c3a(&[Relation::SyntaxTree], vec![rule]);
+    let certified = prepare_c3a_screens(
+        &new_screen_service(),
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner,
+    );
+    assert_eq!(certified.certified_roots(), Count::from(1_usize));
+    let service = with_analysis(uncertified::EvaluateAll(catalog_exact()));
+    let screens = prepare_c3a_screens(
+        &service,
+        &programs,
+        &bound,
+        &[RuleOrdinal::from(0_u32)],
+        &mut owner,
+    );
+    assert_eq!(screens.certified_roots(), Count::from(0_usize));
+    let file = ParityFile::new(&programs, b"fn_body", &[(2_u16, 0, 7)]);
+    let binding = BindingNumber(Count::from(0_usize));
+    assert_eq!(
+        screen_single_binding(
+            &service,
+            &screens,
+            binding,
+            &file,
+            &mut ScreenScratch::default()
+        ),
+        Verdict::Run
     );
 }

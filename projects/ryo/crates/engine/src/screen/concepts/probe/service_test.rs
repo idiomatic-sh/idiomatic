@@ -1,6 +1,7 @@
 //! Tests for bitset position iteration and direct byte pattern matching.
 
 use super::service::{eval_fact_domain, for_each_position, match_word_cached};
+use super::types::PatternCheck;
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactColumnFilter, FactSlot, PatternSlot, Polarity,
     ScreenDomain, WitnessFact, WitnessProgram,
@@ -9,7 +10,8 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::evaluate::types::{
     DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
 };
-use crate::screen::concepts::fact_words::service::eval_fact_column_need;
+use crate::screen::concepts::fact_words::interface::MatchFactWords as _;
+use crate::screen::concepts::fact_words::service::FactWordProbe;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
@@ -250,12 +252,14 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         PatternMatch::Unknown
     );
     assert_eq!(
-        eval_fact_column_need(
+        FactWordProbe::new(Off).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
-            PatternSlot(0_usize),
-            Polarity::Positive,
+            PatternCheck {
+                slot: PatternSlot(0_usize),
+                polarity: Polarity::Positive
+            },
             &file,
             &mut eval
         ),

@@ -162,7 +162,7 @@ pub(crate) fn is_wildcard_free(text: TextBytes<'_>) -> Presence {
 }
 
 /// Deduplicates and packs one unbound shape clause into a `KindsPresent` bitmap and field list.
-pub(crate) fn intern_shape_clause(
+pub(super) fn intern_shape_clause(
     raw: &RawClause,
     kinds_vocab: &[NameText<'static>],
     fields_vocab: &[NameText<'static>],
@@ -226,7 +226,7 @@ pub(crate) fn intern_shape_clause(
 }
 
 /// Deduplicates and interns one unbound word clause into owner-dictionary `TextId`s.
-pub(crate) fn intern_word_clause(
+pub(super) fn intern_word_clause(
     raw: &RawClause,
     origin: WordClauseOrigin,
     words: &mut impl Intern,
@@ -350,7 +350,7 @@ pub(crate) fn bind_clause_atoms(
 }
 
 /// Populates present field words from `file.field_words()` and `tree.ids_of_field`, including sparse codes.
-pub(crate) fn project_present_fields<F>(file: &F, scratch: &mut ScreenScratch)
+fn project_present_fields<F>(file: &F, scratch: &mut ScreenScratch)
 where
     F: ScreenFile,
 {
@@ -528,61 +528,6 @@ fn record_binding_verdict(
     } else {
         *verdict = Verdict::Run;
         Presence::Present
-    }
-}
-
-/// Executes the pure unmeasured pre-fill contents pass for direct `Screens::contents` delegation.
-pub(crate) fn run_contents_pass_unmeasured<F>(
-    screens: &Screens,
-    bindings: &[BindingNumber],
-    file: &F,
-    scratch: &mut ScreenScratch,
-    verdicts: &mut [Verdict],
-) where
-    F: ScreenFile,
-{
-    let clause_table = &screens.clauses;
-    reset_contents_scratch(clause_table, scratch);
-    let partials = file.read_in_part();
-
-    for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
-        let Some(plan) = clause_table.by_binding.get(&binding) else {
-            *verdict = Verdict::Run;
-            continue;
-        };
-        if plan.cut == CutStatus::Cut || plan.filled_reads.iter().any(|rel| partials.contains(rel))
-        {
-            *verdict = Verdict::Run;
-            continue;
-        }
-        let shape_excluded = plan.unsatisfiable == UnsatisfiableFlag::Unsatisfiable
-            || plan.shape_clauses.iter().any(|&cid| {
-                clause_table.shape_clauses.get(cid.0).is_some_and(|clause| {
-                    if clause_needs_field_load(clause, file, scratch) == Presence::Present {
-                        project_present_fields(file, scratch);
-                    }
-                    eval_shape_clause_loaded(clause, file, scratch) == ClauseAnswer::Missing
-                })
-            });
-        let excluded = if shape_excluded
-            || plan.word_clauses.iter().any(|&cid| {
-                clause_table.word_clauses.get(cid.0).is_some_and(|clause| {
-                    word_clause_missing(clause, file, scratch) == ClauseAnswer::Missing
-                })
-            }) {
-            Presence::Present
-        } else {
-            Presence::Absent
-        };
-        let _survived = record_binding_verdict(
-            binding,
-            plan,
-            excluded,
-            file.parse(),
-            &partials,
-            scratch,
-            verdict,
-        );
     }
 }
 

@@ -13,12 +13,13 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
 use crate::screen::concepts::evaluate_need::interface::EvaluateNeed as _;
 use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::concepts::fact_words::service::DirectFactWords;
+use crate::screen::concepts::fact_words::service::FactWordProbe;
 use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
 use crate::screen::concepts::patterns::types::PatternText;
 use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
+use crate::screen::service_test::RecordingKit;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, Occupancy, ParseRecovery, PositionWords, ProjectionCoverage,
     RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
@@ -370,10 +371,10 @@ fn fixture_screens() -> Screens {
 #[test]
 fn checks_preserves_skip_handles_unknown_facts_and_certifies_exact_candidate() {
     assert_witness_verdicts(&WitnessRunService::new(Off));
-    assert_witness_verdicts(&WitnessEvaluator::new(DirectFactWords));
+    assert_witness_verdicts(&WitnessRunService::new(RecordingKit::default()));
 }
 
-/// Both passes must produce the same verdicts and certified node positions.
+/// Recorded and unrecorded passes must produce the same verdicts and certified node positions.
 fn assert_witness_verdicts(service: &impl WitnessRun) {
     let screens = fixture_screens();
     let mut scratch = ScreenScratch::default();
@@ -622,8 +623,8 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => false,
     };
     assert!(located_four, "first filter must locate node 4");
-    let second =
-        WitnessEvaluator::new(DirectFactWords).eval_need(&program, need_b, &file, &mut eval);
+    let second = WitnessEvaluator::new(FactWordProbe::new(Off))
+        .eval_need(&program, need_b, &file, &mut eval);
     assert_eq!(
         second,
         NeedMemoAnswer::Empty,
@@ -721,7 +722,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
         "partial kind coverage must yield Unconstrained"
     );
     assert_eq!(
-        WitnessEvaluator::new(DirectFactWords).eval_need(
+        WitnessEvaluator::new(FactWordProbe::new(Off)).eval_need(
             &program,
             text_need,
             &partial_words_file,

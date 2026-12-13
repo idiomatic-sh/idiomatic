@@ -263,7 +263,7 @@ pub(crate) struct ScreenPrepared<I>(
 where
     I: Instruments;
 
-/// Check the injected provider against the first fixture rule before timing the screen.
+/// Check fixture expectations on a separate instance before creating the measured screen.
 fn verify_exact_analysis(
     exact: &impl ExactAnalysis,
     programs: &Programs,
@@ -469,8 +469,8 @@ where
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
+    verify_exact_analysis(&build_exact_service(Off), &programs, &bound)?;
     let exact = build_exact_service(kit.clone());
-    verify_exact_analysis(&exact, &programs, &bound)?;
     Ok(ScreenPrepared(
         build_screen_service(kit, exact),
         programs,

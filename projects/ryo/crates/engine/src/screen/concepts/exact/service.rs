@@ -217,7 +217,7 @@ where
     }
 
     /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
-    #[must_use = "Store ExactService inside WitnessCompiler to query catalog provenance."]
+    #[must_use = "Pass the selected analyzer to the screen through ScreenParts."]
     pub const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
         Self {
             instruments,

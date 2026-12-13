@@ -671,13 +671,13 @@ pub(crate) fn for_each_position(mask: &WitnessBitMask, mut visit: impl FnMut(Pos
 }
 
 /// Evaluates pre-witness row guards (deferred exclusion, recovered parse, partial reads, plan presence).
-pub(crate) fn evaluate_binding_guard<'a>(
-    screens: &'a Screens,
+fn evaluate_binding_guard(
+    screens: &Screens,
     binding: BindingNumber,
     verdict: Verdict,
     guard_ctx: &GuardContext<'_>,
     scratch: &ScreenScratch,
-) -> GuardDecision<'a> {
+) -> GuardDecision {
     if verdict == Verdict::Skip {
         return GuardDecision::Resolved(Verdict::Skip);
     }
@@ -713,7 +713,7 @@ pub(crate) fn evaluate_binding_guard<'a>(
     if plan.roots.is_empty() {
         return GuardDecision::Resolved(Verdict::Run);
     }
-    GuardDecision::Evaluate(plan)
+    GuardDecision::Evaluate
 }
 
 /// Resolve deferred exclusions and check partial or recovered input before exact screening.
@@ -763,7 +763,7 @@ where
                         survivors = survivors.saturating_add(1_usize);
                     }
                 }
-                GuardDecision::Evaluate(_) => scratch.eval.active_bindings.push(Count::from(idx)),
+                GuardDecision::Evaluate => scratch.eval.active_bindings.push(Count::from(idx)),
             }
         }
         self.instruments.leave(
