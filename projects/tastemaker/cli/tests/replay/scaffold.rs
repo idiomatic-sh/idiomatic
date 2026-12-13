@@ -205,6 +205,67 @@ specs = [{{ alias = "subject", spec = "idiomatic.arch/use-case", include = ["src
     }
 }
 
+/// Both flat domain layouts link only the modules placed for each concept.
+#[test]
+fn flat_domains_declare_their_own_placed_modules() {
+    let repository = root();
+    for spec in ["domain-crate", "domain-adapter-crate"] {
+        let scratch = tempfile::tempdir().expect("flat domain workspace");
+        let directory = scratch.path();
+        run(Command::new("git").args(["init", "-q"]), directory);
+        let manifest = format!(
+            r#"workspace = {{ name = "sample", dependencies = [
+  {{ package = "idiomatic.arch", path = '{}' }},
+  {{ package = "idiomatic.ryo", path = '{}' }},
+] }}
+closed = false
+specs = [{{ spec = "idiomatic.ryo/{spec}", include = ["model"], params = {{ adapter-packages = [] }} }}]
+"#,
+            repository.join("tastemaker").display(),
+            repository.join("projects/ryo/tastemaker").display()
+        );
+        std::fs::write(directory.join("tastemaker.toml"), manifest).expect("domain placement");
+        let source = directory.join("model/src");
+        let support = directory.join("model/tests/support/decoy");
+        std::fs::create_dir_all(&support).expect("benchmark support");
+        std::fs::write(support.join("builder.rs"), "").expect("benchmark builder");
+        std::fs::create_dir_all(source.join("decoy")).expect("unlinked source directory");
+        std::fs::write(source.join("decoy/types.rs"), "").expect("unlinked source file");
+        let scaffold = |entry: &str, capture: &str| {
+            run(
+                Command::new(env!("CARGO_BIN_EXE_tm"))
+                    .args(["scaffold", entry, "--at", "model", "--set", capture]),
+                directory,
+            );
+        };
+        scaffold(spec, "concept=prism");
+        let library = std::fs::read_to_string(source.join("lib.rs")).expect("crate root");
+        assert!(
+            library.lines().any(|line| line == "pub mod prism;"),
+            "{spec} {library}"
+        );
+        assert!(!library.contains("mod decoy;"), "{spec} {library}");
+        let module = std::fs::read_to_string(source.join("prism.rs")).expect("concept module");
+        for role in ["interface", "service"] {
+            assert!(source.join(format!("prism/{role}.rs")).is_file());
+            assert!(
+                module
+                    .lines()
+                    .any(|line| line == format!("pub mod {role};")),
+                "{spec} {module}"
+            );
+        }
+        std::fs::write(source.join("decoy/interface.rs"), "").expect("interface only");
+        scaffold("idiomatic.arch/part-module", "concept=decoy");
+        let partial = std::fs::read_to_string(source.join("decoy.rs")).expect("partial module");
+        assert!(partial.contains("pub mod interface;"), "{spec} {partial}");
+        assert!(!partial.contains("mod service;"), "{spec} {partial}");
+        scaffold("idiomatic.arch/part-module", "concept=vacant");
+        let empty = std::fs::read_to_string(source.join("vacant.rs")).expect("empty module");
+        assert!(!empty.contains("mod "), "{spec} {empty}");
+    }
+}
+
 /// The crate templates see files placed by another spec over the same directory.
 #[test]
 fn a_composed_crate_reads_its_placed_context() {
