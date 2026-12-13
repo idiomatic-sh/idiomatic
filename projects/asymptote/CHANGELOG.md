@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.4](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.3...idiomatic-sh-asymptote-v0.2.4) - 2026-12-13
+
+### Bug fixes
+
+- *(asymptote)* show both diagnostic streams when exit-status checks fail ([#578](https://github.com/idiomatic-sh/idiomatic/pull/578))
+
 ## [0.2.3](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-asymptote-v0.2.2...idiomatic-sh-asymptote-v0.2.3) - 2026-12-12
 
 ### Features
