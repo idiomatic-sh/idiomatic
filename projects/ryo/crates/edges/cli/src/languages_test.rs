@@ -137,8 +137,9 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
 #[test]
 fn all_registered_languages_report_complete_fills_on_clean_syntax() {
     use ryo_language::{
-        ByteSlice, FieldRequest, FileId, FileTree, FillCompleteness, LanguageNaming, NoteRequest,
-        SourcePath, Symbols, SyntaxCompleteness, VisitRequest, WalkRequest, WordRequest,
+        ByteSlice, FieldRequest, FileId, FileTreeFactory, FileTrees as _, FillCompleteness,
+        LanguageNaming, NoteRequest, SourcePath, Symbols, SyntaxCompleteness, VisitRequest,
+        WalkRequest, WordRequest,
     };
 
     let registered = LanguageRegistry::new(Off, ryo_language::DictionaryFactory::new(Off))
@@ -146,11 +147,12 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         .expect("all registered languages link");
     let languages = registered.languages();
 
+    let trees = FileTreeFactory::new(Off);
     for connection in &languages.0 {
         let lang_name: &str = connection.name().as_ref();
         let (path, source) = clean_sample_for(lang_name);
         let mut reader = connection.walk().open();
-        let mut tree = FileTree::default();
+        let mut tree = trees.empty();
         let mut symbols = Symbols::default();
         let mut saw_visit = false;
         let visit_req = VisitRequest {
