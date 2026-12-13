@@ -65,8 +65,15 @@ where
     let kit = languages.kit;
     let syntax = SharedSyntax(Arc::new(SyntaxService::<SdkSyntaxEnv<I>>::new(kit.clone())));
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone());
-    let check =
-        CheckService::<SdkCheckEnv<I>>::new(syntax, CatalogService, operators.clone(), kit.clone());
+    let check = CheckService::<SdkCheckEnv<I>>::new(
+        syntax,
+        CatalogService,
+        operators.clone(),
+        ryo_ryoql::ConditionsService::new(kit.clone()),
+        ryo_ryoql::ObservationInputsService::new(kit.clone()),
+        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
+        kit.clone(),
+    );
     let lower = LowerService::<SdkLowerEnv<I>>::new(LowerParts {
         catalog: CatalogService,
         operators: operators.clone(),

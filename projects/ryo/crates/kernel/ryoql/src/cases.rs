@@ -24,6 +24,9 @@ impl<I: Instruments> CheckEnv for Environment<I> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
+    type Conditions = crate::ConditionsService<Self::Instruments>;
+    type ObservationInputs = crate::ObservationInputsService<Self::Instruments>;
+    type Validation = crate::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 pub(crate) fn checker<I>(kit: I) -> CheckService<Environment<I>>
 where
@@ -33,6 +36,13 @@ where
         SyntaxService::new(kit.clone()),
         CatalogService,
         OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+        crate::ConditionsService::new(kit.clone()),
+        crate::ObservationInputsService::new(kit.clone()),
+        crate::ValidationService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+            kit.clone(),
+        ),
         kit,
     )
 }

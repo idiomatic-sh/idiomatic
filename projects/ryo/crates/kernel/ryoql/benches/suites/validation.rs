@@ -127,3 +127,88 @@ impl ReplayCase<ryo_replay::RecordingKit> for EmitReplay {
         super::check::matches_rows(checks, "missing-emit-location", expected, &rows);
     }
 }
+
+/// Prepared linked program and the exact input declarations of its original request.
+pub(crate) struct LinkedInput {
+    /// Production validator with the selected recorder.
+    validator: ryo_ryoql::ValidationService<
+        ryo_relations::CatalogService,
+        ryo_operators::operator_catalog::service::OperatorCatalogService<ryo_replay::RecordingKit>,
+        ryo_replay::RecordingKit,
+    >,
+    /// Original root and its source namespace.
+    request: ryo_ryoql::QueryRequest,
+    /// Linked once before the standalone component clock begins.
+    linked: ryo_ryoql::WrittenProgram,
+}
+
+/// Run the full validation operation independently of parsing and linking.
+pub(crate) struct LinkedReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for LinkedReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.validate-linked");
+    type Prepared = LinkedInput;
+    type Expected = (String, usize);
+    type Output<'a> = Result<Vec<ryo_ryoql::PlanParameter>, ryo_ryoql::ValidationError>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        use ryo_ryoql::Check as _;
+        let request = crate::fixtures::documents(capture)?
+            .into_iter()
+            .next()
+            .ok_or_else(|| ReplayError::new("missing primary query"))?;
+        let id = ryo_ryoql::syntax::service::root_id(&request.text);
+        let rows = crate::fixtures::text(capture, "expected.capture")?;
+        let status = rows
+            .lines()
+            .find_map(|row| row.strip_prefix(&format!("FRONT\t{id}\t")))
+            .ok_or_else(|| ReplayError::new("missing archived admission"))?;
+        let count = rows
+            .lines()
+            .find_map(|row| row.strip_prefix(&format!("ROOT\t{id}\t")))
+            .and_then(|row| row.split('\t').nth(2))
+            .and_then(|count| count.parse::<usize>().ok())
+            .ok_or_else(|| ReplayError::new("missing archived parameter count"))?;
+        let linked = super::check::checker(instrumentation::Off)
+            .check(request.clone())
+            .map_err(|error| ReplayError::new(error.to_string()))?
+            .linked;
+        let validator = ryo_ryoql::ValidationService::new(
+            ryo_relations::CatalogService,
+            ryo_operators::operator_catalog::service::OperatorCatalogService::new(
+                ryo_operators::OperatorItems::all(),
+                kit.clone(),
+            ),
+            kit,
+        );
+        Ok(Preparation {
+            prepared: LinkedInput {
+                validator,
+                request,
+                linked,
+            },
+            expected: (status.to_owned(), count),
+        })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        use ryo_ryoql::Validation as _;
+        state.validator.validate(&state.linked, &state.request)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "linked-admission-and-parameters",
+            match actual {
+                Ok(parameters) if expected.0 == "accepted" && expected.1 == parameters.len() => {
+                    Ok(())
+                }
+                result => Err(ReplayError::new(format!(
+                    "expected {expected:?}, observed {result:?}"
+                ))),
+            },
+        );
+    }
+}

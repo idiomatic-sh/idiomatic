@@ -1,4 +1,5 @@
 //! Locate the unique comparison between a kind column and the requested spelling.
+use super::interface::Conditions;
 use crate::parse::types::RyoqlPoint;
 use crate::program::service::{identity_of, spelling};
 use crate::program::types::{LetStep, WrittenProgram};
@@ -37,17 +38,19 @@ fn visit(
 
 /// Attribute a unique comparison in a linked query to the original document.
 #[derive(Debug)]
-pub(crate) struct ConditionSites<'a, I> {
+pub struct ConditionsService<I> {
     /// Instruments selected for the checker.
-    instruments: &'a I,
+    instruments: I,
 }
-impl<'a, I: Instruments> ConditionSites<'a, I> {
+impl<I: Instruments> ConditionsService<I> {
     /// Bind source attribution to the checker instrumentation.
-    pub(crate) const fn new(instruments: &'a I) -> Self {
+    #[must_use]
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-    /// Lend the sole kind comparison's location, retaining its original source and trace.
-    pub(crate) fn located(&self, program: &WrittenProgram, word: QueryView<'_>) -> Attribution {
+}
+impl<I: Instruments> Conditions for ConditionsService<I> {
+    fn located(&self, program: &WrittenProgram, word: QueryView<'_>) -> Attribution {
         self.instruments
             .measure(PointName::from(RyoqlPoint::Locate), || {
                 let mut selected = None;

@@ -29,13 +29,20 @@ pub use check::{
 mod binding;
 mod checking;
 mod conditions;
+pub use conditions::{interface::Conditions, service::ConditionsService};
 mod expanding;
 mod linking;
 mod observation_inputs;
+pub use observation_inputs::{
+    errors::ObservationInputsError, interface::ObservationInputs, service::ObservationInputsService,
+};
 mod operation_shapes;
 mod remapping;
 mod rooting;
 mod validation;
+pub use operation_shapes::types::ArgumentSlot;
+
+pub use validation::{errors::ValidationError, interface::Validation, service::ValidationService};
 
 #[cfg(test)]
 mod cases;

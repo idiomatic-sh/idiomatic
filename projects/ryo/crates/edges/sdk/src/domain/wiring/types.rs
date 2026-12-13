@@ -142,6 +142,10 @@ impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<K>;
     type Instruments = K;
+    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Static [`LowerEnv`] binding plan lowering collaborators and kit `K`.

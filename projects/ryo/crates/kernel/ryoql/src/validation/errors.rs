@@ -9,7 +9,15 @@ use ryo_relations::RelationName;
 
 /// Why a program is not valid.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum ValidationError {
+pub enum ValidationError {
+    /// A parameter declares an unsupported type.
+    #[error("no parameter type `{}`", crate::program::service::spelling(.kind))]
+    UnknownParameterType {
+        /// Unknown type spelling.
+        kind: crate::TypeName,
+        /// Location of the declaration.
+        span: QuerySpan,
+    },
     /// Two supplied declarations disagree about the relation that was actually requested.
     #[error("incompatible named relation {name}", name = name.as_ref())]
     IncompatibleNamed {

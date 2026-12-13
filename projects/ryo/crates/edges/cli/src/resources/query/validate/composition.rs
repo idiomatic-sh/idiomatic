@@ -38,6 +38,10 @@ impl<I: Instruments> CheckEnv for ValidateCheck<I> {
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<I>;
     type Instruments = I;
+    type Conditions = ryo_ryoql::ConditionsService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
 }
 
 /// Static [`LowerEnv`] binding plan lowering collaborators and kit `I`.
@@ -75,6 +79,9 @@ where
         syntax,
         CatalogService,
         operators.clone(),
+        ryo_ryoql::ConditionsService::new(kit.clone()),
+        ryo_ryoql::ObservationInputsService::new(kit.clone()),
+        ryo_ryoql::ValidationService::new(CatalogService, operators.clone(), kit.clone()),
         kit.clone(),
     );
     let lower = LowerService::<ValidateLower<I>>::new(LowerParts {

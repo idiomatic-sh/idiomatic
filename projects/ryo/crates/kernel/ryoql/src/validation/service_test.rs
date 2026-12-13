@@ -1,24 +1,39 @@
-//! Validation proved through pure helpers and the real `CheckService`.
+//! Validate complete programs through the validation contract and the checker.
 
 use super::errors::ValidationError;
-use super::service::{
-    DeclaredRelationStatus, OutputValidation, check_conditions, check_declared_relation,
-    check_required_arguments, check_step,
-};
-use super::types::Known;
 use crate::cases::{catalog, checker, request};
-use crate::operation_shapes::service::shape_for;
 use crate::{
     Call, Check as _, CheckError, Condition, Filter, ObservationName, OperationName, QueryOrigin,
     QuerySourceId, QuerySpan, StepName, WrittenEmit, WrittenLiteral, WrittenObservation,
     WrittenOperand, WrittenParameter, WrittenProgram, WrittenTest,
 };
+use crate::{Expression, Syntax as _, SyntaxService, Validation as _, ValidationService};
 use instrumentation::Off;
-use ryo_operators::OperatorName;
+use ryo_operators::operator_catalog::service::OperatorCatalogService;
+use ryo_relations::CatalogService;
 use ryo_table::{CellKind, ColumnName, ShapeColumn};
 
 fn fixture_span() -> QuerySpan {
     crate::cases::span(3, 11)
+}
+
+const SOURCE: &str = "let rows = select * from \"function\"; emit rows subject file key(span);";
+
+fn validator<I>(kit: I) -> ValidationService<CatalogService, OperatorCatalogService<I>, I>
+where
+    I: instrumentation::Instruments,
+{
+    ValidationService::new(
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), kit.clone()),
+        kit,
+    )
+}
+
+fn valid_program() -> WrittenProgram {
+    SyntaxService::<crate::cases::Environment<Off>>::new(Off)
+        .read(SOURCE.into())
+        .expect("valid step")
 }
 
 fn empty_program() -> WrittenProgram {
@@ -90,17 +105,9 @@ fn unknown_relation_keeps_name_and_span() {
 #[test]
 fn missing_emit_step_keeps_name_and_span() {
     let program = empty_program();
-    let known = Known {
-        linking: crate::Linking::Unlinked,
-        steps: Vec::new(),
-        hosted: &[],
-        named: &[],
-        span: fixture_span(),
-        observations: &[],
-    };
     let kit = instrumentation::recording::Recorder::default();
-    let error = OutputValidation::new(&kit)
-        .check_program_outputs(&program, &known)
+    let error = validator(kit.clone())
+        .validate(&program, &request(SOURCE, &catalog(&[])))
         .expect_err("missing emit step is refused");
     let snapshot = kit.snapshot().expect("balanced output validation");
     let thread = &snapshot.threads[&std::thread::current().id()];
@@ -129,44 +136,22 @@ fn duplicate_step_keeps_name_and_span() {
 
 #[test]
 fn blank_observation_keeps_span() {
-    let mut program = empty_program();
-    let row_name = StepName(
-        crate::StepSpelling::from(String::from("rows")),
-        crate::StepIdentified::Unassigned,
-    );
+    let mut program = valid_program();
     program.observations.push(observation(" \t"));
-    let known = Known {
-        linking: crate::Linking::Unlinked,
-        steps: vec![&row_name],
-        hosted: &[],
-        named: &[],
-        span: fixture_span(),
-        observations: &[],
-    };
-    let error = OutputValidation::new(&Off)
-        .check_program_outputs(&program, &known)
+    let error = validator(Off)
+        .validate(&program, &request(SOURCE, &catalog(&[])))
         .expect_err("blank observation is refused");
     assert!(matches!(error, ValidationError::BlankObservation { span } if span == fixture_span()));
 }
 
 #[test]
 fn duplicate_observation_keeps_name_and_span() {
-    let mut program = empty_program();
-    let row_name = StepName(
-        crate::StepSpelling::from(String::from("rows")),
-        crate::StepIdentified::Unassigned,
-    );
-    program.observations = vec![observation("exported"), observation("exported")];
-    let known = Known {
-        linking: crate::Linking::Unlinked,
-        steps: vec![&row_name],
-        hosted: &[],
-        named: &[],
-        span: fixture_span(),
-        observations: &[],
-    };
-    let error = OutputValidation::new(&Off)
-        .check_program_outputs(&program, &known)
+    let mut program = valid_program();
+    let mut exported = observation("exported");
+    exported.step = program.emit.step.clone();
+    program.observations = vec![exported.clone(), exported];
+    let error = validator(Off)
+        .validate(&program, &request(SOURCE, &catalog(&[])))
         .expect_err("duplicate observation is refused");
     assert!(
         matches!(error, ValidationError::DuplicateObservation { name, span } if crate::program::service::spelling(&name) == "exported" && span == fixture_span())
@@ -181,7 +166,14 @@ fn undeclared_parameter_keeps_name_and_span() {
         right: WrittenOperand::Text(WrittenLiteral::from(String::from("x"))),
         span: fixture_span(),
     })];
-    let error = check_conditions(&conditions, &[]).expect_err("undeclared parameter is refused");
+    let mut program = valid_program();
+    let Expression::Select(select) = &mut program.steps[0].expression else {
+        panic!("expected select")
+    };
+    select.filters = conditions;
+    let error = validator(Off)
+        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .expect_err("undeclared parameter is refused");
     assert!(
         matches!(error, ValidationError::UnknownParameter { span, .. } if span == fixture_span())
     );
@@ -210,9 +202,11 @@ fn call_without_required_argument_keeps_span() {
         arguments: Vec::new(),
         span: fixture_span(),
     };
-    let shape = shape_for(OperatorName::SpanBounds).expect("span-bounds shape");
-    let error =
-        check_required_arguments(&call, shape).expect_err("missing required argument is refused");
+    let mut program = valid_program();
+    program.steps[0].expression = Expression::Call(call);
+    let error = validator(Off)
+        .validate(&program, &request(SOURCE, &catalog(&[])))
+        .expect_err("missing required argument is refused");
     assert!(matches!(error, ValidationError::MissingArgument { .. }));
 }
 
@@ -260,28 +254,30 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
             }],
         });
     }
-    let known = Known {
-        linking: crate::Linking::Unlinked,
-        steps: Vec::new(),
-        hosted: &[],
-        named: &declarations,
-        span: fixture_span(),
-        observations: &[],
-    };
-    let why = check_declared_relation("function".into(), &known)
+    let mut input = request(SOURCE, &catalog(&[]));
+    input.named = declarations;
+    let program = valid_program();
+    let why = validator(Off)
+        .validate(&program, &input)
         .expect_err("duplicate mismatched declarations");
+    let root_span = crate::cases::span(0, SOURCE.len());
     assert!(
-        matches!(why, ValidationError::IncompatibleNamed { name, span } if name.as_ref() == "function" && span == fixture_span())
+        matches!(why, ValidationError::IncompatibleNamed { name, span } if name.as_ref() == "function" && span == root_span)
     );
-    let absent = Known {
-        named: &[],
-        ..known
-    };
-    assert!(matches!(
-        check_declared_relation("function".into(), &absent),
-        Ok(DeclaredRelationStatus::NeedsCatalog)
-    ));
-    let missing_err = check_step("missing".into(), fixture_span(), &absent)
+    input.named.clear();
+    assert_eq!(
+        validator(Off)
+            .validate(&program, &input)
+            .expect("catalog owns function when no named schema does"),
+        Vec::<crate::PlanParameter>::new()
+    );
+    let unknown =
+        "let rows = project(from=missing, columns=[file]); emit rows subject file key(span);";
+    let missing = SyntaxService::<crate::cases::Environment<Off>>::new(Off)
+        .read(unknown.into())
+        .expect("a well-formed projection");
+    let missing_err = validator(Off)
+        .validate(&missing, &request(unknown, &catalog(&[])))
         .expect_err("unknown step must be refused");
     assert!(
         matches!(missing_err, ValidationError::UnknownStep { .. }),

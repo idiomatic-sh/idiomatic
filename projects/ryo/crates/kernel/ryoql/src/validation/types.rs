@@ -18,3 +18,12 @@ pub(crate) struct Known<'a> {
     /// Exact typed external sources declared by this compilation request, not host tables.
     pub observations: &'a [crate::check::types::BoundObservationInput],
 }
+
+/// Whether a relation name was already resolved by named, hosted, or observation declarations.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DeclaredRelationStatus {
+    /// Found among named schemas, hosted relations, or bound observation inputs.
+    Declared,
+    /// Must be looked up in the built-in catalog.
+    NeedsCatalog,
+}

@@ -12,9 +12,11 @@ request_sha256 = "417967b4e310948a3784d1f76b45bf5fbfed8bf94932f56a8731c84167412c
 findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
 
 [entry_clocks]
+"ryoql.validate-linked" = "ryoql.check.validate"
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
 [components]
+"ryoql.validate-linked" = "src/validation/service.rs"
 "ryoql.call-tokens" = "src/query_tokens/service.rs"
 "ryoql.expression" = "src/query_syntax/service.rs"
 "ryoql.emit-line" = "src/program_line/service.rs"
@@ -35,6 +37,7 @@ findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca5
 "ryoql.locate" = "src/conditions/service.rs"
 
 [operations]
+"ryoql.validate-linked" = 1
 "ryoql.call-tokens" = 1
 "ryoql.expression" = 1
 "ryoql.emit-line" = 1
@@ -2241,6 +2244,7 @@ calls = 113
 counts = {}
 
 [expected_outputs]
+"ryoql.validate-linked" = ["linked-admission-and-parameters"]
 "ryoql.call-tokens" = ["written-call-expression"]
 "ryoql.expression" = ["written-call-expression"]
 "ryoql.emit-line" = ["written-emit-subject-key-range"]
@@ -2277,3 +2281,15 @@ counts = {}
 "ryoql.check" = ["parsed-roots", "step-names-and-source-offsets", "all-imported-signatures", "checked-admission", "relation-summary", "operator-summary"]
 "ryoql.parse.modules" = ["all-imported-signatures"]
 "ryoql.syntax.root" = ["parsed-roots", "step-names-and-source-offsets"]
+
+[[points]]
+operation = "ryoql.validate-linked"
+point = "ryoql.check.validate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.validate-linked"
+point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 1
+counts = {}
