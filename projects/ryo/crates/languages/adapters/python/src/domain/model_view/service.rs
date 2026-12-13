@@ -1,7 +1,7 @@
 //! Lazily build and read the provider’s selected semantic stages.
 
-use super::interface::ModelView;
 use super::interface::SemanticsAccess;
+use super::interface::{BuildModel, ModelView};
 use super::types::{Built, ModelPart, ModelRead, PartState, SemanticModel};
 use crate::domain::model_declarations::interface::BuildDeclarations;
 use crate::domain::model_definitions::interface::BuildDefinitions;
@@ -28,7 +28,11 @@ use crate::domain::model_schedule::types::ScheduleSource;
 pub(crate) struct ModelViewService;
 
 impl ModelView for ModelViewService {
-    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a, V::Instruments>
+    fn read<'a, V>(
+        &self,
+        view: &'a mut V,
+        part: ModelPart,
+    ) -> ModelRead<'a, <V::Builder as BuildModel>::Instruments>
     where
         V: SemanticsAccess,
     {
@@ -46,7 +50,7 @@ impl<
     F: ModelFlow,
     N: ModelNames,
     A: ModelDefinitions,
-> super::interface::BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>
+> BuildModel for super::types::ModelBuilder<I, L, C, D, R, S, F, N, A>
 {
     type Instruments = I;
     fn built(

@@ -81,8 +81,9 @@ pub(crate) fn walk() -> PythonWalk<
         impl BraceFormatPort,
         impl FormatSyntaxPort,
         impl LiteralExpressionPort,
+<crate::domain::model_view::types::PythonSemantics as crate::domain::model_view::types::SemanticProvider<QuietKit>>::Builder,
     >,
-> {
+>{
     let settings = PythonParserSettings::default();
     let builder = crate::model_builder(QuietKit);
     PythonWalk {

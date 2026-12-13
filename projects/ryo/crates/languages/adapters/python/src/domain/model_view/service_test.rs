@@ -13,6 +13,8 @@ enum Input {
     Standard(&'static [ModelPart]),
     /// Substitute an empty schedule and demand flow twice.
     EmptySchedule,
+    /// Supply an unmatched alternative to the frame interpreter.
+    BrokenSchedule,
 }
 /// What is built after the asks, and how many steps the schedule has.
 type Value = (Built, usize);
@@ -132,11 +134,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             0,
         )),
     },
+    Case {
+        name: CaseName("an_unmatched_end_alternative_leaves_flow_incomplete"),
+        word: Word::Succeeds,
+        input: || Input::BrokenSchedule,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                flow: PartState::Ready,
+                reads_by_name: PartState::Ready,
+                ..PENDING
+            },
+            1,
+        )),
+    },
 ];
 
 fn subject(input: Input) -> Value {
-    let Input::Standard(parts) = input else {
-        return with_empty_schedule();
+    use crate::domain::model::types::BindingAction;
+    use crate::domain::model_flow::types::FlowState;
+    let parts = match input {
+        Input::Standard(parts) => parts,
+        Input::EmptySchedule => return with_schedule(None, FlowState::Complete),
+        Input::BrokenSchedule => {
+            return with_schedule(Some(BindingAction::EndAlternatives), FlowState::Incomplete);
+        }
     };
     let mut model = SemanticModel::default();
     let mut state = Built::default();
@@ -162,21 +184,37 @@ fn succeeds() {
 }
 
 /// A linked provider that deliberately omits the file's name actions.
-struct EmptySchedule<'a>(&'a std::cell::Cell<usize>);
+struct SelectedSchedule<'a> {
+    /// Calls for one file across repeated demands.
+    calls: &'a std::cell::Cell<usize>,
+    /// Optional control action to emit instead of name actions.
+    action: Option<crate::domain::model::types::BindingAction>,
+}
 
-impl crate::domain::model_schedule::interface::ModelSchedule for EmptySchedule<'_> {
+impl crate::domain::model_schedule::interface::ModelSchedule for SelectedSchedule<'_> {
     fn build(
         &self,
         model: &mut crate::domain::model::types::BindingSchedule,
         source: crate::domain::model_schedule::types::ScheduleSource<'_, '_, '_>,
     ) {
-        self.0.set(self.0.get().saturating_add(1));
+        self.calls.set(self.calls.get().saturating_add(1));
         model.annotations = source.timing;
         model.steps.clear();
+        if let Some(action) = self.action {
+            let root = crate::domain::model_lexical::constants::MODULE;
+            model.steps.push(crate::domain::model::types::BindingStep {
+                occurrence: root,
+                phase: root,
+                action,
+            });
+        }
     }
 }
 
-fn with_empty_schedule() -> Value {
+fn with_schedule(
+    action: Option<crate::domain::model::types::BindingAction>,
+    expected: crate::domain::model_flow::types::FlowState,
+) -> Value {
     use super::types::ModelBuilder;
     use crate::fixtures::contract::QuietKit;
 
@@ -189,7 +227,10 @@ fn with_empty_schedule() -> Value {
         declarations: bound.declarations.clone(),
         definitions: bound.definitions.clone(),
         resolution: bound.resolution.clone(),
-        schedule: EmptySchedule(&calls),
+        schedule: SelectedSchedule {
+            calls: &calls,
+            action,
+        },
         flow: bound.flow.clone(),
         names: bound.names,
         routing: bound.routing,
@@ -206,6 +247,9 @@ fn with_empty_schedule() -> Value {
             assert_eq!(standard.flow.reads.len(), 1);
             custom.built(&mut model, &mut state, ModelPart::Lexical, view.tree);
             assert_eq!(calls.get(), 0);
+            custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(model.flow.state, expected);
             custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
             custom.built(&mut model, &mut state, ModelPart::ReadsByName, view.tree);
             assert_eq!(calls.get(), 1);

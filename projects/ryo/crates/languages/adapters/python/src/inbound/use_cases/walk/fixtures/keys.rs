@@ -188,7 +188,7 @@ use ryo_language::{
 
 /// Dispatch through the real worker and keep every emitted column, including partial fills.
 fn class_fill(
-    file: &mut PythonFile<'_, QuietKit>,
+    file: &mut <PythonWalk<QuietKit> as ryo_language::Fillers>::File<'_>,
     relation: Relation,
     demand: &Demand,
     words: &mut Dictionary<QuietKit>,

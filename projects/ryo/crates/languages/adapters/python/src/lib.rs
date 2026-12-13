@@ -119,6 +119,7 @@ fn build_walk<I>(
         impl outbound::brace_format::interface::BraceFormatPort,
         impl outbound::format_syntax::interface::FormatSyntaxPort,
         impl outbound::literal_expression::interface::LiteralExpressionPort,
+        <PythonSemantics as SemanticProvider<I>>::Builder,
     >,
 >
 where
@@ -286,8 +287,8 @@ where
     )
 }
 
-impl SemanticProvider for PythonSemantics {
-    type Builder<I> = domain::model_view::types::ModelBuilder<
+impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type Builder = domain::model_view::types::ModelBuilder<
         I,
         domain::model_lexical::types::LexicalBuilder<I>,
         domain::model_declarations::types::DeclarationsBuilder<I>,
@@ -318,7 +319,7 @@ impl SemanticProvider for PythonSemantics {
     >;
 }
 /// Bind all semantic stages once when linking a Python provider.
-fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider>::Builder<I>
+fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
 where
     I: Instruments,
 {

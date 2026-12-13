@@ -5,25 +5,30 @@ use crate::domain::model_lexical::types::TypedTree;
 
 /// The per-file view as the semantic fillers read it.
 pub(crate) trait SemanticsAccess {
-    /// Whole-file builder bound to this file’s tree.
-    type Builder: BuildModel<Instruments = Self::Instruments>;
-    /// Instruments bound to the syntax tree owned by this file.
-    type Instruments: ryo_language::Instruments;
+    /// Whole-file builder shared by the linked worker.
+    type Builder: BuildModel;
     /// The file's model with at least `part` built: built by the first fill that asks, inside the walk's visit frame.
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, Self::Instruments>;
+    fn semantics(
+        &mut self,
+        part: ModelPart,
+    ) -> ModelRead<'_, <Self::Builder as BuildModel>::Instruments>;
 }
 
 /// The `model_view` concept interface.
 pub(crate) trait ModelView {
     /// Reads the semantic model view for `part` through a per-file `SemanticsAccess` handle.
-    fn read<'a, V>(&self, view: &'a mut V, part: ModelPart) -> ModelRead<'a, V::Instruments>
+    fn read<'a, V>(
+        &self,
+        view: &'a mut V,
+        part: ModelPart,
+    ) -> ModelRead<'a, <V::Builder as BuildModel>::Instruments>
     where
         V: SemanticsAccess;
 }
 
 /// Lazily materializes a whole-file model.
 pub(crate) trait BuildModel {
-    /// Kit for the tree being analysed.
+    /// Kit selected at provider construction.
     type Instruments: ryo_language::Instruments;
     /// Builds the parts of `model` that `part` needs and `built` lacks, from the parser's own nodes: `tree` holds the node of each
     /// place with its parent and the end of its subtree, and each node's index is its place. It reads no node table, so the walk can

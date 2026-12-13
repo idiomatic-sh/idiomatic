@@ -57,8 +57,7 @@ pub(crate) struct FixtureView<'f> {
 
 impl SemanticsAccess for FixtureView<'_> {
     type Builder =
-        <PythonSemantics as SemanticProvider>::Builder<crate::fixtures::contract::QuietKit>;
-    type Instruments = crate::fixtures::contract::QuietKit;
+        <PythonSemantics as SemanticProvider<crate::fixtures::contract::QuietKit>>::Builder;
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
         Self::Builder::built(

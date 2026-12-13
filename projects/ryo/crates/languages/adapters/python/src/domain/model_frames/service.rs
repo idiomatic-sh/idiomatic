@@ -122,6 +122,7 @@ impl<I: ryo_language::Instruments> ModelFrames for ModelFramesService<I> {
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published replay identity of the previously separate pass.
                 stringify!(FrameInterpreter.interpret)
             )));
         let result = self.run_schedule(events, schedule);

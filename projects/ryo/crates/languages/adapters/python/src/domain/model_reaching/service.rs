@@ -371,6 +371,7 @@ impl<
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published replay identity of the previously separate pass.
                 stringify!(MutationBuilder.list_mutations)
             )));
         for step in &source.schedule.steps {

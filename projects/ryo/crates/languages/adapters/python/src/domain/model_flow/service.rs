@@ -339,6 +339,7 @@ impl<
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published replay identity of the previously separate pass.
                 stringify!(FlowBuilder.build)
             )));
         self.clear(model);

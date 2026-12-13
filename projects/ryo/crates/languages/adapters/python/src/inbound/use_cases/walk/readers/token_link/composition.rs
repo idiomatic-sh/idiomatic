@@ -43,7 +43,11 @@ fn link_row(
 /// What each token of the file is linked to, made by the first fill of the links of one token; none, with the relation said
 /// partly read when the pairing of the brackets was lost, for a key that names no element of this file.
 fn indexed(
-    file: &mut PythonFile<'_, impl ryo_language::Instruments>,
+    file: &mut PythonFile<
+        '_,
+        impl ryo_language::Instruments,
+        impl crate::domain::model_view::interface::BuildModel,
+    >,
     key: ryo_language::CellWord,
     rows: &mut impl ryo_language::Rows<ryo_language::TokenLinkRow>,
 ) -> Option<ryo_language::Position> {

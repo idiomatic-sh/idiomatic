@@ -3,7 +3,7 @@
 use crate::domain::model_flow::types::{FlowEventKind, FlowRead, FlowShadow};
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 use ryo_language::{
     BindingEventRow, BindingReadRow, BindingResolutionRow, BindingShadowRow, BindingUseRow,
@@ -32,7 +32,7 @@ pub(crate) trait BindingFacts {
         file: &'v mut V,
         part: ModelPart,
         rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v, V::Instruments>>
+    ) -> Option<ModelRead<'v, <V::Builder as BuildModel>::Instruments>>
     where
         V: SemanticsAccess;
 
