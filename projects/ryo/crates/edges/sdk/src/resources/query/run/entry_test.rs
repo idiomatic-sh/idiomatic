@@ -272,6 +272,8 @@ enum RunCase {
     RunRefusesEmptyQueries,
     /// `query::run` refuses a malformed query with `RowsError::Query`.
     RunRefusesInvalidQuery,
+    /// A load refusal is validated on the instrumented linter's kit.
+    LintRefusesUnknownRelation,
     /// `query::run` probes `memory.budget()` exactly once and enforces the captured limit.
     RunSingleProbeEnforcesCapturedBudget,
     /// `query::run` propagates a failing `memory.budget()` probe as `RowsError::Io { Memory }`.
@@ -484,6 +486,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Error(RunCaseError::Query),
     },
     Case {
+        name: CaseName("Linter validates a refused rule on the caller's kit"),
+        word: Word::Refuses,
+        input: || RunCase::LintRefusesUnknownRelation,
+        expect: Expect::Error(RunCaseError::Query),
+    },
+    Case {
         name: CaseName("query::run refuses an invalid query"),
         word: Word::Refuses,
         input: || RunCase::RunRefusesInvalidQuery,
@@ -617,6 +625,72 @@ fn check_instrumented_rebinds_workers_pool() -> RunVerdict {
         .iter()
         .any(|entry| entry.name == "scheduler.on_owner");
     RunVerdict::ReboundScheduler { saw_on_owner }
+}
+
+/// Exercise the production load refusal path through the SDK's validation port.
+fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
+    let dir = tempfile::tempdir().expect("tempdir");
+    fs::write(dir.path().join("one.mini"), "fn_one").expect("write sample");
+    let kit = RecordingKit::default();
+    let mut languages = LanguageRegistrations::default();
+    let _ordinal = languages
+        .register_walk(
+            LanguageName::from(String::from("mini")),
+            LanguageBuild::from(String::from("mini-test")),
+            NumberedWalk::new(MiniWalk, kit.clone()).expect("valid walk"),
+            MiniProjectEngine,
+        )
+        .expect("unique registration");
+    let linter = Linter::instrumented(
+        languages,
+        WorkerPool::current_thread(kit.clone()),
+        crate::resources::query::cache::entry::off(),
+        kit.clone(),
+        crate::resources::query::report::entry::off(),
+    );
+    let mut request = empty_request(
+        dir.path().to_path_buf(),
+        Corpus::Disk(CorpusListing::Walked),
+    );
+    let id = ryo_plan::RuleId::try_from(ryo_plan::WrittenText::from(String::from("bad-rule")))
+        .expect("rule id");
+    let query = RyoQlQuery::try_from(QueryView::from(
+        "let x = select id from \"unknown-relation\";\nemit x subject \"id\" key(\"id\");",
+    ))
+    .expect("non-blank query");
+    let _previous = request.rules.insert(
+        id.clone(),
+        ryo_query::NamedQuery {
+            query,
+            applicability: ryo_query::QueryApplicability::Always,
+            parameters: BTreeMap::new(),
+            include: Vec::new(),
+            exclude: Vec::new(),
+            observations: Vec::new(),
+        },
+    );
+    let answers = linter.lint(vec![request]);
+    let [Err(QueryError::Rule { id: refused, error })] = answers.as_slice() else {
+        panic!("expected one spanned rule refusal, got {answers:?}");
+    };
+    assert_eq!(refused, &id);
+    assert_eq!(error.kind, RefusedKind::UnknownRelation);
+    let events = kit.log.lock().unwrap_or_else(PoisonError::into_inner);
+    let expected = [
+        "load.groups",
+        "validate.validate.kinds",
+        "validate.declarations",
+        "validate.validate.check",
+        "validate.validate",
+        "sdk.linter.lint",
+    ];
+    let completed: Vec<_> = events
+        .iter()
+        .map(|event| event.name.as_str())
+        .filter(|name| expected.contains(name))
+        .collect();
+    assert_eq!(completed, expected);
+    Err(RunCaseError::Query)
 }
 
 /// Checks `Measured::query` empty bypass, ordered batch forwarding, and panic-safe leave guard.
@@ -1502,6 +1576,7 @@ fn subject(case: RunCase) -> Result<RunVerdict, RunCaseError> {
                 other => panic!("expected RowsError::Query for 0 queries, got {other:?}"),
             }
         }
+        RunCase::LintRefusesUnknownRelation => check_lint_refuses_unknown_relation(),
         RunCase::RunRefusesInvalidQuery => {
             let dir = tempfile::tempdir().expect("tempdir");
             let query = RyoQlQuery::try_from(QueryText::from(String::from(
