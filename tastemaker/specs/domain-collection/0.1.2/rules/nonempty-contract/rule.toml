@@ -1,0 +1,43 @@
+description = "A named Item contract and each written implementation must declare a responsibility."
+why = "Deleting the slots must not leave a marker trait and an empty implementation that Rust accepts. Associated data can define a declarative contract. The owning crate checks generated implementations and the concrete owner independently."
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let edges = select e.parent as parent, n.id as id, n.kind as kind, e.ordinal as ord from "syntax-child" as e join nodes as n on e.child = n.id;
+let contracts = select id, file, span from "defines" where kind = "trait" and ends_with(name, "Item");
+let implementations = select id, file, span from nodes where kind = "impl";
+let positions = select e.parent as id, e.ordinal as ord from "syntax-child" as e join "syntax-tree" as n on e.child = n.id where n.kind = "for-kw";
+let traits = select e.parent as owner, e.id as id from edges as e join positions as p on e.parent = p.id where e.kind = "path-type" and e.ord < p.ord;
+let paths = select t.owner as id, e.id as path from traits as t join edges as e on t.id = e.parent where e.kind = "path";
+let written = select p.id as id, r.file as file, r.target as target from paths as p join "reference" as r on p.path = r.occurrence;
+let imported = select w.id as id, w.file as file, i.target as target from written as w join "static-import" as i on w.file = i.file and w.target = i.binding;
+let names = union(left=written, right=imported);
+let members = select i.id as id, i.file as file, i.span as span from implementations as i join names as n on i.id = n.id where ends_with(n.target, "Item");
+let required = union(left=contracts, right=members);
+let lists = select parent, id from edges where kind = "assoc-item-list";
+let filled = select l.parent as id from lists as l join edges as e on l.id = e.parent where glob_any(e.kind, "{fn,const,type-alias,macro-call}");
+let empty = antijoin(left=required, right=filled, left-on=["id"], right-on=["id"]);
+emit empty subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "This collection contract or implementation has no members."
+help = "Declare the operation or associated data in the collection interface and implement it in each item."
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "marker-pair"
+scenario = "A marker trait and an empty implementation through an alias are both incomplete."
+given.files.'interface.rs' = 'pub trait ShapesItem {}'
+given.files.'circle/item.rs' = '''
+use super::super::interface::ShapesItem as Contract;
+struct CircleItem;
+impl Contract for CircleItem {}
+'''
+then.findings = [{ path = "interface.rs", line = 1 }, { path = "circle/item.rs", line = 3 }]
+
+[[scenarios]]
+id = "declaration"
+scenario = "A declarative member can supply a named value."
+given.files.'interface.rs' = 'pub trait ShadesItem { const NAME: &str; }'
+given.files.'rose/item.rs' = "struct RoseItem; impl super::super::interface::ShadesItem for RoseItem { const NAME: &'static str = \"rose\"; }"

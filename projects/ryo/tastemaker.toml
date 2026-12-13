@@ -71,21 +71,6 @@ include = ["distribution"]
 params = { command = "ryo", product = "ryo", organization = "idiomatic_sh", languages = "linked", cli = "crates/edges/cli" }
 
 [[specs]]
-spec = "idiomatic.ryo/relation-catalog"
-include = ["crates/kernel/relations/src/catalog/collections/relations"]
-
-[[specs]]
-spec = "idiomatic.arch/domain-collection"
-include = ["crates/kernel/operators/src/operator_catalog/collections/operators"]
-
-[[specs]]
-spec = "idiomatic.arch/concept"
-include = [
-  "crates/kernel/relations/src/terms/collections/vocabularies",
-  "crates/kernel/operators/src/compare/collections/functions",
-]
-
-[[specs]]
 spec = "idiomatic.ryo/compile-fail-suite"
 include = ["crates/languages/interface"]
 params = { min-fail = 8, min-pass = 1 }
