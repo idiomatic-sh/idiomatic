@@ -1,13 +1,16 @@
 description = "Keep configured dependencies on constructed owners, out of operation parameters."
-why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Nominal data containers parameterized by a kit stay ordinary inputs. Callbacks supply executable behavior. Follow written bounds, local aliases and supertraits in the same file and direct imports, without macro expansion or compiler type resolution."
+why = "A caller supplies the worker's dependencies at composition time. A trait, its implementation and the helpers it calls should take only operation inputs. Check direct types, associated types, references, transparent wrappers and bounds attached to this function or its enclosing trait or impl. Configured parameter names also expose otherwise unconstrained generics. Nominal data containers parameterized by a kit stay ordinary inputs. Callbacks supply executable behavior. Mutable references to impl Trait and trait objects supply a per-call implementation. Receiverless transformations taking an existing owner are operations. Follow written bounds, imports, aliases and supertraits across files in each source root. Prefer matching module paths, retaining candidates when ambiguous. This syntax check does not perform macro expansion or compiler type resolution."
 
 query = '''
 param dependencies: set<string>;
 param dependency-names: set<string>;
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
-let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*([^()]*,\s*)?test\s*(,[^()]*)?\))\s*\z");
-let live = antijoin(left=children, right=test-only, left-on=["id"], right-on=["id"]);
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let descendants = select related as id from gated;
+let tests = union(left=test-only, right=descendants);
+let live = antijoin(left=children, right=tests, left-on=["id"], right-on=["id"]);
 let types = select l.parent as owner, l.id as ty, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
 let paths = select l.owner as owner, l.ty as ty, l.path as path, r.target as target from types as l join "reference" as r on l.path = r.occurrence;
 let segments = select l.ty as ty, r.id as segment from paths as l join children as r on l.path = r.parent where r.kind = "path-segment";
@@ -31,9 +34,7 @@ let direct = select id, target from results;
 let returns = union(left=direct, right=successes);
 
 let fn-items = select id, file, span from nodes where kind = "fn";
-let nested-tests = axis(from=fn-items, relation="syntax-child", direction=ancestor, domain=test-only);
-let production = antijoin(left=fn-items, right=nested-tests, left-on=["id"], right-on=["id"]);
-let functions = antijoin(left=production, right=test-only, left-on=["id"], right-on=["id"]);
+let functions = antijoin(left=fn-items, right=tests, left-on=["id"], right-on=["id"]);
 let static = antijoin(left=methods, right=receivers, left-on=["id"], right-on=["id"]);
 let associated-results = select l.id as id, l.impl as impl, r.target as target from static as l join returns as r on l.id = r.id;
 let self-returns = select id from associated-results where target = "Self";
@@ -45,12 +46,7 @@ let right-sides = select l.id as impl, r.id as ty from for-kw as l join children
 let implemented-types = select l.impl as impl, r.target as target from right-sides as l join paths as r on l.ty = r.ty;
 let self-types = union(left=own-targets, right=implemented-types);
 let nominal-returns = select l.id as id from associated-results as l join self-types as r on l.impl = r.impl and l.target = r.target;
-let constructors = union(left=self-returns, right=nominal-returns);
-let operations = antijoin(left=functions, right=constructors, left-on=["id"], right-on=["id"]);
-let slots = select l.id as fn, r.slot as slot from operations as l join parameters as r on l.id = r.id where r.kind = "param";
-let local = select fn, fn as scope from slots;
-let inherited = select l.fn as fn, r.impl as scope from slots as l join methods as r on l.fn = r.id;
-let scopes = union(left=local, right=inherited);
+let candidates-for-construction = union(left=self-returns, right=nominal-returns);
 
 let clauses = select l.parent as owner, r.id as subject from children as l join children as r on l.id = r.parent where l.kind = "where-clause" and r.kind = "where-pred";
 let predicates = select l.owner as owner, l.subject as subject, r.target as name from clauses as l join paths as r on l.subject = r.owner;
@@ -64,14 +60,24 @@ let trait-items = select l.impl as owner, r.id as id from lists as l join live a
 let associated-types = select l.owner as owner, r.name as name, l.id as id from trait-items as l join "defines" as r on l.id = r.id;
 
 let raw = select l.ty as ty, l.target as target, r.file as file from paths as l join nodes as r on l.ty = r.id;
-let aliases = select l.ty as ty, r.target as target from raw as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let imports = antijoin(left="static-import", right=tests, left-on=["occurrence"], right-on=["id"]);
+let aliases = select l.ty as ty, r.target as target from raw as l join imports as r on l.file = r.file and l.target = r.binding;
 let original = select ty, target from raw;
 let resolved = union(left=original, right=aliases);
 let spelled = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
 let dependencies-by-name = select ty from spelled where glob_any(leaf, $dependencies) or glob_any(leaf, "{Fn,FnMut,FnOnce,AsyncFn,AsyncFnMut,AsyncFnOnce}");
 let pointers = select id as ty from nodes where kind = "fn-ptr-type";
-let direct-types = union(left=dependencies-by-name, right=pointers);
-let transparent = select ty from spelled where glob_any(leaf, "{Option,Result,Box,Pin,Arc,Rc,Weak,Vec,VecDeque,Cell,RefCell,OnceCell,OnceLock,Mutex,RwLock,Ref,RefMut,MutexGuard,RwLockReadGuard,RwLockWriteGuard,ManuallyDrop}");
+let mutable = select l.parent as id from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "mut-kw";
+let mutable-refs = select l.id as ty from children as l join mutable as r on l.id = r.id where l.kind = "ref-type";
+let direct-borrows = select l.ty as ty, r.id as inner from mutable-refs as l join children as r on l.ty = r.parent;
+let parenthesized = select l.id as src, r.id as dst from children as l join children as r on l.id = r.parent where l.kind = "paren-type";
+let unwrapped = closure(edges=parenthesized, source="src", destination="dst");
+let nested-borrows = select l.ty as ty, r.dst as inner from direct-borrows as l join unwrapped as r on l.inner = r.src;
+let borrowed = union(left=direct-borrows, right=nested-borrows);
+let sinks = select l.ty as ty from borrowed as l join nodes as r on l.inner = r.id where glob_any(r.kind,"{impl-trait-type,dyn-trait-type}");
+let behavior = union(left=pointers, right=sinks);
+let direct-types = union(left=dependencies-by-name, right=behavior);
+let transparent = select ty from spelled where glob_any(leaf, "{Option,Result,Box,Pin,Arc,Rc,Weak,Vec,VecDeque,LinkedList,HashMap,BTreeMap,HashSet,BTreeSet,BinaryHeap,Cow,Cell,RefCell,OnceCell,OnceLock,Mutex,RwLock,Ref,RefMut,MutexGuard,RwLockReadGuard,RwLockWriteGuard,ManuallyDrop}");
 let type-nodes = select id from nodes where glob_any(kind, "{path-type,ref-type,paren-type,tuple-type,array-type,slice-type,ptr-type,impl-trait-type,dyn-trait-type,fn-ptr-type,for-type}");
 let containers = select l.ty as ty, r.arg as arg from transparent as l join args as r on l.ty = r.ty;
 let wrapper-children = select l.ty as src, r.id as dst from containers as l join children as r on l.arg = r.parent;
@@ -79,11 +85,40 @@ let wrappers = select l.id as src, r.id as dst from nodes as l join children as 
 let edges = union(left=wrappers, right=wrapper-children);
 let structural = select l.src as src, l.dst as dst from edges as l join type-nodes as r on l.dst = r.id;
 let aliases-and-traits = select id, file, name from "defines" where glob_any(kind, "{type-alias,trait}");
-let local-items = antijoin(left=aliases-and-traits, right=trait-items, left-on=["id"], right-on=["id"]);
-let references = select l.ty as ty, l.leaf as name, r.file as file from spelled as l join nodes as r on l.ty = r.id;
-let expansions = select l.ty as src, r.id as dst from references as l join local-items as r on l.file = r.file and l.name = r.name;
+let active-items = antijoin(left=aliases-and-traits, right=tests, left-on=["id"], right-on=["id"]);
+let local-items = antijoin(left=active-items, right=trait-items, left-on=["id"], right-on=["id"]);
+let references = select l.ty as ty, l.target as target, l.leaf as name, r.file as site from spelled as l join nodes as r on l.ty = r.id;
+let sources = replace(from=references, text="site", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
+let catalog = replace(from=local-items, text="file", pattern="(^|/)src/.*$|[^/]+[.]rs$", replacement="", output="root");
+let options = select l.ty as ty, l.site as site, l.target as target, r.id as owner, r.file as file, r.name as name from sources as l join catalog as r on l.root = r.root and l.name = r.name;
+let counts = group-count(from=options, keys=["ty"], count="n", distinct="owner");
+let candidates = select l.ty as ty, l.site as site, l.target as target, l.owner as owner, l.file as file, l.name as name from options as l join counts as r on l.ty = r.ty where r.n > 1;
+let files = replace(from=candidates, text="file", pattern="^(.*/)?src/|[.]rs$", replacement="", output="stem");
+let modules = replace(from=files, text="stem", pattern="^lib$|^main$|/mod$", replacement="", output="path");
+let namespaced = replace(from=modules, text="path", pattern="/", replacement="::", output="module");
+let locations = replace(from=namespaced, text="site", pattern="^(.*/)?src/|[.]rs$", replacement="", output="source");
+let origins = replace(from=locations, text="source", pattern="^lib$|^main$|/mod$", replacement="", output="base");
+let sites-by-module = replace(from=origins, text="base", pattern="/", replacement="::", output="scope");
+let parents = replace(from=sites-by-module, text="scope", pattern="(^|::)[^:]+$", replacement="", output="parent");
+let paths-in-crate = replace(from=parents, text="target", pattern="^crate::", replacement="", output="local");
+let siblings = replace(from=paths-in-crate, text="target", pattern="^super::", replacement="", output="sibling");
+let prefixed = select * from siblings where glob_any(target,"*::*");
+let suffixes = replace(from=prefixed, text="target", pattern="^[^:]+::", replacement="", output="suffix");
+let prefixes = select l.ty as ty, l.owner as owner, l.module as module, l.name as name, l.suffix as suffix, l.parent as parent, r.target as prefix from suffixes as l join imports as r on l.site = r.file where l.target = concat(r.binding,"::",l.suffix);
+let absolute = replace(from=prefixes, text="prefix", pattern="^crate::", replacement="", output="abs");
+let relative = replace(from=absolute, text="prefix", pattern="^super::", replacement="", output="rel");
+let aliased = select ty, owner from relative where concat(abs,"::",suffix) = concat(module,"::",name) or (starts_with(prefix,"super::") and concat(parent,"::",rel,"::",suffix) = concat(module,"::",name));
+let direct-matches = select ty, owner from siblings where (site = file and (target = name or target = concat("self::",name))) or local = concat(module,"::",name) or (module = "" and target = concat("crate::",name)) or (starts_with(target,"super::") and (concat(parent,"::",sibling) = concat(module,"::",name) or (parent = "" and sibling = concat(module,"::",name)) or (parent = module and sibling = name)));
+let exact = union(left=direct-matches, right=aliased);
+let unknown = antijoin(left=options, right=exact, left-on=["ty"], right-on=["ty"]);
+let missing = select ty, owner from unknown;
+let selected = union(left=exact, right=missing);
+let expansions = select ty as src, owner as dst from selected;
 let restrictions = select l.subject as src, r.ty as dst from bounds as l join paths as r on l.bound = r.owner;
-let indirect = union(left=expansions, right=restrictions);
+let trait-ids = select id from nodes where kind = "trait";
+let self-constraints = select l.owner as src, l.subject as dst from predicates as l join trait-ids as r on l.owner = r.id where l.name = "Self";
+let supertraits = union(left=restrictions, right=self-constraints);
+let indirect = union(left=expansions, right=supertraits);
 let as-tokens = select l.parent as anchor, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "as-kw";
 let qualifiers = select l.anchor as anchor, r.id as ty from as-tokens as l join children as r on l.anchor = r.parent where r.pos > l.pos and r.kind = "path-type";
 let qualified-owners = select l.anchor as anchor, r.dst as owner from qualifiers as l join expansions as r on l.ty = r.src;
@@ -114,22 +149,36 @@ let reach = closure(edges=type-edges, source="src", destination="dst");
 let configured = select l.src as subject from reach as l join direct-types as r on l.dst = r.ty;
 let specific = select l.owner as owner, l.name as name from subjects as l join configured as r on l.subject = r.subject;
 let assoc = select l.owner as owner, l.name as name from associated-types as l join configured as r on l.id = r.subject;
-let immediate = select l.fn as fn, l.slot as slot, r.id as ty from slots as l join children as r on l.slot = r.parent;
+
+let all-slots = select id as fn, slot from parameters where kind = "param";
+let immediate = select l.fn as fn, l.slot as slot, r.id as ty from all-slots as l join children as r on l.slot = r.parent;
 let outer = select l.fn as fn, l.slot as slot, l.ty as ty from immediate as l join type-nodes as r on l.ty = r.id;
 let exposed-edges = union(left=structural, right=substitutions);
 let exposed-reach = closure(edges=exposed-edges, source="src", destination="dst");
 let inner = select l.fn as fn, l.slot as slot, r.dst as ty from outer as l join exposed-reach as r on l.ty = r.src;
 let exposed = union(left=outer, right=inner);
+let inputs = select l.fn as id, r.target as target from exposed as l join paths as r on l.ty = r.ty;
+let existing = select id from inputs where target = "Self";
+let method-inputs = select l.id as id, l.impl as impl, r.target as target from static as l join inputs as r on l.id = r.id;
+let same-owner = select l.id as id from method-inputs as l join self-types as r on l.impl = r.impl and l.target = r.target;
+let transforms = union(left=existing, right=same-owner);
+let constructors = antijoin(left=candidates-for-construction, right=transforms, left-on=["id"], right-on=["id"]);
+let operations = antijoin(left=functions, right=constructors, left-on=["id"], right-on=["id"]);
+let slots = select l.id as fn, r.slot as slot from operations as l join parameters as r on l.id = r.id where r.kind = "param";
+let local = select fn, fn as scope from slots;
+let inherited = select l.fn as fn, r.impl as scope from slots as l join methods as r on l.fn = r.id;
+let scopes = union(left=local, right=inherited);
+
 let configured-types = select subject as ty from configured;
 let dependencies-found = union(left=direct-types, right=configured-types);
-let nominal = select l.slot as slot from outer as l join dependencies-found as r on l.ty = r.ty;
+let supplied = select l.slot as slot from outer as l join dependencies-found as r on l.ty = r.ty;
+let nominal = select l.slot as slot from slots as l join supplied as r on l.slot = r.slot;
 let typed = select l.fn as fn, l.slot as slot, r.target as target from exposed as l join paths as r on l.ty = r.ty;
 let scoped = select l.fn as fn, l.slot as slot, l.target as target, r.scope as scope from typed as l join scopes as r on l.fn = r.fn;
 let bounded = select l.slot as slot from scoped as l join specific as r on l.scope = r.owner and l.target = r.name;
 let definitions = select l.owner as owner, l.name as name, r.dst as ty from associated-types as l join exposed-reach as r on l.id = r.src;
 let values = select l.owner as owner, l.name as name, r.target as target from definitions as l join paths as r on l.ty = r.ty;
 let impl-generics = select l.owner as owner, l.name as name from values as l join specific as r on l.owner = r.owner and l.target = r.name;
-let trait-ids = select id from nodes where kind = "trait";
 let ancestors = select l.id as owner, r.dst as carrier from trait-ids as l join reach as r on l.id = r.src;
 let inherited-items = select l.owner as owner, r.name as name from ancestors as l join assoc as r on l.carrier = r.owner;
 let declared = union(left=assoc, right=inherited-items);
@@ -142,12 +191,13 @@ let generic-projections = select l.slot as slot from scoped as l join projection
 let projected = union(left=self-projections, right=generic-projections);
 let generic = select l.fn as fn, l.slot as slot, l.target as target, l.scope as scope from scoped as l join generics as r on l.scope = r.owner and l.target = r.name;
 let unbounded = antijoin(left=generic, right=bound, left-on=["scope","target"], right-on=["owner","name"]);
-let patterns = select l.slot as slot, r.id as pat from unbounded as l join children as r on l.slot = r.parent where r.kind = "ident-pat";
+let patterns = select l.slot as slot, r.id as pat from all-slots as l join children as r on l.slot = r.parent where r.kind = "ident-pat";
 let bindings = select l.slot as slot, r.id as ident from patterns as l join children as r on l.pat = r.parent where r.kind = "name";
 let tokens = select l.slot as slot, r.child as token from bindings as l join "syntax-child" as r on l.ident = r.parent;
 let named-params = select l.slot as slot, r.text as name from tokens as l join "syntax-tree" as r on l.token = r.id;
 let clean = replace(from=named-params, text="name", pattern="^_+", replacement="", output="label");
-let named = select l.slot as slot from unbounded as l join clean as r on l.slot = r.slot where glob_any(r.label, $dependency-names);
+let labels = select slot from clean where glob_any(label, $dependency-names);
+let named = select l.slot as slot from unbounded as l join labels as r on l.slot = r.slot;
 let constrained = union(left=bounded, right=projected);
 let implicit = union(left=constrained, right=named);
 let violations = union(left=nominal, right=implicit);
@@ -532,4 +582,140 @@ fn route(operation: &ExportUseCaseImpl) {}
 then.findings = [
   { path = "src/interface.rs", line = 4 },
   { path = "src/interface.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "self-constraints"
+scenario = "Self bounds propagate through intermediate traits for both ports and callable types. Constraints on other types do not make the owner a dependency."
+given.files.'src/interface.rs' = '''
+trait View where Self: RenderServicePort {}
+trait Proxy where Self: View {}
+trait Callback where Self: FnMut(Row) {}
+trait Label<T> where T: RenderServicePort {}
+fn render(x: &impl Proxy) {}
+fn apply<T: Callback>(x: T) {}
+fn store<T>(x: Box<T>) where T: View {}
+fn plain<T: RenderServicePort>(x: &impl Label<T>) {}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 5 },
+  { path = "src/interface.rs", line = 6 },
+  { path = "src/interface.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "owned-input"
+scenario = "Receiverless methods transforming an existing owner remain operations. True constructors may still receive collaborators."
+given.files.'src/interface.rs' = '''
+trait Session {
+    fn create(source: impl StreamOutboundPort) -> Self;
+    fn replace(old: Self, source: impl StreamOutboundPort) -> Self;
+    fn resume(old: &Self, hook: impl Fn()) -> Option<Self>;
+}
+impl Store {
+    fn init(source: ShardReader) -> Result<Store, Error> { todo!() }
+    fn resume(old: &mut Self, source: ShardReader) -> Self { todo!() }
+    fn restart(old: &Store, sink: impl FnOnce()) -> Store { todo!() }
+    fn fork(request: Request<Self>, sink: impl FnOnce()) -> Self { todo!() }
+}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 3 },
+  { path = "src/interface.rs", line = 4 },
+  { path = "src/interface.rs", line = 8 },
+  { path = "src/interface.rs", line = 9 },
+]
+
+[[scenarios]]
+id = "standard-collections"
+scenario = "Standard collection contents include keys and values. A buffer parameterized by a collaborator still carries data."
+given.files.'src/interface.rs' = '''
+use std::collections::BTreeMap as Index;
+fn read(entries: &HashMap<Key, ShardReader>) {}
+fn write(entries: Index<ShardWriter, Key>) {}
+fn seek<T: ReadServicePort>(items: HashSet<T>) {}
+fn store(items: BTreeSet<Arc<DepotAdapter>>) {}
+fn visit(items: Cow<'_, [fn(Row)]>) {}
+fn queue(items: BinaryHeap<QueueService>) {}
+fn passive<T: RenderServicePort>(items: HashMap<Key, Buffer<T>>) {}
+fn values(items: BinaryHeap<Row>) {}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 2 },
+  { path = "src/interface.rs", line = 3 },
+  { path = "src/interface.rs", line = 4 },
+  { path = "src/interface.rs", line = 5 },
+  { path = "src/interface.rs", line = 6 },
+  { path = "src/interface.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "test-configurations"
+scenario = "An all predicate requiring test remains test-only alongside nested predicates. A conditional production branch still counts."
+given.files.'src/interface.rs' = '''
+#[cfg(all(not(miri), test))] fn skip(s: RowWriter) {}
+#[cfg(all(test, not(miri)))] mod fixtures { fn setup(f: fn()) {} }
+#[cfg(not(test))] fn run(x: RowWriter) {}
+#[cfg(any(test, feature = "live"))] fn active(x: RowWriter) {}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 3 },
+  { path = "src/interface.rs", line = 4 },
+]
+
+[[scenarios]]
+id = "cross-file-projections"
+scenario = "Follow imported traits, aliases and supertraits within a source root. Match explicit modules and isolate same-named traits in other crates."
+given.files.'north/src/io/contracts.rs' = '''
+pub trait Context { type Source: SourceOutboundPort; type Scratch; }
+pub trait Provider where Self: Context {}
+pub type Channel = Box<dyn NotifyServicePort>;
+'''
+given.files.'north/src/plain/contracts.rs' = 'pub trait Context { type Source; }'
+given.files.'north/src/jobs/interface.rs' = '''
+use crate::io::contracts::{Context as Driver, Provider, Channel};
+use crate::plain::contracts as local;
+trait Process {
+    fn process<E: Driver>(&self, source: &E::Source);
+    fn read<E: Provider>(&self, source: E::Source);
+    fn bound<E>(&self, source: <E as Driver>::Source) where E: Driver;
+    fn write(&self, channel: Channel);
+    fn scratch<E: Provider>(&self, data: &mut E::Scratch);
+    fn passive<E: local::Context>(&self, data: E::Source);
+    fn buffer<E: Driver>(&self, data: Buffer<E::Source>);
+}
+'''
+given.files.'south/src/io/contracts.rs' = 'pub trait Context { type Source; }'
+given.files.'south/src/jobs/interface.rs' = '''
+use crate::io::contracts::Context;
+fn forward<T: Context>(input: T::Source) {}
+'''
+then.findings = [
+  { path = "north/src/jobs/interface.rs", line = 4 },
+  { path = "north/src/jobs/interface.rs", line = 5 },
+  { path = "north/src/jobs/interface.rs", line = 6 },
+  { path = "north/src/jobs/interface.rs", line = 7 },
+]
+
+[[scenarios]]
+id = "mutable-contracts"
+scenario = "Mutable opaque and dynamic contracts supply an implementation. Mutable data, nominal buffers and constructor arguments remain eligible."
+given.files.'src/interface.rs' = '''
+trait Delivery {
+    fn send(&self, destination: &mut impl Collect<Row>);
+    fn store(&self, target: &mut dyn Accept);
+    fn enqueue(&self, target: &mut (dyn Queue + Send));
+    fn init(target: &mut impl Collect<Row>) -> Self;
+    fn fill(&self, buffer: &mut Buffer<impl AsRef<Row>>);
+    fn edit<T>(&self, data: &mut T);
+    fn rows(&self, rows: &mut [Row]);
+}
+fn forward(x: Option<&mut dyn Collect<Row>>) {}
+fn plain(x: &impl AsRef<Row>) {}
+'''
+then.findings = [
+  { path = "src/interface.rs", line = 2 },
+  { path = "src/interface.rs", line = 3 },
+  { path = "src/interface.rs", line = 4 },
+  { path = "src/interface.rs", line = 10 },
 ]

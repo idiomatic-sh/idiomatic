@@ -2,7 +2,9 @@
 
 ## 0.1.1
 
-Check function pointers and callable bounds as per-call behavior. Follow local type aliases, transparent containers, supertraits and associated type definitions while keeping nominal request data and constructors eligible.
+Check function pointers, callable bounds and mutable borrows of opaque or dynamic trait implementations as per-call behavior. Follow aliases, supertraits (including where Self bounds) and associated types across files in a source root. Inspect standard collections while keeping nominal data buffers eligible.
+
+Treat receiverless methods that take an existing owner as operations. Exclude test-only items guarded by compound cfg predicates.
 
 ## 0.1.0
 
