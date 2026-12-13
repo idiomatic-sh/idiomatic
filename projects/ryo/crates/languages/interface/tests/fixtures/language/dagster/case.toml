@@ -99,6 +99,13 @@ sha256 = "69eb21c78567fbd22a2e9700a7be473bb6a6f8de933f8e561aea839eaf590c20"
 "language.walk.visit_batch" = 10
 "language.project.resolve_manifests" = 4
 
+# Only the last file contains a Diagnose event in the captured input.
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "language.diagnostics.rows"
+calls = 1
+counts = { rows = 1 }
+
 [[points]]
 operation = "language.connection.fill_and_read"
 point = "tree.numbering.postings"
