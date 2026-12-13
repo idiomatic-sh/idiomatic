@@ -182,7 +182,23 @@ let prod-field-top-roots = select l."ty" as "id" from prod-field-top-types as l;
 let prod-field-type-desc = axis(from=prod-field-top-roots, relation="syntax-child", direction=descendant, domain=type-nodes);
 let prod-field-desc-ids = select l."related" as "id" from prod-field-type-desc as l;
 let prod-field-scope-union = union(left=prod-field-top-roots, right=prod-field-desc-ids);
-let accessor-rets = select * from tree-nodes where kind = "ret-type";
+let ret-types = select * from tree-nodes where kind = "ret-type";
+let method-owners = select * from tree-nodes where glob_any(kind, "{impl,trait}");
+let owner-children = select l."id" as "impl_id", r."child" as "child" from method-owners as l join "syntax-child" as r on l."id" = r."parent";
+let impl-lists = select l."impl_id" as "impl_id", r."id" as "list" from owner-children as l join assoc-lists as r on l."child" = r."id";
+let impl-fn-edges = select l."impl_id" as "impl_id", r."child" as "fn" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
+let defined-traits-all = select l."id" as "id", l."name" as "trait_name", l."file" as "file" from "defines" as l where l."kind" = "trait";
+let production-method-owners = select l."id" as "id" from method-owners as l where not glob_any(l."file", "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs}");
+let accessor-traits = select l."id" as "id", l."trait_name" as "trait_name" from defined-traits-all as l join production-method-owners as r on l."id" = r."id";
+let impl-packages = select l."impl_id" as "id", l."sname" as "sname", l."ptype" as "target", r."package" as "package" from prod-impl-targets as l join "file-package" as r on l."file" = r."path";
+let storage-impls = select l."id" as "id", l."target" as "target", r."sid" as "sid" from impl-packages as l join prod-struct-pkgs as r on l."package" = r."package" and l."sname" = r."sname";
+let accessor-impls = select l."id" as "id" from storage-impls as l join production-method-owners as r on l."id" = r."id";
+let accessor-trait-ids = project(from=accessor-traits, columns=["id"]);
+let accessor-owners = union(left=accessor-impls, right=accessor-trait-ids);
+let accessor-methods = select l."id" as "owner", r."fn" as "fn" from accessor-owners as l join impl-fn-edges as r on l."id" = r."impl_id";
+let owner-fn-kids = select l."owner" as "owner", r."child" as "child" from accessor-methods as l join "syntax-child" as r on l."fn" = r."parent";
+let owner-rets = select l."owner" as "owner", r."id" as "ret" from owner-fn-kids as l join ret-types as r on l."child" = r."id";
+let accessor-rets = select l."ret" as "id" from owner-rets as l;
 let accessor-types = axis(from=accessor-rets, relation="syntax-child", direction=descendant, domain=type-nodes);
 let accessor-ids = select l."related" as "id" from accessor-types as l;
 let prod-field-scope-ids = union(left=prod-field-scope-union, right=accessor-ids);
@@ -294,7 +310,6 @@ let base-collabs-raw = union(left=base-collabs-a, right=svc-bound-names);
 let base-collabs-filtered = select * from base-collabs-raw where not glob_any(trait_name, "{Send,Sync,Sized,Unpin,Copy,Clone,Debug,Display,Default,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Fn,FnMut,FnOnce,From,Into,TryFrom,TryInto,AsRef,AsMut,Deref,DerefMut,Iterator,IntoIterator,Error}");
 let base-collaborators = project(from=base-collabs-filtered, columns=["trait_name"]);
 let stored-env-alias-bounds = select l."env_trait" as "env_trait", l."assoc_name" as "assoc_name", l."trait_name" as "trait_name" from stored-env-alias-bounds-raw as l join base-collaborators as r on l."trait_name" = r."trait_name";
-let defined-traits-all = select l."id" as "id", l."name" as "trait_name", l."file" as "file" from "defines" as l where l."kind" = "trait";
 let public-interface-traits = select l."id" as "id" from defined-traits-all as l join "visibility" as r on l."id" = r."declaration" where r."text" = "pub" and glob_any(l."file", "{**/interface.rs,interface.rs}");
 let defined-traits = antijoin(left=defined-traits-all, right=public-interface-traits, left-on=["id"], right-on=["id"]);
 let defined-trait-pkgs = select l."trait_name" as "trait_name", r."package" as "package" from defined-traits as l join "file-package" as r on l."file" = r."path";
@@ -318,7 +333,6 @@ let fn-self-params = select l."fn" as "fn", r."id" as "sp" from fn-plist-childre
 let fn-sp-children = select l."fn" as "fn", r."child" as "child" from fn-self-params as l join "syntax-child" as r on l."sp" = r."parent";
 let borrowed-self-fns = select l."fn" as "fn" from fn-sp-children as l join amp-tokens as r on l."child" = r."id";
 let non-borrowed-self-fns = antijoin(left=fn-named, right=borrowed-self-fns, left-on=["fn"], right-on=["fn"]);
-let ret-types = select * from tree-nodes where kind = "ret-type";
 let fn-rets = select l."fn" as "fn", r."id" as "ret" from fn-children as l join ret-types as r on l."child" = r."id";
 let non-borrowed-rets = select l."fn" as "fn", r."ret" as "ret" from non-borrowed-self-fns as l join fn-rets as r on l."fn" = r."fn";
 let ret-children = select l."fn" as "fn", r."child" as "child" from non-borrowed-rets as l join "syntax-child" as r on l."ret" = r."parent";
@@ -339,11 +353,7 @@ let wrap-first-named = select l."fn" as "fn", r."tname" as "tname" from wrap-fir
 let wrap-first-leaf = select l."fn" as "fn", r."leaf_name" as "leaf_name" from wrap-first-edges as l join ptype-leaf as r on l."child" = r."ptype";
 let wrap-self-rows = select * from wrap-first-named where tname = "Self";
 let ret-wrap-self-fns = project(from=wrap-self-rows, columns=["fn"]);
-let method-owners = select * from tree-nodes where glob_any(kind, "{impl,trait}");
-let owner-children = select l."id" as "impl_id", r."child" as "child" from method-owners as l join "syntax-child" as r on l."id" = r."parent";
 let impl-target-leaf = select l."impl_id" as "impl_id", l."sname" as "self_type" from all-impl-targets as l;
-let impl-lists = select l."impl_id" as "impl_id", r."id" as "list" from owner-children as l join assoc-lists as r on l."child" = r."id";
-let impl-fn-edges = select l."impl_id" as "impl_id", r."child" as "fn" from impl-lists as l join "syntax-child" as r on l."list" = r."parent";
 let impl-fns = select l."impl_id" as "impl_id", r."fn" as "fn", r."file" as "file", r."span" as "span", r."fn_name" as "fn_name" from impl-fn-edges as l join fn-named as r on l."fn" = r."fn";
 let impl-fn-self-type = select l."fn" as "fn", r."self_type" as "self_type" from impl-fns as l join impl-target-leaf as r on l."impl_id" = r."impl_id";
 let ret-own-direct = select l."fn" as "fn" from impl-fn-self-type as l join ret-leaf as r on l."fn" = r."fn" and l."self_type" = r."leaf_name";
@@ -478,16 +488,14 @@ let helper-param-targets = select l."fn" as "fn", l."ptype" as "ptype", r."targe
 let fn-uses = select l."fn" as "fn", l."ptype" as "ptype", l."param_name" as "param_name", r."file" as "file" from helper-param-targets as l join helper-tps as r on l."fn" = r."fn" and l."param_name" = r."param_name";
 let helper-uses = union(left=fn-uses, right=extra-uses);
 let helper-arg-parents = select l."ptype" as "ptype", r."parent" as "arg" from helper-uses as l join "syntax-child" as r on l."ptype" = r."child";
-let owner-fn-kids = select l."impl_id" as "impl_id", r."child" as "child" from impl-fn-edges as l join "syntax-child" as r on l."fn" = r."parent";
-let owner-rets = select l."impl_id" as "impl_id", r."id" as "ret" from owner-fn-kids as l join ret-types as r on l."child" = r."id";
-let owner-ret-children = select l."impl_id" as "impl_id", r."child" as "child" from owner-rets as l join "syntax-child" as r on l."ret" = r."parent";
-let owner-ret-top = select l."impl_id" as "impl_id", r."id" as "ty" from owner-ret-children as l join type-nodes as r on l."child" = r."id";
-let owner-ret-nested = select l."impl_id" as "impl_id", r."to" as "ty" from owner-ret-top as l join field-wrap-reach as r on l."ty" = r."from";
+let owner-ret-children = select l."owner" as "owner", r."child" as "child" from owner-rets as l join "syntax-child" as r on l."ret" = r."parent";
+let owner-ret-top = select l."owner" as "owner", r."id" as "ty" from owner-ret-children as l join type-nodes as r on l."child" = r."id";
+let owner-ret-nested = select l."owner" as "owner", r."to" as "ty" from owner-ret-top as l join field-wrap-reach as r on l."ty" = r."from";
 let owner-ret-types = union(left=owner-ret-top, right=owner-ret-nested);
-let owner-ret-names = select l."impl_id" as "impl_id", r."leaf_name" as "returned" from owner-ret-types as l join ptype-leaf as r on l."ty" = r."ptype";
-let impl-accessors = select l."impl_id" as "impl_id", l."returned" as "returned", r."ptype" as "target" from owner-ret-names as l join all-impl-targets as r on l."impl_id" = r."impl_id";
-let impl-target-params = select l."target" as "target", r."related" as "ptype", l."returned" as "returned" from impl-accessors as l join prod-impl-target-desc as r on l."target" = r."id";
-let accessor-args = select l."target" as "target", l."ptype" as "ptype" from impl-target-params as l join ptype-refs as r on l."ptype" = r."ptype" and l."returned" = r."target";
+let owner-ret-names = select l."owner" as "owner", r."leaf_name" as "returned" from owner-ret-types as l join ptype-leaf as r on l."ty" = r."ptype";
+let impl-accessors = select l."owner" as "owner", l."returned" as "returned", r."target" as "target", r."sid" as "sid" from owner-ret-names as l join storage-impls as r on l."owner" = r."id";
+let impl-target-params = select l."sid" as "sid", l."target" as "target", r."related" as "ptype", l."returned" as "returned" from impl-accessors as l join prod-impl-target-desc as r on l."target" = r."id";
+let accessor-args = select l."sid" as "sid", l."target" as "target", l."ptype" as "ptype" from impl-target-params as l join ptype-refs as r on l."ptype" = r."ptype" and l."returned" = r."target";
 let assoc-uses = select l."ptype" as "ptype", l."arg" as "arg" from helper-arg-parents as l join tree-nodes as r on l."arg" = r."id" where r."kind" = "assoc-type-arg";
 let accessor-parents = select l."ptype" as "ptype", r."parent" as "arg" from accessor-args as l join "syntax-child" as r on l."ptype" = r."child";
 let slot-parents = union(left=helper-arg-parents, right=accessor-parents);
@@ -503,9 +511,9 @@ let helper-holders = select l."ptype" as "ptype", r."leaf_name" as "sname" from 
 let assoc-kids = select l."ptype" as "ptype", r."child" as "child" from assoc-uses as l join "syntax-child" as r on l."arg" = r."parent";
 let assoc-refs = select l."ptype" as "ptype", r."id" as "name" from assoc-kids as l join name-refs as r on l."child" = r."id";
 let assoc-names = select l."ptype" as "ptype", r."text" as "name" from assoc-refs as l join token-edges as r on l."name" = r."parent";
-let assoc-owners = select l."ptype" as "ptype", r."id" as "impl_id" from helper-holders as l join defined-traits-all as r on l."sname" = r."trait_name";
-let assoc-keys = select l."ptype" as "ptype", l."impl_id" as "impl_id", r."name" as "name" from assoc-owners as l join assoc-names as r on l."ptype" = r."ptype";
-let exposed-assoc = select l."ptype" as "ptype" from assoc-keys as l join owner-ret-names as r on l."impl_id" = r."impl_id" and l."name" = r."returned";
+let assoc-owners = select l."ptype" as "ptype", r."id" as "owner" from helper-holders as l join accessor-traits as r on l."sname" = r."trait_name";
+let assoc-keys = select l."ptype" as "ptype", l."owner" as "owner", r."name" as "name" from assoc-owners as l join assoc-names as r on l."ptype" = r."ptype";
+let exposed-assoc = select l."ptype" as "ptype" from assoc-keys as l join owner-ret-names as r on l."owner" = r."owner" and l."name" = r."returned";
 let opaque-assoc = antijoin(left=assoc-keys, right=exposed-assoc, left-on=["ptype"], right-on=["ptype"]);
 let helper-associated = project(from=opaque-assoc, columns=["ptype"]);
 let decl-predecessors = select l."sid" as "sid", l."tp" as "tp", r."tp" as "before" from storage-params as l join storage-params as r on l."sid" = r."sid" where r."ord" <= l."ord";
@@ -523,7 +531,7 @@ let restricted-visibility = select l."parent" as "vis" from "syntax-child" as l 
 let public-fields = antijoin(left=field-visible, right=restricted-visibility, left-on=["vis"], right-on=["vis"]);
 let opaque-storage = antijoin(left=external-storage, right=public-fields, left-on=["sid"], right-on=["sid"]);
 let helper-exposed = antijoin(left=helper-stored, right=opaque-storage, left-on=["ptype", "sid"], right-on=["ptype", "sid"]);
-let exposed-slots = select l."tp" as "tp" from helper-matches as l join accessor-args as r on l."ptype" = r."ptype";
+let exposed-slots = select l."tp" as "tp" from helper-matches as l join accessor-args as r on l."ptype" = r."ptype" and l."sid" = r."sid";
 let opaque-matches = antijoin(left=helper-matches, right=exposed-slots, left-on=["tp"], right-on=["tp"]);
 let helper-data = antijoin(left=opaque-matches, right=helper-exposed, left-on=["ptype"], right-on=["ptype"]);
 let helper-data-args = project(from=helper-data, columns=["ptype"]);
@@ -1866,7 +1874,7 @@ then.findings = [
 
 [[scenarios]]
 id = 'helper-accessors-expose-collaborators'
-scenario = 'Methods returning the bound type or the selected associated type expose a collaborator through an otherwise opaque argument. An equality used only for a nested payload remains data.'
+scenario = 'Methods returning the bound type or the selected associated type expose a collaborator through an otherwise opaque argument. Trait declarations alone suffice, including wrapped returns. A nested payload stays opaque when only tests or benchmarks expose it.'
 given.files.'Cargo.toml' = '''
 [workspace]
 members = ["worker", "reader"]
@@ -1896,6 +1904,15 @@ impl<X> Buffer<X> {
     pub fn meter(&self) -> Result<Option<&X>, ()> { Ok(Some(&self.meter)) }
 }
 '''
+given.files.'worker/src/service_test.rs' = '''
+use crate::types::Payload;
+impl<I> Payload<I> {
+    pub fn meter_for_test(&self) -> Result<&I, ()> { Ok(&self.meter) }
+}
+'''
+given.files.'worker/benches/reader.rs' = '''
+trait Read { type Meter; fn meter(&self) -> &Self::Meter; }
+'''
 given.files.'reader/Cargo.toml' = '''
 [package]
 name = "reader"
@@ -1912,12 +1929,16 @@ fn equality<I: Instruments>(_: &impl Read<Meter = I>) {}
 fn exposed<I: Instruments>(_: &Scratch<I>) {}
 fn wrapped<I: Instruments>(_: &mut Buffer<I>) {}
 fn unresolved<I: Instruments>(_: &impl Unknown<Meter = I>) {}
+fn payload<I: Instruments>(_: &Payload<I>) {}
+trait Wrapped { type Meter; fn peek(&self) -> Result<Option<&Self::Meter>, ()>; }
+fn trait_only<I: Instruments>(_: &impl Wrapped<Meter = I>) {}
 '''
 then.findings = [
   { path = 'reader/src/service.rs', line = 5 },
   { path = 'reader/src/service.rs', line = 7 },
   { path = 'reader/src/service.rs', line = 8 },
   { path = 'reader/src/service.rs', line = 9 },
+  { path = 'reader/src/service.rs', line = 12 },
 ]
 
 [[scenarios]]
