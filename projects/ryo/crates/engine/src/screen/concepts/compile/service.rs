@@ -1,6 +1,7 @@
 // ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one WitnessCompiler impl.
 //! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
 
+use super::types::ExactProjectionSpec;
 use super::types::{
     BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
     DOMAIN_EMPTY, DomainId, EdgeColumns, ExactEligibility, ExactRowState, FactAvailability,
@@ -12,11 +13,7 @@ use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements
 use crate::screen::concepts::compact::service::compact_and_optimize;
 use crate::screen::concepts::cost::service::schedule_program;
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::interface::{
-    BindingRequirements, CertifyRoot as _, ColumnAnalysis, ExactRows, ProjectExact as _,
-    SourceMetadata,
-};
-use crate::screen::concepts::exact::types::ExactProjectionSpec;
+use crate::screen::concepts::exact::interface::{ExactAnalysis, RelationFacts};
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, ExactField, LocationColumn, RowDerivation, TreeDepth,
 };
@@ -680,7 +677,7 @@ pub(crate) struct WitnessCompiler<C, A, Desc, I> {
 impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
 where
     C: Compare,
-    A: SourceMetadata + ColumnAnalysis + ExactRows + BindingRequirements,
+    A: RelationFacts,
     Desc: Description,
 {
     /// Constructs a witness compiler owning its injected preparation collaborators.
@@ -706,7 +703,13 @@ where
             Presence::Absent
         }
     }
-
+}
+impl<C, A, Desc, I: Instruments> WitnessCompiler<C, A, Desc, I>
+where
+    C: Compare,
+    A: ExactAnalysis,
+    Desc: Description,
+{
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
     #[must_use = "Pass the derived requirements into bind_clause_atoms to build the ClauseTable."]
     pub(crate) fn derive_binding_requirements(
@@ -1614,6 +1617,7 @@ where
 
     /// Propagates exact row provenance across an exhaustively-captured 2-source semijoin `Select`.
     fn propagate_two_source_select_exact(
+        &self,
         state: &mut CompileState,
         input: CompileInput<'_>,
         cx: SelectCompileCtx<'_>,
@@ -1636,15 +1640,18 @@ where
             let out_domain = *input_domains.get(idx)?;
             (out_domain != DOMAIN_ANY)
                 .then(|| {
-                    input.plan.project_exact_from_input(ExactProjectionSpec {
-                        node: cx.node,
-                        kept_input,
-                        parent_row,
-                        out_domain,
-                        guard: combined_guard,
-                        extra_facts: facts,
-                        require_node_id: Presence::Present,
-                    })
+                    self.exact.project_exact_from_input(
+                        input.plan,
+                        ExactProjectionSpec {
+                            node: cx.node,
+                            kept_input,
+                            parent_row,
+                            out_domain,
+                            guard: combined_guard,
+                            extra_facts: facts,
+                            require_node_id: Presence::Present,
+                        },
+                    )
                 })
                 .flatten()
         };
@@ -1666,7 +1673,8 @@ where
                 {
                     return None;
                 }
-                input.plan.project_exact_same_node(
+                self.exact.project_exact_same_node(
+                    input.plan,
                     cx.node,
                     [e0, e1],
                     out_domain,
@@ -1689,6 +1697,7 @@ where
 
     /// Propagates exact row provenance across an exhaustively-captured 1-source or semijoin 2-source `Select`.
     fn propagate_select_exact(
+        &self,
         state: &mut CompileState,
         input: CompileInput<'_>,
         cx: SelectCompileCtx<'_>,
@@ -1713,21 +1722,24 @@ where
             if dom_state.domain == DOMAIN_ANY {
                 return None;
             }
-            return input.plan.project_exact_from_input(ExactProjectionSpec {
-                node: cx.node,
-                kept_input: InputNumber::from(0_usize),
-                parent_row: parent_exact,
-                out_domain: dom_state.domain,
-                guard: parent_exact.guard,
-                extra_facts: parent_exact.extra_facts.clone(),
-                require_node_id,
-            });
+            return self.exact.project_exact_from_input(
+                input.plan,
+                ExactProjectionSpec {
+                    node: cx.node,
+                    kept_input: InputNumber::from(0_usize),
+                    parent_row: parent_exact,
+                    out_domain: dom_state.domain,
+                    guard: parent_exact.guard,
+                    extra_facts: parent_exact.extra_facts.clone(),
+                    require_node_id,
+                },
+            );
         }
         if cx.sources.len() != 2_usize || usize::from(capture.join_count) != 1_usize {
             return None;
         }
         let join_kind = capture.join_kind?;
-        Self::propagate_two_source_select_exact(state, input, cx, input_domains, join_kind)
+        self.propagate_two_source_select_exact(state, input, cx, input_domains, join_kind)
     }
 
     /// Reports whether `relation` is a per-file language-provider-filled relation (never engine-
@@ -2262,15 +2274,18 @@ where
                 },
             );
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
-            input.plan.project_exact_from_input(ExactProjectionSpec {
-                node,
-                kept_input: InputNumber::from(0_usize),
-                parent_row: left_exact,
-                out_domain: dom_state.domain,
-                guard: combined_guard,
-                extra_facts,
-                require_node_id: Presence::Present,
-            })
+            self.exact.project_exact_from_input(
+                input.plan,
+                ExactProjectionSpec {
+                    node,
+                    kept_input: InputNumber::from(0_usize),
+                    parent_row: left_exact,
+                    out_domain: dom_state.domain,
+                    guard: combined_guard,
+                    extra_facts,
+                    require_node_id: Presence::Present,
+                },
+            )
         } else {
             None
         };
@@ -2433,7 +2448,7 @@ where
         };
         let exact = match select_capture {
             Some((cx, cond_res)) => {
-                Self::propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
+                self.propagate_select_exact(state, input, cx, &input_domains, dom_state, cond_res)
             }
             None => self.propagate_node_exact(
                 input,
@@ -2619,7 +2634,9 @@ where
                 state.program.roots.push(witness.need);
                 if let Some(exact_row) = &witness.exact
                     && exact_emit_key_valid(exact_row, &emit.key) == Presence::Present
-                    && let Some(cert) = state.program.build_certificate(root_idx, exact_row)
+                    && let Some(cert) =
+                        self.exact
+                            .build_certificate(&state.program, root_idx, exact_row)
                 {
                     state.program.exact.push(cert);
                 }

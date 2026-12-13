@@ -7,10 +7,10 @@ use crate::screen::concepts::compile::types::{
     WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::evaluate::interface::WitnessScratch as _;
 use crate::screen::concepts::evaluate::types::{NeedMemoAnswer, WitnessEvalState};
 use crate::screen::concepts::patterns::types::{CompiledMatcher, CompiledOutcome, CompiledPattern};
 use crate::screen::concepts::probe::types::PatternCheck;
+use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,

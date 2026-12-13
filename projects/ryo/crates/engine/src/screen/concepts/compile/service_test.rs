@@ -1028,3 +1028,41 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         "flag fact equality must NEVER emit FactColumnMatches (Bug #4 invariant)"
     );
 }
+
+/// Treat one file relation as project-scoped to distinguish the injected metadata from the catalog.
+struct ProjectFacts(Relation);
+
+impl crate::screen::concepts::exact::interface::RelationFacts for ProjectFacts {
+    fn scope_of(&self, relation: Relation) -> ryo_relations::RowScope {
+        if relation == self.0 {
+            ryo_relations::RowScope::Project
+        } else {
+            CatalogService.scope_of(relation)
+        }
+    }
+
+    fn fact_form(&self, relation: Relation) -> ryo_relations::FactForm {
+        CatalogService.fact_form(relation)
+    }
+}
+
+#[test]
+fn compiler_uses_injected_scope_for_provider_fills() {
+    let relation = Relation::CallArgument;
+    let exact = ExactService::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    );
+    let compare = || CompareService::new(ryo_operators::FunctionItems::all(), Off);
+    let file = WitnessCompiler::new(compare(), exact, DescriptionService, Off);
+    let project = WitnessCompiler::new(compare(), ProjectFacts(relation), DescriptionService, Off);
+    assert_eq!(
+        file.is_provider_filled_for_file(relation),
+        Presence::Present
+    );
+    assert_eq!(
+        project.is_provider_filled_for_file(relation),
+        Presence::Absent
+    );
+}

@@ -10,7 +10,7 @@ use crate::domain::route::service_test::fake_store::{
 use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudget};
 use instrumentation::Off;
 use ryo_engine::{
-    BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService,
+    BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService,
     MissingContribution, PriceService, ProjectPopulation, ScanEnv, ScanParts, ScanService,
     ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
     UnboundedBudget, WholeFileOpeners, WitnessRunService,
@@ -718,9 +718,8 @@ impl ScreenEnv for FullScreenEnv {
     type Clauses = ClausesService<Off>;
     type WitnessRun = WitnessRunService<Off>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
 }
 
@@ -843,9 +842,12 @@ fn build_screen_service() -> ScreenService<FullScreenEnv> {
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            Off,
+        ),
         description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments: Off,
     })
 }

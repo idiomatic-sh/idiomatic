@@ -1,7 +1,7 @@
 //! Tests for exact-certificate derivation.
 
 use super::interface::{
-    CertifyRoot as _, ClassifyField as _, ExactRows as _, RuleClauses as _, WordClauses as _,
+    ClassifyField as _, ExactAnalysis as _, ExactRows as _, RuleClauses as _, WordClauses as _,
 };
 use super::service::ExactService;
 use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
@@ -22,25 +22,36 @@ use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::KindBits;
 
+/// Bind the test catalogs for exact-analysis cases.
+fn exact_service() -> ExactService<CatalogService, ryo_operators::OperatorCatalogService<Off>, Off>
+{
+    ExactService::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    )
+}
+
 #[test]
 fn field_from_kind_maps_location_columns_and_rejects_scalars() {
+    let analyzer = exact_service();
     assert_eq!(
-        CellKind::File.field_from_kind(),
+        analyzer.field_from_kind(CellKind::File),
         ExactField::Location(LocationColumn::File),
         "File kind maps to LocationColumn::File"
     );
     assert_eq!(
-        CellKind::Node.field_from_kind(),
+        analyzer.field_from_kind(CellKind::Node),
         ExactField::Location(LocationColumn::Node),
         "Node kind maps to LocationColumn::Node"
     );
     assert_eq!(
-        CellKind::Span.field_from_kind(),
+        analyzer.field_from_kind(CellKind::Span),
         ExactField::Location(LocationColumn::Span),
         "Span kind maps to LocationColumn::Span"
     );
     assert_eq!(
-        CellKind::Symbol.field_from_kind(),
+        analyzer.field_from_kind(CellKind::Symbol),
         ExactField::Other,
         "Symbol kind is not a location column"
     );
@@ -48,6 +59,7 @@ fn field_from_kind_maps_location_columns_and_rejects_scalars() {
 
 #[test]
 fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
+    let analyzer = exact_service();
     let mut program = WitnessProgram::empty();
     let kind_dom = DomainId(program.domains.len());
     program
@@ -71,8 +83,8 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         derivation: RowDerivation::Pure,
     };
     assert!(
-        program
-            .build_certificate(RootIndex(0_usize), &uncertified_any)
+        analyzer
+            .build_certificate(&program, RootIndex(0_usize), &uncertified_any)
             .is_none(),
         "DOMAIN_ANY must not certify an exact output"
     );
@@ -98,7 +110,7 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         .into(),
         derivation: RowDerivation::Pure,
     };
-    let cert = program.build_certificate(RootIndex(0_usize), &certified);
+    let cert = analyzer.build_certificate(&program, RootIndex(0_usize), &certified);
     assert!(
         cert.is_some(),
         "pure depth-zero File/Node/Span row over a constrained domain must certify"
@@ -284,11 +296,7 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         derivation: RowDerivation::HasDerived,
     };
 
-    let analyzer = ExactService::new(
-        CatalogService,
-        crate::scan::service_test::test_catalog(),
-        Off,
-    );
+    let analyzer = exact_service();
     let propagated =
         analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
     assert!(
@@ -476,13 +484,9 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     use ryo_language::SourceWords;
 
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactService::new(
-        CatalogService,
-        crate::scan::service_test::test_catalog(),
-        Off,
-    );
+    let analyzer = exact_service();
     let offers = FxHashMap::default();
-    let ctx = super::types::ClauseCollectionInput {
+    let ctx = crate::screen::concepts::compile::types::ClauseCollectionInput {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
@@ -526,6 +530,7 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
 
 #[test]
 fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
+    let analyzer = exact_service();
     use ryo_language::{SegmentSeparator, Spelling};
     use ryo_symbols::Intern as _;
 
@@ -543,8 +548,8 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let colon = SegmentSeparator::COLON;
 
     assert_eq!(
-        frozen
-            .plain_spelled_clause(&[pat_star_dot], Spelling::LastSegment(dot))
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_star_dot], Spelling::LastSegment(dot))
             .map(|clause| {
                 clause
                     .0
@@ -555,8 +560,8 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["system".to_owned()])
     );
     assert_eq!(
-        frozen
-            .plain_spelled_clause(&[pat_star_colon], Spelling::LastSegment(colon))
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_star_colon], Spelling::LastSegment(colon))
             .map(|clause| {
                 clause
                     .0
@@ -567,20 +572,20 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["unwrap".to_owned()])
     );
     assert!(
-        frozen
-            .plain_spelled_clause(&[pat_wildcard_last], Spelling::LastSegment(dot))
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_wildcard_last], Spelling::LastSegment(dot))
             .is_none(),
         "wildcard in final segment must not produce a word clause"
     );
     assert!(
-        frozen
-            .plain_spelled_clause(&[pat_braces], Spelling::LastSegment(dot))
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_braces], Spelling::LastSegment(dot))
             .is_none(),
         "brace alternation in prefix must not produce a word clause"
     );
     assert_eq!(
-        frozen
-            .ends_with_last_segment_clause(&[pat_ends_dot], dot)
+        analyzer
+            .ends_with_last_segment_clause(&frozen, &[pat_ends_dot], dot)
             .map(|clause| {
                 clause
                     .0
@@ -591,8 +596,8 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["popen".to_owned()])
     );
     assert_eq!(
-        frozen
-            .ends_with_last_segment_clause(&[pat_ends_colon], colon)
+        analyzer
+            .ends_with_last_segment_clause(&frozen, &[pat_ends_colon], colon)
             .map(|clause| {
                 clause
                     .0

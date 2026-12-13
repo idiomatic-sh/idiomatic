@@ -5,24 +5,27 @@ use super::constants::{
     BITS_PER_WORD, LITERAL_LIST_END, PREDICATE_HASH_MUL, SCOPE_HASH_MUL, TAG_CACHE_MASK,
     TAG_CACHE_SLOTS, UNSUPPORTED_SCOPE,
 };
-use super::interface::{
-    CombinePrecision, DistinctWords, EvaluateNeed, FileCache, LiteralPositions, PositionSet,
-    TagProbe, WitnessRun, WitnessScratch,
-};
+use super::interface::WitnessRun;
 use super::types::{
     BitHit, BitWord, DistinctWordScan, DomainMemoAnswer, DomainPrecision, FactSlotStatus,
     LazyFactIndex, LazyFactWordCache, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag,
     PreparedTagProbe, SlotVerdict, TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
 };
+use crate::screen::concepts::combine_precision::interface::CombinePrecision;
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
     NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag,
     WitnessEdge, WitnessProgram,
 };
+use crate::screen::concepts::distinct_words::interface::DistinctWords;
+use crate::screen::concepts::evaluate_need::interface::EvaluateNeed;
 use crate::screen::concepts::fact_words::interface::MatchFactWords;
 use crate::screen::concepts::fact_words::service::FactWordProbe;
+use crate::screen::concepts::file_cache::interface::FileCache;
+use crate::screen::concepts::literal_positions::interface::LiteralPositions;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
+use crate::screen::concepts::position_set::interface::PositionSet;
 use crate::screen::concepts::probe::service::{
     CompiledWordMatcher, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
     eval_syntax_matches, evaluate_binding_guard, for_each_position, match_compiled_word_in_cache,
@@ -30,6 +33,8 @@ use crate::screen::concepts::probe::service::{
 };
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::probe::types::{GuardContext, GuardDecision};
+use crate::screen::concepts::tag_probe::interface::TagProbe;
+use crate::screen::concepts::witness_scratch::interface::WitnessScratch;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     DomainDemand, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome, ScreenPoint,

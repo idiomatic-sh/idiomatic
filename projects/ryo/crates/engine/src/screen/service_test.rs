@@ -10,6 +10,7 @@ use super::concepts::compile::types::{
 use super::concepts::cost::service::PriceService;
 use super::concepts::evaluate::interface::WitnessRun as _;
 use super::concepts::evaluate::service::{WitnessEvaluator, WitnessRunService};
+use super::concepts::exact::service::ExactService;
 use super::concepts::fact_words::service::DirectFactWords;
 use super::interface::{Screen as _, ScreenFile};
 use super::service::{ScreenEnv, ScreenParts, ScreenService};
@@ -23,6 +24,7 @@ use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
+use ryo_operators::run::interface::{WorkerFactory, WorkerResults};
 use ryo_operators::{
     AntijoinArguments, BoundObservationPlace, CapturePath, Comparator, CompareService, CountMark,
     Demand, ExpressionColumn, ExpressionPair, FactRows, FieldWords, FileBuffers, FrontierPlace,
@@ -104,9 +106,8 @@ impl ScreenEnv for TestEnv {
     type Clauses = ClausesService<RecordingKit>;
     type WitnessRun = WitnessRunService<RecordingKit>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, RecordingKit>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = RecordingKit;
 }
 
@@ -214,9 +215,12 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
         clauses: ClausesService::new(kit.clone()),
         witness_run: WitnessRunService::new(kit.clone()),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            crate::scan::service_test::test_catalog(),
+            kit.clone(),
+        ),
         description: DescriptionService,
-        operators: crate::scan::service_test::test_catalog(),
         instruments: kit.clone(),
     })
 }
@@ -688,9 +692,8 @@ impl ScreenEnv for ParityEnv {
     type Clauses = ClausesService<Off>;
     type WitnessRun = WitnessRunService<Off>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
 }
 
@@ -725,9 +728,12 @@ fn new_screen_service() -> ScreenService<ParityEnv> {
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
         description: DescriptionService,
-        operators: crate::scan::service_test::test_catalog(),
         instruments: Off,
     })
 }
@@ -1210,8 +1216,7 @@ fn eval_spans_screen_off(
         Off,
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = WorkerFactory::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,
@@ -1225,8 +1230,7 @@ fn eval_spans_screen_off(
     runner
         .run(plan, emit.node, &mut buffers, &mut inputs, &mut resources)
         .expect("evaluate rule");
-    let NodeRows::Materialized(reader) = ryo_operators::run::service::rows(&buffers, emit.node)
-    else {
+    let NodeRows::Materialized(reader) = WorkerResults::rows(&buffers, emit.node) else {
         return BTreeSet::new();
     };
     let span_col = emit.key.first().copied().expect("span key column");

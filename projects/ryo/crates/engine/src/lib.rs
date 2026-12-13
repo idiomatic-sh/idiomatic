@@ -75,6 +75,7 @@ pub use screen::concepts::cost::service::PriceService;
 pub use screen::concepts::cost::types::WitnessFamily;
 pub use screen::concepts::evaluate::interface::WitnessRun;
 pub use screen::concepts::evaluate::service::WitnessRunService;
+pub use screen::concepts::exact::service::ExactService;
 pub use screen::concepts::exact::types::LocationColumn;
 pub use screen::interface::{Screen, ScreenFile};
 pub use screen::service::{ScreenEnv, ScreenParts, ScreenService};

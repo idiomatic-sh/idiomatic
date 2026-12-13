@@ -1,14 +1,13 @@
 //! Column provenance, clause extraction and exact row proofs.
 use super::types::{
-    ClauseCollectionInput, CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactField,
-    ExactProjectionSpec, SourceColumnInfo,
+    CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactField, SourceColumnInfo,
 };
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, DerivedRequirements, RawClause,
 };
 use crate::screen::concepts::compile::types::{
-    DomainId, ExactRowState, FactSlot, NeedId, RootCertificate, RootIndex, TargetOffer,
-    WitnessProgram,
+    ClauseCollectionInput, DomainId, ExactProjectionSpec, ExactRowState, FactSlot, NeedId,
+    RootCertificate, RootIndex, TargetOffer, WitnessProgram,
 };
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -18,10 +17,21 @@ use ryo_operators::{
 };
 use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading};
+use ryo_symbols::FrozenDictionary;
 use ryo_table::{CellKind, ColumnName, ColumnNumber};
 
+/// Scope and fact form used to decide which relations to fill.
+pub trait RelationFacts {
+    /// Returns the row scope of `relation`.
+    #[must_use = "Inspect RowScope to separate file-scoped facts from project-scoped facts."]
+    fn scope_of(&self, relation: Relation) -> RowScope;
+    /// Returns the fact form of `relation`.
+    #[must_use = "Inspect FactForm to check key columns and filled-relation eligibility."]
+    fn fact_form(&self, relation: Relation) -> FactForm;
+}
+
 /// Operator names and relation properties used during compilation.
-pub(crate) trait SourceMetadata {
+pub trait SourceMetadata: RelationFacts {
     /// Resolves the [`OperatorName`] of `call` via the owned `OperatorCatalog`.
     #[must_use = "Inspect the resolved OperatorName to dispatch exact-row or guard logic."]
     fn operator_name(&self, call: &ryo_operators::OperatorCall) -> OperatorName;
@@ -31,19 +41,13 @@ pub(crate) trait SourceMetadata {
     /// Returns the tree reading form of `relation`.
     #[must_use = "Inspect TreeReading to classify syntax nodes, edges, or token links."]
     fn tree_reading(&self, relation: Relation) -> TreeReading;
-    /// Returns the row scope of `relation`.
-    #[must_use = "Inspect RowScope to separate file-scoped facts from project-scoped facts."]
-    fn scope_of(&self, relation: Relation) -> RowScope;
-    /// Returns the fact form of `relation`.
-    #[must_use = "Inspect FactForm to check key columns and filled-relation eligibility."]
-    fn fact_form(&self, relation: Relation) -> FactForm;
     /// Resolves the physical key column ordinal for a keyed filled relation, when present.
     #[must_use = "Store the key column ordinal on WitnessFact for node-domain evaluation."]
     fn key_column_for(&self, relation: Relation, form: FactForm) -> Option<ColumnNumber>;
 }
 
 /// Resolution of logical input columns and their tree origins.
-pub(crate) trait ColumnAnalysis {
+pub(crate) trait ColumnAnalysis: PhysicalColumn + ClassifyField {
     /// Resolves a column named `name` on `source`, returning its logical column ordinal and [`CellKind`].
     #[must_use = "Use the resolved SourceColumnInfo for Select condition witness analysis."]
     fn find_source_column(
@@ -85,7 +89,7 @@ pub(crate) trait ColumnAnalysis {
 }
 
 /// Rule-level clause collection and caching.
-pub(crate) trait RuleClauses {
+pub(crate) trait RuleClauses: WordClauses {
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
     fn cached_rule_requirements(
         &self,
@@ -105,7 +109,7 @@ pub(crate) trait RuleClauses {
 }
 
 /// Prerequisites for admitted bindings.
-pub(crate) trait BindingRequirements {
+pub(crate) trait BindingRequirements: RuleClauses {
     /// Derives and caches unbound prerequisite clauses for all admitted bindings.
     #[must_use = "Pass the derived requirements into bind_clause_atoms to intern clause atoms."]
     fn derive_binding_requirements(
@@ -146,13 +150,18 @@ pub(crate) trait ProjectExact {
     /// `node`'s `summary.columns`, rejecting if any `Location` column would come from another input
     /// or if a strict subset projection omits a depth-0 node identity column.
     #[must_use = "Store the projected ExactRowState when Select or Antijoin preserves exact node identity."]
-    fn project_exact_from_input(&self, spec: ExactProjectionSpec<'_>) -> Option<ExactRowState>;
+    fn project_exact_from_input(
+        &self,
+        plan: &PreparedProgram,
+        spec: ExactProjectionSpec<'_>,
+    ) -> Option<ExactRowState>;
     /// Projects exact row columns across a 2-source `SameNode` inner join where both inputs are
     /// keyed by the same depth-0 node (`input0[col0] == input1[col1]`), preserving columns from
     /// either side (e.g. `edge.parent` at depth 1 alongside `node.(id, file, span)` at depth 0).
     #[must_use = "Store the projected ExactRowState when a SameNode join preserves exact node identity."]
     fn project_exact_same_node(
         &self,
+        plan: &PreparedProgram,
         node: PlanNodeId,
         inputs: [&ExactRowState; 2],
         out_domain: DomainId,
@@ -167,6 +176,7 @@ pub(crate) trait WordClauses {
     /// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
     fn plain_spelled_clause(
         &self,
+        symbols: &FrozenDictionary,
         literals: &[ryo_symbols::TextId],
         spelling: Spelling,
     ) -> Option<RawClause>;
@@ -174,6 +184,7 @@ pub(crate) trait WordClauses {
     /// when every suffix literal contains `sep` followed by a non-empty last segment.
     fn ends_with_last_segment_clause(
         &self,
+        symbols: &FrozenDictionary,
         literals: &[ryo_symbols::TextId],
         sep: ryo_language::SegmentSeparator,
     ) -> Option<RawClause>;
@@ -183,19 +194,30 @@ pub(crate) trait WordClauses {
 pub(crate) trait PhysicalColumn {
     /// Maps a projected tree column ordinal to its physical native column ordinal.
     #[must_use = "Use the physical column ordinal to check native tree column identity."]
-    fn physical_column(&self, column: ColumnNumber) -> Option<ColumnNumber>;
+    fn physical_column(
+        &self,
+        columns: &[ColumnNumber],
+        column: ColumnNumber,
+    ) -> Option<ColumnNumber>;
 }
 
 /// Classify a table column for exact projection.
 pub(crate) trait ClassifyField {
     /// Maps a table `CellKind` to its [`ExactField`] when unambiguous.
     #[must_use = "Inspect the ExactField to classify an output column for exact certification."]
-    fn field_from_kind(self) -> ExactField;
+    fn field_from_kind(&self, kind: CellKind) -> ExactField;
 }
 
-/// Prove a root can be emitted directly from a witness.
-pub(crate) trait CertifyRoot {
+/// Analyze a prepared binding and certify the roots that can emit directly from witnesses.
+pub(crate) trait ExactAnalysis:
+    SourceMetadata + ColumnAnalysis + ExactRows + BindingRequirements + ProjectExact
+{
     /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
     #[must_use = "Attach the RootCertificate to WitnessProgram::exact when proved."]
-    fn build_certificate(&self, root: RootIndex, row: &ExactRowState) -> Option<RootCertificate>;
+    fn build_certificate(
+        &self,
+        program: &WitnessProgram,
+        root: RootIndex,
+        row: &ExactRowState,
+    ) -> Option<RootCertificate>;
 }

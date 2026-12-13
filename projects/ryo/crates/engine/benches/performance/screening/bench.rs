@@ -2,8 +2,9 @@
 
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
-    Availability, ClausesService, Numbering, Offered, Price, PriceService, RelationOffer,
-    ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram, WitnessRunService,
+    Availability, ClausesService, ExactService, Numbering, Offered, Price, PriceService,
+    RelationOffer, ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram,
+    WitnessRunService,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::{
@@ -201,9 +202,8 @@ where
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, I>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = I;
 }
 
@@ -222,9 +222,12 @@ where
         clauses,
         witness_run: witness,
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            kit.clone(),
+        ),
         description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments: kit,
     })
 }

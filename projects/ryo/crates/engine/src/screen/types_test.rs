@@ -4,8 +4,8 @@ use super::types::{
     Availability, NodeSet, Numbering, Occupancy, ScreenRequirements, ScreenScratch, Screens,
     Verdict,
 };
-use crate::screen::concepts::evaluate::interface::PositionSet as _;
 use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask};
+use crate::screen::concepts::position_set::interface::PositionSet as _;
 use ryo_plan::BindingNumber;
 use ryo_table::{Count, Position};
 

@@ -28,11 +28,11 @@ use instrumentation::{
 };
 use ryo_engine::{
     ClausesService, ClosedPopulations, CrossFile, CrossFileAnswers, CrossFileEnv, CrossFileError,
-    CrossFileParts, CrossFileRun, CrossFileService, Handover, Handovers, MissingContribution,
-    PriceService, ProjectInputs, ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService,
-    Screen, ScreenEnv, ScreenFile, ScreenParts, ScreenRequirements, ScreenScratch, ScreenService,
-    ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens, UnboundedBudget, Verdict,
-    WitnessRunService,
+    CrossFileParts, CrossFileRun, CrossFileService, ExactService, Handover, Handovers,
+    MissingContribution, PriceService, ProjectInputs, ProjectPopulation, RuleBudget, ScanEnv,
+    ScanParts, ScanService, Screen, ScreenEnv, ScreenFile, ScreenParts, ScreenRequirements,
+    ScreenScratch, ScreenService, ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens,
+    UnboundedBudget, Verdict, WitnessRunService,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, Intern, LanguageConnection, LanguageError,
@@ -400,9 +400,8 @@ impl<K: Instruments> ScreenEnv for SdkScreenEnv<K> {
     type Clauses = ClausesService<K>;
     type WitnessRun = WitnessRunService<K>;
     type Compare = CompareService<K>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<K>, K>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<K>;
     type Instruments = K;
 }
 
@@ -940,9 +939,8 @@ where
             clauses: ClausesService::new(kit.clone()),
             witness_run: WitnessRunService::new(kit.clone()),
             compare: kernels.compare,
-            catalog: CatalogService,
+            exact: ExactService::new(CatalogService, kernels.operators.clone(), kit.clone()),
             description: DescriptionService,
-            operators: kernels.operators.clone(),
             instruments: kit.clone(),
         },
     )));
@@ -1347,9 +1345,12 @@ impl<K: Instruments> RunComposer<K> {
                 clauses: ClausesService::new(self.kit.clone()),
                 witness_run: WitnessRunService::new(self.kit.clone()),
                 compare: kernels.compare,
-                catalog: CatalogService,
+                exact: ExactService::new(
+                    CatalogService,
+                    kernels.operators.clone(),
+                    self.kit.clone(),
+                ),
                 description: DescriptionService,
-                operators: kernels.operators.clone(),
                 instruments: self.kit.clone(),
             },
         )));

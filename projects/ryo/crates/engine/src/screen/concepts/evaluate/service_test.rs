@@ -10,13 +10,14 @@ use crate::screen::concepts::compile::types::{
     ScreenNeed, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::evaluate::interface::{
-    DistinctWords as _, EvaluateNeed as _, LiteralPositions as _, PositionSet as _,
-    WitnessScratch as _,
-};
+use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
+use crate::screen::concepts::evaluate_need::interface::EvaluateNeed as _;
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::fact_words::service::DirectFactWords;
+use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
 use crate::screen::concepts::patterns::types::PatternText;
+use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, Occupancy, ParseRecovery, PositionWords, ProjectionCoverage,

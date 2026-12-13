@@ -1,6 +1,6 @@
 //! Exact-certificate proofs and location-column derivation.
 
-pub(crate) mod interface;
+pub mod interface;
 pub(crate) mod service;
 #[cfg(test)]
 mod service_test;

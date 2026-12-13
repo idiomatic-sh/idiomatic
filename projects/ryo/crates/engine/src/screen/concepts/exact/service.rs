@@ -2,12 +2,12 @@
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
 
 use super::interface::{
-    BindingRequirements, CertifyRoot, ClassifyField, ColumnAnalysis, ExactRows, PhysicalColumn,
-    ProjectExact, RuleClauses, SourceMetadata, WordClauses,
+    BindingRequirements, ClassifyField, ColumnAnalysis, ExactAnalysis, ExactRows, PhysicalColumn,
+    ProjectExact, RelationFacts, RuleClauses, SourceMetadata, WordClauses,
 };
 use super::types::{
-    ClauseCollectionInput, CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn,
-    ExactField, ExactProjectionSpec, LocationColumn, RowDerivation, SourceColumnInfo, TreeDepth,
+    CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
+    LocationColumn, RowDerivation, SourceColumnInfo, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
@@ -17,8 +17,9 @@ use crate::screen::concepts::clauses::types::{
     WordClauseOrigin,
 };
 use crate::screen::concepts::compile::types::{
-    DOMAIN_ANY, DomainId, ExactEligibility, ExactRowState, FactSlot, NEED_EMPTY, NeedId,
-    RootCertificate, RootIndex, TargetOffer, WitnessProgram,
+    ClauseCollectionInput, DOMAIN_ANY, DomainId, ExactEligibility, ExactProjectionSpec,
+    ExactRowState, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, TargetOffer,
+    WitnessProgram,
 };
 use crate::screen::types::{
     ProgramRequirementSlot, ScreenCount, ScreenPoint, ScreenRequirements, ScreenTarget,
@@ -173,7 +174,7 @@ impl ExactColumnsBuf {
 
 /// Sub-service owning the injected `Catalog` and `OperatorCatalog` collaborators for provenance and relation queries.
 #[derive(Debug)]
-pub(crate) struct ExactService<Cat, Op, I> {
+pub struct ExactService<Cat, Op, I> {
     /// Recorder for clause binding.
     instruments: I,
     /// Injected catalog lookup collaborator.
@@ -190,7 +191,7 @@ where
 {
     /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
     #[must_use = "Store ExactService inside WitnessCompiler to query catalog provenance."]
-    pub(crate) const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
+    pub const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
         Self {
             instruments,
             catalog,
@@ -228,7 +229,7 @@ where
                     if !own_tree {
                         return None;
                     }
-                    let physical = columns.physical_column(column)?;
+                    let physical = self.physical_column(columns, column)?;
                     return Some(TreeColumnOrigin {
                         path,
                         form: *form,
@@ -378,9 +379,8 @@ where
                 if let ColumnProvenance::FactColumn { relation, column } = provenance
                     && let Some(Spelling::LastSegment(sep)) =
                         self.declared_word_spelling(relation, column, ctx.source_words)
-                    && let Some(clause) = ctx
-                        .symbols
-                        .ends_with_last_segment_clause(&test.literals, sep)
+                    && let Some(clause) =
+                        self.ends_with_last_segment_clause(ctx.symbols, &test.literals, sep)
                 {
                     out.words.include(&ClauseList::singleton(clause));
                     out.word_origin = WordClauseOrigin::FactColumn;
@@ -408,9 +408,8 @@ where
                     }
                 }
                 ColumnProvenance::SourceText => {
-                    if let Some(clause) = ctx
-                        .symbols
-                        .plain_spelled_clause(&test.literals, Spelling::Whole)
+                    if let Some(clause) =
+                        self.plain_spelled_clause(ctx.symbols, &test.literals, Spelling::Whole)
                     {
                         out.words.include(&ClauseList::singleton(clause));
                     }
@@ -419,7 +418,7 @@ where
                     if let Some(spelling) =
                         self.declared_word_spelling(relation, column, ctx.source_words)
                         && let Some(clause) =
-                            ctx.symbols.plain_spelled_clause(&test.literals, spelling)
+                            self.plain_spelled_clause(ctx.symbols, &test.literals, spelling)
                     {
                         out.words.include(&ClauseList::singleton(clause));
                         out.word_origin = WordClauseOrigin::FactColumn;
@@ -536,6 +535,18 @@ fn plain_prefixed_clause(
     }
 }
 
+impl<Cat: Catalog, Op, I> RelationFacts for ExactService<Cat, Op, I> {
+    /// Returns the row scope of `relation`.
+    fn scope_of(&self, relation: Relation) -> RowScope {
+        self.catalog.scope_of(relation)
+    }
+
+    /// Returns the fact form of `relation`.
+    fn fact_form(&self, relation: Relation) -> FactForm {
+        self.catalog.fact_form(relation)
+    }
+}
+
 impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadata
     for ExactService<Cat, Op, I>
 {
@@ -552,16 +563,6 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> SourceMetadata
     /// Returns the tree reading form of `relation`.
     fn tree_reading(&self, relation: Relation) -> TreeReading {
         self.catalog.tree_reading(relation)
-    }
-
-    /// Returns the row scope of `relation`.
-    fn scope_of(&self, relation: Relation) -> RowScope {
-        self.catalog.scope_of(relation)
-    }
-
-    /// Returns the fact form of `relation`.
-    fn fact_form(&self, relation: Relation) -> FactForm {
-        self.catalog.fact_form(relation)
     }
 
     /// Resolves the physical key column ordinal for a keyed filled relation, when present.
@@ -688,7 +689,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
             BoundSource::Tree {
                 relation, columns, ..
             } => {
-                let phys = columns.physical_column(column)?;
+                let phys = self.physical_column(columns, column)?;
                 let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
                     return None;
                 };
@@ -723,7 +724,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                     let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if own_tree {
-                        match columns.physical_column(column) {
+                        match self.physical_column(columns, column) {
                             Some(phys) if phys == ColumnNumber::from(TREE_KIND_COLUMN) => {
                                 return ColumnProvenance::SyntaxKind;
                             }
@@ -747,7 +748,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysis
                     let own_tree = self.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if own_tree
-                        && columns.physical_column(column)
+                        && self.physical_column(columns, column)
                             == Some(ColumnNumber::from(EDGE_FIELD_COLUMN))
                     {
                         return ColumnProvenance::ChildField;
@@ -1022,8 +1023,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                 let mut cols = ExactColumnsBuf::new();
                 let mut derivation = RowDerivation::Pure;
                 for logical_idx in 0_usize..col_count {
-                    let phys =
-                        columns.physical_column(col_num_from_index(Count::from(logical_idx))?)?;
+                    let phys = self
+                        .physical_column(columns, col_num_from_index(Count::from(logical_idx))?)?;
                     let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
                         return None;
                     };
@@ -1033,7 +1034,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                             (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
                         }
                         TreeForm::Elements | TreeForm::Places => {
-                            (TreeDepth(0_u8), kind.field_from_kind())
+                            (TreeDepth(0_u8), self.field_from_kind(kind))
                         }
                         TreeForm::Edges if u32::from(phys) == EDGE_PARENT_COLUMN => {
                             (TreeDepth(1_u8), ExactField::Location(LocationColumn::Node))
@@ -1041,7 +1042,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                         TreeForm::Edges if u32::from(phys) == EDGE_CHILD_COLUMN => {
                             (TreeDepth(0_u8), ExactField::Location(LocationColumn::Node))
                         }
-                        TreeForm::Edges => (TreeDepth(0_u8), kind.field_from_kind()),
+                        TreeForm::Edges => (TreeDepth(0_u8), self.field_from_kind(kind)),
                         TreeForm::TokenLinks => return None,
                     };
                     if field == ExactField::Other {
@@ -1080,7 +1081,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
                         | CellKind::File
                         | CellKind::Span
                         | CellKind::Number
-                        | CellKind::Flag) => other.field_from_kind(),
+                        | CellKind::Flag) => self.field_from_kind(other),
                     };
                     if field == ExactField::Other {
                         derivation = RowDerivation::HasDerived;
@@ -1163,11 +1164,15 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRows for ExactServi
     }
 }
 
-impl ProjectExact for PreparedProgram {
+impl<Cat, Op, I> ProjectExact for ExactService<Cat, Op, I> {
     /// Projects exact row columns from a single surviving input side (`kept_input`) through
     /// `node`'s `summary.columns`, rejecting if any `Location` column would come from another input
     /// or if a strict subset projection omits a depth-0 node identity column.
-    fn project_exact_from_input(&self, spec: ExactProjectionSpec<'_>) -> Option<ExactRowState> {
+    fn project_exact_from_input(
+        &self,
+        plan: &PreparedProgram,
+        spec: ExactProjectionSpec<'_>,
+    ) -> Option<ExactRowState> {
         let ExactProjectionSpec {
             node,
             kept_input,
@@ -1177,9 +1182,9 @@ impl ProjectExact for PreparedProgram {
             extra_facts,
             require_node_id,
         } = spec;
-        let summary = ryo_operators::prepare::service::summary(self, node);
+        let summary = ryo_operators::prepare::service::summary(plan, node);
         let shape_cols =
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(self, node));
+            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1194,7 +1199,7 @@ impl ProjectExact for PreparedProgram {
                 }
                 ColumnOrigin::Input { .. } => {
                     // Reject if a Location column (File/Node/Span) is taken from a non-kept side.
-                    if shape_col.kind.field_from_kind() != ExactField::Other {
+                    if self.field_from_kind(shape_col.kind) != ExactField::Other {
                         return None;
                     }
                     ExactColumn {
@@ -1234,15 +1239,16 @@ impl ProjectExact for PreparedProgram {
     /// either side (e.g. `edge.parent` at depth 1 alongside `node.(id, file, span)` at depth 0).
     fn project_exact_same_node(
         &self,
+        plan: &PreparedProgram,
         node: PlanNodeId,
         inputs: [&ExactRowState; 2],
         out_domain: DomainId,
         guard: NeedId,
         extra_facts: Box<[FactSlot]>,
     ) -> Option<ExactRowState> {
-        let summary = ryo_operators::prepare::service::summary(self, node);
+        let summary = ryo_operators::prepare::service::summary(plan, node);
         let shape_cols =
-            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(self, node));
+            ryo_table::table::service::columns(ryo_operators::prepare::service::shape(plan, node));
         let mut cols = ExactColumnsBuf::new();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1284,17 +1290,18 @@ impl ProjectExact for PreparedProgram {
     }
 }
 
-impl WordClauses for FrozenDictionary {
+impl<Cat, Op, I> WordClauses for ExactService<Cat, Op, I> {
     /// Builds one word clause from `GlobAny` `literals` using `spelling`, allowing prefix `*`/`?`
     /// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
     fn plain_spelled_clause(
         &self,
+        symbols: &FrozenDictionary,
         literals: &[ryo_symbols::TextId],
         spelling: Spelling,
     ) -> Option<RawClause> {
         let mut alts = BTreeSet::new();
         for &word_id in literals {
-            let text = self.text(word_id);
+            let text = symbols.text(word_id);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
                 return None;
@@ -1342,13 +1349,14 @@ impl WordClauses for FrozenDictionary {
     /// when every suffix literal contains `sep` followed by a non-empty last segment.
     fn ends_with_last_segment_clause(
         &self,
+        symbols: &FrozenDictionary,
         literals: &[ryo_symbols::TextId],
         sep: ryo_language::SegmentSeparator,
     ) -> Option<RawClause> {
         let sep_char = char::from(sep);
         let mut alts = BTreeSet::new();
         for &word_id in literals {
-            let text = self.text(word_id);
+            let text = symbols.text(word_id);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
                 return None;
@@ -1367,23 +1375,27 @@ impl WordClauses for FrozenDictionary {
     }
 }
 
-impl PhysicalColumn for [ColumnNumber] {
+impl<Cat, Op, I> PhysicalColumn for ExactService<Cat, Op, I> {
     /// Maps a projected tree column ordinal to its physical native column ordinal.
-    fn physical_column(&self, column: ColumnNumber) -> Option<ColumnNumber> {
-        if self.is_empty() {
+    fn physical_column(
+        &self,
+        columns: &[ColumnNumber],
+        column: ColumnNumber,
+    ) -> Option<ColumnNumber> {
+        if columns.is_empty() {
             return Some(column);
         }
         let Ok(idx) = usize::try_from(u32::from(column)) else {
             return None;
         };
-        self.get(idx).copied()
+        columns.get(idx).copied()
     }
 }
 
-impl ClassifyField for CellKind {
+impl<Cat, Op, I> ClassifyField for ExactService<Cat, Op, I> {
     /// Maps a table `CellKind` to its [`ExactField`] when unambiguous.
-    fn field_from_kind(self) -> ExactField {
-        match self {
+    fn field_from_kind(&self, kind: CellKind) -> ExactField {
+        match kind {
             CellKind::File => ExactField::Location(LocationColumn::File),
             CellKind::Node => ExactField::Location(LocationColumn::Node),
             CellKind::Span => ExactField::Location(LocationColumn::Span),
@@ -1392,9 +1404,14 @@ impl ClassifyField for CellKind {
     }
 }
 
-impl CertifyRoot for WitnessProgram {
+impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactAnalysis for ExactService<Cat, Op, I> {
     /// Finalizes a [`RootCertificate`] if `row` certifies pure depth-zero location columns.
-    fn build_certificate(&self, root: RootIndex, row: &ExactRowState) -> Option<RootCertificate> {
+    fn build_certificate(
+        &self,
+        program: &WitnessProgram,
+        root: RootIndex,
+        row: &ExactRowState,
+    ) -> Option<RootCertificate> {
         if row.nodes == DOMAIN_ANY || row.derivation != RowDerivation::Pure {
             return None;
         }
@@ -1423,8 +1440,8 @@ impl CertifyRoot for WitnessProgram {
             return None;
         }
         let mut facts: Vec<FactSlot> = Vec::new();
-        self.collect_fact_slots(row.nodes, &mut facts);
-        self.collect_need_fact_slots(row.guard, &mut facts);
+        program.collect_fact_slots(row.nodes, &mut facts);
+        program.collect_need_fact_slots(row.guard, &mut facts);
         facts.extend_from_slice(&row.extra_facts);
         facts.sort_unstable();
         facts.dedup();

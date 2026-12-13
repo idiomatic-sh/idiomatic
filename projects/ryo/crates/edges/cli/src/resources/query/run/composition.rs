@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use instrumentation::Instruments;
 use ryo_engine::{
-    ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, PriceService,
+    ClausesService, CrossFileEnv, CrossFileParts, CrossFileService, ExactService, PriceService,
     ProjectPopulation, RuleBudget, ScanEnv, ScanParts, ScanService, ScreenEnv, ScreenParts,
     ScreenService, ScreeningPassEnv, ScreeningPassService, WitnessRunService,
 };
@@ -241,9 +241,8 @@ impl<I: Instruments> ScreenEnv for CliScreenEnv<I> {
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
     type Compare = CompareService<I>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<I>, I>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<I>;
     type Instruments = I;
 }
 
@@ -459,9 +458,8 @@ where
             clauses: ClausesService::new(kit.clone()),
             witness_run: WitnessRunService::new(kit.clone()),
             compare: inputs.compare,
-            catalog: CatalogService,
+            exact: ExactService::new(CatalogService, inputs.operators.clone(), kit.clone()),
             description: DescriptionService,
-            operators: inputs.operators.clone(),
             instruments: kit.clone(),
         },
     )));
