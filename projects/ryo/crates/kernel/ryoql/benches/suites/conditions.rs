@@ -2,7 +2,7 @@
 use super::check::{Input, checked, restore};
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::{Attribution, Check as _, QuerySourceId};
+use ryo_ryoql::{Attribution, Check as _, ConditionSitesService, Conditions as _, QuerySourceId};
 use std::marker::PhantomData;
 /// Prepared input together with the four corpus-specific filter words to locate.
 pub(crate) struct ConditionInput<I: Instruments> {
@@ -144,5 +144,42 @@ impl<I: Instruments> ReplayCase<I> for LocationReplay<I> {
             Attribution::Unlocated => String::from("locate\tunlocated"),
         };
         super::check::matches_rows(checks, "comparison-location", expected, &[row]);
+    }
+}
+
+/// Directly measure attribution on the already checked program. The existing
+/// location replay keeps the checker path and its original clock.
+pub(crate) struct SiteReplay;
+impl ReplayCase<ryo_replay::RecordingKit> for SiteReplay {
+    const OPERATION: OperationId = OperationId::new("ryoql.condition-site");
+    type Prepared = (
+        ConditionSitesService<ryo_replay::RecordingKit>,
+        ryo_ryoql::WrittenProgram,
+        String,
+    );
+    type Output<'a> = Attribution;
+    type Expected = Vec<String>;
+    fn prepare(
+        capture: &Capture,
+        kit: ryo_replay::RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = LocationReplay::prepare(capture, instrumentation::Off)?;
+        Ok(Preparation {
+            prepared: (
+                ConditionSitesService::new(kit),
+                data.prepared.query.linked,
+                data.prepared.word,
+            ),
+            expected: data.expected,
+        })
+    }
+    fn run((locator, program, word): &mut Self::Prepared) -> Self::Output<'_> {
+        locator.located(program, word.as_str().into())
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        LocationReplay::<instrumentation::Off>::verify(expected, actual, checks);
     }
 }

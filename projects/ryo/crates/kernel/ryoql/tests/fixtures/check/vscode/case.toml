@@ -12,6 +12,8 @@ request_sha256 = "103d8040bf635bf065329124b15893c74473a0062762d6769eaff7f609e940
 findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a176"
 
 [entry_clocks]
+"ryoql.local-input" = "ryo_ryoql::observation_inputs::service::validate_local_input"
+"ryoql.condition-site" = "ryoql.check.locate"
 "ryoql.validate-linked" = "ryoql.check.validate"
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
@@ -32,10 +34,12 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.root-sites" = "src/rooting/service.rs"
 "ryoql.fragment-signature" = "src/checking/service.rs"
 "ryoql.input-columns" = "src/observation_inputs/service.rs"
+"ryoql.local-input" = "src/observation_inputs/service.rs"
 "ryoql.parse.rules" = "src/parse/service.rs"
 "ryoql.syntax.read" = "src/syntax/service.rs"
 "ryoql.summary" = "src/check/service.rs"
 "ryoql.locate" = "src/conditions/service.rs"
+"ryoql.condition-site" = "src/conditions/service.rs"
 
 [operations]
 "ryoql.module-program" = 1
@@ -54,10 +58,12 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.root-sites" = 1
 "ryoql.fragment-signature" = 1
 "ryoql.input-columns" = 1
+"ryoql.local-input" = 1
 "ryoql.parse.rules" = 1
 "ryoql.syntax.read" = 1
 "ryoql.summary" = 1
 "ryoql.locate" = 1
+"ryoql.condition-site" = 1
 "ryoql.query_tokens" = 2
 "ryoql.query_syntax" = 2
 "ryoql.program" = 2
@@ -2349,10 +2355,12 @@ counts = {}
 "ryoql.root-sites" = ["root-emit-attribution", "linked-origin-and-trace-depth"]
 "ryoql.fragment-signature" = ["duplicate-output-column-and-declaration-origin"]
 "ryoql.input-columns" = ["duplicate-column"]
+"ryoql.local-input" = ["local-column-refusal"]
 "ryoql.parse.rules" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.syntax.read" = ["parsed-roots", "step-names-and-source-offsets"]
 "ryoql.summary" = ["relation-summary", "operator-summary"]
 "ryoql.locate" = ["comparison-location"]
+"ryoql.condition-site" = ["comparison-location"]
 "ryoql.query_tokens" = ["written-call-argument-labels"]
 "ryoql.query_syntax" = ["root-select-and-call-expressions"]
 "ryoql.program" = ["fragment-identity-boundaries"]
@@ -2381,5 +2389,17 @@ counts = {}
 [[points]]
 operation = "ryoql.validate-linked"
 point = "ryo_ryoql::validation::service::check_program_outputs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.condition-site"
+point = "ryoql.check.locate"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "ryoql.local-input"
+point = "ryo_ryoql::observation_inputs::service::validate_local_input"
 calls = 1
 counts = {}
