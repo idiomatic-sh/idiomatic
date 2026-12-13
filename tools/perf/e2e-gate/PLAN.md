@@ -10,6 +10,14 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 At each integrated batch the coordinator records the revision for each result, verifies current GitHub runs against PR head commits and updates open decisions. The operator, provider and engine workers own their local tests and negative controls. The coordinator owns all other families, cross-branch integration and independent review. Count only integrated changes here.
 
+### Exact analysis and screening at the composition roots
+
+The screening change at `b737f89ef` builds on #804. CLI and SDK roots select the exact analyzer. Recorded and disabled executions share the same contents and witness passes. Callers that used the direct methods on `Screens` now invoke the selected services. A test withholds a valid certificate and checks that the same binding and file change from `ExactCandidate` to `Run`. The fixture check runs with its own analyzer and cache before measurement.
+
+- Tastemaker found 4,530 workspace findings here, down from 4,583 on #804. The engine cleared 52 operations outside traits and one concrete service implementation finding. No new findings appeared. The workspace gate remains closed.
+- Locally, formatting, strict all-target workspace Clippy, 2,494 library tests, 26 compile cases, 17 language contracts, 24 engine contracts, 1,791 replay captures with wrong-answer controls and 45 individually selected engine operations passed. Claude Opus passed the cumulative code review after the policy and recorder tests were strengthened.
+- Remote checks are separate. At 11:41 UTC on December 13 the previous 70 linked heads had 33 passes, 36 failures and one pending check on #804. The [#803 run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49099447602) reported Django query timing regressions including cache reads and corpus entry observation. CI for this change is pending publication. Keep the thresholds unchanged and investigate separately.
+
 ### Query validation at the CLI and SDK roots
 
 The change at `c42255fc5` builds on #803. The run and validate roots choose condition attribution, observation input admission and linked validation. They give the validator the same catalog selections as the checker. Both test and replay roots follow the same contract. The checker still reports an invalid parameter type at the declaration span.
