@@ -2,7 +2,7 @@
 
 use super::super::super::constants::PACK_FILE_HEADER;
 use super::super::super::types::PackGroupKey;
-use super::super::operator_codec::interface::PackRelations;
+use super::super::operator_codec::service::PackRelations;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::{ContextObservation, ContextTable, RuleRole};

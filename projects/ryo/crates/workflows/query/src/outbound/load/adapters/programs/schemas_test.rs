@@ -211,7 +211,7 @@ fn frame_body(body: &[u8]) -> Vec<u8> {
 /// Builds a valid encoded `.ryopack` frame for `(build, key)` and returns its frame bytes.
 fn valid_frame(build: &PackBuildIdentity, key: PackGroupKey) -> Vec<u8> {
     let programs = sample_programs();
-    FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec())
+    FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec(), Off)
         .encode_pack(build, key, &programs)
         .expect("refusal-free programs encode")
         .0
@@ -366,8 +366,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs `decode_pack` on one case input and projects its summary.
 fn subject(input: Input) -> Result<Value, Failure> {
     let SchemaCaseInput { bytes, build, key } = input;
-    let programs = FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec())
-        .decode_pack(EncodedPack(bytes), &build, key)?;
+    let programs =
+        FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec(), Off)
+            .decode_pack(EncodedPack(bytes), &build, key)?;
     Ok(DecodedPackSummary {
         symbol_count: u64::from(ryo_programs::symbols(&programs).count()),
         absent_raw: u32::from(ryo_programs::absent_word(&programs)),

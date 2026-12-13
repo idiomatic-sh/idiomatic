@@ -6,6 +6,7 @@ use super::super::pack_wire::types::{
     WireBytes, WireDepth, WireLen, WireOwnedBytes, WireReader, WireStr, WireTag, WireU32,
     WireWriter,
 };
+use super::types::AdmissionTags;
 use ryo_operators::{
     ColumnSet, HostedNumber, ObservationBindingId, PlanNodeId, RelationInput, RuleOrdinal,
 };
@@ -16,9 +17,8 @@ use ryo_plan::{
 };
 use ryo_programs::{
     Admission, AdmittedRecordSnapshot, BindingNodesEntry, CompactCatalogSnapshot,
-    CompactPlannedRuleSnapshot, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
-    LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan, PlanLocationSnapshot,
-    PlanPoolId, ProgramBase, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
+    CompactPlannedRuleSnapshot, LoadedRuleBindingSnapshot, OptionalRuleCut, OptionalSharedPlan,
+    PlanLocationSnapshot, PlanPoolId, ProgramBase, ProgramsSnapshot, RuleCoverage, RuleIndexEntry,
     SharedLoadedPlanSnapshot, SnapshotStepIndex,
 };
 use ryo_relations::{NodeExtent, RelationName};
@@ -31,7 +31,45 @@ use super::super::operator_codec::service::OperatorCodec;
 use super::super::pack_wire::service::PackWire;
 use super::super::prepared_codec::service::PreparedCodec;
 
-use super::interface::{ProgramCodec, SnapshotPrograms};
+/// Extract a portable snapshot before writing a compiled group.
+pub(in crate::outbound::load) trait SnapshotPrograms:
+    Send + Sync
+{
+    /// Recorder shared with the payload codec.
+    type Instruments: instrumentation::Instruments;
+    /// Snapshot only persistable programs.
+    fn snapshot_programs(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
+}
+
+impl<I: instrumentation::Instruments> SnapshotPrograms for ryo_programs::ProgramSnapshots<I> {
+    type Instruments = I;
+    fn snapshot_programs(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
+        ryo_programs::ProgramSnapshots::snapshot_programs(self, programs)
+    }
+}
+
+/// Binary wire codec for [`ryo_programs::ProgramsSnapshot`].
+pub(in crate::outbound::load) trait ProgramCodec: Send + Sync {
+    /// Recorder selected by the load factory.
+    type Instruments: instrumentation::Instruments;
+    /// Encode a refusal-free group and release the snapshot before framing.
+    fn encode_programs_payload(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<WireOwnedBytes, ryo_programs::ProgramsSnapshotFault>;
+    /// Decode a compact binary payload buffer directly into [`ProgramsSnapshot`], verifying exact
+    /// consumption of every byte.
+    fn decode_programs_payload(
+        &self,
+        raw: WireBytes<'_>,
+    ) -> Result<ProgramsSnapshot, PackDecodeFault>;
+}
 
 /// [`ProgramCodec`] implementation bound to the load recorder and pack format.
 #[derive(Debug, Clone)]
@@ -438,60 +476,6 @@ impl<
         })
     }
 
-    /// Write [`Admission`].
-    fn enc_admission(&self, writer: &mut WireWriter, admission: Admission) {
-        let files_tag = match admission.file_cells {
-            HostFiles::Keyed => 0_u8,
-            HostFiles::Unkeyed => 1_u8,
-        };
-        let slice_tag = match admission.sliced_host {
-            HostSlicing::Sliced => 0_u8,
-            HostSlicing::Unsliced => 1_u8,
-        };
-        let inv_tag = match admission.file_inventory {
-            InventoryNeed::Needed => 0_u8,
-            InventoryNeed::Unneeded => 1_u8,
-        };
-        let layout_tag = match admission.layout {
-            LayoutUse::Proved => 0_u8,
-            LayoutUse::Unproved => 1_u8,
-        };
-        self.wire.write_tag(writer, WireTag(files_tag));
-        self.wire.write_tag(writer, WireTag(slice_tag));
-        self.wire.write_tag(writer, WireTag(inv_tag));
-        self.wire.write_tag(writer, WireTag(layout_tag));
-    }
-
-    /// Read [`Admission`].
-    fn dec_admission(&self, reader: &mut WireReader<'_>) -> Result<Admission, PackDecodeFault> {
-        let file_cells = match self.wire.read_tag(reader)?.0 {
-            0_u8 => HostFiles::Keyed,
-            1_u8 => HostFiles::Unkeyed,
-            _ => return Err(PackDecodeFault::InvalidPayload),
-        };
-        let sliced_host = match self.wire.read_tag(reader)?.0 {
-            0_u8 => HostSlicing::Sliced,
-            1_u8 => HostSlicing::Unsliced,
-            _ => return Err(PackDecodeFault::InvalidPayload),
-        };
-        let file_inventory = match self.wire.read_tag(reader)?.0 {
-            0_u8 => InventoryNeed::Needed,
-            1_u8 => InventoryNeed::Unneeded,
-            _ => return Err(PackDecodeFault::InvalidPayload),
-        };
-        let layout = match self.wire.read_tag(reader)?.0 {
-            0_u8 => LayoutUse::Proved,
-            1_u8 => LayoutUse::Unproved,
-            _ => return Err(PackDecodeFault::InvalidPayload),
-        };
-        Ok(Admission {
-            file_cells,
-            sliced_host,
-            file_inventory,
-            layout,
-        })
-    }
-
     /// Write a [`RuleIndexEntry`] slice.
     fn enc_rule_index(&self, writer: &mut WireWriter, entries: &[RuleIndexEntry]) {
         self.wire.write_slice(writer, entries, |buf, entry| {
@@ -525,7 +509,9 @@ impl<
             .write_slice(writer, &rec.rule_hosted, |buf, &host| {
                 self.wire.write_u32(buf, WireU32(u32::from(host)));
             });
-        self.enc_admission(writer, rec.rule_admission);
+        for tag in AdmissionTags::from(rec.rule_admission).0 {
+            self.wire.write_tag(writer, tag);
+        }
         match &rec.remapped_cut {
             OptionalRuleCut::Absent => self.wire.write_tag(writer, WireTag(0_u8)),
             OptionalRuleCut::Cut(cut) => {
@@ -551,7 +537,12 @@ impl<
         let rule_hosted = self.wire.read_vec(reader, |cur| {
             Ok(HostedNumber::from(self.wire.read_u32(cur)?.0))
         })?;
-        let rule_admission = self.dec_admission(reader)?;
+        let rule_admission = Admission::try_from(AdmissionTags([
+            self.wire.read_tag(reader)?,
+            self.wire.read_tag(reader)?,
+            self.wire.read_tag(reader)?,
+            self.wire.read_tag(reader)?,
+        ]))?;
         let remapped_cut = match self.wire.read_tag(reader)?.0 {
             0_u8 => OptionalRuleCut::Absent,
             1_u8 => OptionalRuleCut::Cut(self.dec_cut(reader)?),

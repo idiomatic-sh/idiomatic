@@ -1,7 +1,7 @@
 //! Constructor-injection factory for `load` port adapters.
 
 use super::adapters::programs::adapter::LoadProgramsAdapter;
-use super::adapters::programs::concepts::operator_codec::interface::PackRelations;
+use super::adapters::programs::concepts::operator_codec::service::PackRelations;
 use super::adapters::programs::concepts::pack_key::service::PackKeyService;
 use super::adapters::programs::concepts::{
     call_args_codec::service::CallArgsCodecService,
@@ -13,7 +13,7 @@ use super::adapters::programs::concepts::{
     prefix_codec::service::PrefixCodecService,
     prefix_pattern_codec::service::PrefixPatternCodecService,
     prepared_codec::service::PreparedCodecService,
-    program_codec::{interface::ProgramCodec, service::ProgramCodecService},
+    program_codec::service::{ProgramCodec, ProgramCodecService},
     step_codec::service::StepCodecService,
 };
 use super::interface::LoadPort;
@@ -76,7 +76,7 @@ where
             loader,
             cache,
             PackKeyService::new(self.catalog.clone(), kit.clone()),
-            FrameCodecService::new(self.program_codec()),
+            FrameCodecService::new(self.program_codec(), kit.clone()),
             kit,
         )
     }

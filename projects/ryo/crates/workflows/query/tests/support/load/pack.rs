@@ -76,6 +76,28 @@ impl Target for LoadHit {
     }
 }
 
+/// Observe the frame write independently of the complete load.
+struct FrameWrite;
+impl Target for FrameWrite {
+    type Kit = ComponentKit;
+    const OPERATION: OperationId = OperationId::new("query.pack.frame-write");
+    const START: Start = Start::Cold;
+    fn kit(root: RecordingKit) -> Self::Kit {
+        root.at_point("ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::encode_pack")
+    }
+}
+
+/// Observe the frame read independently of the complete load.
+struct FrameRead;
+impl Target for FrameRead {
+    type Kit = ComponentKit;
+    const OPERATION: OperationId = OperationId::new("query.pack.frame-read");
+    const START: Start = Start::Warm;
+    fn kit(root: RecordingKit) -> Self::Kit {
+        root.at_point("ryo_query::outbound::load::adapters::programs::concepts::frame_codec::service::decode_pack")
+    }
+}
+
 /// An isolated dispatch in the cold load, indexed into the owner table below.
 struct Selected<const INDEX: usize>;
 impl<const INDEX: usize> Selected<INDEX> {
@@ -445,6 +467,8 @@ pub(crate) fn run(suite: &mut ryo_replay::Suite<impl std::io::Write>) -> Result<
     );
     suite.run::<PackReplay<LoadMiss>>(&persisted)?;
     suite.run::<PackReplay<LoadHit>>(&persisted)?;
+    suite.run::<PackReplay<FrameWrite>>(&persisted)?;
+    suite.run::<PackReplay<FrameRead>>(&persisted)?;
     suite.run::<PackReplay<GroupKey>>(&persisted)?;
     suite.run::<PackReplay<ProgramPayload>>(&persisted)?;
     suite.run::<PackReplay<PreparedPlan>>(&persisted)?;

@@ -5,7 +5,6 @@ use super::super::super::types::PackDecodeFault;
 use super::super::pack_wire::types::{
     WireDepth, WireI64, WireReader, WireStr, WireTag, WireU8, WireU16, WireU32, WireU64, WireWriter,
 };
-use super::interface::PackRelations;
 use ryo_operators::{
     AliasName, Comparator, ConstantEntry, ConstantEntryKey, ExistsMark, ExpressionColumn,
     ExpressionPair, FillMessage, FractionNumber, Function, FunctionCall, InvalidPatternFault,
@@ -13,11 +12,30 @@ use ryo_operators::{
     PlanNumber, RegexReason, RenderContext, RenderReason, RenderRefusal, RowComparison,
     SourceAlias, StepNumber, UnsupportedRenderFault, WholeNumber, WithheldInput,
 };
-use ryo_relations::Relation;
+use ryo_relations::{Catalog, Relation};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::Presence;
 
 use super::super::pack_wire::service::PackWire;
+
+/// Relation numbering shared by cache keys and persisted programs.
+/// Each ordinal must fit in the pack format's 16-bit field and resolve back to its relation.
+pub(in crate::outbound::load) trait PackRelations {
+    /// Return the stable wire ordinal of this catalog relation.
+    fn ordinal(&self, relation: Relation) -> Count;
+    /// Resolve an ordinal or reject a value outside this catalog.
+    fn relation_at(&self, ordinal: Count) -> Option<Relation>;
+}
+
+impl<C: Catalog> PackRelations for C {
+    fn ordinal(&self, relation: Relation) -> Count {
+        self.number_of(relation)
+    }
+
+    fn relation_at(&self, ordinal: Count) -> Option<Relation> {
+        self.all().get(usize::from(ordinal)).copied()
+    }
+}
 
 /// Binary wire codec for primitive operator, table, and relation types.
 pub(in crate::outbound::load) trait OperatorCodec: Send + Sync {

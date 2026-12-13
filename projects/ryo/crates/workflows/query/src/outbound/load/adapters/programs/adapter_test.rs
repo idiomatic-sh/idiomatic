@@ -3,11 +3,11 @@
 
 use super::adapter::LoadProgramsAdapter;
 use super::concepts::frame_codec::service::{FrameCodec, FrameCodecService};
-use super::concepts::operator_codec::interface::PackRelations;
+use super::concepts::operator_codec::service::PackRelations;
 use super::concepts::pack_key::service::PackKey;
 use super::concepts::pack_key::service::PackKeyService;
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::concepts::program_codec::interface::ProgramCodec;
+use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
 use super::types::{EncodedPack, PackFrameFault};
 use super::types::{PackDecodeFault, PackGroupKey};
@@ -541,9 +541,10 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
             build: PackBuild::Explicit(build),
         }),
         AlternateKeys(PackKeyService::new(CatalogService, recorder.clone())),
-        MarkedFrame(FrameCodecService::new(MarkedPayload(
-            PackFormat::new(CatalogService, recorder.clone()).program_codec(),
-        ))),
+        MarkedFrame(FrameCodecService::new(
+            MarkedPayload(PackFormat::new(CatalogService, recorder.clone()).program_codec()),
+            recorder.clone(),
+        )),
         recorder.clone(),
     );
     assert_eq!(adapter.load(LoadGroups { groups: &groups }).len(), 1);
@@ -635,7 +636,8 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
     let first = adapter.load(LoadGroups { groups: &[group] });
     let bytes = read(pack_file_path(&directory, key)).expect("key uses selected catalog");
     assert!(!pack_file_path(&directory, canonical).exists());
-    let ordinary = FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec());
+    let ordinary =
+        FrameCodecService::new(PackFormat::new(CatalogService, Off).program_codec(), Off);
     assert!(matches!(
         ordinary.decode_pack(EncodedPack(bytes), build, key),
         Err(PackFrameFault::InvalidDomain)

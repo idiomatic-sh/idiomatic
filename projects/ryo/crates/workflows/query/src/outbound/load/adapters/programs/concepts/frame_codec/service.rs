@@ -1,7 +1,7 @@
 //! Bound program payload codec and checksummed frame conversion.
 use super::super::super::schemas::{checked_payload, frame_payload};
 use super::super::super::types::{EncodedPack, PackDecodeFault, PackFrameFault, PackGroupKey};
-use super::super::program_codec::interface::ProgramCodec;
+use super::super::program_codec::service::ProgramCodec;
 use crate::outbound::load::types::PackBuildIdentity;
 use ryo_programs::{Programs, restore_programs};
 
@@ -41,20 +41,27 @@ pub(in crate::outbound::load) trait FrameCodec: Send + Sync {
 
 /// The checksummed postcard envelope around the selected binary payload format.
 #[derive(Debug)]
-pub(in crate::outbound::load) struct FrameCodecService<P> {
+pub(in crate::outbound::load) struct FrameCodecService<P, I> {
     /// Payload format for both cache hits and misses.
     payload: P,
+    /// Recorder shared with the payload codec and load adapter.
+    instruments: I,
 }
 
-impl<P: ProgramCodec> FrameCodecService<P> {
+impl<P: ProgramCodec<Instruments = I>, I: instrumentation::Instruments> FrameCodecService<P, I> {
     /// Bind the payload format once for the cache lifetime.
-    pub(in crate::outbound::load) const fn new(payload: P) -> Self {
-        Self { payload }
+    pub(in crate::outbound::load) const fn new(payload: P, instruments: I) -> Self {
+        Self {
+            payload,
+            instruments,
+        }
     }
 }
 
-impl<P: ProgramCodec> FrameCodec for FrameCodecService<P> {
-    type Instruments = P::Instruments;
+impl<P: ProgramCodec<Instruments = I>, I: instrumentation::Instruments> FrameCodec
+    for FrameCodecService<P, I>
+{
+    type Instruments = I;
 
     fn encode_pack(
         &self,
@@ -62,24 +69,35 @@ impl<P: ProgramCodec> FrameCodec for FrameCodecService<P> {
         group_key: PackGroupKey,
         programs: &Programs,
     ) -> Result<EncodedPack, PackFrameFault> {
-        let encoded_payload = self
-            .payload
-            .encode_programs_payload(programs)
-            .map_err(|_err| PackFrameFault::InvalidDomain)?;
-        frame_payload(build, group_key, encoded_payload)
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::encode_pack)).into(),
+            || {
+                let encoded_payload = self
+                    .payload
+                    .encode_programs_payload(programs)
+                    .map_err(|_err| PackFrameFault::InvalidDomain)?;
+                frame_payload(build, group_key, encoded_payload)
+            },
+        )
     }
+
     fn decode_pack(
         &self,
         frame: EncodedPack,
         expected_build: &PackBuildIdentity,
         expected_key: PackGroupKey,
     ) -> Result<Programs, PackFrameFault> {
-        let payload = checked_payload(frame.0.as_slice(), expected_build, expected_key)?;
-        let snapshot = self
-            .payload
-            .decode_programs_payload(payload)
-            .map_err(map_decode_fault)?;
-        drop(frame);
-        restore_programs(snapshot).map_err(|_err| PackFrameFault::InvalidDomain)
+        self.instruments.measure_result(
+            concat!(module_path!(), stringify!(::decode_pack)).into(),
+            || {
+                let payload = checked_payload(frame.0.as_slice(), expected_build, expected_key)?;
+                let snapshot = self
+                    .payload
+                    .decode_programs_payload(payload)
+                    .map_err(map_decode_fault)?;
+                drop(frame);
+                restore_programs(snapshot).map_err(|_err| PackFrameFault::InvalidDomain)
+            },
+        )
     }
 }
