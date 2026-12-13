@@ -12,6 +12,7 @@ use crate::scan::constants::{
 };
 use crate::scan::errors::FileRefusal;
 use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
 use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};

@@ -6,6 +6,7 @@ use super::types::{
     BindingClausePlan, ClauseSpelling, ClauseTable, CutStatus, EarlyRetireEligibility, RawClause,
     UnsatisfiableFlag,
 };
+use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
 use crate::screen::concepts::compile::types::WitnessProgram;
 use crate::screen::concepts::exact::service::ExactService;
 use crate::screen::interface::ScreenFile;

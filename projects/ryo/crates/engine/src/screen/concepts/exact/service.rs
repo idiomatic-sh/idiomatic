@@ -9,6 +9,7 @@ use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
     FactKeyColumn, LocationColumn, Proof, RowDerivation, SourceColumnInfo, TreeDepth,
 };
+use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::clauses::service::{is_wildcard_free, language_offers};
 use crate::screen::concepts::clauses::types::{

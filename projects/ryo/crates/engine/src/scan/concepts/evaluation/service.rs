@@ -40,6 +40,7 @@ use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes,
     ScanFile, ScanPoint,
 };
+use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup as _;
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};

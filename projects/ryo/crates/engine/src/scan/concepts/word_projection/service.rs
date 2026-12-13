@@ -9,6 +9,8 @@ use crate::scan::concepts::screening_pass::types::{
 };
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::types::ScanFile;
+use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
+use crate::screen::concepts::word_demand::interface::WordDemand as _;
 use crate::screen::types::{
     Completeness, NonAsciiBareWord, ParseRecovery, ProjectionCoverage, Verdict,
 };

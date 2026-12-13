@@ -15,6 +15,9 @@ use crate::screen_fixture::{
     screen_language, screen_service,
 };
 use crate::store_recorder::Crossings;
+use crate::subject::ProvedNodes as _;
+use crate::subject::ScreenPlan as _;
+use crate::subject::ScreenResults as _;
 use crate::subject::{
     LocationColumn, Occupancy, ParseRecovery, Presence, Screen as _, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
