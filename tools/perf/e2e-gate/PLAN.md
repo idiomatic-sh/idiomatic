@@ -381,3 +381,14 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Remote failure | [Run on c31e2b32f](https://github.com/idiomatic-sh/idiomatic/actions/runs/49090570283/job/151005974670) reported 214 timing gate failures and the existing architecture backlog. Local reproduction identified 204 lost plan comparisons. The visible log also shows four CPU and wall time regressions in the TypeScript npm manifest reader. The truncated output leaves six reports unidentified. |
 | Fixture correction | At `70e4973cb`, each decoding replay has its own two inputs and expected rows. All four original lowering directories are byte-identical to #799. The gate's capture matching recovered 204 of 204 operation and corpus pairs across 621 timing scopes, up from zero on the first revision. These counts establish comparability only. No timing limit changed. |
 | Local recheck | Strict plan Clippy, 124 unit tests, one contract test, 228 captures with wrong-answer controls and Opus review passed. The corrected head needs a fresh remote run. The TypeScript alerts remain open. |
+
+### Provider source readers · 2026-12-13
+
+| Evidence | Result |
+|---|---|
+| Parent | [#800](https://github.com/idiomatic-sh/idiomatic/pull/800) at `f3c4aa205`. Its [manual Ryo run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49095381202) is separate from the original failed PR timing check. |
+| Dependency direction | CSS, Go, HTML, JSON, Markdown, TOML and TypeScript roots choose the primary source reader once. TypeScript also selects the existing unmeasured reader for later flow work. Each provider uses its existing walk and project builders for linking and registration. |
+| Tests | Direct substitutions distinguish measured and plain readers. Linked walks check prefix counts and declined paths. The shared reader covers empty, multibyte and invalid input, counts input bytes and borrows the existing valid prefix. |
+| Architecture | At `64bf4dcbd`, Tastemaker removed eight construction findings relative to #800 and introduced none. The full scan still has 4,739 findings. |
+| Local verification | Formatting, strict all-target workspace Clippy, 2,485 library tests, 26 compile cases, 17 language contracts, the numbered, points and routes checks for all seven providers and 1,777 replay captures with wrong-answer controls passed. Claude Opus passed the cumulative provider diff. |
+| Outstanding | Remote CI on this head, the architecture backlog, the previous TypeScript npm timing alerts and six unidentified failure reports from #800 remain open. The integration checkpoint has a separate migration count. No performance claim is made. |
