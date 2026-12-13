@@ -5,10 +5,10 @@ use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::interface::FactNotes as _;
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::FileView as _;
+use crate::domain::file_view::interface::{FileView as _, OpenFile};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{
-    FlowFacts, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
+    FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
 };
 use crate::domain::syntax::types::{Dialect, Stretch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
@@ -518,6 +518,21 @@ impl FileVisit for FillListVisit<'_> {
     }
 }
 
+/// Check that every lazy relation shares the opener supplied at link time.
+struct CountingOpener<V> {
+    /// Delegates finalization to the real opener.
+    inner: V,
+    /// Count file openings independently of the syntax passes.
+    calls: AtomicUsize,
+}
+
+impl<V: OpenFile<QuietKit>> OpenFile<QuietKit> for CountingOpener<V> {
+    fn open<'f>(&self, writer: &'f mut FileTreeWriter<'_, QuietKit>) -> OpenedTree<'f, QuietKit> {
+        let _previous = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.open(writer)
+    }
+}
+
 /// Runs `walk()` on `source` with `CountingSyntax`, fills `relations`, and returns pass counts.
 fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, WalkError> {
     let syntax = CountingSyntax {
@@ -536,8 +551,13 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
-            views: FileViewService.opener(QuietKit),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
+            views: CountingOpener {
+                inner: FileViewService.opener(QuietKit),
+                calls: AtomicUsize::new(0),
+            },
+            model: crate::domain::model::service::ModelService,
+            connection: ryo_language::ConnectionService,
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {
@@ -571,6 +591,7 @@ fn probe_lazy_walk(source: &str, relations: &[Relation]) -> Result<Outcome, Walk
         &mut scratch,
         &mut visit,
     )?;
+    assert_eq!(walk.ports.views.calls.load(Ordering::Relaxed), 1);
     Ok(Outcome::LazyCounts {
         reads: walk.ports.syntax.reads.load(Ordering::Relaxed),
         semantics: walk.ports.syntax.semantics.load(Ordering::Relaxed),

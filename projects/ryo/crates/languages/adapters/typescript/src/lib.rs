@@ -200,6 +200,11 @@ fn build_walk<I>(
         impl EmbeddedReaders,
         impl outbound::notes::interface::NotesPort,
         I,
+        impl domain::language::interface::Language,
+        impl domain::file_view::interface::OpenFile<I>,
+        impl domain::fact_notes::interface::ExtractNote,
+        impl domain::model::interface::Model,
+        impl ryo_language::Connection,
     >,
 >
 where
@@ -209,6 +214,8 @@ where
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
+            model: domain::model::service::ModelService,
+            connection: ryo_language::ConnectionService,
             syntax: oxc_parser(
                 instruments.clone(),
                 domain::fields::service::FieldsService,

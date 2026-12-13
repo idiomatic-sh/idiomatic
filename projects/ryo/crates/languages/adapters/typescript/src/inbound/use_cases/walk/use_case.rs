@@ -2,14 +2,12 @@
 //! searches embedded markup adapters, drives the syntax port into the numbered `FileTreeWriter`, and lends the file to `FileVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::{FileView, OpenFile as _};
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::fact_notes::interface::ExtractNote;
+use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{PassState, TypeScriptWalk, TypeScriptWalkFile};
 use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS, UNKNOWN_REASONS};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
-use crate::domain::model::interface::Model as _;
+use crate::domain::language::interface::Language;
+use crate::domain::model::interface::Model;
 use crate::domain::model::service::ModelService;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
@@ -23,10 +21,10 @@ use crate::outbound::syntax::types::{SyntaxSource, WalkBuffers};
 use crate::types::TypescriptPoint;
 use ryo_language::walk::interface::{WalkScratch, WalkUseCase};
 use ryo_language::{
-    ByteSlice, Connection as _, ConnectionService, Count, CountName, Expansions, FileFacts,
-    FileRelation, FileTreeWriter, FileVisit, Instruments, MeasurementCount, OptionalCapability,
-    ParseConfigurationIdentity, PointName, ProjectUse, Recognition, Relation, SkippedDirectory,
-    SourcePath, SourceWords, UnknownName, WalkError, WalkRequest, count_from_le_bytes,
+    ByteSlice, Connection, Count, CountName, Expansions, FileFacts, FileRelation, FileTreeWriter,
+    FileVisit, Instruments, MeasurementCount, OptionalCapability, ParseConfigurationIdentity,
+    PointName, ProjectUse, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
+    UnknownName, WalkError, WalkRequest, count_from_le_bytes,
 };
 use strum::EnumCount as _;
 
@@ -69,32 +67,30 @@ pub(crate) fn markup_of(source: ByteSlice<'_>) -> Result<Markup<'_>, std::str::U
 
 /// Collaborators lent together when the visitor requests project notes.
 #[derive(Debug)]
-pub(crate) struct WalkNotes<N, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkNotes<N, F> {
     /// Extract file facts using the linked provider's instruments.
-    pub(crate) facts: <FactNotesService as FactNotes>::Extractor<I>,
+    pub(crate) facts: F,
     /// Encode the extracted facts.
     pub(crate) codec: N,
 }
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, C> {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
     /// Opens the shared tree for all lazy relation views.
-    pub(crate) views: <FileViewService as FileView>::Opener<I>,
+    pub(crate) views: V,
+    /// Prepares the per-file indexes before the visitor receives the file.
+    pub(crate) model: M,
+    /// Lends a fact source over the prepared views.
+    pub(crate) connection: C,
     /// The parser that reads TypeScript text into the tree.
     pub(crate) syntax: S,
     /// The adapters that find TypeScript blocks in files of other formats, such as `.vue` and `.svelte`.
     pub(crate) embedded: E,
     /// The per-file note collaborators, composed once at link time.
-    pub(crate) notes: WalkNotes<N, I>,
+    pub(crate) notes: WalkNotes<N, F>,
     /// Measuring kit injected at link time.
     pub(crate) instruments: I,
 }
@@ -177,11 +173,16 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I>>
+impl<S, E, N, I, L, V, F, M, C> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, C>>
 where
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
     N: NotesPort + 'static,
+    L: Language + Send + Sync + 'static,
+    V: OpenFile<I> + Send + Sync + 'static,
+    F: ExtractNote + Send + Sync + 'static,
+    M: Model + Send + Sync + 'static,
+    C: Connection + Send + Sync + 'static,
     I: Instruments,
 {
     type Scratch = TypeScriptScratch<S::Scratch>;
@@ -375,7 +376,7 @@ where
                 value: elements.into(),
             }],
         );
-        ModelService.clear(&mut scratch.model);
+        self.ports.model.clear(&mut scratch.model);
         {
             let mut file = TypeScriptWalkFile {
                 table,
@@ -396,8 +397,10 @@ where
                 syntax: &self.ports.syntax,
                 notes: &self.ports.notes,
             };
-            let mut source =
-                ConnectionService.file_source::<Self, I>(&mut file, &self.ports.instruments);
+            let mut source = self
+                .ports
+                .connection
+                .file_source::<Self, I>(&mut file, &self.ports.instruments);
             visit.visit(FileFacts {
                 tree: table,
                 source: request.source,
