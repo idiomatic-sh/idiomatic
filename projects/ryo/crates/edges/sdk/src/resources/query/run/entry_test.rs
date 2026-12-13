@@ -632,22 +632,8 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
     let dir = tempfile::tempdir().expect("tempdir");
     fs::write(dir.path().join("one.mini"), "fn_one").expect("write sample");
     let kit = RecordingKit::default();
-    let mut languages = LanguageRegistrations::default();
-    let _ordinal = languages
-        .register_walk(
-            LanguageName::from(String::from("mini")),
-            LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(
-                MiniWalk { kit: kit.clone() },
-                ryo_language::DictionaryFactory::new(kit.clone()),
-                kit.clone(),
-            )
-            .expect("valid walk"),
-            MiniProjectEngine,
-        )
-        .expect("unique registration");
     let linter = Linter::instrumented(
-        languages,
+        mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
         crate::resources::query::cache::entry::off(),
         kit.clone(),
@@ -1426,8 +1412,11 @@ impl ProjectEngine for MiniProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
-/// Registers the disk fixture with the runner's measurement kit.
-fn mini_languages<K: Instruments>(kit: K) -> LanguageRegistrations<K> {
+/// Registers the disk fixture with the caller's measurement kit.
+fn mini_languages<K>(kit: K) -> LanguageRegistrations<K>
+where
+    K: Instruments,
+{
     let mut languages = LanguageRegistrations::<K>::default();
     let _ordinal = languages
         .register_walk(
