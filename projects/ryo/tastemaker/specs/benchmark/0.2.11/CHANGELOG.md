@@ -1,3 +1,7 @@
+# benchmark 0.2.11
+
+Bind the provider reader and sink before timing. Reuse the selected kit and scratch for generated and corpus reads.
+
 # benchmark 0.2.10
 
 - Point to `idiomatic.ryo/benchmark-linter@0.3.0` and drop the legacy Rust `adapter@0.4.0` placement on data-only linter packs.

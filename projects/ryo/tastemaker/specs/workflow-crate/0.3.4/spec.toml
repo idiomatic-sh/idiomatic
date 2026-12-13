@@ -1,4 +1,4 @@
-description = "Composite spec for a Ryo hexagonal workflow crate (`query`, `validate`): combines zero-mirror `rust-crate`, structural `nu-hex@0.6.4`, `hex-replays`, and `service-takes-instruments`."
+description = "Composite spec for a Ryo hexagonal workflow crate (`query`, `validate`): combines zero-mirror `rust-crate`, structural `nu-hex`, `hex-replays`, and `service-takes-instruments`."
 why = "Every workflow crate in Ryo shares the same four architectural layers (crate manifest/layout, nu-hex hexagonal boundary, component replay coverage, and instrument injection on use cases). Composing them once lets `projects/ryo/tastemaker.toml` declare workflow crates in one line."
 specs = [
   { spec = "idiomatic.ryo/injected-components@0.1.3", include = ["."], description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
@@ -93,16 +93,20 @@ mod service_test;
 files.'flow/src/application/count/interface.rs' = 'pub trait CountServicePort { fn count(&self, value: &str) -> usize; }'
 files.'flow/src/application/count/service.rs' = '''
 use super::interface::CountServicePort;
+use instrumentation::Instruments;
 pub struct CountService<I>(I);
 impl<I: Instruments> CountService<I> {
     pub fn new(kit: I) -> Self { Self(kit) }
 }
 impl<I: Instruments> CountServicePort for CountService<I> {
-    fn count(&self, value: &str) -> usize { value.len() }
+    fn count(&self, value: &str) -> usize {
+        self.0.measure("count".into(), || value.len())
+    }
 }
 '''
 files.'flow/src/application/count/service_test.rs' = '''
 use super::{interface::CountServicePort, service::CountService};
+use instrumentation::Off;
 #[test]
 fn counts_bytes() { assert_eq!(CountService::new(Off).count("ab"), 2); }
 '''
@@ -119,6 +123,7 @@ files.'flow/src/inbound/use_cases/read/interface.rs' = 'pub trait ReadUseCase { 
 files.'flow/src/inbound/use_cases/read/use_case.rs' = '''
 use super::interface::ReadUseCase;
 use crate::application::count::interface::CountServicePort;
+use instrumentation::Instruments;
 pub trait ReadEnv: Send + Sync {
     type Count: crate::application::count::interface::CountServicePort;
     type Instruments: Instruments;
@@ -131,29 +136,39 @@ impl<E: ReadEnv> ReadUseCaseImpl<E> {
     pub fn new(count: E::Count, kit: E::Instruments) -> Self { Self { count, kit } }
 }
 impl<E: ReadEnv> ReadUseCase for ReadUseCaseImpl<E> {
-    fn read(&self, input: &str) -> usize { self.count.count(input) }
+    fn read(&self, input: &str) -> usize {
+        self.kit.measure("read".into(), || self.count.count(input))
+    }
 }
 '''
 files.'flow/src/inbound/use_cases/read/service.rs' = '''
 use crate::application::count::interface::CountServicePort;
+use instrumentation::Instruments;
 pub struct TrimService<I>(I);
 impl<I: Instruments> TrimService<I> {
     pub fn new(kit: I) -> Self { Self(kit) }
 }
 impl<I: Instruments> CountServicePort for TrimService<I> {
-    fn count(&self, value: &str) -> usize { trimmed(value).len() }
+    fn count(&self, value: &str) -> usize {
+        self.0.measure("trim".into(), || trimmed(value).len())
+    }
 }
 fn trimmed(value: &str) -> &str { value.trim() }
 '''
 files.'flow/src/inbound/use_cases/read/use_case_test.rs' = '''
 use super::{interface::ReadUseCase, service::TrimService, use_case::{ReadEnv, ReadUseCaseImpl}};
+use instrumentation::Off;
 struct TestEnv;
 impl ReadEnv for TestEnv {
     type Count = TrimService<Off>;
     type Instruments = Off;
 }
 #[test]
-fn reads_trimmed() { assert_eq!(ReadUseCaseImpl::<TestEnv>::new(TrimService::new(Off), Off).read(" ok "), 2); }
+fn reads_trimmed() {
+    let kit = Off;
+    let reader = ReadUseCaseImpl::<TestEnv>::new(TrimService::new(kit), kit);
+    assert_eq!(reader.read(" ok "), 2);
+}
 '''
 # Synthetic placement examples. Each replay exercises one concrete owner.
 files.'flow/benches/inbound/use_cases/read.rs' = '''
@@ -441,7 +456,8 @@ impl ReadEnv for AcceptanceEnv {
 
 #[cucumber::then("the trimmed length is two")]
 fn reads(world: &mut Behavior) {
-    let reader = ReadUseCaseImpl::<AcceptanceEnv>::new(TrimService::new(Off), Off);
+    let kit = Off;
+    let reader = ReadUseCaseImpl::<AcceptanceEnv>::new(TrimService::new(kit), kit);
     assert_eq!(reader.read(" ok "), 2);
 }
 '''

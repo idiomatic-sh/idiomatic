@@ -24,14 +24,21 @@ then.findings = [
 id = "owned"
 scenario = "The service receives its kit once and keeps helpers private."
 given.files.'src/inbound/readers/operation/service.rs' = '''
+use super::interface::ReadServicePort;
+use instrumentation::Instruments;
 pub struct ReadService<I>(I);
 impl<I: Instruments> ReadService<I> {
     pub fn new(kit: I) -> Self { Self(kit) }
 }
 impl<I: Instruments> ReadServicePort for ReadService<I> {
-    fn read(&self) -> usize { compute() }
+    fn read(&self, input: &str) -> usize {
+        self.0.measure("read".into(), || compute(input))
+    }
 }
-fn compute() -> usize { 3 }
+fn compute(input: &str) -> usize { input.trim().len() }
+'''
+given.files.'src/inbound/readers/operation/interface.rs' = '''
+pub trait ReadServicePort { fn read(&self, input: &str) -> usize; }
 '''
 
 [[scenarios]]
