@@ -30,4 +30,6 @@ Keep the product manifest an architectural map. Discover implementations from th
 
 Run the [scaffold workflow](../enforce-with-tools/SKILL.md#start-from-tastemaker) before writing code. Use `tm list specs` and `tm explain spec/<name>` to find a new placement. Generate the structure and fill in the behavior. Fix a missing pattern in the shared assets before applying it across instances.
 
+Record TM bugs and improvement ideas in the [shared feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md). Fix confirmed defects as they surface.
+
 Follow [interface ownership](../interface-ownership/SKILL.md) for dependencies and composition, [testing contracts](../testing-contracts/SKILL.md) for proof and [Asymptote](../asymptote/SKILL.md) for verification.

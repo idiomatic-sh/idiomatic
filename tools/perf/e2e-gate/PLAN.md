@@ -2,6 +2,8 @@
 
 The stack stays open. Open one ready PR per issue and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Use a new PR for a separate issue. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
 
+Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
+
 ## Enforcement checkpoint
 
 ### Gates for the migration and profiling
@@ -10,7 +12,7 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 |---|---|---|
 | Published | [#821](https://github.com/idiomatic-sh/idiomatic/pull/821) verifies concrete collection subjects. The preceding PRs cover scaffolds, outbound tests, worker recordings, regression checks and replay evidence. | Track each head in remote CI. Keep the stack open. |
 | Shared behavior | 20 native service scenarios and 25 inbound scenarios. Six service tests and three external callers passed on Rust 1.98 with warnings denied. Four tests passed in the isolated local and externally owned inbound examples. TM validated all 374 Ryo definitions, 314 root definitions and 341 definitions in each sibling. | Prove migrated implementations with real tests and substitutions. The service rule becomes applicable as each service adopts its ServicePort. Existing sources have no such service impls. |
-| Inventory | TM 0.1.4 found 12,826 findings and 98 suppressions on the integrated rules before the final direct-constructor negative control. Five existing service-test findings changed owner. Three missing inbound proofs, three unit template findings and one missing contract module account for the net seven. | Repeat with the hosted release and record final counts before production edits. A definition passing validation does not establish compliance of any crate. |
+| Inventory | TM 0.1.4 found 12,826 findings and 98 suppressions on the integrated rules including the final direct-constructor negative control on [#822](https://github.com/idiomatic-sh/idiomatic/pull/822). Five existing service-test findings changed owner. Three missing inbound proofs, three unit template findings and one missing contract module account for the net seven. | Repeat with the hosted release and record final counts before production edits. A definition passing validation does not establish compliance of any crate. |
 | Local and global profiles | [Acceptance checks](specs/README.md#local-and-whole-program-evidence) distinguish local replay clocks, worker measurements and process-level totals. | Verify the same recorder reaches each production boundary. Reconcile coverage, memory, nested clocks, unassigned work and observer overhead. Require equivalent answers with profiling off. |
 
 Start production migration after the asset checks and inventory are verified. Preserve individual replays throughout migration. Clear the production TM and public-boundary gates before profiling the full matrix. Require working local and global measurements before Agy's #194, #195 and #196.

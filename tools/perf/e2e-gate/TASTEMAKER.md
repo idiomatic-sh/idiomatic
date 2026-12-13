@@ -1,0 +1,59 @@
+# Tastemaker feedback
+
+Keep one entry per problem across projects. [Ryo's plan](PLAN.md) tracks the migration itself.
+
+When a run exposes a problem, search here first. Update the matching entry in the same PR with the version, smallest example, impact and check that would prove success. Link the fix and record what actually ran. Skip uneventful runs.
+
+## Bugs to fix immediately
+
+Reproduce a broken guarantee and add a regression where the fault lives. Fix TM defects in TM and faulty project assets in their owning project. For a CLI fix, rerun the example on the published binary before marking it verified. For an asset fix, check a fresh scaffold and show that breaking it again fails.
+
+| Problem | Reproduction and impact | Fix and verification |
+|---|---|---|
+| Two templates write one path | On TM 0.1.4, compose two active templates for the same new file. Reversing declarations could change the generated interface silently. | [TM fix merged](https://github.com/idiomatic-sh/idiomatic/pull/809). Local checks rejected both writers before any write. Verify normal and dry runs against the [hosted 0.1.6 release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49175588073). |
+| Missing shared tests in a generated provider | On [the old Ryo templates](https://github.com/idiomatic-sh/idiomatic/pull/819), scaffold a language as below. TM 0.1.4 correctly reported missing shared checks for the syntax adapter and fake. | [Ryo template fix](https://github.com/idiomatic-sh/idiomatic/pull/820) verified locally. Both findings disappeared. Deleting the calls restored exactly two findings. Four filled-example tests passed. |
+| Generated adapter test violates its runner contract | On the same provider, the generated `passes_contract` function calls the shared checker outside the required case runner. TM 0.1.4 reports `idiomatic.arch/test-shape`. | Open in the Ryo template. Require both the runner and the shared check. Removing either must fail. |
+
+## Improvements after Ryo
+
+These are workflow improvements. Keep the current checks in place while they wait.
+
+| Priority | Evidence and cost | Acceptance check |
+|---|---|---|
+| 1. Check generated trees during validation | The provider definitions passed validation. A separate fresh scaffold exposed the two missing calls above. | A native validation scenario renders the composed tree and checks its findings. It fails on either missing call, names its source template and distinguishes explicitly expected blanks. Normal checks still reject unfinished slots. |
+| 2. Explain changes between scans | Comparing [the baseline](https://github.com/idiomatic-sh/idiomatic/pull/819) with [the shared checks](https://github.com/idiomatic-sh/idiomatic/pull/822) required a separate script and inspection of paths. A changed rule can look like a fix. | Group by spec instance and path. Show 12 additions and 5 removals, identify five possible changes of rule ownership for review and preserve the net increase from 12,819 to 12,826. Keep suppressions separate. |
+| 3. Export the obligations for each discovered instance | [Collection verification](https://github.com/idiomatic-sh/idiomatic/pull/821) had to connect 78 items to the concrete types their tests exercised. A test could otherwise exercise a substitute. | An external verifier can join the discovered spec, role, source path and expected subject to compiled or replay evidence. Adding a sibling extends the list automatically. The verifier rejects a missing or substituted subject. TM stays language independent. |
+
+### Reproduce the provider case
+
+From the repository root, run once at `eddbb2bd3` and again at `a84d73fb0` with TM 0.1.4. Each run creates an isolated workspace.
+
+```sh
+(
+set -e
+repo=$(git rev-parse --show-toplevel)
+work=$(mktemp -d)
+git init -q "$work"
+cd "$work"
+# TM discovers sibling locks by walking the repository.
+mkdir -p siblings/root
+cp "$repo/tastemaker.lock" siblings/root/
+for product in asymptote ryo tastemaker
+do
+  mkdir -p "siblings/$product"
+  cp "$repo/projects/$product/tastemaker.lock" "siblings/$product/"
+done
+cat > tastemaker.toml <<TOML
+workspace = { name = "proof", dependencies = [
+  { package = "idiomatic.arch", path = "$repo/tastemaker" },
+  { package = "idiomatic.ryo", path = "$repo/projects/ryo/tastemaker" },
+] }
+specs = [{ spec = "idiomatic.ryo/language-crate", include = ["providers/{lang}"] }]
+TOML
+tm update
+tm scaffold language-crate --at providers/grove --set library=willow --set relation=paths
+tm check
+)
+```
+
+Both checks exit 1. The `idiomatic.arch/port-contract-test` findings drop from two to zero. The total goes from 319 to 320. Eight new required blanks and one test shape finding replace two port findings, one adapter finding and five template findings. The [filled example](specs/language.md#shared-syntax-behavior) covers the Rust checks.

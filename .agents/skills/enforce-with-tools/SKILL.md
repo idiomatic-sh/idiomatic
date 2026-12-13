@@ -11,6 +11,7 @@ description: Write or revise Tastemaker specs, templates and rules. Automate mis
 2. Run `tm scaffold <entry> --at <directory>` with the needed `--set name=value` arguments. Scaffold optional children explicitly. For existing files, render in a disposable workspace and compare. Fill in behavior, tests and composition-root wiring. Keep generated structure intact.
 3. Run `tm check`, compile and test the filled instance. Use the same Asymptote checks locally and in CI.
 4. If a pattern is missing, [fix and prove the assets](#writing-tastemaker-specs-templates-and-rules) and inventory violations before migrating instances.
+5. When TM exposes a bug or repeated friction, update the [Tastemaker feedback log](../../../tools/perf/e2e-gate/TASTEMAKER.md) in the same PR. Reuse the entry and include a reproduction, impact and verification. Fix confirmed bugs at their source immediately. Queue ergonomics for after Ryo.
 
 ## Writing Tastemaker specs, templates and rules
 
