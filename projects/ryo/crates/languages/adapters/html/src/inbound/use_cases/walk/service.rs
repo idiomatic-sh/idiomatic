@@ -16,9 +16,9 @@ use crate::domain::syntax::types::Field;
 use strum::{EnumCount as _, IntoEnumIterator as _};
 
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation,
-    RelationsItem, Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    FixedNames, KindBits, NameText, NoSyntaxRenderer, Relation, RelationsItem, Rows,
+    SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
 };
 
 use ryo_language::require_fill_rows;
@@ -28,7 +28,7 @@ use ryo_language::require_fill_rows;
 pub(crate) struct HtmlVocabularyService<I, G> {
     /// Measures assembly of all provider names.
     instruments: I,
-    /// Classifies elements and provides the names of grammar kinds.
+    /// Provides field codes, spellings and the generated kind vocabulary.
     syntax: G,
 }
 
@@ -48,30 +48,19 @@ impl<I: ryo_language::Instruments, G: Syntax> WalkNames for HtmlVocabularyServic
         &self.syntax
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::vocabulary)).into(),
-            || {
-                // Declaration order is independent of the codes assigned by the selected grammar.
-                let mut names = [None; Field::COUNT];
-                for field in Field::iter() {
-                    let index = usize::from(u16::from(self.syntax.field_bits(field)));
-                    if let Some(slot) = names.get_mut(index) {
-                        *slot = Some(self.syntax.field_name(field));
-                    }
-                }
-                let fields = FieldNames(names.into_iter().flatten().collect());
-                assert_eq!(
-                    fields.0.len(),
-                    Field::COUNT,
-                    "field codes must be dense and unique"
-                );
-                WalkVocabulary {
-                    kinds: self.syntax.names(),
-                    fields,
-                    fixed: FixedNames(Vec::<NameText<'static>>::new()),
-                }
-            },
-        )
+        let mark = self
+            .instruments
+            .enter(concat!(module_path!(), stringify!(::vocabulary)).into());
+        let slots = Field::iter()
+            .map(|field| (self.syntax.field_bits(field), self.syntax.field_name(field)))
+            .collect::<ryo_language::FieldSlots<{ Field::COUNT }>>();
+        let kinds = self.syntax.names();
+        self.instruments.leave(mark, &[]);
+        WalkVocabulary {
+            kinds,
+            fields: slots.into_names(),
+            fixed: FixedNames(Vec::<NameText<'static>>::new()),
+        }
     }
 }
 

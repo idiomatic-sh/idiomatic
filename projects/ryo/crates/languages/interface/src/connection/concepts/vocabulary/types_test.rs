@@ -1,8 +1,8 @@
 //! Unit tests for vocabulary value types and literal constructors.
 
 use super::types::{
-    DeclaredColumn, LanguageBuild, LinkedName, ParseConfigurationIdentity, SegmentSeparator,
-    SkippedDirectory, Spelling, WordForm,
+    DeclaredColumn, FieldNames, FieldSlots, LanguageBuild, LinkedName, ParseConfigurationIdentity,
+    SegmentSeparator, SkippedDirectory, Spelling, WordForm,
 };
 
 #[test]
@@ -82,4 +82,41 @@ fn skipped_directory_literal_rejects_invalid_utf8() {
 #[should_panic(expected = "ParseConfigurationIdentity::literal requires valid UTF-8 bytes")]
 fn parse_configuration_identity_literal_rejects_invalid_utf8() {
     let _invalid = ParseConfigurationIdentity::literal(&[0xff_u8]);
+}
+
+fn names(entries: [(u16, &'static str); 2]) -> FieldNames {
+    entries
+        .into_iter()
+        .map(|(code, name)| {
+            (
+                ryo_tree::FieldCode::from(code),
+                ryo_table::NameText::from(name),
+            )
+        })
+        .collect::<FieldSlots<2>>()
+        .into_names()
+}
+
+#[test]
+fn field_codes_define_vocabulary_order() {
+    let fields = names([(1, "child"), (0, "none")]);
+    assert_eq!(
+        fields.0,
+        [
+            ryo_table::NameText::from("none"),
+            ryo_table::NameText::from("child")
+        ]
+    );
+}
+
+#[test]
+#[should_panic(expected = "field codes must be dense and unique")]
+fn duplicate_field_code_cannot_overwrite_a_name() {
+    drop(names([(0, "none"), (0, "child")]));
+}
+
+#[test]
+#[should_panic(expected = "field codes must be dense and unique")]
+fn out_of_range_field_code_cannot_shift_names() {
+    drop(names([(0, "none"), (2, "child")]));
 }

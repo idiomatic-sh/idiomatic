@@ -16,9 +16,9 @@ use crate::domain::syntax::interface::{Syntax, WalkNames};
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Field, Kind};
 use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
-    FillCompleteness, Fillers, FixedNames, KindBits, NoSyntaxRenderer, Relation, RelationsItem,
-    Rows, SyntaxCompleteness, TextCarriage, TreeText as _, WalkVocabulary,
+    AbsenceCause, Coverage, Demand, Dictionary, FileCompleteness, Fill, FillCompleteness, Fillers,
+    FixedNames, KindBits, NoSyntaxRenderer, Relation, RelationsItem, Rows, SyntaxCompleteness,
+    TextCarriage, TreeText as _, WalkVocabulary,
 };
 use strum::{EnumCount as _, IntoEnumIterator as _};
 
@@ -104,30 +104,24 @@ impl<I: ryo_language::Instruments, G: Syntax> MarkdownVocabularyService<I, G> {
 
 impl<I: ryo_language::Instruments, G: Syntax> WalkNames for MarkdownVocabularyService<I, G> {
     fn vocabulary(&self) -> WalkVocabulary {
-        self.instruments.measure(
-            concat!(module_path!(), stringify!(::vocabulary)).into(),
-            || {
-                // The enum defines membership. The selected writer defines numeric order.
-                let mut slots = [None; Field::COUNT];
-                for field in Field::iter() {
-                    let index = usize::from(u16::from(self.grammar.field_bits(field)));
-                    if let Some(slot) = slots.get_mut(index) {
-                        *slot = Some(self.grammar.field_name(field));
-                    }
-                }
-                let fields = FieldNames(slots.into_iter().flatten().collect());
-                assert_eq!(
-                    fields.0.len(),
-                    Field::COUNT,
-                    "field codes must be dense and unique"
-                );
-                WalkVocabulary {
-                    kinds: self.grammar.names(),
-                    fields,
-                    fixed: FixedNames(Vec::new()),
-                }
-            },
-        )
+        let mark = self
+            .instruments
+            .enter(concat!(module_path!(), stringify!(::vocabulary)).into());
+        let slots = Field::iter()
+            .map(|field| {
+                (
+                    self.grammar.field_bits(field),
+                    self.grammar.field_name(field),
+                )
+            })
+            .collect::<ryo_language::FieldSlots<{ Field::COUNT }>>();
+        let kinds = self.grammar.names();
+        self.instruments.leave(mark, &[]);
+        WalkVocabulary {
+            kinds,
+            fields: slots.into_names(),
+            fixed: FixedNames(Vec::new()),
+        }
     }
 }
 

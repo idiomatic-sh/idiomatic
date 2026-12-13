@@ -94,9 +94,9 @@ pub use connection::concepts::source_words::types::SourceWords;
 pub use connection::concepts::typed_reader::interface::{NumberedConsumer, TypedReader};
 pub use connection::concepts::typed_reader::types::NumberedFile;
 pub use connection::concepts::vocabulary::types::{
-    DeclaredColumn, FieldNames, LanguageBuild, LinkedName, LinkedNames, ParseConfigurationIdentity,
-    SegmentSeparator, SkippedDirectory, Spelling, UnknownReasons, WalkKinds, WalkVocabulary,
-    WordForm,
+    DeclaredColumn, FieldNames, FieldSlots, LanguageBuild, LinkedName, LinkedNames,
+    ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, Spelling, UnknownReasons,
+    WalkKinds, WalkVocabulary, WordForm,
 };
 pub use connection::constants::UNRENDERED_LANGUAGE_REASON;
 pub use connection::errors::{ProjectError, WalkError};

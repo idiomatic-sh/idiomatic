@@ -3,6 +3,7 @@
 use crate::author::types::FixedNames;
 use ryo_relations::{NameRef, UnknownName};
 use ryo_table::NameText;
+use ryo_tree::FieldCode;
 
 /// Which build of a language crate is linked (its package version).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -69,6 +70,59 @@ pub struct WalkKinds(pub Vec<NameText<'static>>);
 /// Names of every grammar field a language's file trees use, indexed by `FieldCode`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FieldNames(pub Vec<NameText<'static>>);
+
+/// Field spellings collected from a generated grammar, ordered by its tree writer.
+/// The const size is the number of distinct fields in the grammar.
+#[derive(Debug)]
+pub struct FieldSlots<const N: usize> {
+    /// Whether all entries used distinct in-range codes.
+    valid: bool,
+    /// Assigned spellings in file-tree order.
+    names: Vec<NameText<'static>>,
+}
+
+impl<const N: usize> FromIterator<(FieldCode, NameText<'static>)> for FieldSlots<N> {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = (FieldCode, NameText<'static>)>,
+    {
+        let mut slots = [None; N];
+        for (code, name) in iter {
+            let Some(slot) = slots.get_mut(usize::from(u16::from(code))) else {
+                return Self {
+                    valid: false,
+                    names: Vec::new(),
+                };
+            };
+            if slot.replace(name).is_some() {
+                return Self {
+                    valid: false,
+                    names: Vec::new(),
+                };
+            }
+        }
+        Self {
+            valid: true,
+            names: slots.into_iter().flatten().collect(),
+        }
+    }
+}
+
+impl<const N: usize> FieldSlots<N> {
+    /// Finish the private grammar contract after the provider closes its measurement.
+    ///
+    /// # Panics
+    ///
+    /// A compiled grammar must assign each field a distinct code in `0..N`.
+    #[must_use]
+    pub fn into_names(self) -> FieldNames {
+        assert!(
+            self.valid && self.names.len() == N,
+            "field codes must be dense and unique"
+        );
+        FieldNames(self.names)
+    }
+}
 
 /// Static names declared once for a language: kinds, fields, and fixed words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
