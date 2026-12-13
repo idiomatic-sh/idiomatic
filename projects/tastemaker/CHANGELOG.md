@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.4...idiomatic-sh-tastemaker-v0.1.5) - 2026-12-13
+
+### Bug fixes
+
+- *(tastemaker)* reject competing scaffold outputs before writing ([#809](https://github.com/idiomatic-sh/idiomatic/pull/809))
+- *(tastemaker)* address remaining M7 audit findings across reporting, analysis, templates, matcher, packages, scaffold, and ports ([#173](https://github.com/idiomatic-sh/idiomatic/pull/173))
+- *(tastemaker)* harden security boundaries and port contracts (H10, M1, M2) ([#170](https://github.com/idiomatic-sh/idiomatic/pull/170))
+
+### Refactoring
+
+- move public product workspaces under projects ([#97](https://github.com/idiomatic-sh/idiomatic/pull/97))
+
+### CI
+
+- overhaul PR gate with asymptote 0.2.0, hexagonal CI, and tm 0.1.4 compatibility ([#123](https://github.com/idiomatic-sh/idiomatic/pull/123))
+
 ## [0.1.4](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.3...idiomatic-sh-tastemaker-v0.1.4) - 2026-11-19
 
 ### Features
