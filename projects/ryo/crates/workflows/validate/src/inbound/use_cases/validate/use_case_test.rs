@@ -8,6 +8,7 @@ use super::service_test::{connection_declaring, file_col, file_rel, named_schema
 use super::types::{ValidateReport, ValidateRequest};
 use super::use_case::{ValidateEnv, ValidatePorts, ValidateUseCaseImpl};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::validation_languages::interface::ValidationLanguages;
 use crate::outbound::check::factory::ryoql as check_adapter;
 use crate::outbound::check::fixtures::fake::{
     CallLog, CallStep, CheckFake, NoopInstruments, RootAnswer, real_check_service,
@@ -988,6 +989,73 @@ fn validate_ports_env_and_debug() {
         .validate(plain_request(SAMPLE_ROOT))
         .expect("ValidatePorts environment validates sample query");
     assert!(u64::from(report.steps) > 0);
+}
+
+/// A fixture supplies the same declaration without a language connection.
+struct FixedDeclarations;
+
+impl ValidationLanguages for FixedDeclarations {
+    type Instruments = NoopInstruments;
+
+    fn kind_vocabularies(&self) -> KindVocabularies {
+        KindVocabularies(Vec::new())
+    }
+
+    fn declarations(
+        &self,
+        mut explicit: Vec<ryo_ryoql::NamedRelationSchema>,
+    ) -> Vec<ryo_ryoql::NamedRelationSchema> {
+        let schema = named_schema("inventory", &[("file", CellKind::File)]);
+        if !explicit.iter().any(|item| item.name == schema.name) {
+            explicit.push(schema);
+        }
+        explicit
+    }
+}
+
+#[test]
+fn validator_accepts_interchangeable_declaration_sources() {
+    fn exercise(
+        language: impl ValidationLanguages<Instruments = NoopInstruments>,
+    ) -> (ValidateReport, ValidateError) {
+        let validator = ValidateUseCaseImpl::<ValidatePorts<_, _, _, _>>::new(
+            check_adapter(real_check_service(), NoopInstruments),
+            judge_adapter(real_lower_service(), NoopInstruments),
+            language,
+            NoopInstruments,
+        );
+        let mut request = plain_request(
+            r#"let rows = select file from "inventory"; emit rows subject file key(file);"#,
+        );
+        let report = validator.validate(request.clone()).expect("linked column");
+        assert_eq!(
+            report.relations,
+            vec![RelationName::from("inventory".to_owned())]
+        );
+
+        // An explicit schema shadows the linked one, so the same query must now fail.
+        request.named.push(named_schema(
+            "inventory",
+            &[("replacement", CellKind::File)],
+        ));
+        let error = validator.validate(request).expect_err("shadowed column");
+        assert!(matches!(error, ValidateError::Refused { .. }));
+        (report, error)
+    }
+
+    static COLUMNS: LazyLock<[FileColumn; 1]> =
+        LazyLock::new(|| [file_col("file", CellKind::File)]);
+    static DECLARATIONS: LazyLock<[FileRelation; 1]> =
+        LazyLock::new(|| [file_rel("inventory", &*COLUMNS)]);
+    let linked = ValidationLanguagesService::new(
+        ScriptedLanguage::new(
+            KindVocabularies(Vec::new()),
+            vec![connection_declaring("demo", &*DECLARATIONS)],
+            None,
+        ),
+        NoopInstruments,
+    );
+    assert_eq!(exercise(linked), exercise(FixedDeclarations));
 }
 
 #[test]
