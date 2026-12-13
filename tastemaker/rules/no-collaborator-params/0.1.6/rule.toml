@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait through a direct or wrapped parameter, a generic bound or a where clause, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. When a direct parameter resolves to a data struct in its own module, via crate or via a sibling module, the name of an unrelated facade trait does not turn it into a collaborator. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. For bare and `self::` parameter names, require an unconditional data struct declaration directly in the same module as the function, trait or implementation. A matching import alone provides no such evidence. Nested functions in blocks remain checked. Resolve explicit `crate::` and sibling paths separately. A declaration gated by `cfg` or `cfg_attr` cannot prove which type a parameter receives. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -429,7 +429,9 @@ let param-ptypes-all = select l."fn" as "fn", l."file" as "file", l."span" as "s
 let param-direct-ptypes = antijoin(left=param-ptypes-all, right=anchored-ptypes, left-on=["ptype"], right-on=["ptype"]);
 let candidate-params = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", l."leaf_name" as "trait_name", l."ptype" as "ptype" from param-direct-ptypes as l join collaborators as r on l."leaf_name" = r."trait_name";
 let candidate-paths = select l."fn" as "fn", l."ptype" as "ptype", l."file" as "file", l."trait_name" as "name", r."target" as "target" from candidate-params as l join ptype-ref-res as r on l."ptype" = r."ptype";
-let data-structs = antijoin(left=prod-structs, right=collab-structs, left-on=["sname"], right-on=["sname"]);
+let conditional-items = select declaration from "decorates" where target = "cfg" or target = "cfg_attr";
+let unconditional-structs = antijoin(left=prod-structs, right=conditional-items, left-on=["sid"], right-on=["declaration"]);
+let data-structs = antijoin(left=unconditional-structs, right=collab-structs, left-on=["sname"], right-on=["sname"]);
 let struct-files = select l."sname" as "name", l."file" as "file", r."package" as "package" from data-structs as l join prod-struct-pkgs as r on l."sid" = r."sid";
 let struct-modules = replace(from=struct-files, text="file", pattern="^.*[/]src/|[.]rs$", replacement="", output="module");
 let struct-paths = replace(from=struct-modules, text="module", pattern="/", replacement="::", output="module_path");
@@ -449,8 +451,7 @@ let function-items = select l."ptype" as "ptype", l."name" as "name", l."fn" as 
 let method-items = select l."ptype" as "ptype", l."name" as "name", r."impl_id" as "item" from module-params as l join impl-fn-edges as r on l."fn" = r."fn";
 let parameter-items = union(left=function-items, right=method-items);
 let parameter-parents = select l."ptype" as "ptype", l."name" as "name", r."parent" as "scope" from parameter-items as l join "syntax-child" as r on l."item" = r."child";
-let module-structs = antijoin(left=data-structs, right=test-items, left-on=["sid"], right-on=["id"]);
-let struct-parents = select l."sname" as "name", r."parent" as "scope" from module-structs as l join "syntax-child" as r on l."sid" = r."child";
+let struct-parents = select l."sname" as "name", r."parent" as "scope" from data-structs as l join "syntax-child" as r on l."sid" = r."child";
 let module-scopes = select id from tree-nodes where glob_any(kind, "{source-file,item-list}");
 let module-declarations = select l."name" as "name", l."scope" as "scope" from struct-parents as l join module-scopes as r on l."scope" = r."id";
 let module-data = select l."ptype" as "ptype" from parameter-parents as l join module-declarations as r on l."scope" = r."scope" and l."name" = r."name";
@@ -2721,6 +2722,52 @@ fn not_local(_: &Record) {}
 struct Meter;
 fn not_production(_: &Meter) {}
 '''
+given.files.'consumer/src/scopes.rs' = '''
+struct Record(usize);
+fn local(_: &Record) {}
+fn shadow<Record: provider::Meter>(_: &Record) {}
+fn outer() {
+    fn block(_: &Record) {}
+}
+mod nested {
+    struct Record;
+    struct Reader;
+    impl Reader { fn read(&self, _: &self::Record) {} }
+}
+'''
+given.files.'consumer/src/explicit.rs' = '''
+use provider::Record;
+#[cfg(any())]
+struct Record;
+fn imported(_: &Record) {}
+'''
+given.files.'consumer/src/glob.rs' = '''
+use provider::*;
+#[cfg(any())]
+struct Record;
+fn fallback(_: &Record) {}
+#[cfg(feature = "alternate")]
+struct Meter;
+fn configured(_: &Meter) {}
+'''
+given.files.'consumer/src/conditional.rs' = '''
+#[cfg_attr(all(), cfg(any()))]
+struct Record;
+fn uncertain(_: &Record) {}
+'''
+given.files.'consumer/src/child.rs' = '''
+mod data { pub struct Record; }
+use self::data::Record;
+fn child_import(_: &Record) {}
+'''
+given.files.'consumer/src/model/conditional.rs' = '''
+#[cfg(any())]
+pub struct Record;
+'''
+given.files.'consumer/src/model/service.rs' = '''
+fn via_crate(_: &crate::model::conditional::Record) {}
+fn via_sibling(_: &super::conditional::Record) {}
+'''
 then.findings = [
   { path = 'consumer/src/item.rs', line = 7 },
   { path = 'consumer/src/item.rs', line = 8 },
@@ -2734,4 +2781,13 @@ then.findings = [
   { path = 'consumer/src/item.rs', line = 21 },
   { path = 'consumer/src/elsewhere.rs', line = 2 },
   { path = 'consumer/src/elsewhere.rs', line = 5 },
+  { path = 'consumer/src/scopes.rs', line = 3 },
+  { path = 'consumer/src/scopes.rs', line = 5 },
+  { path = 'consumer/src/explicit.rs', line = 4 },
+  { path = 'consumer/src/glob.rs', line = 4 },
+  { path = 'consumer/src/glob.rs', line = 7 },
+  { path = 'consumer/src/conditional.rs', line = 3 },
+  { path = 'consumer/src/child.rs', line = 3 },
+  { path = 'consumer/src/model/service.rs', line = 1 },
+  { path = 'consumer/src/model/service.rs', line = 2 },
 ]
