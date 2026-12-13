@@ -2,8 +2,9 @@ description = "A hex's factory: one function per adapter, building it from the p
 why = "Keeps construction beside the adapters and composition at the edge: every dependency (settings, the connection or client the edge opened, shared caches) arrives as a parameter, so the edge opens each connection once, passes it to every adapter that uses it and chooses the implementation, and a factory builds nothing else and chooses nothing. Its settings and boundary values belong to outbound, with translation from domain at inbound or application boundaries. It returns the core's port. Dependency inversion (DIP) lets the consumer depend on the port. Dependency injection (DI) supplies the implementation chosen by the composition root. A store's factory takes the store's settings, the directory it is kept in and the build that reads it, so its port methods take only the core's rows."
 content = '''
 //! The consumer depends on the {{ port }} port (DIP). The composition root selects
-//! an adapter and supplies its clients and settings (DI). Each factory function
-//! builds that adapter. Port methods receive only the data for the call.
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
 {% for implementation in captures.implementation | default([]) %}
 /// The {{ implementation }} {{ port }} adapter, built from the clients the edge passes.
 pub fn {{ implementation }}() -> impl crate::outbound::{{ port }}::interface::{{ port | pascal }}Port {
@@ -24,8 +25,9 @@ id = 'rendered-template-passes'
 scenario = 'The rendered template passes.'
 given.files.'factory.rs' = '''
 //! The consumer depends on the names port (DIP). The composition root selects
-//! an adapter and supplies its clients and settings (DI). Each factory function
-//! builds that adapter. Port methods receive only the data for the call.
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
 '''
 
 [[scenarios]]
@@ -33,8 +35,9 @@ id = 'extra-content'
 scenario = 'A file may carry more than its template.'
 given.files.'factory.rs' = '''
 //! The consumer depends on the names port (DIP). The composition root selects
-//! an adapter and supplies its clients and settings (DI). Each factory function
-//! builds that adapter. Port methods receive only the data for the call.
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
 
 use super::adapters::memory::adapter::NamesMemoryAdapter;
 
@@ -57,8 +60,9 @@ id = 'store-settings'
 scenario = "A store's factory takes the directory and the build and gives them to the adapter's settings."
 given.files.'factory.rs' = '''
 //! The consumer depends on the names port (DIP). The composition root selects
-//! an adapter and supplies its clients and settings (DI). Each factory function
-//! builds that adapter. Port methods receive only the data for the call.
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
 
 /// The postcard names adapter, built from the clients the edge passes.
 #[must_use]
@@ -74,8 +78,9 @@ id = 'with-parameters'
 scenario = 'A factory takes the clients and settings it builds the adapter from.'
 given.files.'factory.rs' = '''
 //! The consumer depends on the names port (DIP). The composition root selects
-//! an adapter and supplies its clients and settings (DI). Each factory function
-//! builds that adapter. Port methods receive only the data for the call.
+//! an adapter and supplies its clients and settings (DI). Only the edge calls
+//! the factory. It builds only that adapter and makes no implementation choices.
+//! Port methods receive only the data for the call.
 
 /// The disk names adapter, built from the clients the edge passes.
 #[must_use = "Pass the names port into the use case."]

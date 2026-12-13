@@ -1,4 +1,4 @@
-description = "The core defines the port and adapters implement it (DIP). The composition root selects a factory and injects the result (DI). All implementations share the contract check."
+description = "The core defines a port trait and adapters implement it (DIP). The composition root selects the factory and injects the result (DI). The fake and all real adapters share one contract test."
 why = "A port is a localized call across a boundary named in the core's own vocabulary: one trait `<Name>Port`, a shared contract check that the fake and every adapter run through plain #[test], plain types, and one error enum."
 specs = [
   { spec = "idiomatic.arch/adapter@0.5.0", params = { core = "crate" }, include = ["adapters/{implementation}"], count = { min = 0 }, description = "Implementations of the port." },

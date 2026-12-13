@@ -1,4 +1,4 @@
-## 0.2.2
+# use-case 0.2.2
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
 

@@ -1,5 +1,5 @@
 description = "Select implementations at composition roots and depend on their contracts in consumer types."
-why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
+why = "An implementation can have any name. Discover it from the trait it implements, including implementations declared in composition modules. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Recognize configured constructor names and receiverless inherent methods returning Self directly. Indirect returns and external constructors require additional evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. This syntax check cannot distinguish unrelated types with identical leaf names or resolve inferred types and macro expansions."
 
 query = '''
 param roles: set<string>;
@@ -22,9 +22,9 @@ let resolved = union(left=direct, right=renamed);
 let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="leaf");
 let earlier = select l.impl as impl, l.pos as pos from names as l join names as r on l.impl = r.impl where l.pos < r.pos;
 let owners = antijoin(left=names, right=earlier, left-on=["impl","pos"], right-on=["impl","pos"]);
-let pairs = select l.impl as impl, l.file as file, l.leaf as trait, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and not glob_any(r.leaf, "{Arc,Box,Rc}");
+let pairs = select l.impl as impl, l.file as file, l.leaf as trait, r.leaf as leaf from names as l join owners as r on l.impl = r.impl where l.pos < r.pos and not glob_any(r.leaf, "{Arc,Box,Rc,Option,Result,Vec,Mutex,RwLock,Cell,RefCell,OnceCell,OnceLock,Pin,Cow}");
 let contracts = select impl, leaf from pairs where glob_any(trait, $roles);
-let placed = select impl, file, leaf from pairs where glob_any(file, "{**/adapter.rs,**/use_case.rs}") and not glob_any(trait, "{From,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync}");
+let placed = select impl, file, leaf from pairs where glob_any(file, "{**/adapter.rs,**/use_case.rs}") and not glob_any(trait, "{From,FromStr,Serialize,Deserialize,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,Index,IndexMut,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync}");
 let designated = select file from pairs where glob_any(leaf, "{?*Adapter,?*UseCaseImpl}") or glob_any(trait, $roles);
 let unmarked = antijoin(left=placed, right=designated, left-on=["file"], right-on=["file"]);
 let inferred-roles = select impl, leaf from unmarked;
@@ -42,7 +42,28 @@ let expressions = select id from nodes where glob_any(kind, "{path-expr,record-e
 let uses = select l.child as id from "syntax-child" as l join expressions as r on l.parent = r.id;
 let refs = select l.occurrence as id, l.file as file, l.span as span, l.target as target from "reference" as l join uses as r on l.occurrence = r.id;
 let assoc = capture(from=refs, path="target", pattern="{*owner}::{method}", captures=["owner","method"]);
-let calls = select id, file, span, owner as target from assoc where glob_any(method, $constructors);
+let known = select id, file, span, owner as target from assoc where glob_any(method, $constructors);
+let lists = select l.impl as impl, r.id as id from parts as l join nodes as r on l.child = r.id where r.kind = "assoc-item-list";
+let methods = select l.impl as impl, r.child as id from lists as l join "syntax-child" as r on l.id = r.parent;
+let members = select l.impl as impl, l.id as method, r.child as id from methods as l join "syntax-child" as r on l.id = r.parent;
+let parameters = select l.method as method, r.id as id from members as l join nodes as r on l.id = r.id where r.kind = "param-list";
+let slots-in-list = select l.method as method, r.child as id from parameters as l join "syntax-child" as r on l.id = r.parent;
+let receivers = select l.method as method from slots-in-list as l join nodes as r on l.id = r.id where r.kind = "self-param";
+let result = select l.impl as impl, l.method as method, r.id as id from members as l join nodes as r on l.id = r.id where r.kind = "ret-type";
+let result-types = select l.impl as impl, l.method as method, r.child as id from result as l join "syntax-child" as r on l.id = r.parent;
+let result-paths = select l.impl as impl, l.method as method, r.child as id from result-types as l join "syntax-child" as r on l.id = r.parent;
+let builds = select l.impl as impl, l.method as method from result-paths as l join "reference" as r on l.id = r.occurrence where r.target = "Self";
+let associated = antijoin(left=builds, right=receivers, left-on=["method"], right-on=["method"]);
+let trait-owners = select impl from earlier;
+let builders = antijoin(left=associated, right=trait-owners, left-on=["impl"], right-on=["impl"]);
+let targets = select l.method as method, r.leaf as leaf from builders as l join owners as r on l.impl = r.impl;
+let factory-names = select l.leaf as leaf, r.name as method from targets as l join "defines" as r on l.method = r.id;
+let renamed-owners = select l.id as id, l.file as file, l.span as span, l.method as method, r.target as target from assoc as l join imports as r on l.file = r.file and l.owner = r.binding;
+let direct-owners = select id, file, span, method, owner as target from assoc;
+let written-owners = union(left=direct-owners, right=renamed-owners);
+let named-owners = replace(from=written-owners, text="target", pattern="^.*::", replacement="", output="leaf");
+let discovered-calls = select l.id as id, l.file as file, l.span as span, l.target as target from named-owners as l join factory-names as r on l.leaf = r.leaf and l.method = r.method;
+let calls = union(left=known, right=discovered-calls);
 let default-paths = select id from refs where glob_any(target, "{Default::default,*::Default::default}");
 let default-exprs = select l.parent as id from "syntax-child" as l join default-paths as r on l.child = r.id;
 let default-calls = select l.parent as id from "syntax-child" as l join default-exprs as r on l.child = r.id;
@@ -174,10 +195,14 @@ impl<T: ClockPort + ?Sized> ClockPort for Shared<T> {}
 impl<T: ClockPort + ?Sized> ClockPort for Box<T> {}
 impl<T: ClockPort + ?Sized> ClockPort for std::rc::Rc<T> {}
 impl<T: Support> ClockPort for T {}
+impl<T: ClockPort> ClockPort for Option<T> {}
+impl<T: ClockPort> ClockPort for Vec<T> {}
+impl<T: ClockPort> ClockPort for std::sync::Mutex<T> {}
 '''
 given.files.'crates/consumer/src/service.rs' = '''
 fn use_data() {
     let data = Arc::new(Box::new(Rc::new(T::new())));
+    let ordinary: Option<Vec<Mutex<Scratch>>> = None;
 }
 '''
 then.findings = []
@@ -244,3 +269,26 @@ struct Worker { current: Buffer }
 impl Worker { fn visit(&self, scratch: &mut Buffer) {} }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "self-returning-factory"
+scenario = "Discover unconventional receiverless constructors by return type. Ignore ordinary methods and data conversions."
+given.files.'crates/provider/src/adapter.rs' = '''
+impl Tide for LocalCurrent {}
+impl LocalCurrent {
+    fn shared(input: Input) -> Self { Self(input) }
+    fn advance(&self) -> Self { todo!() }
+}
+impl FromStr for TideName {}
+impl serde::Serialize for TideData {}
+'''
+given.files.'crates/client/src/service.rs' = '''
+use provider::LocalCurrent as Current;
+fn run() {
+    let selected = Current::shared(input);
+    let next = Current::advance(&selected);
+    let name: TideName = TideName::new();
+    let data: TideData = TideData::new();
+}
+'''
+then.findings = [{ path = "crates/client/src/service.rs", line = 3 }]

@@ -1,4 +1,4 @@
-## 0.6.3
+# nu-hex 0.6.3
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
 

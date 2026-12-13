@@ -1,4 +1,4 @@
-## 0.3.3
+# 0.3.3
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
 

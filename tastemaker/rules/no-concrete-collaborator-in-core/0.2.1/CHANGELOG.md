@@ -1,8 +1,8 @@
+# no-concrete-collaborator-in-core
+
 ## 0.2.1
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
-
-# no-concrete-collaborator-in-core
 
 ## 0.2.0
 

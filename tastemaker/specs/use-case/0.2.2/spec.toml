@@ -1,4 +1,4 @@
-description = "A use case exposes an inbound contract and depends on port traits (DIP). The composition root supplies implementations through constructor injection (DI)."
+description = "A use case exposes an inbound contract and depends on ports (DIP). The composition root injects collaborators via Env, generic bounds or Arc<dyn Port> (DI). The role includes plain types, errors and behavioral tests."
 why = "A use case is what an edge calls: one trait declaring its method, one struct holding injected collaborators (via Env trait, static generic port/domain bounds, or Arc<dyn Port>), and plain #[test] behavioral proofs over fakes."
 conditions = { implemented = { description = "The use case implements a trait another crate declares.", rule = { rule = "implemented-use-case", include = ["use_case.rs"] } } }
 templates = [

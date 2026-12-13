@@ -1,4 +1,4 @@
-description = "A domain depends on behavior contracts. The composition root binds implementations to those contracts."
+description = "A pure domain crate organizes behavior and data by concept. Consumers depend on contracts. The composition root binds implementations to those contracts."
 why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. Collections under `src/<concept>/collections/<collection>/`, sibling `schema.rs` type-generating macros, and constructor-injected services in `service.rs` are verified structurally without mirroring them in `tastemaker.toml`."
 specs = [
   { spec = "idiomatic.arch/concept@0.3.3", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },

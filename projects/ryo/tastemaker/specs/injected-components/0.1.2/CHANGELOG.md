@@ -1,8 +1,8 @@
+# injected-components
+
 ## 0.1.2
 
 Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
-
-# injected-components
 
 ## 0.1.1
 
