@@ -23,7 +23,11 @@ fn a_reader_and_a_column_are_copy() {
     {
     }
 
-    require_copy::<WorkerReader<'_, WorkerContext<ColumnPoolService<Off>, Off>>>();
+    const fn require_copy_reader<T>(_: &T)
+    where
+        T: Copy,
+    {
+    }
     require_copy::<WorkerColumn<'_>>();
 
     let stores =
@@ -33,6 +37,7 @@ fn a_reader_and_a_column_are_copy() {
     let prepared = store.prepare(&shape);
     let table = store.write(&prepared, RowCount::from(0)).finish();
     let reader = WorkerReader::of_table(&table);
+    require_copy_reader(&reader);
     let copied = reader;
     assert_eq!(reader.rows(), copied.rows());
     let mut pieces = WorkerPieces::for_table(&table, ColumnNumber::from(0), CellWord::from(0_u64));
@@ -342,17 +347,3 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     );
     assert_eq!(col.at(RowNumber::from(2)), CellWord::from(3_u64));
 }
-
-/// Pool, room, column, and population services bound to a test worker.
-type WorkerContext<P, I> = crate::tables::concepts::worker_table::service::TableService<
-    P,
-    I,
-    crate::tables::concepts::worker_room::service::RoomService<I>,
-    crate::tables::concepts::kept_indexes::service::IndexService<I>,
-    crate::tables::concepts::worker_column::service::ColumnService<I>,
-    crate::tables::concepts::population::service::PopulationService<
-        I,
-        crate::tables::concepts::worker_room::service::RoomService<I>,
-        crate::tables::concepts::kept_indexes::service::IndexService<I>,
-    >,
->;

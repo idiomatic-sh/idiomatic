@@ -248,7 +248,7 @@ fn main() -> io::Result<()> {
 fn bench_transfer(bencher: Bencher<'_, '_>, count: u32) {
     use ryo_store::column_pool::interface::{ColumnBatch as _, ColumnPool as _};
     let pool = ColumnPoolService::new(instrumentation::Off);
-    let width = Count::from(usize::try_from(count).expect("fixture width fits usize"));
+    let width = Count::from(usize::try_from(count).unwrap_or(usize::MAX));
     let rows = RowCount::from(8);
     let mut donor = pool.list(width);
     let mut target = pool.list(width);
@@ -293,7 +293,7 @@ fn bench_recycle_fill(bencher: Bencher<'_, '_>, count: u32) {
         ColumnService::new(Off),
         population,
     );
-    let width = Count::from(usize::try_from(count).expect("fixture width fits usize"));
+    let width = Count::from(usize::try_from(count).unwrap_or(usize::MAX));
     bencher.bench_local(|| {
         let mut columns = context.take_fill_columns(width);
         for column in &mut columns {
