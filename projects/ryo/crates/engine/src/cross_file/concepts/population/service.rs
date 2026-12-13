@@ -297,8 +297,13 @@ fn fill_empty_visits<W>(
 }
 
 /// Creates the project population builder selected by the composing edge.
-#[derive(Debug)]
 pub struct ProjectPopulationFactory<B>(core::marker::PhantomData<fn() -> B>);
+
+impl<B> fmt::Debug for ProjectPopulationFactory<B> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(stringify!(ProjectPopulationFactory))
+    }
+}
 
 impl<B> Default for ProjectPopulationFactory<B> {
     fn default() -> Self {

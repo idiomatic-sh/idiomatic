@@ -1,7 +1,7 @@
 //! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
 
-use super::interface::BuildPopulation as _;
-use super::service::{PopulationParts, ProjectPopulationService};
+use super::interface::{BuildPopulation as _, PopulationFactory as _};
+use super::service::{PopulationParts, ProjectPopulationFactory, ProjectPopulationService};
 use super::types::{PopulationCatalog, ProjectPopulation, VisitContext, VisitReadRequest};
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
 use crate::scan::concepts::crossing_origins::interface::ProjectTables as _;
@@ -107,20 +107,22 @@ impl FileProject for EmptyObs {
 #[test]
 fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     let factory = Arc::new(Store::default());
-    let svc = ProjectPopulationService::new(PopulationParts {
-        language: Arc::new(EmptyLang),
-        stores: Arc::clone(&factory),
-        catalog: Arc::new(CatalogService),
-        description: DescriptionService,
-        symbols: Arc::new(SymbolTableService),
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
-        dictionaries: DictionaryFactory::new(Off),
-    });
+    let svc =
+        ProjectPopulationFactory::<ProjectPopulationService<_, _, _, _, _, _, _, _>>::default()
+            .create(PopulationParts {
+                language: Arc::new(EmptyLang),
+                stores: Arc::clone(&factory),
+                catalog: Arc::new(CatalogService),
+                description: DescriptionService,
+                symbols: Arc::new(SymbolTableService),
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(Off),
+                    ryo_relations::row_writer::service::RowWriterService::new(Off),
+                    Off,
+                ),
+                instruments: Off,
+                dictionaries: DictionaryFactory::new(Off),
+            });
     let progs = programs(
         FrozenDictionary::default(),
         ryo_symbols::TextId::from(0_u32),
@@ -696,20 +698,22 @@ fn per_file_routing_rejects_whole_project_only_relations_like_analyzed_source() 
         PerFileNamespaceAndWholeAnalyzedProject,
     );
     let factory = Arc::new(Store::default());
-    let svc = ProjectPopulationService::new(PopulationParts {
-        language: Arc::new(SingleConnLang(vec![conn])),
-        stores: factory,
-        catalog: Arc::new(CatalogService),
-        description: DescriptionService,
-        symbols: Arc::new(SymbolTableService),
-        projector: ryo_relations::form::service::FormService::new(
-            ryo_relations::cells::service::RowEncoder::new(Off),
-            ryo_relations::row_writer::service::RowWriterService::new(Off),
-            Off,
-        ),
-        instruments: Off,
-        dictionaries: DictionaryFactory::new(Off),
-    });
+    let svc =
+        ProjectPopulationFactory::<ProjectPopulationService<_, _, _, _, _, _, _, _>>::default()
+            .create(PopulationParts {
+                language: Arc::new(SingleConnLang(vec![conn])),
+                stores: factory,
+                catalog: Arc::new(CatalogService),
+                description: DescriptionService,
+                symbols: Arc::new(SymbolTableService),
+                projector: ryo_relations::form::service::FormService::new(
+                    ryo_relations::cells::service::RowEncoder::new(Off),
+                    ryo_relations::row_writer::service::RowWriterService::new(Off),
+                    Off,
+                ),
+                instruments: Off,
+                dictionaries: DictionaryFactory::new(Off),
+            });
     let files = [FilePath::from("a.py".to_owned())];
     assert_eq!(
         svc.supports_in_visit(&files, &[Relation::ProjectNamespaceMembership]),

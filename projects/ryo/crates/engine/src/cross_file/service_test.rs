@@ -77,7 +77,7 @@ impl HostTables for TestHost {
     }
 }
 
-struct TestLang;
+struct TestLang(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 impl LanguagePort for TestLang {
     type Instruments = Off;
     fn connections(&self) -> &[LanguageConnection<Off>] {
@@ -153,26 +153,20 @@ impl RuleBudget for RefusingBudget {
     }
 }
 
-struct RecordingFactory<B>(
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    PhantomData<fn() -> B>,
-);
-
 struct RecordingBuilder<T> {
     inner: T,
     builds: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
-impl<Inputs, B> crate::PopulationFactory<Inputs> for RecordingFactory<B>
+impl<B, F, C, D, S, I, P, W> From<crate::PopulationParts<TestLang, F, C, D, S, I, P, W>>
+    for RecordingBuilder<B>
 where
-    B: crate::BuildPopulation + From<Inputs>,
+    B: From<crate::PopulationParts<TestLang, F, C, D, S, I, P, W>>,
 {
-    type Builder = RecordingBuilder<B>;
-
-    fn create(self, inputs: Inputs) -> Self::Builder {
-        RecordingBuilder {
-            inner: B::from(inputs),
-            builds: self.0,
+    fn from(parts: crate::PopulationParts<TestLang, F, C, D, S, I, P, W>) -> Self {
+        Self {
+            builds: std::sync::Arc::clone(&parts.language.0),
+            inner: B::from(parts),
         }
     }
 }
@@ -212,16 +206,18 @@ where
     Sp: CrossFileSpread<TestStore>,
     B: RuleBudget,
 {
-    type Populations = RecordingFactory<
-        crate::ProjectPopulationService<
-            Self::Language,
-            Self::Stores,
-            Self::Catalog,
-            Self::Description,
-            Self::Symbols,
-            Self::Instruments,
-            Self::Projector,
-            Self::Dictionaries,
+    type Populations = crate::ProjectPopulationFactory<
+        RecordingBuilder<
+            crate::ProjectPopulationService<
+                Self::Language,
+                Self::Stores,
+                Self::Catalog,
+                Self::Description,
+                Self::Symbols,
+                Self::Instruments,
+                Self::Projector,
+                Self::Dictionaries,
+            >,
         >,
     >;
     type Language = TestLang;
@@ -305,10 +301,10 @@ where
     B: RuleBudget,
 {
     CrossFileService::new(CrossFileParts {
-        populations: RecordingFactory(populations, PhantomData),
+        populations: crate::ProjectPopulationFactory::default(),
         dictionaries: DictionaryFactory::new(Off),
         trees: ryo_tree::FileTreeFactory::new(Off),
-        language: TestLang,
+        language: TestLang(populations),
         stores: Store::default(),
         catalog: CatalogService,
         description: DescriptionService,
@@ -445,6 +441,10 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
         given_inventory: &given,
         observe: &obs,
     };
+    assert_eq!(
+        populations.load(std::sync::atomic::Ordering::Relaxed),
+        0_usize
+    );
     let pop = svc.project_population(
         &progs,
         &[RuleOrdinal::from(0_u32)],
