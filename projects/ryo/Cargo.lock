@@ -1596,7 +1596,6 @@ dependencies = [
  "cpu-time",
  "divan",
  "idiomatic-instrumentation",
- "idiomatic-sh-ryo-symbols",
  "serde",
  "serde_json",
  "sha2",
