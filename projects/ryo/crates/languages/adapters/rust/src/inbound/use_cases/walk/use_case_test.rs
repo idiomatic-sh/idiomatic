@@ -24,6 +24,8 @@ use std::sync::atomic::Ordering;
 /// Scenarios exercised against `WalkUseCase` and `Fillers`.
 #[derive(Clone, Copy)]
 enum Given {
+    /// Route specialized relations through the selected file reader.
+    SelectedReader,
     /// Verifies `KIND_COUNT` equals Rust's fixed 326 grammar kinds (169 nodes + 156 tokens + 1 extra).
     KindCount,
     /// Verifies `Ident` carries text while `Error` omits it.
@@ -63,6 +65,12 @@ type Failure = WalkError;
 
 /// Table of `walk` behavioral cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("relation_rows_use_the_selected_reader_after_splitting"),
+        word: Word::Succeeds,
+        input: || Given::SelectedReader,
+        expect: Expect::Value("ok"),
+    },
     Case {
         name: CaseName("the_kind_count_is_the_count_of_the_language_s_kinds"),
         word: Word::Succeeds,
@@ -367,6 +375,10 @@ fn probe_shape_demand() -> Result<&'static str, WalkError> {
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = walk();
     match given {
+        Given::SelectedReader => {
+            assert_eq!(super::fixtures::traced_relations("fn f() {}"), (1, 1));
+            Ok("ok")
+        }
         Given::KindCount => {
             if kind_count_of(&instance) == 326 && kinds().count() == 326 {
                 Ok("326")
