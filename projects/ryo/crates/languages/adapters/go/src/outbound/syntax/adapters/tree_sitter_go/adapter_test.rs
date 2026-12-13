@@ -8,12 +8,16 @@ use super::fixtures::walk::{
 use super::types::TreeSitterScratch;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of, kinds as syntax_kinds};
-use crate::fixtures::contract::Walked;
+use crate::fixtures::contract::{QuietKit, Walked};
 use crate::outbound::syntax::fixtures::contract::check;
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{
     ElementForm, FileTree, Position, TreeRead as _, TreeText as _, count_from_le_bytes, finished,
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
 };
 
 /// What a row reads.
@@ -71,24 +75,19 @@ enum Seen {
 }
 
 /// The file tree the adapter reads `bytes` into.
-fn tree_of(bytes: &[u8]) -> FileTree<crate::fixtures::contract::QuietKit> {
-    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(
-        crate::fixtures::contract::QuietKit,
-    ));
+fn tree_of(bytes: &[u8]) -> FileTree<QuietKit> {
+    let mut tree = ryo_language::FileTrees::empty(&ryo_language::FileTreeFactory::new(QuietKit));
     let mut scratch = TreeSitterScratch::default();
     let mut writer = ryo_language::writer(
         &mut tree,
         count_from_le_bytes(syntax_kinds().count().to_le_bytes()),
     );
     SyntaxTreeSitterGoAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-        assembler: crate::domain::grammar::service::GrammarService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
-        shapes: crate::build_shapes(crate::fixtures::contract::QuietKit),
-        order: crate::domain::pieces::service::PiecesService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
+        instruments: QuietKit,
+        source: ryo_language::TreesService,
+        assembler: crate::domain::grammar::service::GrammarService::new(QuietKit),
+        shapes: crate::build_shapes(QuietKit),
+        order: crate::domain::pieces::service::PiecesService::new(QuietKit),
     }
     .read(SyntaxSource(bytes), &mut scratch, &mut writer);
     let _built = finished(&mut writer);
@@ -97,7 +96,7 @@ fn tree_of(bytes: &[u8]) -> FileTree<crate::fixtures::contract::QuietKit> {
 
 /// Visits `tree` in pre-order (root, then children in source order), passing `(position, depth)` to `visit`.
 fn preorder(
-    tree: &FileTree<crate::fixtures::contract::QuietKit>,
+    tree: &FileTree<QuietKit>,
     at: Position,
     depth_val: usize,
     visit: &mut impl FnMut(Position, usize),
@@ -425,17 +424,51 @@ fn subject(given: Input) -> Result<Value, Failure> {
     })
 }
 
+/// Counts only the prefix reads made by the injected reader.
+#[derive(Clone, Default)]
+struct PrefixLog(Arc<AtomicUsize>);
+
+impl ryo_language::Instruments for PrefixLog {
+    type Start = ryo_language::PointName;
+    fn enter(&self, point: ryo_language::PointName) -> Self::Start {
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[ryo_language::MeasurementCount]) {
+        assert_eq!(
+            start,
+            ryo_language::PointName::from("language.source.prefix")
+        );
+        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+    }
+    fn outcome(&self, _point: ryo_language::PointName, _outcome: ryo_language::OutcomeName) {}
+}
+
+/// Run the same syntax contract with a separately observable source reader.
+fn check_source_reader() {
+    let log = PrefixLog::default();
+    let measured = crate::outbound::syntax::factory::tree_sitter_go(
+        QuietKit,
+        ryo_language::SourceTextService::owned(log.clone()),
+        crate::domain::grammar::service::GrammarService::new(QuietKit),
+        crate::build_shapes(QuietKit),
+        crate::domain::pieces::service::PiecesService::new(QuietKit),
+    );
+    check(&measured);
+    assert_eq!(
+        log.0.load(Ordering::Relaxed),
+        crate::outbound::syntax::fixtures::contract::CASES.len()
+    );
+}
+
 #[test]
 fn succeeds() {
+    check_source_reader();
     check(&SyntaxTreeSitterGoAdapter {
-        instruments: crate::fixtures::contract::QuietKit,
-        assembler: crate::domain::grammar::service::GrammarService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
-        shapes: crate::build_shapes(crate::fixtures::contract::QuietKit),
-        order: crate::domain::pieces::service::PiecesService::new(
-            crate::fixtures::contract::QuietKit,
-        ),
+        instruments: QuietKit,
+        source: ryo_language::TreesService,
+        assembler: crate::domain::grammar::service::GrammarService::new(QuietKit),
+        shapes: crate::build_shapes(QuietKit),
+        order: crate::domain::pieces::service::PiecesService::new(QuietKit),
     });
     run(CASES, Word::Succeeds, subject);
 

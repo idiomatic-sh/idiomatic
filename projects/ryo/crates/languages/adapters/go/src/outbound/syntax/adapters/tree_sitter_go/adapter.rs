@@ -7,9 +7,7 @@
 //! What the library says of the file is the text it could not read, the text it expected, and what it reads where Go does not allow
 //! it: each a diagnostic. The library's names stop here; what leaves is the language's own `Kind`.
 
-use ryo_language::{
-    ByteSlice, Count, FileTreeWriter, NameText, Offset, SourceTextService, Trees as _,
-};
+use ryo_language::{ByteSlice, Count, FileTreeWriter, NameText, Offset, Trees};
 use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
@@ -37,9 +35,11 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTreeSitterGoAdapter<I, A, S, O> {
+pub(crate) struct SyntaxTreeSitterGoAdapter<I, T, A, S, O> {
     /// The instrument kit supplied by the language composition root.
     pub(crate) instruments: I,
+    /// Reads the valid UTF-8 prefix of the file.
+    pub(crate) source: T,
     /// Build the grammar links in parser order.
     pub(crate) assembler: A,
     /// Concrete-to-Go syntax discovery.
@@ -429,10 +429,11 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
 
 impl<
     I: ryo_language::Instruments,
+    T: Trees + Send + Sync,
     A: Grammar + Send + Sync,
     S: TreeShapes + Send + Sync,
     O: Pieces + Send + Sync,
-> SyntaxPort for SyntaxTreeSitterGoAdapter<I, A, S, O>
+> SyntaxPort for SyntaxTreeSitterGoAdapter<I, T, A, S, O>
 {
     type Scratch = TreeSitterScratch;
 
@@ -450,8 +451,7 @@ impl<
                 stringify!(SyntaxTreeSitterGoAdapter.read)
             )));
         let out = &mut GoTreeWriter { builder };
-        let readable_text =
-            SourceTextService::new(&self.instruments).readable_text(ByteSlice::from(text.0));
+        let readable_text = self.source.readable_text(ByteSlice::from(text.0));
         let readable = <&str>::from(readable_text.0);
         let (base, content) = match readable.strip_prefix(BYTE_ORDER_MARK) {
             Some(rest) => (Base(BYTE_ORDER_MARK.len_utf8()), rest),

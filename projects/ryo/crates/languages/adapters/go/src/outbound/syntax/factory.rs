@@ -6,6 +6,7 @@
 #[must_use = "returns the tree-sitter-go syntax adapter"]
 pub(crate) fn tree_sitter_go<I>(
     instruments: I,
+    source: impl ryo_language::Trees + Send + Sync,
     assembler: impl crate::domain::grammar::interface::Grammar + Send + Sync,
     shapes: impl crate::domain::tree_shapes::interface::TreeShapes + Send + Sync,
     order: impl crate::domain::pieces::interface::Pieces + Send + Sync,
@@ -15,6 +16,7 @@ where
 {
     super::adapters::tree_sitter_go::adapter::SyntaxTreeSitterGoAdapter {
         instruments,
+        source,
         assembler,
         shapes,
         order,

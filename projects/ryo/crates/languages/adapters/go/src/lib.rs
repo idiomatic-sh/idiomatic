@@ -159,6 +159,7 @@ where
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(
                 instruments.clone(),
+                ryo_language::SourceTextService::owned(instruments.clone()),
                 GrammarService::new(instruments.clone()),
                 build_shapes(instruments.clone()),
                 PiecesService::new(instruments.clone()),
