@@ -135,31 +135,25 @@ impl LowerEnv for BenchLowerEnv {
 
 /// Build an uninstrumented production [`CheckService`].
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     CheckService::new(
         SyntaxService::new(Off),
         CatalogService,
-        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        operators.clone(),
         ryo_ryoql::ConditionSitesService::new(Off),
         ryo_ryoql::ObservationInputsService::new(Off),
-        ryo_ryoql::ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            Off,
-        ),
+        ryo_ryoql::ValidationService::new(CatalogService, operators, Off),
         Off,
     )
 }
 
 /// Build an uninstrumented production [`LowerService`].
 pub(crate) fn lower_service() -> LowerService<BenchLowerEnv> {
+    let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     LowerService::new(LowerParts {
         catalog: CatalogService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-        expand: ryo_plan::ExpansionService::new(
-            CatalogService,
-            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
-            Off,
-        ),
+        operators: operators.clone(),
+        expand: ryo_plan::ExpansionService::new(CatalogService, operators, Off),
         kind_check: ryo_plan::KindCheckService::new(
             CatalogService,
             CompareService::new(ryo_operators::FunctionItems::all(), Off),
