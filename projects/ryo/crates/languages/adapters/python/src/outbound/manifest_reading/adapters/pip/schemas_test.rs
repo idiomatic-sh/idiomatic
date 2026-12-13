@@ -159,8 +159,8 @@ fn subject(files: Input) -> Result<Value, Failure> {
     declared_with(
         |path, text, available| {
             ManifestReadingPipAdapter::new(
-                crate::composition::packages(&crate::fixtures::contract::QuietKit),
-                crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+                crate::packages(&crate::fixtures::contract::QuietKit),
+                crate::dependencies(&crate::fixtures::contract::QuietKit),
                 crate::fixtures::contract::QuietKit,
                 Vec::new(),
             )
@@ -175,8 +175,8 @@ fn subject(files: Input) -> Result<Value, Failure> {
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
     let reading = ManifestReadingPipAdapter::new(
-        crate::composition::packages(&crate::fixtures::contract::QuietKit),
-        crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        crate::packages(&crate::fixtures::contract::QuietKit),
+        crate::dependencies(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
         Vec::new(),
     )

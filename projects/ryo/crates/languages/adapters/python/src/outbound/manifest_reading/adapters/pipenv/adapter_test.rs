@@ -32,9 +32,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(path: Input) -> Value {
     ManifestReadingPipenvAdapter {
-        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
-        dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
-        instruments: crate::fixtures::contract::QuietKit,
+        policies: crate::manifest_policies(
+            crate::Patterns::new(crate::fixtures::contract::QuietKit),
+            crate::fixtures::contract::QuietKit,
+        ),
     }
     .claims(&FilePath::from(String::from(path)))
 }
@@ -43,9 +44,10 @@ fn subject(path: Input) -> Value {
 fn succeeds() {
     check(
         |_| ManifestReadingPipenvAdapter {
-            packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
-            dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
-            instruments: crate::fixtures::contract::QuietKit,
+            policies: crate::manifest_policies(
+                crate::Patterns::new(crate::fixtures::contract::QuietKit),
+                crate::fixtures::contract::QuietKit,
+            ),
         },
         Sample {
             path: "app/Pipfile",

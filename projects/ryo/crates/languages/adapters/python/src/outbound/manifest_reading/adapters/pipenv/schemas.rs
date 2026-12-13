@@ -16,6 +16,11 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(transparent)]
 struct PipenvTextSchema(String);
+impl From<PipenvTextSchema> for Specifier {
+    fn from(text: PipenvTextSchema) -> Self {
+        Self(text.0.into())
+    }
+}
 
 /// A package table key read from a `Pipfile`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -117,16 +122,20 @@ impl<
                     .file
                     .as_ref()
                     .map_or(DependencyOrigin::Registry, |file| {
-                        self.packages.url_origin(PatternPart(file.0.as_str()))
+                        self.policies
+                            .packages
+                            .url_origin(PatternPart(file.0.as_str()))
                     })
             };
             let written = match &table.markers {
                 Some(markers) => format!("{} ; {}", name.0, markers.0),
                 None => name.0,
             };
-            let specifier = Specifier(table.version.map_or_else(String::new, |ver| ver.0).into());
+            let specifier = table
+                .version
+                .map_or_else(|| Specifier(Box::default()), Specifier::from);
             out.push(Requirement {
-                exact: self.dependencies.pep440_exactness(&specifier),
+                exact: self.policies.dependencies.pep440_exactness(&specifier),
                 specifier,
                 written: Written(written.into()),
                 kind,
@@ -138,7 +147,8 @@ impl<
                 },
                 interpreter: Interpreter::default(),
                 reference: table.path.map_or(Reference::Named, |path| {
-                    self.packages
+                    self.policies
+                        .packages
                         .locating(directory, PatternPart(path.0.as_str()))
                 }),
             });
@@ -180,7 +190,9 @@ impl<
             }
         })?;
         self.convert(ManifestSchema {
-            directory: PipenvDirectorySchema(self.packages.directory_of(manifest).0.into()),
+            directory: PipenvDirectorySchema(
+                self.policies.packages.directory_of(manifest).0.into(),
+            ),
             pipfile,
         })
     }

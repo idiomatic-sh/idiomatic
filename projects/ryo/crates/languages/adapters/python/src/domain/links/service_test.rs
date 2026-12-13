@@ -121,7 +121,7 @@ fn subject((path, form, level, dotted): Input) -> Value {
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
     let resolver = super::service::LinksService::new(
-        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::packages(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     );
     let directories = resolver.python_directories(&files);
@@ -159,7 +159,7 @@ fn succeeds() {
         FilePath::from("empty.py".to_owned()),
     ];
     let resolver = super::service::LinksService::new(
-        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::packages(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     );
     let found = resolver.linked(

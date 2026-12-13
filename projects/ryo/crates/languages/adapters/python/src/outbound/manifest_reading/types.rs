@@ -25,3 +25,14 @@ pub(crate) struct ManifestRead {
     /// Additional files consulted while reading this manifest (such as pip `-r` includes).
     pub consulted: Vec<ryo_language::ProjectDependency>,
 }
+
+/// Selected grammar and instrumentation shared by Python manifest formats.
+#[derive(Clone, Debug)]
+pub(crate) struct ManifestPolicies<I, P, D> {
+    /// Package path and requirement syntax.
+    pub(crate) packages: P,
+    /// Version and checkout policy.
+    pub(crate) dependencies: D,
+    /// Kit chosen by the provider composition root.
+    pub(crate) instruments: I,
+}

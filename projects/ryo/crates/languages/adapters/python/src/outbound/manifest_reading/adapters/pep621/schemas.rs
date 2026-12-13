@@ -17,6 +17,11 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(transparent)]
 struct TextSchema(String);
+impl From<TextSchema> for Written {
+    fn from(text: TextSchema) -> Self {
+        Self(text.0.into())
+    }
+}
 
 /// A dependency-group or optional-dependency table key.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -119,13 +124,13 @@ impl<
         optional: Optionality,
     ) -> impl Iterator<Item = Requirement> {
         texts.into_iter().map(move |text| {
-            let written = Written(text.0.into());
-            let specifier = self.packages.specifier_of(&written);
+            let written = Written::from(text);
+            let specifier = self.policies.packages.specifier_of(&written);
             Requirement {
-                exact: self.dependencies.pep440_exactness(&specifier),
+                exact: self.policies.dependencies.pep440_exactness(&specifier),
                 specifier,
-                origin: self.packages.origin_of(&written),
-                checkout: self.dependencies.checkout_of(&written),
+                origin: self.policies.packages.origin_of(&written),
+                checkout: self.policies.dependencies.checkout_of(&written),
                 interpreter: Interpreter::default(),
                 written,
                 kind,

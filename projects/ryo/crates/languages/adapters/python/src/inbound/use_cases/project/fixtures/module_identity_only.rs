@@ -60,15 +60,14 @@ impl ReaderFactory for NoProjectionFactory {
 pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_validating() -> String {
     let mut seen: Vec<String> = Vec::new();
     let reads = Arc::new(AtomicUsize::new(0_usize));
-    let (probe, lookups) = ContextProbe::around(crate::composition::filesystem(QuietKit));
-    let contract = crate::composition::project_with(
-        crate::composition::Patterns::new(QuietKit),
+    let (probe, lookups) = ContextProbe::around(crate::filesystem(QuietKit));
+    let contract = crate::project_with(
+        crate::manifest_policies(crate::Patterns::new(QuietKit), QuietKit),
         NoProjectionFactory {
             reads: Arc::clone(&reads),
         },
         probe,
         postcard(QuietKit),
-        QuietKit,
     );
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();

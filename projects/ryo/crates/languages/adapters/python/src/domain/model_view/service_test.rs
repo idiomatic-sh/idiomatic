@@ -477,7 +477,7 @@ fn with_lookups() -> Value {
                 declarations: SelectedPosition(Position::from(31)),
                 instruments: QuietKit,
             },
-            definitions: crate::ModelDefinitionsService::new(
+            definitions: crate::domain::model_definitions::service::ModelDefinitionsService::new(
                 LexicalProbe(&definitions),
                 SelectedPosition(Position::from(32)),
                 ImportHead,
@@ -538,14 +538,17 @@ fn nested_lookups() -> Value {
     let scopes = std::cell::Cell::new(0);
     let index = std::cell::Cell::new(0);
     let reads = std::cell::Cell::new(0);
-    let declarations = crate::ModelDeclarationsService::new(LexicalProbe(&scopes), QuietKit);
-    let definitions = crate::ModelDefinitionsService::new(
+    let declarations = crate::domain::model_declarations::service::ModelDeclarationsService::new(
+        LexicalProbe(&scopes),
+        QuietKit,
+    );
+    let definitions = crate::domain::model_definitions::service::ModelDefinitionsService::new(
         LexicalProbe(&index),
         declarations,
         crate::model_names(&QuietKit),
         QuietKit,
     );
-    let resolution = crate::ModelResolutionService::new(
+    let resolution = crate::domain::model_resolution::service::ModelResolutionService::new(
         LexicalProbe(&reads),
         declarations,
         definitions,

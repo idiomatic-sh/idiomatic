@@ -41,7 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether the row's pattern names its directory.
 fn subject((pattern, directory): Input) -> Value {
-    match crate::composition::Patterns::new(crate::fixtures::contract::QuietKit)
+    match crate::Patterns::new(crate::fixtures::contract::QuietKit)
         .matches_directory(&Pattern(pattern.into()), Directory(directory))
     {
         Matching::Matches => "yes",

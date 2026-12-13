@@ -14,12 +14,8 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 /// The `pipenv` manifest reading adapter.
 #[derive(Debug)]
 pub(crate) struct ManifestReadingPipenvAdapter<I, P, D> {
-    /// Package path and requirement syntax.
-    pub(crate) packages: P,
-    /// Version and checkout policy.
-    pub(crate) dependencies: D,
-    /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+    /// Selected grammar and measuring kit.
+    pub(crate) policies: crate::outbound::manifest_reading::types::ManifestPolicies<I, P, D>,
 }
 
 impl<
@@ -46,7 +42,7 @@ impl<
     }
 
     fn read(&self, manifest: &ManifestFile, demand: MetadataDemand) -> ManifestRead {
-        self.instruments.measure(
+        self.policies.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),

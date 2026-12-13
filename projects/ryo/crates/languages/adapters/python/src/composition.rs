@@ -1,25 +1,33 @@
-//! Syntax and project policies selected by the Python provider root.
+//! Syntax and model policies selected by the Python provider root.
 use crate::domain;
-use crate::domain::language::constants::PYTHON_MANIFESTS;
 use crate::domain::model_names::interface::ModelNames;
 use crate::domain::name_facts::service::NameFactsService;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::RowProjection;
-use crate::domain::packages::types::MetadataDemand;
 use crate::domain::standard_library::service::StandardLibraryService;
-use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::inbound::use_cases::project::use_case::ProjectContract;
-use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
-use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
-use crate::outbound::manifest_reading::types::{AvailableManifests, Claim, ManifestRead};
-
-use crate::outbound::notes::factory::postcard;
 use crate::types::{PythonSemantics, SemanticProvider};
-use crate::{Unresolved, language, outbound, unresolved};
-use domain::links::service::LinksService;
+use domain::annotation_evaluation::service::AnnotationEvaluationService;
+use domain::expression_shapes::service::ExpressionShapesService;
+use domain::expression_types::service::ExpressionTypesService;
+use domain::model::service::ModelService;
+use domain::model_declarations::interface::ModelDeclarations;
+use domain::model_declarations::service::ModelDeclarationsService;
+use domain::model_definitions::service::ModelDefinitionsService;
+use domain::model_flow::service::ModelFlowService;
+use domain::model_frames::service::ModelFramesService;
+use domain::model_lexical::service::ModelLexicalService;
+use domain::model_names::service::ModelNamesService;
+use domain::model_reaching::service::ModelReachingService;
+use domain::model_resolution::interface::ModelResolution;
+use domain::model_resolution::service::ModelResolutionService;
+use domain::model_schedule::service::ModelScheduleService;
+use domain::model_view::service::ModelViewService;
+use domain::model_view::types::ModelPasses;
+use domain::numeric_literals::service::NumericLiteralsService;
+use domain::terminal_flow::service::TerminalFlowService;
+use domain::type_facts::service::TypeFactsService;
+use domain::unresolved_names::service::UnresolvedNamesService;
 use ryo_language::Instruments;
-use ryo_language::{ManifestFile, ManifestName};
-
 /// Token traversal and row projection for the selected vocabulary.
 type Layout<I, W> = domain::layout_facts::service::LayoutFactsService<
     I,
@@ -130,204 +138,247 @@ where
     StandardLibraryService::new(NodeService, name_facts(instruments.clone()), instruments)
 }
 
-/// Factory building the five Python manifest readers for each project request.
-#[derive(Clone, Debug)]
-struct PythonReaderFactory<I, P, D> {
-    /// Package grammar shared across manifest formats.
-    packages: P,
-    /// Version and checkout policy.
-    dependencies: D,
-    /// Measuring kit supplied by the linked provider.
-    instruments: I,
+impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type AnnotationEvaluation = AnnotationEvaluationService<I, NodeService>;
+    type ShapeFacts = domain::shape_facts::service::ShapeFactsService<
+        I,
+        NodeService,
+        ryo_language::KeysService,
+        ModelService,
+        <ModelService as domain::model::interface::Model>::Preparer<I>,
+        domain::labels::service::LabelsService,
+        Self::ExpressionShapes,
+    >;
+    type KeyFacts = domain::key_facts::service::KeyFactsService<
+        I,
+        NodeService,
+        ryo_language::KeysService,
+        ModelService,
+        <ModelService as domain::model::interface::Model>::Preparer<I>,
+        domain::constant_numbers::service::ConstantNumbersService<I>,
+    >;
+    type TypeFacts = TypeFactsService<I, NodeService, Self::LiteralFacts, Self::ExpressionTypes>;
+    type TerminalFacts = domain::terminal_facts::service::TerminalFactsService<
+        I,
+        NodeService,
+        Names<I>,
+        TerminalFlowService<I>,
+    >;
+    type Nodes = NodeService;
+    type Children = domain::node_categories::service::NodeCategoriesService<I>;
+    type Unresolved = Unresolved<I>;
+    type Names = Names<I>;
+    type Lexical = Lexical<I, Names<I>>;
+    type ExpressionShapes = ExpressionShapesService<I, NodeService>;
+    type ExpressionTypes = ExpressionTypesService<I, NodeService, Names<I>>;
+    type NameFacts = NameFactsService<I, NodeService>;
+    type StandardLibrary = StandardLibraryService<I, NodeService, Self::NameFacts>;
+    type Indexer = NodeService;
+    type Identifiers = <NodeService as domain::node::interface::Node>::Writer<I>;
+    type Language = domain::language::service::LanguageService<I, ryo_language::FilesService<I>>;
+    type Numbers = NumericLiteralsService<I, NodeService, Names<I>, ryo_language::DecodedService>;
+    type LiteralFacts = domain::literal_facts::service::LiteralFactsService<
+        I,
+        NodeService,
+        Names<I>,
+        Unresolved<I>,
+    >;
+    type Builder = ModelViewService<Self::Passes, I>;
+    type Passes = Passes<I, Names<I>>;
 }
 
-impl<
-    I: Instruments,
-    P: domain::packages::interface::Packages + Clone + Send + Sync,
-    D: domain::dependencies::interface::Dependencies + Clone + Send + Sync,
-> ReaderFactory for PythonReaderFactory<I, P, D>
-{
-    fn manifests(&self) -> &'static [ManifestName] {
-        PYTHON_MANIFESTS
-    }
+/// Selected dictionary terms for unresolved imports and expressions.
+type Unresolved<I> = UnresolvedNamesService<ryo_language::TermsService, I>;
+/// Selected name and lexical policies.
+type Names<I> = ModelNamesService<domain::qualification::types::BuiltinInventory, Unresolved<I>, I>;
 
-    fn read_all(
-        &self,
-        available: &[ManifestFile],
-        demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
-        on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
-    ) {
-        let pep621_reader = pep621(
-            self.packages.clone(),
-            self.dependencies.clone(),
-            self.instruments.clone(),
-        );
-        let uv_reader = uv(self.packages.clone(), self.instruments.clone());
-        let poetry_reader = poetry(
-            self.packages.clone(),
-            self.dependencies.clone(),
-            self.instruments.clone(),
-        );
-        let pip_reader = pip(
-            self.packages.clone(),
-            self.dependencies.clone(),
-            self.instruments.clone(),
-            AvailableManifests(available.to_vec()),
-        );
-        let pipenv_reader = pipenv(
-            self.packages.clone(),
-            self.dependencies.clone(),
-            self.instruments.clone(),
-        );
-        for manifest in available {
-            let Some(demand) = demand_of(manifest) else {
-                continue;
-            };
-            if pep621_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, pep621_reader.read(manifest, demand));
-            }
-            if uv_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, uv_reader.read(manifest, demand));
-            }
-            if poetry_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, poetry_reader.read(manifest, demand));
-            }
-            if pip_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, pip_reader.read(manifest, demand));
-            }
-            if pipenv_reader.claims(&manifest.path) == Claim::Reads {
-                on_reading(manifest, pipenv_reader.read(manifest, demand));
-            }
-        }
-    }
-}
+/// Lexical pass and scope reader for this provider.
+type Lexical<I, N> = ModelLexicalService<I, N>;
 
-/// Shared workspace matcher for dependency overrides and membership rows.
-pub(crate) type Patterns<I> = domain::patterns::service::PatternsService<I>;
-/// The provider's package path and file indexing policies.
-type Packages<I, W> = domain::packages::service::PackagesService<W, I>;
-/// Dependencies bound to the same matcher and package policies.
-type Dependencies<I, W> =
-    domain::dependencies::service::DependenciesService<Packages<I, W>, W, Unresolved<I>, I>;
-/// Project graph used for both registration paths and test substitutions.
-pub(crate) type ProviderProject<R, C, N, I, W> = ProjectContract<
-    R,
-    C,
-    N,
-    I,
-    domain::manifests::service::ManifestsService<I>,
-    LinksService<Packages<I, W>, I>,
-    domain::project_namespace::service::ProjectNamespaceService<I>,
-    domain::merging::service::MergingService<I, Packages<I, W>>,
-    Dependencies<I, W>,
-    Packages<I, W>,
-    ryo_language::ProjectContextService,
-    ryo_language::SymbolTableService,
->;
-/// Bind the workspace reader to the linked recorder.
-pub(crate) fn packages<I>(kit: &I) -> Packages<I, Patterns<I>>
+/// Select the Python reasons for unresolved names.
+pub(crate) fn unresolved<I>(kit: &I) -> Unresolved<I>
 where
     I: Instruments,
 {
-    Packages::new(Patterns::new(kit.clone()), kit.clone())
+    UnresolvedNamesService::new(ryo_language::TermsService, kit.clone())
 }
-/// Bind package dependencies to the same workspace and name policies.
-pub(crate) fn dependencies<I>(kit: &I) -> Dependencies<I, Patterns<I>>
+
+/// Use the same builtin inventory as the lexical projections.
+pub(crate) fn model_names<I>(kit: &I) -> Names<I>
 where
     I: Instruments,
 {
-    Dependencies::new(
-        packages(kit),
-        Patterns::new(kit.clone()),
+    ModelNamesService::new(
+        domain::qualification::types::BuiltinInventory,
         unresolved(kit),
         kit.clone(),
     )
 }
-/// Compose demand, package and namespace operations with the selected external ports.
-pub(crate) fn project_with<R, C, N, I, W>(
-    matcher: W,
-    readers: R,
-    module_context: C,
-    notes: N,
-    instruments: I,
-) -> ProviderProject<R, C, N, I, W>
+
+/// Semantic stages sharing one selected name policy.
+type Passes<I, N> = ModelPasses<
+    Lexical<I, N>,
+    <Declarations<I, N> as ModelDeclarations>::Builder,
+    Definitions<I, N>,
+    <Resolution<I, N> as ModelResolution>::Builder,
+    ModelScheduleService<I, Lexical<I, N>, Definitions<I, N>>,
+    ModelFlowService<
+        I,
+        Lexical<I, N>,
+        Definitions<I, N>,
+        Declarations<I, N>,
+        ModelFramesService<I>,
+        ModelReachingService<
+            I,
+            Lexical<I, N>,
+            Definitions<I, N>,
+            Declarations<I, N>,
+            ModelFramesService<I>,
+            N,
+        >,
+    >,
+    N,
+    Definitions<I, N>,
+>;
+/// Lexical policy selected for the file relation catalog.
+pub(crate) fn lexical_reader<I>(kit: &I) -> Lexical<I, Names<I>>
 where
-    W: domain::patterns::interface::MatchWorkspaces + Clone + Send + Sync + 'static,
-    R: ReaderFactory,
-    C: outbound::module_context::interface::ModuleContextPort,
-    N: outbound::notes::interface::NotesPort,
     I: Instruments,
 {
-    let packages = Packages::new(matcher.clone(), instruments.clone());
-    ProjectContract::new(ProjectPorts {
-        manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
-        links: LinksService::new(packages.clone(), instruments.clone()),
-        namespace: domain::project_namespace::service::ProjectNamespaceService::new(
-            instruments.clone(),
-        ),
-        merging: domain::merging::service::MergingService::new(
-            packages.clone(),
-            instruments.clone(),
-        ),
-        dependencies: Dependencies::new(
-            packages.clone(),
-            matcher,
-            unresolved(&instruments),
-            instruments.clone(),
-        ),
-        packages,
-        context: ryo_language::ProjectContextService,
-        symbols: ryo_language::SymbolTableService,
-        language: language(instruments.clone()),
-        readers,
-        module_context,
-        notes,
-        instruments,
-    })
+    selected_lexical(model_names(kit), kit)
 }
-/// Bind project discovery, manifest readers and note decoding for both entry points.
-pub(crate) fn build_project<I>(
-    instruments: I,
-) -> ProviderProject<
-    impl ReaderFactory,
-    impl outbound::module_context::interface::ModuleContextPort,
-    impl outbound::notes::interface::NotesPort,
-    I,
-    Patterns<I>,
->
+/// Use the linked catalog's vocabulary for declaration tests.
+#[cfg(test)]
+pub(crate) fn declarations<I>(kit: &I) -> Declarations<I, Names<I>>
 where
     I: Instruments,
 {
-    project_with(
-        Patterns::new(instruments.clone()),
-        project_readers(&instruments),
-        filesystem(instruments.clone()),
-        postcard(instruments.clone()),
-        instruments,
+    selected_declarations(model_names(kit), kit)
+}
+/// Use the linked catalog's vocabulary for definition tests.
+#[cfg(test)]
+pub(crate) fn definitions<I>(kit: &I) -> Definitions<I, Names<I>>
+where
+    I: Instruments,
+{
+    selected_definitions(model_names(kit), kit)
+}
+/// Bind file interning before traversing any syntax.
+pub(crate) fn selected_lexical<I, N>(names: N, kit: &I) -> Lexical<I, N>
+where
+    I: Instruments,
+    N: ModelNames + Clone,
+{
+    ModelLexicalService::new(names, kit.clone())
+}
+/// Shared semantic policies chosen once for every model consumer.
+type Declarations<I, N> = ModelDeclarationsService<Lexical<I, N>, I>;
+
+/// Definition index and nonlocal routing policy.
+type Definitions<I, N> = ModelDefinitionsService<Lexical<I, N>, Declarations<I, N>, N, I>;
+
+/// Resolution policy for model and row lookups.
+type Resolution<I, N> =
+    ModelResolutionService<Lexical<I, N>, Declarations<I, N>, Definitions<I, N>, N, I>;
+
+/// Bind scope redirects to lexical traversal.
+pub(crate) fn selected_declarations<I, N>(names: N, kit: &I) -> Declarations<I, N>
+where
+    I: Instruments,
+    N: ModelNames + Clone,
+{
+    ModelDeclarationsService::new(selected_lexical(names.clone(), kit), kit.clone())
+}
+
+/// Bind the definition index to the shared scoping rules.
+pub(crate) fn selected_definitions<I, N>(names: N, kit: &I) -> Definitions<I, N>
+where
+    I: Instruments,
+    N: ModelNames + Clone,
+{
+    ModelDefinitionsService::new(
+        selected_lexical(names.clone(), kit),
+        selected_declarations(names.clone(), kit),
+        names,
+        kit.clone(),
     )
 }
 
-/// Select all five manifest adapters for the provider's package and dependency grammar.
-pub(crate) fn project_readers<I>(instruments: &I) -> impl ReaderFactory + use<I>
+/// Use the same scope and definition rules for every resolution request.
+pub(crate) fn resolution<I, N>(names: N, kit: &I) -> Resolution<I, N>
+where
+    I: Instruments,
+    N: ModelNames + Clone,
+{
+    ModelResolutionService::new(
+        selected_lexical(names.clone(), kit),
+        selected_declarations(names.clone(), kit),
+        selected_definitions(names.clone(), kit),
+        names,
+        kit.clone(),
+    )
+}
+
+/// Bind all semantic stages once when linking a Python provider.
+pub(crate) fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
 where
     I: Instruments,
 {
-    PythonReaderFactory {
-        packages: packages(instruments),
-        dependencies: dependencies(instruments),
-        instruments: instruments.clone(),
+    selected_model(model_names(&instruments), instruments)
+}
+/// Share one vocabulary across keyed readers, annotations and whole-file facts.
+pub(crate) fn selected_model<I, N>(names: N, instruments: I) -> ModelViewService<Passes<I, N>, I>
+where
+    I: Instruments,
+    N: ModelNames + Clone,
+{
+    ModelViewService::new(selected_passes(names, &instruments), instruments)
+}
+/// Selected passes for the linked catalog's substitution tests.
+#[cfg(test)]
+pub(crate) fn model_passes<I>(instruments: &I) -> <PythonSemantics as SemanticProvider<I>>::Passes
+where
+    I: Instruments,
+{
+    selected_passes(model_names(instruments), instruments)
+}
+/// Select all semantic passes together.
+fn selected_passes<I, N>(names: N, instruments: &I) -> Passes<I, N>
+where
+    I: Instruments,
+    N: ModelNames + Clone,
+{
+    let resolution = resolution(names.clone(), instruments);
+    let lexical = selected_lexical(names.clone(), instruments);
+    let declarations = selected_declarations(names.clone(), instruments);
+    let definitions = selected_definitions(names.clone(), instruments);
+    let frames = ModelFramesService::new(instruments.clone());
+    ModelPasses {
+        lexical: lexical.clone(),
+        declarations: declarations.clone().into_pass(),
+        definitions: definitions.clone(),
+        resolution: resolution.into_pass(),
+        schedule: ModelScheduleService::new(
+            lexical.clone(),
+            definitions.clone(),
+            instruments.clone(),
+        ),
+        flow: ModelFlowService::new(
+            lexical.clone(),
+            definitions.clone(),
+            declarations.clone(),
+            frames.clone(),
+            ModelReachingService::new(
+                lexical,
+                definitions.clone(),
+                declarations.clone(),
+                frames,
+                names.clone(),
+                instruments.clone(),
+            ),
+            instruments.clone(),
+        ),
+        names,
+        routing: definitions,
     }
-}
-
-/// Share one ancestry policy across disk and host-supplied module context.
-pub(crate) fn filesystem<I>(
-    instruments: I,
-) -> impl outbound::module_context::interface::ModuleContextPort
-where
-    I: Instruments,
-{
-    outbound::module_context::factory::filesystem(
-        domain::module_context::service::ModuleContextService::new(instruments.clone()),
-        instruments,
-    )
 }

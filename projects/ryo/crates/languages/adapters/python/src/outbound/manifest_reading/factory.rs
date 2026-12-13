@@ -6,20 +6,14 @@
 /// The `pep621` manifest reading adapter: `[project]` and the dependency groups of `pyproject.toml`.
 #[must_use = "returns the PEP 621 manifest reading adapter"]
 pub(crate) fn pep621<I, P, D>(
-    packages: P,
-    dependencies: D,
-    instruments: I,
+    policies: super::types::ManifestPolicies<I, P, D>,
 ) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
 {
-    super::adapters::pep621::adapter::ManifestReadingPep621Adapter {
-        packages,
-        dependencies,
-        instruments,
-    }
+    super::adapters::pep621::adapter::ManifestReadingPep621Adapter { policies }
 }
 
 /// The `uv` manifest reading adapter: the workspace and the sources of `pyproject.toml`.
@@ -41,20 +35,14 @@ where
 /// The `poetry` manifest reading adapter: the tables of `pyproject.toml` Poetry reads.
 #[must_use = "returns the Poetry manifest reading adapter"]
 pub(crate) fn poetry<I, P, D>(
-    packages: P,
-    dependencies: D,
-    instruments: I,
+    policies: super::types::ManifestPolicies<I, P, D>,
 ) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
 {
-    super::adapters::poetry::adapter::ManifestReadingPoetryAdapter {
-        packages,
-        dependencies,
-        instruments,
-    }
+    super::adapters::poetry::adapter::ManifestReadingPoetryAdapter { policies }
 }
 
 /// The `pip` manifest reading adapter: the requirements files, over `available`.
@@ -81,18 +69,12 @@ where
 /// The `pipenv` manifest reading adapter: the `Pipfile`.
 #[must_use = "returns the Pipenv manifest reading adapter"]
 pub(crate) fn pipenv<I, P, D>(
-    packages: P,
-    dependencies: D,
-    instruments: I,
+    policies: super::types::ManifestPolicies<I, P, D>,
 ) -> impl crate::outbound::manifest_reading::interface::ManifestReadingPort
 where
     I: ryo_language::Instruments,
     P: crate::domain::packages::interface::Packages + Send + Sync,
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
 {
-    super::adapters::pipenv::adapter::ManifestReadingPipenvAdapter {
-        packages,
-        dependencies,
-        instruments,
-    }
+    super::adapters::pipenv::adapter::ManifestReadingPipenvAdapter { policies }
 }

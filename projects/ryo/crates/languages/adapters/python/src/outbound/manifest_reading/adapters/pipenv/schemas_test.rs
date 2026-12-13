@@ -75,11 +75,10 @@ fn subject(files: Input) -> Result<Value, Failure> {
     declared_with(
         |path, text, _| {
             ManifestReadingPipenvAdapter {
-                packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
-                dependencies: crate::composition::dependencies(
-                    &crate::fixtures::contract::QuietKit,
+                policies: crate::manifest_policies(
+                    crate::Patterns::new(crate::fixtures::contract::QuietKit),
+                    crate::fixtures::contract::QuietKit,
                 ),
-                instruments: crate::fixtures::contract::QuietKit,
             }
             .declared(path, text)
         },

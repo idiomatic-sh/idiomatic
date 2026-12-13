@@ -4,7 +4,7 @@ use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::project::service::ReaderFactory;
 
-use crate::composition::filesystem;
+use crate::filesystem;
 use crate::outbound::manifest_reading::factory::pep621;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
@@ -29,11 +29,10 @@ impl ReaderFactory for PepReaders {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let adapter = pep621(
-            crate::composition::packages(&QuietKit),
-            crate::composition::dependencies(&QuietKit),
+        let adapter = pep621(crate::manifest_policies(
+            crate::Patterns::new(QuietKit),
             QuietKit,
-        );
+        ));
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
@@ -88,54 +87,50 @@ impl ReaderFactory for EmptyReaders {
 }
 
 /// Builds a `ProjectContract` using the PEP 621 adapter alone.
-pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::composition::ProviderProject<
+pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::ProviderProject<
     PepReaders,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
-    crate::composition::Patterns<QuietKit>,
+    crate::Patterns<QuietKit>,
 > {
-    crate::composition::project_with(
-        crate::composition::Patterns::new(QuietKit),
+    crate::project_with(
+        crate::manifest_policies(crate::Patterns::new(QuietKit), QuietKit),
         PepReaders,
         filesystem(QuietKit),
         postcard(QuietKit),
-        QuietKit,
     )
 }
 
 /// Builds a `ProjectContract` using `ManifestReadingFake` alone.
-pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::composition::ProviderProject<
+pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::ProviderProject<
     FakeReaders,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
-    crate::composition::Patterns<QuietKit>,
+    crate::Patterns<QuietKit>,
 > {
-    crate::composition::project_with(
-        crate::composition::Patterns::new(QuietKit),
+    crate::project_with(
+        crate::manifest_policies(crate::Patterns::new(QuietKit), QuietKit),
         FakeReaders,
         filesystem(QuietKit),
         postcard(QuietKit),
-        QuietKit,
     )
 }
 
 /// Builds a `ProjectContract` with no manifest readers.
-pub(in crate::inbound::use_cases::project) fn empty_contract()
--> crate::composition::ProviderProject<
+pub(in crate::inbound::use_cases::project) fn empty_contract() -> crate::ProviderProject<
     EmptyReaders,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
-    crate::composition::Patterns<QuietKit>,
+    crate::Patterns<QuietKit>,
 > {
-    crate::composition::project_with(
-        crate::composition::Patterns::new(QuietKit),
+    crate::project_with(
+        crate::manifest_policies(crate::Patterns::new(QuietKit), QuietKit),
         EmptyReaders,
         filesystem(QuietKit),
         postcard(QuietKit),
-        QuietKit,
     )
 }
 

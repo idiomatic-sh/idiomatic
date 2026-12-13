@@ -53,14 +53,14 @@ where
 
 /// The `merging` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct MergingService<I, P> {
+pub(crate) struct MergingService<P, I> {
     /// Manifest directory policy.
     packages: P,
     /// The provider's measuring kit.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments, P: Packages> MergingService<I, P> {
+impl<P: Packages, I: ryo_language::Instruments> MergingService<P, I> {
     /// Binds the kit once when linking the provider.
     #[must_use = "returns the package merger"]
     pub(crate) const fn new(packages: P, instruments: I) -> Self {
@@ -71,7 +71,7 @@ impl<I: ryo_language::Instruments, P: Packages> MergingService<I, P> {
     }
 }
 
-impl<I: ryo_language::Instruments, P: Packages> Merging for MergingService<I, P> {
+impl<P: Packages, I: ryo_language::Instruments> Merging for MergingService<P, I> {
     fn merged(&self, mut found: Vec<Package>) -> Vec<Package> {
         let mark = self
             .instruments

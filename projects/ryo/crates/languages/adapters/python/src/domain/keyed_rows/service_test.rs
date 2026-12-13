@@ -41,6 +41,8 @@ impl<T> Rows<T> for KeyedSink<T> {
 struct ObservedNames {
     /// Fixed labels emitted by each selected projection.
     fixed: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    /// Names interned while building lexical scope and definition tables.
+    interns: Arc<AtomicUsize>,
     /// Model name lookups initiated by keyed requests.
     finds: Arc<AtomicUsize>,
     /// Name cells written through the selected dictionary policy.
@@ -58,12 +60,13 @@ impl FindName for ObservedNames {
 
 impl InternNames for ObservedNames {
     fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
+        let _before = self.interns.fetch_add(1, Ordering::Relaxed);
         crate::model_names(&QuietKit).intern(table, text)
     }
 }
 
 impl ModelNames for ObservedNames {
-    type Batch = <crate::Names<QuietKit> as ModelNames>::Batch;
+    type Batch = <<crate::types::PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Names as ModelNames>::Batch;
     fn batch(&self) -> Self::Batch {
         crate::model_names(&QuietKit).batch()
     }
@@ -209,6 +212,7 @@ fn check_selected_names() {
             assert!(names.finds.load(Ordering::Relaxed) > finds);
         }
     });
+    assert!(names.interns.load(Ordering::Relaxed) > 0);
     let [first, second] = keys.as_slice() else {
         panic!("expected two demand dictionaries");
     };
@@ -359,7 +363,7 @@ fn check_selected_projection_names() {
     let language = ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
-        project: crate::composition::build_project(QuietKit),
+        project: crate::build_project(QuietKit),
         manifests: crate::inbound::use_cases::project::use_case::PythonManifests,
         dictionaries: ryo_language::DictionaryFactory::new(QuietKit),
         instruments: QuietKit,

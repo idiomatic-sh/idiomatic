@@ -50,8 +50,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(path: Input) -> Value {
     ManifestReadingPipAdapter::new(
-        crate::composition::packages(&crate::fixtures::contract::QuietKit),
-        crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        crate::packages(&crate::fixtures::contract::QuietKit),
+        crate::dependencies(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
         Vec::new(),
     )
@@ -63,8 +63,8 @@ fn succeeds() {
     check(
         |available| {
             ManifestReadingPipAdapter::new(
-                crate::composition::packages(&crate::fixtures::contract::QuietKit),
-                crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+                crate::packages(&crate::fixtures::contract::QuietKit),
+                crate::dependencies(&crate::fixtures::contract::QuietKit),
                 crate::fixtures::contract::QuietKit,
                 available,
             )

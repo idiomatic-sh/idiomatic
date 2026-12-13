@@ -1,7 +1,7 @@
 //! The filesystem adapter runs the `module_context` port's contract: the shared cases, then the cases specific to it.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::composition::filesystem;
+use crate::filesystem;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::module_context::fixtures::contract::{check, request};
 use crate::outbound::module_context::interface::ModuleContextPort as _;

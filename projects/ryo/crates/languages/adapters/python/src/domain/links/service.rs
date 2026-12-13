@@ -249,6 +249,7 @@ impl<P: Packages, I: ryo_language::Instruments> super::interface::ResolveLinks
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Saved replay catalogs identify this operation by its original name.
                 stringify!(LinkResolver.linked)
             )));
         let directories = self.python_directories(files);

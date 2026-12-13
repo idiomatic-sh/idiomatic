@@ -79,7 +79,7 @@ fn subject(manifests: Input) -> Value {
         })
         .collect();
     let lines: Vec<String> = MergingService::new(
-        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::packages(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     )
     .merged(found)

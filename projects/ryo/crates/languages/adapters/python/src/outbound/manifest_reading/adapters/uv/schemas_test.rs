@@ -138,7 +138,7 @@ fn subject(files: Input) -> Result<Value, Failure> {
     declared_with(
         |path, text, _| {
             ManifestReadingUvAdapter {
-                packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+                packages: crate::packages(&crate::fixtures::contract::QuietKit),
                 instruments: crate::fixtures::contract::QuietKit,
             }
             .declared(path, text)

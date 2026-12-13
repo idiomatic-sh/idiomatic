@@ -18,6 +18,11 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(transparent)]
 struct UvTextSchema(String);
+impl From<UvTextSchema> for Pattern {
+    fn from(text: UvTextSchema) -> Self {
+        Self(text.0.into())
+    }
+}
 
 /// A source table key read from `[tool.uv.sources]`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -168,16 +173,8 @@ impl<I: ryo_language::Instruments, P: crate::domain::packages::interface::Packag
         }
         Declared {
             name: Naming::Unnamed,
-            members: workspace
-                .members
-                .into_iter()
-                .map(|pattern| Pattern(pattern.0.into()))
-                .collect(),
-            excludes: workspace
-                .exclude
-                .into_iter()
-                .map(|pattern| Pattern(pattern.0.into()))
-                .collect(),
+            members: workspace.members.into_iter().map(Pattern::from).collect(),
+            excludes: workspace.exclude.into_iter().map(Pattern::from).collect(),
             requirements: Vec::new(),
             sources,
             overrides: uv

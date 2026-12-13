@@ -407,6 +407,8 @@ where
             );
             derived.module_context = context_result?;
         }
+        // Project resolution owns the selected readers. Their spans run on the provider
+        // kit here, before manifest workers emit the requested rows from shared data.
         if request.wanted.contains(&Relation::PackageDependency) {
             derived.wirings = Some(
                 self.ports

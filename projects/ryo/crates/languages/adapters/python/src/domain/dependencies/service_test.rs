@@ -177,7 +177,7 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
             Reference::Located(PackageLocation(each.into()))
         }),
         origin: directory.map_or(DependencyOrigin::Registry, |_| DependencyOrigin::Path),
-        specifier: crate::composition::packages(&crate::fixtures::contract::QuietKit)
+        specifier: crate::packages(&crate::fixtures::contract::QuietKit)
             .specifier_of(&Written(text.into())),
         exact: ryo_language::Flag::Lowered,
         checkout: Checkout::default(),
@@ -217,33 +217,32 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
         .collect(),
         refused: Vec::new(),
     };
-    let targets: Vec<String> =
-        crate::composition::dependencies(&crate::fixtures::contract::QuietKit)
-            .dependencies_of(&packages)
-            .into_iter()
-            .map(|each| {
-                let target = each.target.as_ref().map_or("", |target| &*target.0);
-                // A tag and a replacement are shown only where there is one.
-                let tag = if each.checkout.tag.0.is_empty() {
-                    String::new()
-                } else {
-                    format!(" tag={}", each.checkout.tag.0)
-                };
-                let replacement = if each.replacement.0.is_empty() {
-                    String::new()
-                } else {
-                    format!(" replaced by {}", each.replacement.0)
-                };
-                if each.condition.0.is_empty() {
-                    format!("{target}:{:?}{tag}{replacement}", each.origin)
-                } else {
-                    format!(
-                        "{target}:{:?} ; {}{tag}{replacement}",
-                        each.origin, each.condition.0
-                    )
-                }
-            })
-            .collect();
+    let targets: Vec<String> = crate::dependencies(&crate::fixtures::contract::QuietKit)
+        .dependencies_of(&packages)
+        .into_iter()
+        .map(|each| {
+            let target = each.target.as_ref().map_or("", |target| &*target.0);
+            // A tag and a replacement are shown only where there is one.
+            let tag = if each.checkout.tag.0.is_empty() {
+                String::new()
+            } else {
+                format!(" tag={}", each.checkout.tag.0)
+            };
+            let replacement = if each.replacement.0.is_empty() {
+                String::new()
+            } else {
+                format!(" replaced by {}", each.replacement.0)
+            };
+            if each.condition.0.is_empty() {
+                format!("{target}:{:?}{tag}{replacement}", each.origin)
+            } else {
+                format!(
+                    "{target}:{:?} ; {}{tag}{replacement}",
+                    each.origin, each.condition.0
+                )
+            }
+        })
+        .collect();
     Box::leak(targets.join(",").into_boxed_str())
 }
 

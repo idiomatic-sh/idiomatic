@@ -2,6 +2,7 @@
 //! repository is.
 
 use crate::domain::links::types::Linked;
+use crate::types::{ManifestSymbols as _, PythonSemantics};
 
 /// Answers the `source-dependency` rows of the repository's Python manifests and files.
 pub(crate) struct SourceDependencyItem;
@@ -19,7 +20,7 @@ ryo_language::reads! {
                 source: value(link.source),
                 target: value(link.target),
                 span: value(ryo_language::ByteSpan { start:link.start,end:link.end }),
-                written: value(ryo_language::SymbolTable::intern_derived(&ryo_language::SymbolTableService, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(link.written.0.as_ref()))),
+                written: value(ryo_language::SymbolTable::intern_derived(&PythonSemantics::TABLE, symbols, ryo_language::ByteSlice::from(&[][..]), ryo_language::NameText::from(link.written.0.as_ref()))),
             }
         }
     }

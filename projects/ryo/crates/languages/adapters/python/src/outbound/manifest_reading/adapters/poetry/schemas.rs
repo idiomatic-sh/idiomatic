@@ -19,6 +19,11 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(transparent)]
 struct PoetryTextSchema(String);
+impl From<PoetryTextSchema> for Specifier {
+    fn from(text: PoetryTextSchema) -> Self {
+        Self(text.0.into())
+    }
+}
 
 /// A dependency or group key read from a Poetry table.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -173,8 +178,9 @@ impl<
                 } else {
                     DependencyOrigin::Registry
                 };
-                let specifier =
-                    Specifier(table.version.map_or_else(String::new, |ver| ver.0).into());
+                let specifier = table
+                    .version
+                    .map_or_else(|| Specifier(Box::default()), Specifier::from);
                 let checkout = Checkout {
                     branch: Revision(
                         table
@@ -190,14 +196,15 @@ impl<
                     interpreter: Interpreter(
                         table.python.map_or_else(String::new, |py| py.0).into(),
                     ),
-                    exact: self.dependencies.poetry_exactness(&specifier),
+                    exact: self.policies.dependencies.poetry_exactness(&specifier),
                     specifier,
                     written: Written(written.into()),
                     kind,
                     optional,
                     origin,
                     reference: table.path.map_or(Reference::Named, |path| {
-                        self.packages
+                        self.policies
+                            .packages
                             .locating(directory, PatternPart(path.0.as_str()))
                     }),
                 }
@@ -268,7 +275,9 @@ impl<
             None => PoetrySchema::default(),
         };
         self.convert(ManifestSchema {
-            directory: PoetryDirectorySchema(self.packages.directory_of(manifest).0.into()),
+            directory: PoetryDirectorySchema(
+                self.policies.packages.directory_of(manifest).0.into(),
+            ),
             poetry,
         })
     }

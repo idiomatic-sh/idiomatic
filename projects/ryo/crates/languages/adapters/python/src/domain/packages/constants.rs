@@ -69,3 +69,7 @@ pub(crate) const VALIDATOR_DID_NOT_OBSERVE: &str = "requested metadata validator
 
 /// Top-level TOML key holding tool-specific tables in `pyproject.toml`.
 pub(crate) const TOOL_TABLE: &str = "tool";
+
+/// Dispatch requested a projection absent from the project resolution demand.
+pub(crate) const MISSING_PROJECTION: &str =
+    "Manifest projection was not requested during project resolution";

@@ -20,7 +20,7 @@ pub(crate) fn walk() -> crate::ProviderWalk<
     impl LiteralExpressionPort,
     impl crate::domain::keyed_rows::interface::KeyedRows + Send + Sync,
     impl crate::domain::string_annotations::interface::StringAnnotations + Send + Sync,
-    crate::Names<QuietKit>,
+    <crate::types::PythonSemantics as crate::types::SemanticProvider<QuietKit>>::Names,
     impl crate::domain::indent_region::interface::IndentRegion + Send + Sync,
 > {
     crate::build_walk(
@@ -34,5 +34,5 @@ pub(crate) fn walk() -> crate::ProviderWalk<
 /// Resolve projects with the five registered manifest adapters.
 #[must_use = "caller resolves Python project manifests through this use case"]
 pub(crate) fn project() -> impl ProjectUseCase<Derived = crate::domain::links::types::Linked> {
-    crate::composition::build_project(QuietKit)
+    crate::build_project(QuietKit)
 }

@@ -7,7 +7,7 @@ use crate::domain::packages::types::{
 use crate::domain::patterns::types::PatternPart;
 
 /// The `dependencies` concept interface.
-pub(crate) trait Dependencies: ReadDependencies {
+pub(crate) trait Dependencies {
     /// The revision a git URL names after the `@` that ends its path (`git+https://host/repo.git@v1.0#egg=repo` names `v1.0`); empty for
     /// a URL of another scheme or one that names none. The `@` of a user before the host is not it.
     #[must_use = "returns a value that should be used by the caller"]
@@ -29,7 +29,7 @@ pub(crate) trait Dependencies: ReadDependencies {
 }
 
 /// Read one requested manifest relation across the repository.
-pub(crate) trait ReadDependencies {
+pub(crate) trait ReadDependencies: Dependencies {
     /// The requirements of the packages, each on the package of the repository found by the normalized name or by the directory the
     /// manifest names, or on none when the repository holds no such package.
     #[must_use = "returns a value that should be used by the caller"]

@@ -71,6 +71,8 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Send
         + Sync
         + 'static;
+    /// Vocabulary used to build the file model.
+    type Names: crate::domain::model_names::interface::ModelNames;
     /// Lexical tree navigation.
     type Lexical: crate::domain::model_lexical::interface::ModelLexical + Send + Sync + 'static;
     /// Project expression shapes.
@@ -109,3 +111,11 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
 
 /// Python provider's linked pass selection.
 pub(crate) struct PythonSemantics;
+
+/// Stateless table used by the static manifest relation dispatchers.
+pub(crate) trait ManifestSymbols {
+    /// Provider selection for derived manifest symbols.
+    type Table: ryo_language::SymbolTable;
+    /// Shared policy for file and project symbol interning.
+    const TABLE: Self::Table;
+}

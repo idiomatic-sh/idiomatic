@@ -427,12 +427,12 @@ impl crate::domain::patterns::interface::MatchWorkspaces for Pair {
 /// Both the row and the applied override must come from the selected workspace policy.
 pub(in super::super) fn selected_workspace() -> String {
     use crate::fixtures::contract::QuietKit;
-    let project = crate::composition::project_with(
-        Pair,
-        crate::composition::project_readers(&QuietKit),
-        crate::composition::filesystem(QuietKit),
+    let policies = crate::manifest_policies(Pair, QuietKit);
+    let project = crate::project_with(
+        policies.clone(),
+        policies,
+        crate::filesystem(QuietKit),
         crate::outbound::notes::factory::postcard(QuietKit),
-        QuietKit,
     );
     let manifests = [
         (
@@ -471,6 +471,20 @@ pub(in super::super) fn selected_workspace() -> String {
         panic!("expected one workspace member and one dependency")
     };
     assert!(derived.placements.is_none());
+    let files_only = project
+        .resolve(&ProjectRequest {
+            wanted: &[Relation::FilePackage],
+            ..request
+        })
+        .expect("read file placements")
+        .derived;
+    assert!(files_only.holdings.is_none());
+    assert!(files_only.wirings.is_none());
+    let placements = files_only.placements.expect("file packages requested");
+    assert_eq!(placements.rows.len(), 2);
+    for placement in placements.rows {
+        assert_eq!(placement.path, placement.package);
+    }
     format!(
         "{}|{}|{}",
         u32::from(holding.workspace),

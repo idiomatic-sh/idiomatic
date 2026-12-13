@@ -32,7 +32,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(path: Input) -> Value {
     ManifestReadingUvAdapter {
-        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        packages: crate::packages(&crate::fixtures::contract::QuietKit),
         instruments: crate::fixtures::contract::QuietKit,
     }
     .claims(&FilePath::from(String::from(path)))
@@ -42,7 +42,7 @@ fn subject(path: Input) -> Value {
 fn succeeds() {
     check(
         |_| ManifestReadingUvAdapter {
-            packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+            packages: crate::packages(&crate::fixtures::contract::QuietKit),
             instruments: crate::fixtures::contract::QuietKit,
         },
         Sample {

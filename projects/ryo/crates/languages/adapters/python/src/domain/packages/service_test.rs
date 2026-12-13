@@ -114,25 +114,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject((question, first): Input) -> Value {
     let text = match question {
-        Question::Normalized => crate::composition::packages(&crate::fixtures::contract::QuietKit)
+        Question::Normalized => crate::packages(&crate::fixtures::contract::QuietKit)
             .normalized(&PackageName(first.into()))
             .0
             .into_string(),
         Question::Parsed => {
-            let read = crate::composition::packages(&crate::fixtures::contract::QuietKit)
+            let read = crate::packages(&crate::fixtures::contract::QuietKit)
                 .parsed(&Written(first.into()));
             format!("{} | {} | {}", read.written.0, read.name.0, read.marker.0)
         }
         Question::Pep440 => {
-            let specifier = crate::composition::packages(&crate::fixtures::contract::QuietKit)
+            let specifier = crate::packages(&crate::fixtures::contract::QuietKit)
                 .specifier_of(&Written(first.into()));
-            let exact = crate::composition::dependencies(&crate::fixtures::contract::QuietKit)
+            let exact = crate::dependencies(&crate::fixtures::contract::QuietKit)
                 .pep440_exactness(&specifier);
             shown_version(&specifier, exact)
         }
         Question::Poetry => {
             let specifier = Specifier(first.into());
-            let exact = crate::composition::dependencies(&crate::fixtures::contract::QuietKit)
+            let exact = crate::dependencies(&crate::fixtures::contract::QuietKit)
                 .poetry_exactness(&specifier);
             shown_version(&specifier, exact)
         }
