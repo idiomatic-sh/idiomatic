@@ -18,7 +18,7 @@ At each integrated batch the coordinator records the revision for each result, v
 | Shared behavior tests | #240 covers 143 provider relation items. The compiled gates verified 51 adapters across 37 outbound ports and 78 collection members. The latter include 34 operators, 14 scalar functions, three Rust link readers, four CLI renderers and 23 manifest readers. | Keep the denominators separate. Complete the remaining family audit below and exercise omitted tests and wrong answers independently. |
 | Unit regressions | #226 covers a dropped recorder, #298 checks reachable plan steps and #340 checks query projection. #354 tests Python note framing, truncation and trailing data on the real adapter. | Reconcile each defect with a failing test at its owner and prove the fix. Track missing tests independently from missing replays. |
 | Expected outputs | #332 and #333 require pinned expected artifacts and complete named comparisons. #338 checks for lost comparisons against the PR base. | Audit the substance of each reference. Challenge values, errors and ordering with counts unchanged. A matching name alone proves no value comparison. |
-| Architecture and DI | The #757 scan and source inventory agree on 766 of 766 declared placements. The scan also reported 64 ignored port parameters and nine default fallbacks. | Test the shared domain rules across domain, domain adapter, nested concepts and workflow domains. Audit language placements separately. Track existing findings independently. |
+| Architecture and DI | The #761 scan and source inventory agree on 766 of 766 declared placements. The scan also reported 64 ignored port parameters and nine default fallbacks. | Test the shared domain rules across domain, domain adapter, nested concepts and workflow domains. Audit language placements separately. Track existing findings independently. |
 | Remote CI and review | [#373](https://github.com/idiomatic-sh/idiomatic/pull/373) brings the stack through main #181. Asymptote 0.2.3 runs the combined PR group with GitHub annotations and JUnit. Root CI tests, workflow audit and root TM passed locally. A deliberate lint and JUnit failure produced both errors. | Verify each PR head remotely, record the failure and its fixing PR, and close Claude review findings. Check that allocation, timing, replay and compiled contracts remain selected. |
 | Benchmark correctness | Use the matrix below for local verification. The four saved replay corpora cover a different workload. | Reduce each mismatch to a regression at the owning layer. Require matching inputs, finding identities and spans. Keep corpus selection and native comparisons in benchmark tooling. |
 | Performance | On hold for measurement verification. Historical timings used different workloads and machine loads. | Compare turnaround and application performance separately. Require exact native answers before claiming parity. |
@@ -38,7 +38,7 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 
 ## Replay ownership
 
-| Area | #373 gaps | #588 gaps | #612 gaps | #622 gaps | #640 gaps | #661 gaps | #675 gaps | #683 gaps | #693 gaps | #715 gaps | #737 gaps | #748 gaps |#753 gaps | Next verification |
+| Area | #373 gaps | #588 gaps | #612 gaps | #622 gaps | #640 gaps | #661 gaps | #675 gaps | #683 gaps | #693 gaps | #715 gaps | #737 gaps | #748 gaps | #753 gaps | Next verification |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
 | Operators | 7 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Keep cache hit and rebuild paths distinguishable. |
 | Language providers | 188 | 121 | 114 | 110 | 100 | 81 | 66 | 61 | 44 | 21 | 6 | 1 | 0 | Recheck provider clocks on real workers. |
@@ -48,10 +48,79 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 
 ## Current priorities
 
-1. Monitor the remote replay audit. Locally validate reference provenance separately from sensitivity to a wrong answer. A single rejected edit cannot prove every field is checked. Keep the 413-rule saved captures distinct from full 418-rule verification.
-2. Make dependency injection a service contract. The edge selects implementations. Workers create state through injected factories. Domain operations use stored collaborators, while test fixtures choose test kits. Prove that production worker, cache, tree and dictionary calls reach the selected recorder.
-3. Verify nested and concurrent self time, inclusive time, allocation ownership, cross-thread frees, retained memory and peak RSS. Report unassigned work and observer overhead. Test cold, warm and one-file execution. Check answers without instrumentation.
-4. After review and verification, update #194 onto the stack and try the two hypotheses below. Keep #195 and #196 on hold until their turn. Resume the outstanding behavioral test families separately.
+### 1. Apply shared Tastemaker rules
+
+**Local prototype.** At `bc5552e1a` the full TM scan reported 1,605 exposed operations and 189 missing or unbound services, plus the 73 existing findings. These are findings, not unique files. The prototype covers 402 of 413 domain service files. A separate run over the 11 special provider files added 80 operations and 11 missing services. All 337 definition versions validated. This does not establish that application code passes. Check the specific business trait, constructor, inherited kit and generated implementations before claiming coverage.
+
+Use the [workspace placements](../../../projects/ryo/tastemaker.toml) and [interface ownership skill](../../../.agents/skills/interface-ownership/SKILL.md). Change the owning spec once and propagate its version through the active parents. Do not maintain a registry of Rust types or files.
+
+| Obligation | Specs to change or propagate | Evidence needed |
+|---|---|---|
+| Domain services and nested concepts | Both active versions of `concept` and `subconcept`, then `domain`, `domain-adapter` and `nu-hex` | A service must implement its business trait. Reject a free-function-only file, an inherent bypass and an unrelated trait. Allow private helpers, imported contracts and passive data. |
+| Application and inbound behavior | `application-service`, `use-case` and Ryo `contract` | Apply the same service checks to readers and helpers. Require each use case to implement its inbound contract. |
+| Outbound capabilities | `port`, `adapter` and Ryo `language` | A real adapter implements its port and receives dependencies at construction. Cover provider-specific roles as well as shared concepts. |
+| Collection behavior | `domain-collection`, both versions of `collection`, `item`, Ryo `language`, `collection-contracts` and `provider-item-units` | Compile generated item implementations against the shared trait. Test a missing item, an incorrect method and a per-call kit. Keep `relation-catalog` declarations passive. |
+| Composition and selection | `idiomatic-rust`, Ryo `workspace` and all six Ryo crate specs | Reject silent concrete defaults and dependency parameters on ordinary operations. The CLI and SDK own the composition roots. Their `command` and `entry` handlers delegate assembly to edge `composition.rs` modules. Workflow use cases receive ports and the kit. |
+
+### 2. Clear the workspace
+
+The #761 baseline covers 24 crates. Run `tm --root projects/ryo check` for all placements after each batch. Fix the 64 ignored port parameters, nine default fallbacks and all new findings. Keep existing checks enabled. Require local and remote verification and Opus review for each stacked PR.
+
+| Ryo spec | Crates | Service files | Other executable placements |
+|---|---:|---:|---|
+| `domain-crate` | 8 | 148 | 54 items |
+| `domain-adapter-crate` | 3 | 86 | None |
+| `workflow-crate` | 2 | 22 | 17 adapters and 3 use cases |
+| `language-crate` | 9 | 205 | 169 items, 34 adapters and 18 use cases |
+| `cli-crate` | 1 | 0 | 4 renderer adapters and 2 commands |
+| `sdk-crate` | 1 | 0 | 4 entries |
+
+The 766 placements include 461 services, 223 executable items, 55 adapters, 21 use cases, two commands and four SDK entries. The 413 domain files are a subset of the 461. The remaining 48 are application, inbound and outbound services. Track 82 relation declarations and 27 refinements separately. The executable items comprise 143 provider relations, 34 operators, 23 manifest readers, 14 functions, six vocabularies and three Rust link readers.
+
+<details>
+<summary>All 24 crates at the start of the migration</summary>
+
+The baseline counts findings from #761. The two extra columns count only the new domain rules in the local prototype at `bc5552e1a`. A zero here cannot certify the expanded specs. Recheck all crates after activating the remaining rules.
+
+| Crate under `projects/ryo/crates` | Executable placements | Existing findings | Missing or unbound service | Exposed operation |
+|---|---:|---:|---:|---:|
+| `edges/cli` | 6 | 1 | 0 | 0 |
+| `edges/sdk` | 4 | 0 | 0 | 0 |
+| `engine` | 40 | 20 | 27 | 363 |
+| `kernel/operators` | 106 | 15 | 51 | 413 |
+| `kernel/plan` | 47 | 0 | 41 | 221 |
+| `kernel/programs` | 8 | 2 | 6 | 64 |
+| `kernel/relations` | 12 | 0 | 4 | 13 |
+| `kernel/ryoql` | 18 | 0 | 15 | 145 |
+| `kernel/symbols` | 3 | 0 | 3 | 35 |
+| `kernel/table/adapters/store` | 16 | 0 | 15 | 128 |
+| `kernel/table/interface` | 3 | 0 | 3 | 24 |
+| `kernel/tree` | 5 | 0 | 4 | 25 |
+| `languages/adapters/css` | 17 | 0 | 0 | 0 |
+| `languages/adapters/go` | 56 | 0 | 0 | 0 |
+| `languages/adapters/html` | 18 | 0 | 0 | 0 |
+| `languages/adapters/json` | 16 | 0 | 0 | 0 |
+| `languages/adapters/markdown` | 20 | 0 | 0 | 0 |
+| `languages/adapters/python` | 129 | 10 | 0 | 0 |
+| `languages/adapters/rust` | 71 | 0 | 0 | 0 |
+| `languages/adapters/toml` | 21 | 0 | 0 | 0 |
+| `languages/adapters/typescript` | 78 | 0 | 0 | 0 |
+| `languages/interface` | 30 | 17 | 13 | 125 |
+| `workflows/query` | 38 | 8 | 7 | 49 |
+| `workflows/validate` | 4 | 0 | 0 | 0 |
+
+</details>
+
+### 3. Verify production wiring and measurements
+
+- [x] #761 passes the selected kit to the worker pool, discard cache and persistent cache. Breaking any one of the three bindings failed a local runner regression.
+- [ ] Integrate the local tree and dictionary factories into every worker and composition root. Verify registrations, typed and erased readers, cross-file operations and generated items. Require a live recorder test that fails on disconnect. A matching type alone cannot prove recorder identity.
+- [ ] Verify the full replay audit on the assembled revision. Keep the saved 413-rule inputs distinct from full 418-rule verification. Check reference provenance independently of one rejected mutation.
+- [ ] Reconcile nested and concurrent self time, inclusive time, allocation ownership, cross-thread frees, retained memory and peak RSS. Report unassigned work and observer overhead. Compare answers with profiling off for cold, warm and one-file runs.
+
+### 4. Measure Agy’s three changes
+
+After measurement verification and review, establish quiet one- and ten-worker baselines. Update #194, #195 and #196 in order on top of the stack. Isolate the hypotheses below. Compare against the immediately preceding revision and rerun the full matrix. Track time to verified feedback separately from application performance. Resume the broader behavior suites after the trial. Keep the existing CI gates active throughout.
 
 ## Latest verification
 
@@ -97,6 +166,7 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 | #750–753 finish binary64, Python node classification, keyed dispatch and parse memory. | At #753 all 911 component selectors passed individually. The 1,547 component captures and 219 workflow captures exercise 971 operations. | A selector can run successfully even if the live application drops the kit. |
 | #754–757 route mixed harnesses into the audit, separate parser refusal from checker rows and challenge the decoded reference. | All 1,766 captures passed twice locally. Every prior component workload retained comparable timing scopes. | A changed artifact digest or failed decoder cannot count as a rejected answer. |
 | #758–759 reject unstable references and unchanged controls and enable the audit in the local and PR groups. | At `915f478dd` all 1,766 challenges passed across 24 packages. Strict workspace Clippy, formatting, replay and RyoQL tests, 355 Python checks and seven subtests passed locally. | Remote verdicts pending. The challenge checks at least one wrong value per capture. |
+| #760 records the replay checkpoint. #761 preserves the root recorder at the scheduler and caches. | At `95f05bd6a`, five runner tests and 16 SDK unit tests passed. Strict Clippy passed for both packages. All 73 existing TM fingerprints were unchanged. | Further propagation through the engine and providers remains local work. |
 | [Asymptote #578](https://github.com/idiomatic-sh/idiomatic/pull/578) targets main separately. | The original GitHub annotation contained only Cargo progress. The new regression checks both streams, escaping and the combined limit. | Ryo still runs Asymptote 0.2.3. #549 provides the timing summary on stderr there. |
 
 ## Store, plan and provider checkpoints
@@ -131,7 +201,7 @@ The [shared replay catalog](../runners/replay/corpora.toml) contains Django, Dag
 - [x] Track the [linked PR index](https://github.com/idiomatic-sh/idiomatic/pull/374). Each new change gets its own ready PR after Claude Opus review. Do not merge. Keep the three Agy drafts separate until the enforcement checkpoint.
 - [x] The integrated candidate `ebbce05c6` passed a workspace all-target check, strict all-target Clippy for 13 affected packages and 1,424 library tests on a pinned CPU. After review, #414 measures the full Oxc flow pass including parsing and CFG construction separately from graph projection. The revised provider passed 61 library tests and strict Clippy.
 - [x] Wrong-answer trials failed on forced dispatch rebuilds, lost early refusals, a missing lowering error and forced predicate survival. #416 checks the exact shared-contract receipt with reporting enabled and disabled.
-- [ ] At 2026-12-13 00:34 UTC the [stack index](https://github.com/idiomatic-sh/idiomatic/pull/374) through #759 had 590 ready heads. GitHub reported 33 passed, 260 failed, 274 queued, one pending, 19 running and three cancelled. All six new checks for #754–759 were queued. Each head received Claude Opus review. No Ryo PR was merged.
+- [ ] At 2026-12-13 00:40 UTC the [stack index](https://github.com/idiomatic-sh/idiomatic/pull/374) through #761 had 592 ready heads. GitHub reported 33 passed, 262 failed, 274 queued, one pending, 19 running and three cancelled. Both new checks for #760 and #761 were queued. Opus reviewed both changes. No Ryo PR was merged.
 - [ ] The #748 audit found overlapping failure reports in retained logs including 137 `ci-tests`, 124 `cargo-fmt`, 83 `component-timings`, 47 `test-affected`, 39 `taplo`, 1 `yamllint`. Recheck each remote result.
 - [ ] Additional failed heads since the #737 snapshot include #405, #409, #411, #415, #432, #438, #443, #451, #452, #456, #465, #473. Compare timing failures against each parent and track formatting failures independently.
 - [ ] Nine earlier heads failed since the #715 snapshot. #416 failed timing and affected tests. #428, #434, #441 and #476 failed timing and Taplo. #431, #435, #445 and #457 failed Taplo.
