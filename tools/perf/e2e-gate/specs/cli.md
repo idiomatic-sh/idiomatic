@@ -206,8 +206,8 @@ The edge supplies named inputs. The generated code takes care of the generic par
 
 ```rust
 let providers = languages::Providers {
-    falcon: (falcon(), Dict),
-    wren: (ChooseSyntax(wren()), Dict),
+    ryo_falcon: (falcon(), Dict),
+    ryo_wren: (ChooseSyntax(wren()), Dict),
 };
 let connections = languages::register(kit.clone(), &mut registrar, providers)?;
 ```
@@ -217,8 +217,8 @@ The example substitutes one syntax service. The generated call remains the same.
 ```rust
 ryo_wren::factory::new(
     kit.clone(),
-    providers.wren.0,
-    providers.wren.1,
+    providers.ryo_wren.0,
+    providers.ryo_wren.1,
     registrar,
 )?
 ```

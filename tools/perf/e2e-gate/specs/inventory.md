@@ -1,14 +1,14 @@
 # Ryo architecture inventory
 
-Hosted TM 0.1.4 scanned the untouched [#808 crate sources](https://github.com/idiomatic-sh/idiomatic/tree/65f1a23b39d0110bd9c12457f4a09ff2fb20057b/projects/ryo/crates) with [the earlier definitions](https://github.com/idiomatic-sh/idiomatic/commit/ee351337d44af3ad9687e9497e4fd3fe732a7bde) and [the revised definitions](https://github.com/idiomatic-sh/idiomatic/commit/56432ed2a40b45af0116767cd3c519b7ca7e6942). The source tree hash was identical for both runs. The development checkpoint's 10,400 findings came from a different source tree.
+Hosted TM 0.1.4 scanned the untouched [#808 crate sources](https://github.com/idiomatic-sh/idiomatic/tree/65f1a23b39d0110bd9c12457f4a09ff2fb20057b/projects/ryo/crates) with [the earlier definitions](https://github.com/idiomatic-sh/idiomatic/commit/ee351337d44af3ad9687e9497e4fd3fe732a7bde) and [the revised definitions](https://github.com/idiomatic-sh/idiomatic/commit/a8c4d8324601ac2c76f77aa2593a653b7c84d9c7). The source tree hash was identical for both runs. The development checkpoint's 10,400 findings came from a different source tree.
 
-The same-source scan moved from **12,749 to 12,816 findings across 2,086 paths**. TM separately reported 98 suppressions. A single defect can trigger several findings. The table compares the rule, path and fingerprint, so a changed diagnostic identity appears on both sides.
+The same-source scan moved from **12,749 to 12,819 findings across 2,088 paths**. TM separately reported 98 suppressions. A single defect can trigger several findings. The table compares the rule, path and fingerprint, so a changed diagnostic identity appears on both sides.
 
 ## Crate inventory
 
 | Crate family | Crate | Findings |
 |---|---|---:|
-| cli-crate | `crates/edges/cli` | 385 |
+| cli-crate | `crates/edges/cli` | 387 |
 | domain-adapter-crate | `crates/engine` | 833 |
 | domain-adapter-crate | `crates/kernel/table/adapters/store` | 278 |
 | domain-adapter-crate | `crates/languages/interface` | 659 |
@@ -29,10 +29,10 @@ The same-source scan moved from **12,749 to 12,816 findings across 2,086 paths**
 | language-crate | `crates/languages/adapters/rust` | 1,150 |
 | language-crate | `crates/languages/adapters/toml` | 344 |
 | language-crate | `crates/languages/adapters/typescript` | 978 |
-| sdk-crate | `crates/edges/sdk` | 534 |
+| sdk-crate | `crates/edges/sdk` | 535 |
 | workflow-crate | `crates/workflows/query` | 895 |
 | workflow-crate | `crates/workflows/validate` | 74 |
-| **Total** | **24 crates** | **12,816** |
+| **Total** | **24 crates** | **12,819** |
 
 ## Changes by rule and template
 
@@ -142,11 +142,14 @@ The same-source scan moved from **12,749 to 12,816 findings across 2,086 paths**
 | `idiomatic.arch/cli/entry-dispatch` | 1 | 0 | 0 | 1 |
 | `idiomatic.arch/command/connections#template` | 0 | 1 | 0 | 1 |
 | `idiomatic.arch/command/connections-test#count` | 0 | 1 | 0 | 1 |
+| `idiomatic.arch/composition-cases` | 0 | 1 | 0 | 1 |
 | `idiomatic.ryo/cli-crate/generate-registry` | 0 | 1 | 0 | 1 |
+| `idiomatic.ryo/cli-crate/generated-registry` | 0 | 1 | 0 | 1 |
+| `idiomatic.ryo/cli-crate/registry-proof` | 0 | 1 | 0 | 1 |
 | `idiomatic.ryo/contract(project-contract)#closed` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/language/config-in-factory` | 1 | 0 | 0 | 1 |
 | `idiomatic.ryo/language/language-test-support(support-root)#template` | 1 | 0 | 0 | 1 |
-| **Total** | **12,749** | **67** | **0** | **12,816** |
+| **Total** | **12,749** | **70** | **0** | **12,819** |
 
 ## Separate compiled evidence
 

@@ -23,7 +23,7 @@ The spec owns the behavior, its boundary and the evidence for both. Discover the
 | Performance | Attributable timings, counts and allocation measurements | Compare with the same workload on the parent and confirm the effect on the full program. |
 | Tooling | Checks selected locally and on the PR | Check the actual Asymptote plan. Removing a required runner or silently skipping an implementation must fail. |
 
-Each Ryo crate spec requires unit evidence, an operation for each executable role and pinned expected comparisons. A single manifest can serve several selectors. The capture layout belongs to the [shared Ryo component spec](../../../../projects/ryo/tastemaker/specs/injected-components). From `projects/ryo`, scaffold a new capture only when existing fixtures cannot represent the workload.
+All six Ryo crate designs inherit one [selection of executable roles](../../../../projects/ryo/tastemaker/specs/injected-components). The [evidence spec](../../../../tastemaker/specs/component-evidence) applies that selection to unit and replay checks together. Each Ryo crate spec requires unit evidence, an operation for each executable role and pinned expected comparisons. A single manifest can serve several selectors. The capture layout belongs to the [shared Ryo component spec](../../../../projects/ryo/tastemaker/specs/injected-components). From `projects/ryo`, scaffold a new capture only when existing fixtures cannot represent the workload.
 
 ```sh
 tm scaffold replay-case --at crates/edges/sdk --set case=ports/anchor
