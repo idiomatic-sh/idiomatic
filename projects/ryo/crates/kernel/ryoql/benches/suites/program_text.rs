@@ -366,16 +366,24 @@ impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
         let source = sources(modules(&request.text))
             .next()
             .ok_or_else(|| ReplayError::new("missing primary fragment"))?;
-        let expected = text(capture, "expected.capture")?
+        let prefix = format!("FRAGMENT\t{}\t", source.name);
+        let mut signatures = text(capture, "expected.capture")?
             .lines()
-            .find(|row| row.starts_with("FRAGMENT\t"))
-            .ok_or_else(|| ReplayError::new("missing first fragment signature"))?
+            .filter(|row| row.starts_with(&prefix));
+        let expected = signatures
+            .next()
+            .ok_or_else(|| ReplayError::new("missing captured module signature"))?
             .to_owned();
+        if signatures.any(|row| row != expected) {
+            return Err(ReplayError::new(
+                "conflicting captured signatures for the same module",
+            ));
+        }
         Ok(Preparation {
             prepared: ModuleInput {
                 id: source.name.clone(),
                 source: <&str>::from(source.text).to_owned(),
-                reader: grammar(kit.at_point("ryoql.syntax.fragment")),
+                reader: grammar(kit.at_point("ryo_ryoql::program_text::service::fragment_program")),
             },
             expected,
         })
@@ -383,9 +391,7 @@ impl ReplayCase<ryo_replay::RecordingKit> for ModuleReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         (
             &state.id,
-            state
-                .reader
-                .read_module(&state.id, state.source.as_str().into()),
+            state.reader.read_module(state.source.as_str().into()),
         )
     }
     fn verify<'a>(

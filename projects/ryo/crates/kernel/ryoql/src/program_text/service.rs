@@ -1,7 +1,6 @@
 //! Read complete root and fragment documents with their written steps and identities.
 use super::interface::ProgramGrammar;
 use super::interface::ReadDocuments;
-use crate::parse::types::RyoqlPoint;
 use crate::program::interface::StepIdentities;
 use crate::program::service::{owned, spelling};
 use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
@@ -18,9 +17,8 @@ use crate::query_tokens::types::{
 };
 use crate::syntax::constants::expectation;
 use crate::syntax::errors::SyntaxError;
-use crate::syntax::types::{QuerySourceId, QueryView};
+use crate::syntax::types::QueryView;
 use instrumentation::Instruments;
-use instrumentation::PointName;
 use ryo_operators::{AliasName, SourceAlias};
 use ryo_table::ColumnName;
 use std::collections::{BTreeMap, BTreeSet};
@@ -655,56 +653,59 @@ impl<
         })
     }
     fn fragment_program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<FragmentProgram> {
-        let mut imports = Vec::new();
-        let mut inputs = Vec::new();
-        let mut parameters = Vec::new();
-        let mut output = None;
-        let mut output_span = None;
-        let mut steps = Vec::new();
-        let mut result = None;
-        loop {
-            multispace0.void().parse_next(input)?;
-            if opt(eof).parse_next(input)?.is_some() {
-                break;
-            }
-            match self.lines.fragment_line(input)? {
-                FragmentLine::Import(value) => imports.push(value),
-                FragmentLine::Input(value) => inputs.push(value),
-                FragmentLine::Parameter(value) => parameters.push(value),
-                FragmentLine::Output {
-                    signature: value,
-                    span,
-                } => {
-                    if output.replace(value).is_some() || output_span.replace(span).is_some() {
-                        return Err(ErrMode::Cut(ContextError::new()));
+        let point = concat!(module_path!(), stringify!(::fragment_program)).into();
+        self.instruments.measure(point, || {
+            let mut imports = Vec::new();
+            let mut inputs = Vec::new();
+            let mut parameters = Vec::new();
+            let mut output = None;
+            let mut output_span = None;
+            let mut steps = Vec::new();
+            let mut result = None;
+            loop {
+                multispace0.void().parse_next(input)?;
+                if opt(eof).parse_next(input)?.is_some() {
+                    break;
+                }
+                match self.lines.fragment_line(input)? {
+                    FragmentLine::Import(value) => imports.push(value),
+                    FragmentLine::Input(value) => inputs.push(value),
+                    FragmentLine::Parameter(value) => parameters.push(value),
+                    FragmentLine::Output {
+                        signature: value,
+                        span,
+                    } => {
+                        if output.replace(value).is_some() || output_span.replace(span).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
+                    }
+                    FragmentLine::Step(value) => steps.push(value),
+                    FragmentLine::Return(value) => {
+                        if result.replace(value).is_some() {
+                            return Err(ErrMode::Cut(ContextError::new()));
+                        }
                     }
                 }
-                FragmentLine::Step(value) => steps.push(value),
-                FragmentLine::Return(value) => {
-                    if result.replace(value).is_some() {
-                        return Err(ErrMode::Cut(ContextError::new()));
-                    }
+            }
+            match (output, output_span, result) {
+                (Some(output), Some(output_span), Some(mut result)) => {
+                    self.identities
+                        .assign_fragment(&mut steps, &mut result.step);
+                    Ok(FragmentProgram {
+                        imports,
+                        inputs,
+                        parameters,
+                        output,
+                        output_span,
+                        steps,
+                        result,
+                    })
+                }
+                (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => {
+                    Err(ErrMode::Cut(ContextError::new()))
                 }
             }
-        }
-        match (output, output_span, result) {
-            (Some(output), Some(output_span), Some(mut result)) => {
-                self.identities
-                    .assign_fragment(&mut steps, &mut result.step);
-                Ok(FragmentProgram {
-                    imports,
-                    inputs,
-                    parameters,
-                    output,
-                    output_span,
-                    steps,
-                    result,
-                })
-            }
-            (None, _, _) | (Some(_), None, _) | (Some(_), Some(_), None) => {
-                Err(ErrMode::Cut(ContextError::new()))
-            }
-        }
+        })
     }
 }
 impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
@@ -756,20 +757,10 @@ impl<
             .map_err(|error| unreadable(&error))?;
         self.desugar_program(program)
     }
-    fn read_module(
-        &self,
-        source_id: &QuerySourceId,
-        text: QueryView<'_>,
-    ) -> Result<FragmentProgram, SyntaxError> {
-        let start = self
-            .instruments
-            .enter(PointName::from(RyoqlPoint::SyntaxFragment));
-        let result = (|input: &mut LocatingSlice<&str>| self.fragment_program(input))
+    fn read_module(&self, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError> {
+        let fragment = (|input: &mut LocatingSlice<&str>| self.fragment_program(input))
             .parse(LocatingSlice::new(<&str>::from(text)))
-            .map_err(|error| unreadable(&error))
-            .and_then(|fragment| self.desugar_fragment(fragment))
-            .map_err(|error| SyntaxError::from((source_id, error)));
-        self.instruments.leave(start, &[]);
-        result
+            .map_err(|error| unreadable(&error))?;
+        self.desugar_fragment(fragment)
     }
 }

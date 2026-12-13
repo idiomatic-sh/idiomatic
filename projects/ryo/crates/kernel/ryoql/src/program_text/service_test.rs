@@ -467,3 +467,80 @@ fn root_program_balances_a_complete_read_and_a_missing_emit() {
     let point = &thread.points["ryo_ryoql::program_text::service::program"];
     assert_eq!(point.calls, 2);
 }
+
+/// Distinguish original assignment from rebinding after syntax path expansion.
+struct MarkBindings;
+impl crate::program::interface::StepIdentities for MarkBindings {
+    fn assign_root(
+        &self,
+        steps: &mut [crate::LetStep],
+        emit: &mut crate::StepName,
+        observations: &mut [crate::WrittenObservation],
+    ) {
+        assert_eq!(observations, []);
+        let base = if steps.len() == 1 {
+            100_u64
+        } else {
+            assert_eq!(emit.1, crate::StepIdentified::Assigned(100_u64.into()));
+            200_u64
+        };
+        emit.1 = crate::StepIdentified::Assigned(base.into());
+    }
+    fn assign_fragment(&self, steps: &mut [crate::LetStep], result: &mut crate::StepName) {
+        let base = if steps.len() == 1 {
+            300_u64
+        } else {
+            assert_eq!(result.1, crate::StepIdentified::Assigned(300_u64.into()));
+            400_u64
+        };
+        result.1 = crate::StepIdentified::Assigned(base.into());
+    }
+}
+
+#[test]
+fn selected_binder_receives_both_original_and_desugared_steps() {
+    use crate::{ReadDocuments as _, StepIdentified};
+    use instrumentation::Off;
+    let reader = crate::ProgramTextService::new(
+        crate::ProgramLineService::new(
+            crate::QuerySyntaxService::new(crate::QueryTokensService::new(Off), Off),
+            crate::QueryTokensService::new(Off),
+            Off,
+        ),
+        MarkBindings,
+        Off,
+    );
+    let root = reader
+        .read_program(crate::cases::ROOT.into())
+        .expect("single declaration");
+    let fragment = reader
+        .read_module(crate::cases::FRAGMENT.into())
+        .expect("single declaration");
+    assert_eq!(root.emit.step.1, StepIdentified::Assigned(100_u64.into()));
+    assert_eq!(
+        fragment.result.step.1,
+        StepIdentified::Assigned(300_u64.into())
+    );
+
+    let root_text = r#"let out = syntax_path(from="syntax-tree", kinds=["fn"]); emit out subject file key(span);"#;
+    let fragment_text = concat!(
+        "output relation<id: node>; ",
+        r#"let out = syntax_path(from="syntax-tree", kinds=["fn"]); return out;"#,
+    );
+    let expanded_root = reader
+        .read_program(root_text.into())
+        .expect("expanded root");
+    let expanded_fragment = reader
+        .read_module(fragment_text.into())
+        .expect("expanded fragment");
+    assert_eq!(expanded_root.steps.len(), 3);
+    assert_eq!(expanded_fragment.steps.len(), 3);
+    assert_eq!(
+        expanded_root.emit.step.1,
+        StepIdentified::Assigned(200_u64.into())
+    );
+    assert_eq!(
+        expanded_fragment.result.step.1,
+        StepIdentified::Assigned(400_u64.into())
+    );
+}

@@ -207,21 +207,20 @@ pub fn type_name_text(value: &TypeName) -> QueryView<'_> {
 
 /// Attach `source_id` to an unlocated syntax refusal so root and fragment readers report
 /// identical `SyntaxError::Located` errors.
-impl From<(&QuerySourceId, Self)> for SyntaxError {
-    fn from((source_id, error): (&QuerySourceId, Self)) -> Self {
-        match error {
-            SyntaxError::Unreadable { span, message } => SyntaxError::Located {
-                origin: QueryOrigin {
-                    source_id: source_id.clone(),
-                    span,
-                    trace: Vec::new().into(),
-                },
-                message,
+fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxError {
+    match error {
+        SyntaxError::Unreadable { span, message } => SyntaxError::Located {
+            origin: QueryOrigin {
+                source_id: source_id.clone(),
+                span,
+                trace: Vec::new().into(),
             },
-            SyntaxError::Located { .. } => error,
-        }
+            message,
+        },
+        SyntaxError::Located { .. } => error,
     }
 }
+
 impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
     ///
     /// # Errors
@@ -266,7 +265,15 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
         source_id: &QuerySourceId,
         text: QueryView<'_>,
     ) -> Result<FragmentProgram, SyntaxError> {
-        self.documents.read_module(source_id, text)
+        let start = self
+            .instruments
+            .enter(PointName::from(RyoqlPoint::SyntaxFragment));
+        let result = self
+            .documents
+            .read_module(text)
+            .map_err(|error| locate_syntax_error(source_id, error));
+        self.instruments.leave(start, &[]);
+        result
     }
 
     ///
@@ -279,7 +286,7 @@ impl<E: SyntaxEnv> Syntax for SyntaxService<E> {
             .enter(PointName::from(RyoqlPoint::SyntaxRoot));
         let result = self
             .read(root(bundle))
-            .map_err(|error| SyntaxError::from((root_id(bundle), error)));
+            .map_err(|error| locate_syntax_error(root_id(bundle), error));
         self.instruments.leave(start, &[]);
         result
     }

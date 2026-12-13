@@ -114,6 +114,6 @@ impl<T: Lower> Lower for SharedLower<T> {
     }
 }
 
-/// Static [`ryo_ryoql::SyntaxEnv`] binding the SDK's injected measurement kit `K`.
+/// Shared SDK document grammar and recorder selection for running and validating queries.
 #[derive(Debug)]
 pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);

@@ -12,7 +12,6 @@ request_sha256 = "417967b4e310948a3784d1f76b45bf5fbfed8bf94932f56a8731c84167412c
 findings_sha256 = "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"
 
 [entry_clocks]
-"ryoql.module-program" = "ryoql.syntax.fragment"
 "ryoql.validate-linked" = "ryoql.check.validate"
 "ryoql.syntax.read" = "ryoql.syntax.read"
 
@@ -234,6 +233,12 @@ counts = {}
 
 [[points]]
 operation = "ryoql.check"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.check"
 point = "ryoql.check.summary"
 calls = 2
 counts = {}
@@ -260,6 +265,12 @@ outcomes = { parsed = 2 }
 [[points]]
 operation = "ryoql.parse.modules"
 point = "ryoql.syntax.fragment"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.parse.modules"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 11
 counts = {}
 
@@ -313,6 +324,12 @@ calls = 19
 counts = {}
 
 [[points]]
+operation = "ryoql.binding"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 19
+counts = {}
+
+[[points]]
 operation = "ryoql.checking"
 point = "ryoql.check"
 calls = 3
@@ -362,6 +379,12 @@ calls = 19
 counts = {}
 
 [[points]]
+operation = "ryoql.checking"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 19
+counts = {}
+
+[[points]]
 operation = "ryoql.conditions"
 point = "ryoql.check"
 calls = 2
@@ -407,6 +430,12 @@ counts = {}
 [[points]]
 operation = "ryoql.conditions"
 point = "ryoql.syntax.fragment"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.conditions"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 11
 counts = {}
 
@@ -466,6 +495,12 @@ calls = 11
 counts = {}
 
 [[points]]
+operation = "ryoql.expanding"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 11
+counts = {}
+
+[[points]]
 operation = "ryoql.linking"
 point = "ryoql.check"
 calls = 2
@@ -511,6 +546,12 @@ counts = {}
 [[points]]
 operation = "ryoql.linking"
 point = "ryoql.syntax.fragment"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.linking"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 11
 counts = {}
 
@@ -564,6 +605,12 @@ calls = 11
 counts = {}
 
 [[points]]
+operation = "ryoql.program_line"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 11
+counts = {}
+
+[[points]]
 operation = "ryoql.remapping"
 point = "ryoql.check"
 calls = 2
@@ -609,6 +656,12 @@ counts = {}
 [[points]]
 operation = "ryoql.remapping"
 point = "ryoql.syntax.fragment"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.remapping"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 11
 counts = {}
 
@@ -662,6 +715,12 @@ calls = 11
 counts = {}
 
 [[points]]
+operation = "ryoql.rooting"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 11
+counts = {}
+
+[[points]]
 operation = "ryoql.program"
 point = "ryoql.check"
 calls = 2
@@ -707,6 +766,12 @@ counts = {}
 [[points]]
 operation = "ryoql.program"
 point = "ryoql.syntax.fragment"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.program"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 11
 counts = {}
 
@@ -760,6 +825,12 @@ calls = 11
 counts = {}
 
 [[points]]
+operation = "ryoql.query_syntax"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 11
+counts = {}
+
+[[points]]
 operation = "ryoql.query_tokens"
 point = "ryoql.check"
 calls = 2
@@ -809,6 +880,12 @@ calls = 11
 counts = {}
 
 [[points]]
+operation = "ryoql.query_tokens"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 11
+counts = {}
+
+[[points]]
 operation = "ryoql.operation_shapes"
 point = "ryoql.check"
 calls = 2
@@ -854,6 +931,12 @@ counts = {}
 [[points]]
 operation = "ryoql.operation_shapes"
 point = "ryoql.syntax.fragment"
+calls = 11
+counts = {}
+
+[[points]]
+operation = "ryoql.operation_shapes"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 11
 counts = {}
 
@@ -907,6 +990,12 @@ calls = 3
 counts = {}
 
 [[points]]
+operation = "ryoql.observation_inputs"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 3
+counts = {}
+
+[[points]]
 operation = "ryoql.validation"
 point = "ryoql.check"
 calls = 1
@@ -952,6 +1041,12 @@ counts = {}
 [[points]]
 operation = "ryoql.validation"
 point = "ryoql.syntax.fragment"
+calls = 3
+counts = {}
+
+[[points]]
+operation = "ryoql.validation"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 3
 counts = {}
 
@@ -1672,7 +1767,7 @@ counts = {}
 
 [[points]]
 operation = "ryoql.module-program"
-point = "ryoql.syntax.fragment"
+point = "ryo_ryoql::program_text::service::fragment_program"
 calls = 1
 counts = {}
 

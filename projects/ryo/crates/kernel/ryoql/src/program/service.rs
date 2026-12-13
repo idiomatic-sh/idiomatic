@@ -584,7 +584,7 @@ pub struct ProgramIdentityService<I> {
 }
 impl<I: Instruments> ProgramIdentityService<I> {
     /// Bind identity assignment to the selected recorder.
-    #[must_use = "use this reader for syntax operations"]
+    #[must_use = "use this binder to assign program step identities"]
     pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }

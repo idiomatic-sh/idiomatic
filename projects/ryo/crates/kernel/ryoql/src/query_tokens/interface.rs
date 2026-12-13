@@ -33,7 +33,9 @@ pub(crate) trait QueryTokens<'i, Cursor, Fault>: Send + Sync {
     fn mark(&self, expected: Mark) -> impl FnMut(&mut Cursor) -> Result<BareWord<'i>, Fault>;
 }
 /// Supporting productions of this grammar.
-pub(crate) trait ArgumentGrammar<'i, Cursor, Fault>: QueryTokens<'i, Cursor, Fault> {
+pub(crate) trait CallArgumentGrammar<'i, Cursor, Fault>:
+    QueryTokens<'i, Cursor, Fault>
+{
     /// One named argument of a call, `name = value` or `name: value`.
     fn argument(&self, input: &mut Cursor) -> Result<Argument, Fault>;
     /// The value of an argument: a text, a number, a parameter, a list, a map or a word.

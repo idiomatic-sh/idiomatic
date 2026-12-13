@@ -323,14 +323,12 @@ fn truncated_step_preserves_the_captured_refusal_and_offset() {
     );
 }
 
-use crate::{
-    FragmentProgram, QuerySourceId, ReadDocuments, SyntaxEnv, SyntaxError, WrittenProgram,
-};
+use crate::{FragmentProgram, ReadDocuments, SyntaxEnv, SyntaxError, WrittenProgram};
 
 struct Selected;
 struct Grammar(WrittenProgram, FragmentProgram);
 impl SyntaxEnv for Selected {
-    type Instruments = instrumentation::Off;
+    type Instruments = instrumentation::recording::Recorder;
     type Documents = Grammar;
 }
 impl ReadDocuments for Grammar {
@@ -338,12 +336,7 @@ impl ReadDocuments for Grammar {
         assert_eq!(<&str>::from(text), "root placeholder");
         Ok(self.0.clone())
     }
-    fn read_module(
-        &self,
-        source_id: &QuerySourceId,
-        text: QueryView<'_>,
-    ) -> Result<FragmentProgram, SyntaxError> {
-        assert_eq!(source_id.to_string(), "chosen");
+    fn read_module(&self, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError> {
         assert_eq!(<&str>::from(text), "module placeholder");
         Ok(self.1.clone())
     }
@@ -351,7 +344,7 @@ impl ReadDocuments for Grammar {
 #[test]
 fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
     use crate::{Syntax as _, SyntaxService, cases};
-    use instrumentation::Off;
+    let kit = instrumentation::recording::Recorder::default();
     let root = cases::parser()
         .read(cases::ROOT.into())
         .expect("fixture root");
@@ -366,11 +359,21 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
     let module = cases::parser()
         .read_fragment(id, cases::FRAGMENT.into())
         .expect("fixture fragment");
-    let parser = SyntaxService::<Selected>::new(Grammar(root.clone(), module.clone()), Off);
+    let parser = SyntaxService::<Selected>::new(Grammar(root.clone(), module.clone()), kit.clone());
     let actual = parser.read_bundle(&request.text).expect("selected grammar");
     assert_eq!(actual.root, root);
     assert_eq!(
         actual.fragments,
         std::collections::BTreeMap::from([(id.clone(), module)])
     );
+    let recording = kit.snapshot().expect("replacement balances syntax clocks");
+    let points = &recording.threads[&std::thread::current().id()].points;
+    for point in [
+        "ryoql.syntax.bundle",
+        "ryoql.syntax.root",
+        "ryoql.syntax.read",
+        "ryoql.syntax.fragment",
+    ] {
+        assert_eq!(points[point].calls, 1, "{point}");
+    }
 }

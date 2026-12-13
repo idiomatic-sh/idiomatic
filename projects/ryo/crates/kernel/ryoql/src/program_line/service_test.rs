@@ -69,3 +69,40 @@ fn emit_requires_a_key_and_preserves_column_order() {
         2
     );
 }
+
+/// Interpret a marker as the fixture expression, independent of the normal call syntax.
+struct Marker(Expression);
+impl
+    crate::query_syntax::interface::QueryExpressions<
+        winnow::stream::LocatingSlice<&str>,
+        winnow::error::ErrMode<winnow::error::ContextError>,
+    > for Marker
+{
+    fn expression(
+        &self,
+        input: &mut winnow::stream::LocatingSlice<&str>,
+    ) -> winnow::ModalResult<Expression> {
+        use winnow::Parser as _;
+        '?'.void().parse_next(input)?;
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn line_reader_uses_the_selected_expression_grammar() {
+    use instrumentation::Off;
+    use winnow::stream::LocatingSlice;
+    let fixture = crate::cases::parser()
+        .read(crate::cases::ROOT.into())
+        .expect("fixture");
+    let expected = &fixture.steps[0].expression;
+    let reader = crate::ProgramLineService::new(
+        Marker(expected.clone()),
+        crate::QueryTokensService::new(Off),
+        Off,
+    );
+    let mut cursor = LocatingSlice::new("let replacement=?; next");
+    let step = reader.step_line(&mut cursor).expect("marker accepted");
+    assert_eq!(&step.expression, expected);
+    assert_eq!(cursor.as_ref(), &" next");
+}

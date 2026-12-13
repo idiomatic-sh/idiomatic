@@ -371,3 +371,6 @@ impl From<ObservationName> for OwnedSpelling {
 
 /// Borrowed source word recognised by the lexer.
 pub(crate) struct BareWord<'i>(pub &'i str);
+
+/// Half-open source interval from a successful grammar production.
+pub(crate) struct SourceExtent(pub(crate) std::ops::Range<usize>);

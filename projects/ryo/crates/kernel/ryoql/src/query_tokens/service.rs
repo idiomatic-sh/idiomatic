@@ -1,11 +1,11 @@
 //! Read arguments, operands, calls, literals and punctuation.
-use super::interface::ArgumentGrammar;
+use super::interface::CallArgumentGrammar;
 use super::interface::QueryTokens;
 use super::types::BareWord;
 use crate::query_syntax::types::{
     Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenFunction, WrittenOperand,
 };
-use crate::query_tokens::types::{QuerySpan, WrittenLiteral, WrittenParameter};
+use crate::query_tokens::types::{QuerySpan, SourceExtent, WrittenLiteral, WrittenParameter};
 use crate::syntax::constants::{Keyword, Mark, keyword_text, mark_text};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
@@ -27,12 +27,9 @@ const WORD_BYTES: (
     u8,
 ) = (b'a'..=b'z', b'A'..=b'Z', b'0'..=b'9', b'_', b'-');
 
-/// Byte interval reported by the Winnow source cursor.
-type SourceExtent = std::ops::Range<usize>;
-
 /// Preserve both UTF-8 byte offsets obtained from Winnow's located source.
 impl From<SourceExtent> for QuerySpan {
-    fn from(range: SourceExtent) -> Self {
+    fn from(SourceExtent(range): SourceExtent) -> Self {
         QuerySpan {
             start: range.start.into(),
             end: range.end.into(),
@@ -95,7 +92,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         Ok(WrittenApplied {
             function,
             arguments,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn column_reference(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ColumnReference> {
@@ -135,7 +132,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
                     Box::from(name.0),
                 ),
                 arguments,
-                span: QuerySpan::from(span),
+                span: SourceExtent(span).into(),
             })
         })
     }
@@ -197,7 +194,7 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         move |input| mark_text(expected).map(BareWord).parse_next(input)
     }
 }
-impl<'i, I: Instruments> ArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
+impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
     for QueryTokensService<I>
 {
     fn argument(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Argument> {

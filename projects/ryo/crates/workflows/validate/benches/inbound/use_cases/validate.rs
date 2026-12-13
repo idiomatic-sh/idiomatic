@@ -29,7 +29,7 @@ use ryo_ryoql::syntax::service::{
 };
 use ryo_ryoql::{
     CheckEnv, CheckService, NamedRelationSchema, QueryModuleCatalog, QueryRequest, QueryView,
-    RyoQlQuery, SyntaxEnv, SyntaxService,
+    RyoQlQuery, SyntaxService,
 };
 use ryo_table::{CellKind, Count, ShapeColumn};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase as _;
@@ -98,30 +98,11 @@ pub(crate) fn matches_rows(
     );
 }
 
-/// Zero-cost syntax environment for inner `CheckService`.
-pub(crate) struct BenchSyntaxEnv;
-
-impl SyntaxEnv for BenchSyntaxEnv {
-    type Documents = ryo_ryoql::ProgramTextService<
-        ryo_ryoql::ProgramLineService<
-            ryo_ryoql::QuerySyntaxService<
-                ryo_ryoql::QueryTokensService<Self::Instruments>,
-                Self::Instruments,
-            >,
-            ryo_ryoql::QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-
 /// Zero-cost check environment for inner `CheckService`.
 pub(crate) struct BenchCheckEnv;
 
 impl CheckEnv for BenchCheckEnv {
-    type Syntax = SyntaxService<BenchSyntaxEnv>;
+    type Syntax = SyntaxService<crate::BenchSyntaxEnv>;
     type Catalog = CatalogService;
     type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
@@ -149,21 +130,7 @@ impl LowerEnv for BenchLowerEnv {
 pub(crate) fn check_service() -> CheckService<BenchCheckEnv> {
     let operators = OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off);
     CheckService::new(
-        SyntaxService::new(
-            ryo_ryoql::ProgramTextService::new(
-                ryo_ryoql::ProgramLineService::new(
-                    ryo_ryoql::QuerySyntaxService::new(
-                        ryo_ryoql::QueryTokensService::new(Off),
-                        Off,
-                    ),
-                    ryo_ryoql::QueryTokensService::new(Off),
-                    Off,
-                ),
-                ryo_ryoql::ProgramIdentityService::new(Off),
-                Off,
-            ),
-            Off,
-        ),
+        crate::syntax_reader(),
         CatalogService,
         operators.clone(),
         ryo_ryoql::ConditionSitesService::new(Off),

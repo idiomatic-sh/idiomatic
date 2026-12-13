@@ -28,6 +28,43 @@ use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+use instrumentation::Off;
+use ryo_ryoql::{SyntaxEnv, SyntaxService};
+/// Zero-cost syntax environment for the inner checker.
+pub(crate) struct BenchSyntaxEnv;
+
+impl SyntaxEnv for BenchSyntaxEnv {
+    type Documents = ryo_ryoql::ProgramTextService<
+        ryo_ryoql::ProgramLineService<
+            ryo_ryoql::QuerySyntaxService<
+                ryo_ryoql::QueryTokensService<Self::Instruments>,
+                Self::Instruments,
+            >,
+            ryo_ryoql::QueryTokensService<Self::Instruments>,
+            Self::Instruments,
+        >,
+        ryo_ryoql::ProgramIdentityService<Self::Instruments>,
+        Self::Instruments,
+    >;
+    type Instruments = Off;
+}
+
+/// Compose the production document parser selected for these benchmarks.
+const fn syntax_reader() -> SyntaxService<BenchSyntaxEnv> {
+    SyntaxService::new(
+        ryo_ryoql::ProgramTextService::new(
+            ryo_ryoql::ProgramLineService::new(
+                ryo_ryoql::QuerySyntaxService::new(ryo_ryoql::QueryTokensService::new(Off), Off),
+                ryo_ryoql::QueryTokensService::new(Off),
+                Off,
+            ),
+            ryo_ryoql::ProgramIdentityService::new(Off),
+            Off,
+        ),
+        Off,
+    )
+}
+
 /// Public operations measured in Divan growth benchmarks.
 const SUBJECTS: &[&str] = &["validate"];
 

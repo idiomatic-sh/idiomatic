@@ -1,7 +1,7 @@
 //! Read written documents and expand syntax paths.
 use crate::program::types::{FragmentProgram, WrittenProgram};
 use crate::syntax::errors::SyntaxError;
-use crate::syntax::types::{QuerySourceId, QueryView};
+use crate::syntax::types::QueryView;
 
 /// Read written documents and expand syntax paths.
 pub(crate) trait ProgramGrammar<Cursor, Fault>: ReadDocuments {
@@ -18,14 +18,10 @@ pub trait ReadDocuments: Send + Sync {
     ///
     /// Reports an invalid program or syntax path at its original byte offsets.
     fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError>;
-    /// Read a named fragment and locate failures in its source.
+    /// Read a fragment before the syntax layer attaches the source id.
     ///
     /// # Errors
     ///
     /// Reports an invalid module or syntax path at its original byte offsets.
-    fn read_module(
-        &self,
-        source_id: &QuerySourceId,
-        text: QueryView<'_>,
-    ) -> Result<FragmentProgram, SyntaxError>;
+    fn read_module(&self, text: QueryView<'_>) -> Result<FragmentProgram, SyntaxError>;
 }

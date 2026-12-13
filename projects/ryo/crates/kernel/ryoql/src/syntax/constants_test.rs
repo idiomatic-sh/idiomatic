@@ -78,7 +78,7 @@ fn misread(name: &str, text: &str) -> usize {
         program_line::interface::{DeclarationGrammar as _, ProgramLines as _},
         program_text::interface::ProgramGrammar as _,
         query_syntax::interface::{QueryExpressions as _, SelectGrammar as _},
-        query_tokens::interface::{ArgumentGrammar as _, QueryTokens as _},
+        query_tokens::interface::{CallArgumentGrammar as _, QueryTokens as _},
     };
     use instrumentation::Off;
     let documents = crate::cases::grammar(Off);

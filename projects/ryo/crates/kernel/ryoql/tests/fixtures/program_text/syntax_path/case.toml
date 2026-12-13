@@ -181,3 +181,9 @@ operation = "ryoql.syntax_path"
 point = "ryoql.syntax.fragment"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "ryoql.syntax_path"
+point = "ryo_ryoql::program_text::service::fragment_program"
+calls = 1
+counts = {}

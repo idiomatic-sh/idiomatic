@@ -8,7 +8,7 @@ use crate::program::types::{
 };
 use crate::query_syntax::interface::QueryExpressions;
 use crate::query_tokens::interface::QueryTokens;
-use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::SourceExtent;
 use crate::query_tokens::types::{Attribution, StepIdentified, StepName};
 use crate::syntax::constants::Keyword;
 use instrumentation::Instruments;
@@ -112,7 +112,7 @@ impl<
                 name.0,
             )),
             relation,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn fragment_output_line(
@@ -129,7 +129,7 @@ impl<
         .with_span()
         .map(|(signature, span)| FragmentLine::Output {
             signature,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
         .parse_next(input)
     }
@@ -157,7 +157,7 @@ impl<
                         kind: crate::program::service::owned::<crate::syntax::types::TypeName>(
                             Box::from(kind.0),
                         ),
-                        span: QuerySpan::from(span),
+                        span: SourceExtent(span).into(),
                     }),
                 (multispace0, ',', multispace0),
             ),
@@ -167,7 +167,7 @@ impl<
         .parse_next(input)?;
         Ok(RelationSignature {
             columns,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn fragment_return_line(
@@ -191,7 +191,7 @@ impl<
         .parse_next(input)?;
         Ok(FragmentReturn {
             step,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn observe_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenObservation> {
@@ -219,7 +219,7 @@ impl<
             name: crate::program::service::owned::<crate::check::types::ObservationName>(
                 Box::from(name.0),
             ),
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
             origin: Attribution::Unlocated,
         })
     }
@@ -244,7 +244,7 @@ impl<
                 alias.0,
             )),
             module,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn parameter_line(
@@ -267,7 +267,7 @@ impl<
                 Box::from(name.0),
             ),
             kind: crate::program::service::owned::<crate::syntax::types::TypeName>(Box::from(kind)),
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn emit_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenEmit> {
@@ -315,7 +315,7 @@ impl<
                 ),
                 subject,
                 key,
-                span: QuerySpan::from(span),
+                span: SourceExtent(span).into(),
             })
         })
     }
@@ -337,7 +337,7 @@ impl<
                 StepIdentified::Unassigned,
             ),
             expression,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
 }

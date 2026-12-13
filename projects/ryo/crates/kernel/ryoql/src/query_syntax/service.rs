@@ -7,7 +7,7 @@ use crate::query_syntax::types::{
     SelectColumn, SelectedValue, SourceReference, WrittenOperand, WrittenTest,
 };
 use crate::query_tokens::interface::QueryTokens;
-use crate::query_tokens::types::{QuerySpan, StepIdentified, StepName};
+use crate::query_tokens::types::{SourceExtent, StepIdentified, StepName};
 use crate::syntax::constants::{Keyword, Mark};
 use instrumentation::Instruments;
 use ryo_operators::{AliasName, SourceAlias};
@@ -141,7 +141,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             alias: alias.map_or(SourceAlias::Unwritten, |alias| {
                 SourceAlias::Written(AliasName::from(alias.0.to_owned()))
             }),
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn join(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Join> {
@@ -258,7 +258,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
                 left: left.clone(),
                 test,
                 right,
-                span: QuerySpan::from(span.clone()),
+                span: SourceExtent(span.clone()).into(),
             })
         });
         Ok(if test == WrittenTest::Equal {
@@ -316,7 +316,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             left,
             test,
             right,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn float_text_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
@@ -339,7 +339,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             left,
             test: WrittenTest::FloatTextGreaterThanOrEqual,
             right,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn numeric_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
@@ -362,7 +362,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             left,
             test: WrittenTest::NumericGreaterThanOrEqual,
             right,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn integer_successor_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
@@ -385,7 +385,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             left,
             test: WrittenTest::IntegerSuccessor,
             right,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn glob_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
@@ -413,7 +413,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
                 WrittenTest::GlobAny
             },
             right,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn comparison_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
@@ -432,7 +432,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             left,
             test,
             right,
-            span: QuerySpan::from(span),
+            span: SourceExtent(span).into(),
         })
     }
     fn test(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenTest> {
