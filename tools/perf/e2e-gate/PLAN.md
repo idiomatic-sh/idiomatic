@@ -8,6 +8,12 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 **Active work is the TM release and boundary design. Ryo migration, profiling and optimization are paused.**
 
+### Every producing crate owns its public contract
+
+- **Policy** — Check domains and domain adapters independently of workflow and SDK entry points. Domains publish the immediate concept’s contracts, caller data and errors. Adapters expose construction returning those contracts and keep concrete services and storage private. When an adapter owns a separate public concept, only that concept’s caller contract is eligible. A consumer must be unable to reach an implementation through another name, an error payload or an inferred return value.
+- **Local compiler evidence** — The [external consumer check](boundaries/README.md#external-consumer-check) ran against all 24 libraries at `7da11b590`. Both default and all features compiled 4,376 explicit import paths. The proposed policy rejects 3,517 of them, including 1,554 domain and 1,446 domain-adapter paths. Each list had SHA-256 `73c6820ad0f90b67ab7db088f54910f9195f5e10b65895a3f9f7d158a7dee0c9`. Eight local tests passed. Claude Opus raised missing-name and package-selection risks. The probe now uses exact Cargo package IDs, accepts only compiler privacy errors as evidence of inaccessibility and recompiles surviving imports. The count measures distinct routes and overlaps the TM report.
+- **Remaining** — This is a local diagnostic. Extend the compiled signature gate to every production library, including nested fields, variants, aliases, public trait bounds and macro-generated APIs. Require positive consumers for intended public contracts. Run the same checks on PRs and locally. The SDK check alone cannot enforce crate boundaries.
+
 ### Which executable counts
 
 Use the same pinned GitHub release locally and in CI. Use the repository installer with `--no-build` and a clean install directory when verifying a new release. Confirm the executable on PATH matches the extracted binary. Keep local builds isolated for development tests. A version string alone cannot prove where the executable came from.

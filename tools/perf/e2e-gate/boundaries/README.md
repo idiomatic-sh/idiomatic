@@ -133,3 +133,32 @@ On unchanged [78cb72a76](https://github.com/idiomatic-sh/idiomatic/commit/78cb72
 The SDK gate in `ci/scripts/checks/sdk_api.py` exits early when the workspace does not select a package. At this revision Ryo selects only a nightly. Running the existing leak analysis directly on the all-features SDK rustdoc output with an empty allowlist reported 172 distinct caller-to-dependency pairs, including 87 to the query crate. These are review candidates. They overlap the source findings and include intentional contract sharing.
 
 The all-features library sweep used the pinned nightly and included hidden items. Twenty crates produced documentation. Query, engine, programs and operators failed on 61 broken or private documentation links. Their compiled totals remain unknown. No setting or check was relaxed.
+
+### External consumer check
+
+From the repository root run both feature configurations.
+
+```sh
+uv run tools/perf/e2e-gate/boundaries/consumer.py projects/ryo
+uv run tools/perf/e2e-gate/boundaries/consumer.py projects/ryo --all-features
+cd tools/perf/e2e-gate/boundaries
+uv run --with tree-sitter==0.27.0 --with tree-sitter-rust==0.24.2 python -m unittest test_consumer test_surface
+```
+
+The probe joins Cargo libraries to the six crate roles in Ryo’s Tastemaker placements. It compiles a separate consumer against each library’s metadata, follows public module aliases, and prints reachable paths outside the proposed contract to stdout. Each stderr row gives the role, crate, candidate paths, compiled paths and paths outside the contract. The check exits unsuccessfully if any such path compiles. Only a Rust privacy error (`E0603`) can remove a candidate from a batch. The remaining imports must compile together. A missing name, unclassified crate, absent artifact or failed build invalidates the check.
+
+At [7da11b590](https://github.com/idiomatic-sh/idiomatic/commit/7da11b590), the default and all-feature runs produced identical sorted lists of paths on Linux ARM64.
+
+| Producing role | Libraries | Compiled imports | Outside the proposed contract |
+|---|---:|---:|---:|
+| Domain | 8 | 2,028 | 1,554 |
+| Domain adapter | 3 | 1,621 | 1,446 |
+| Workflow | 2 | 534 | 508 |
+| Language provider | 9 | 31 | 5 |
+| SDK | 1 | 158 | 4 |
+| CLI | 1 | 4 | 0 |
+| **Total** | **24** | **4,376** | **3,517** |
+
+The table consumer can import both `ryo_table::IndexBuilder` and `ryo_table::row_lookup::service::IndexBuilder`. The store consumer can import `ryo_store::WorkerWriter` and its nested implementation path. Each route counts once. Moving a declaration behind a private module while retaining a public alias leaves an accessible route. Keep the concept’s interface, caller data and errors public. Publish adapter construction through that interface and keep the implementation private.
+
+The list covers named paths discovered by the source inventory. It does not enumerate the members of external crates re-exported as modules, every generated name, inferred types, fields, methods or trait implementations. A compiled signature audit still has to check public data and failures recursively. Retain positive caller tests for the intended public API so closing everything cannot count as success. These results overlap the TM inventory and must be tracked separately.
