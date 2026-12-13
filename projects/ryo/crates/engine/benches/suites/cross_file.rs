@@ -157,8 +157,7 @@ where
 }
 
 /// Observed totals `(rules, joined_rows, dependencies, reach_whole)` from one [`CrossFileReplay`] run.
-#[derive(Default)]
-pub(crate) struct CrossFileObserved([u64; 4], Option<CrossFileAnswers<BenchStore>>);
+pub(crate) struct CrossFileObserved([u64; 4], CrossFileAnswers<BenchStore>);
 
 /// `OnePerKey` keeps the lexicographically first token-link payload per member file.
 fn joined_rows(
@@ -193,9 +192,8 @@ fn joined_rows(
 /// Verify all original requests, including the result reused by repeat memoization.
 fn verify_join<const REQUESTS: usize>(
     expected: &[(String, [u64; 5])],
-    actual: Option<CrossFileAnswers<BenchStore>>,
+    answers: &CrossFileAnswers<BenchStore>,
 ) -> Result<(), ReplayError> {
-    let answers = actual.ok_or_else(|| ReplayError::new("cross-file run failed"))?;
     if !answers.unread.is_empty()
         || answers.rules.len() != REQUESTS
         || answers.dependencies.len() != REQUESTS
@@ -251,7 +249,7 @@ fn verify_join<const REQUESTS: usize>(
 pub(crate) struct CrossFilePrepared<I>(
     CrossFileService<BenchCrossFileEnv<I>>,
     Programs,
-    Vec<Handover<BenchStore, I>>,
+    Option<Vec<Handover<BenchStore, I>>>,
     Vec<FixtureFile>,
     Vec<FilePath>,
 )
@@ -296,16 +294,26 @@ where
     });
     // The replay starts its clock after prepare. Worker scans supply this sample's inputs.
     let handovers = carry_files_into_handovers(kit, present, &files, &programs, &svc)?;
-    Ok(CrossFilePrepared(svc, programs, handovers, files, inv))
+    Ok(CrossFilePrepared(
+        svc,
+        programs,
+        Some(handovers),
+        files,
+        inv,
+    ))
 }
 
 /// Executes `project_population`, multi-worker `receive`, and one- or two-request `cross_file`.
 fn run_cross_file_pass<I, const REQUESTS: usize>(
     state: &mut CrossFilePrepared<I>,
-) -> CrossFileObserved
+) -> Result<CrossFileObserved, ReplayError>
 where
     I: Instruments + Clone,
 {
+    let mut handovers = state
+        .2
+        .take()
+        .ok_or_else(|| ReplayError::new("cross-file sample already consumed"))?;
     let (root, given, observe) = (
         RootPath::from("/repo".to_owned()),
         GivenProjectInventory::default(),
@@ -324,7 +332,7 @@ where
         .0
         .project_population(&state.1, &[RuleOrdinal::from(2)], mk_in());
     let reach = u64::from(pop.per_file(RuleOrdinal::from(2)) == ProjectReach::WholeProject);
-    for handover in &mut state.2 {
+    for handover in &mut handovers {
         state.0.receive(handover);
     }
     let bindings = [ScanBinding {
@@ -370,13 +378,10 @@ where
         bindings: &bindings,
         registered_work: Count::from(REQUESTS),
     };
-    let Ok(answers) =
-        state
-            .0
-            .cross_file(run, Handovers(std::mem::take(&mut state.2)), &mut retained)
-    else {
-        return CrossFileObserved::default();
-    };
+    let answers = state
+        .0
+        .cross_file(run, Handovers(handovers), &mut retained)
+        .map_err(|error| ReplayError::new(format!("cross-file evaluation failed: {error}")))?;
     let joined: u64 = answers
         .rules
         .iter()
@@ -385,15 +390,15 @@ where
             RuleAnswer::Empty { .. } | RuleAnswer::Refused(_) | RuleAnswer::SyntaxRejected => 0,
         })
         .sum();
-    CrossFileObserved(
+    Ok(CrossFileObserved(
         [
             u64::try_from(answers.rules.len()).unwrap_or(u64::MAX),
             joined,
             u64::try_from(answers.dependencies.len()).unwrap_or(u64::MAX),
             reach,
         ],
-        Some(answers),
-    )
+        answers,
+    ))
 }
 
 /// Replay `CrossFileService` (`project_population`, `receive`, `cross_file`) across the four corpora.
@@ -406,7 +411,7 @@ where
     type Prepared = CrossFilePrepared<I>;
     type Expected = ProjectionAnswers<[u64; 5], 4>;
     type Output<'a>
-        = CrossFileObserved
+        = Result<CrossFileObserved, ReplayError>
     where
         Self::Prepared: 'a;
     fn prepare(
@@ -453,10 +458,17 @@ where
             "cross-file-dependencies",
             "cross-file-reach-whole",
         ];
+        let actual = match actual {
+            Ok(observation) => observation,
+            Err(error) => {
+                checks.check("cross-file-joined-answers", Err(error));
+                return;
+            }
+        };
         check_all(checks, &NAMES, &expected.counts, &actual.0);
         checks.check(
             "cross-file-joined-answers",
-            verify_join::<REQUESTS>(&expected.rows, actual.1),
+            verify_join::<REQUESTS>(&expected.rows, &actual.1),
         );
     }
 }
@@ -468,10 +480,28 @@ pub(crate) fn receive_and_evaluate(bencher: Bencher<'_, '_>, count: u32) {
         .collect();
     let memberships: Vec<(u32, u32)> = (0_u32..count).map(|idx| (0_u32, idx)).collect();
     bencher
-        .with_inputs(|| build_cross_file_state("target", files.clone(), memberships.clone(), Off))
+        .with_inputs(|| {
+            let prepared =
+                build_cross_file_state("target", files.clone(), memberships.clone(), Off);
+            assert!(
+                prepared.is_ok(),
+                "handover preparation failed: {:?}",
+                prepared.as_ref().err()
+            );
+            prepared
+        })
         .bench_local_refs(|prepared| {
-            if let Ok(state) = prepared {
-                let _observed = black_box(run_cross_file_pass::<_, 2>(state));
-            }
+            let result = prepared
+                .as_mut()
+                .map_err(|error| error.to_string())
+                .and_then(|state| {
+                    run_cross_file_pass::<_, 2>(state).map_err(|error| error.to_string())
+                });
+            assert!(
+                result.is_ok(),
+                "cross-file sample failed: {:?}",
+                result.err()
+            );
+            let _observed = black_box(result);
         });
 }

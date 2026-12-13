@@ -25,19 +25,17 @@ use ryo_language::{
     HeapBytes, ParseMemory as _, ParseMemorySample, ParseMemoryService, ScratchShrinkSample,
 };
 
-/// Wrap the stateless provider scratch so a missing reader reset fails on reuse.
-#[derive(Default)]
-pub(crate) struct BatchScratch {
-    /// Present until the production reader returns this file's scratch.
-    pub(crate) active: Option<()>,
-}
-
-impl ryo_language::WalkScratch for BatchScratch {
-    fn reset_after_file(&mut self) {
-        if let Some(mut scratch) = self.active.take() {
-            scratch.reset_after_file();
-        }
+/// Verify that this fixture rejects an omitted reset and permits reuse after reset.
+fn check_scratch_lifecycle() -> Result<(), ReplayError> {
+    use ryo_language::WalkScratch as _;
+    let mut scratch = crate::numbered_fake::BatchScratch::default();
+    if scratch.enter().is_err() || scratch.enter() != Err(WalkError::Library) {
+        return Err(ReplayError::new("unguarded reuse of file scratch"));
     }
+    scratch.reset_after_file();
+    scratch
+        .enter()
+        .map_err(|error| ReplayError::new(format!("scratch was not released: {error}")))
 }
 
 /// Builds the 5-column shape matching `TokenLinkRow`.
@@ -134,12 +132,13 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
     const OPERATION: OperationId = OperationId::new("language.walk.visit_batch");
     type Prepared = WalkPrepared<I>;
     type Expected = WalkObserved;
-    type Output<'a> = WalkObserved;
+    type Output<'a> = Result<WalkObserved, ReplayError>;
 
     fn prepare(
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_scratch_lifecycle()?;
         let fixture: LanguageFixture = decode_capture(capture)?;
         check_operation_count(
             capture,
@@ -210,31 +209,40 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
                             source: ByteSlice::from(source.as_slice()),
                             fields: FieldRequest::Unwanted,
                         };
-                        let _visited = reader.visit(
-                            VisitRequest {
-                                request,
-                                naming: LanguageNaming::Detected,
-                                notes: NoteRequest::Wanted,
-                                words: WordRequest::Wanted,
-                            },
-                            &mut tree,
-                            &mut symbols,
-                            &mut consumer,
-                        );
+                        reader
+                            .visit(
+                                VisitRequest {
+                                    request,
+                                    naming: LanguageNaming::Detected,
+                                    notes: NoteRequest::Wanted,
+                                    words: WordRequest::Wanted,
+                                },
+                                &mut tree,
+                                &mut symbols,
+                                &mut consumer,
+                            )
+                            .map_err(|error| ReplayError::new(format!("visit {path}: {error}")))?;
                     }
-                    consumer.observed
+                    Ok::<_, ReplayError>(consumer.observed)
                 })
                 .join()
-                .unwrap_or_default()
-        });
+                .map_err(|_panic| ReplayError::new("walk worker panicked"))?
+        })?;
         observed.projections_ok = projections_ok;
-        observed
+        Ok(observed)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
+        let actual = match actual {
+            Ok(observation) => observation,
+            Err(error) => {
+                checks.check("files-walked", Err(error));
+                return;
+            }
+        };
         checks.check(
             "files-walked",
             (actual.files == expected.files)
@@ -370,7 +378,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 source: ByteSlice::from(source.as_slice()),
                 fields: FieldRequest::Unwanted,
             };
-            let _visited = reader.visit(
+            let result = reader.visit(
                 VisitRequest {
                     request,
                     naming: LanguageNaming::Detected,
@@ -381,6 +389,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
                 &mut symbols,
                 &mut consumer,
             );
+            assert_eq!(result, Ok(()), "failed synthetic visit of {path}");
         }
         let _observed = black_box(consumer.observed);
     });

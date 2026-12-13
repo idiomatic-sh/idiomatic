@@ -261,8 +261,33 @@ impl ryo_language::NumberedConsumer for LayerObservation {
     }
 }
 
+/// Wrap the stateless provider scratch so a missing reader reset fails on reuse.
+#[derive(Default)]
+pub(crate) struct BatchScratch {
+    /// Present until the production reader returns this file's scratch.
+    active: Option<()>,
+}
+
+impl ryo_language::WalkScratch for BatchScratch {
+    fn reset_after_file(&mut self) {
+        if let Some(mut scratch) = self.active.take() {
+            scratch.reset_after_file();
+        }
+    }
+}
+
+impl BatchScratch {
+    /// Reject a second file until the reader has released the previous one.
+    pub(crate) fn enter(&mut self) -> Result<(), WalkError> {
+        if self.active.replace(()).is_some() {
+            return Err(WalkError::Library);
+        }
+        Ok(())
+    }
+}
+
 impl<I: Instruments> WalkUseCase for BatchWalk<I> {
-    type Scratch = crate::suites::walk::BatchScratch;
+    type Scratch = BatchScratch;
 
     const KIND_COUNT: Count =
         ryo_table::table::service::count_from_le_bytes(512_usize.to_le_bytes());
@@ -310,9 +335,7 @@ impl<I: Instruments> WalkUseCase for BatchWalk<I> {
         scratch: &mut Self::Scratch,
         visit: &mut impl FileVisit<Instruments = Self::Instruments>,
     ) -> Result<(), WalkError> {
-        if scratch.active.replace(()).is_some() {
-            return Err(WalkError::Library);
-        }
+        scratch.enter()?;
         let Some(record) = self.files.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
