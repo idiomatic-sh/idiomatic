@@ -35,7 +35,7 @@ pub struct SourceMatchesArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
+fn inputs(arguments: &SourceMatchesArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -45,10 +45,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::service::columns;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &SourceMatchesArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &SourceMatchesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let mut output = columns(first(shapes)?).to_vec();
     append_outputs(arguments, |name, kind| output.push(field(name, kind)))?;
     Ok(output.into())

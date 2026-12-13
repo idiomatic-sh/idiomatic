@@ -17,15 +17,12 @@ pub struct CyclesArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &CyclesArguments) -> StepInputs {
+fn inputs(arguments: &CyclesArguments) -> StepInputs {
     StepInputs(vec![arguments.edges])
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &CyclesArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &CyclesArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = first(shapes)?;
     Ok(vec![
         named(source, &arguments.source)?.clone(),

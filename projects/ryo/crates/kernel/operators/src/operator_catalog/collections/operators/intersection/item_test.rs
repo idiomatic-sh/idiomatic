@@ -1,4 +1,5 @@
 //! Complete-row membership with repeated keys and encounter-order output.
+use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 #[test]
 fn intersection_case_table() -> Result<(), crate::OperatorFault> {
     let arguments = crate::SetArguments {
@@ -7,7 +8,7 @@ fn intersection_case_table() -> Result<(), crate::OperatorFault> {
         written_inputs: crate::StepInputs(vec![0.into(), 1.into()]),
     };
     assert_eq!(
-        super::item::inputs(&arguments),
+        super::item::Intersection.inputs(&arguments),
         crate::StepInputs(vec![0.into(), 1.into()])
     );
     let call = crate::OperatorCall::Intersection(arguments);

@@ -33,12 +33,12 @@ pub struct AntijoinArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &AntijoinArguments) -> StepInputs {
+fn inputs(arguments: &AntijoinArguments) -> StepInputs {
     StepInputs(vec![arguments.left, arguments.right])
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(_: &AntijoinArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(_: &AntijoinArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(first(shapes)?.clone())
 }
 

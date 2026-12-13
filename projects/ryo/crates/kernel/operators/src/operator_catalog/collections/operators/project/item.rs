@@ -16,7 +16,7 @@ pub struct ProjectArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &ProjectArguments) -> StepInputs {
+fn inputs(arguments: &ProjectArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -24,10 +24,7 @@ use crate::operator_catalog::concepts::columns::service::{first, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &ProjectArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(pick(first(shapes)?, &arguments.columns)?.into())
 }
 

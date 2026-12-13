@@ -27,7 +27,7 @@ pub struct OrderedDfsArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &OrderedDfsArguments) -> StepInputs {
+fn inputs(arguments: &OrderedDfsArguments) -> StepInputs {
     StepInputs(vec![arguments.from, arguments.edges])
 }
 
@@ -35,10 +35,7 @@ use crate::operator_catalog::concepts::columns::service::{field, named, pick};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &OrderedDfsArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &OrderedDfsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [roots, edges] = shapes else {
         return Err(OperatorFault::MissingInput);
     };

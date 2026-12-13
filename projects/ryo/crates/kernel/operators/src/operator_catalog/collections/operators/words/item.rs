@@ -15,7 +15,7 @@ pub struct WordsArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &WordsArguments) -> StepInputs {
+fn inputs(arguments: &WordsArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -23,7 +23,7 @@ use crate::operator_catalog::concepts::columns::service::{append, field, first, 
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(arguments: &WordsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &WordsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = first(shapes)?;
     let _text_column = named(source, &arguments.text)?;
     Ok(append(source, [field(&arguments.word, CellKind::Symbol)]))

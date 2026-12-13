@@ -23,12 +23,12 @@ pub struct AxisArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &AxisArguments) -> StepInputs {
+fn inputs(arguments: &AxisArguments) -> StepInputs {
     StepInputs(vec![arguments.from, arguments.relation, arguments.domain])
 }
 
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(_: &AxisArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let [starts, _, _] = shapes else {
         return Err(OperatorFault::MissingInput);
     };

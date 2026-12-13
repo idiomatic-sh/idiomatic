@@ -22,7 +22,7 @@ pub struct FitsRenderedArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
+fn inputs(arguments: &FitsRenderedArguments) -> StepInputs {
     StepInputs(vec![arguments.from])
 }
 
@@ -30,7 +30,7 @@ use crate::operator_catalog::concepts::columns::service::first;
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::Shape;
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
+fn shape(_: &FitsRenderedArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(first(shapes)?.clone())
 }
 

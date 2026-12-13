@@ -40,7 +40,7 @@ pub struct WorklistArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &WorklistArguments) -> StepInputs {
+fn inputs(arguments: &WorklistArguments) -> StepInputs {
     StepInputs(arguments.written_inputs.0.clone())
 }
 
@@ -48,10 +48,7 @@ use crate::operator_catalog::concepts::columns::service::{by_step, field, named,
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &WorklistArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = by_step(&arguments.written_inputs, shapes, arguments.from)?;
     let edges = by_step(&arguments.written_inputs, shapes, arguments.edges)?;
     let lattice = by_step(&arguments.written_inputs, shapes, arguments.lattice)?;

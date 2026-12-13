@@ -32,7 +32,7 @@ pub struct SubtreeClassArguments {
 }
 
 /// The input steps read by this call, in written order.
-pub(crate) fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
+fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
     StepInputs(vec![
         arguments.from,
         arguments.relation,
@@ -45,10 +45,7 @@ use crate::operator_catalog::concepts::columns::service::{append, field, first};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::{CellKind, Shape};
 /// Derive this operator’s output columns without reading any rows.
-pub(crate) fn shape(
-    arguments: &SubtreeClassArguments,
-    shapes: &[&Shape],
-) -> Result<Shape, OperatorFault> {
+fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     Ok(append(
         first(shapes)?,
         [field(&arguments.output, CellKind::Number)],
