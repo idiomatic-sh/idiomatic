@@ -1,15 +1,40 @@
 description = "A file of an embedded adapter, the implementation of the embedded port for one host format or framework: `src/outbound/embedded/adapters/<adapter>/adapter.rs`."
-why = "A language that has the embedded port has one adapter for each host format or framework it serves, each in this shape: a module file, `adapter.rs` and `adapter_test.rs`, the test running the port's contract (`adapter-contract`). The entry's count is at least none because the embedded port is the language's own, and what a language owes is said by `language-parts` (a test beside each adapter); where the file exists it is held to this template's declarations, and `tm scaffold` writes a new adapter from it. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+why = "Each embedded adapter receives the provider’s kit at construction. The scaffold shows measured operations. The provider owns the exact interface, format-specific helpers and shared contract cases."
 content = '''
 //! The embedded port, implemented for `{{ adapter }}` files.
 
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
-
-/// The `{{ adapter }}` embedded adapter.
+use ryo_language::Instruments;
+{% if scaffold | default(false) -%}
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
+{% endif %}
 #[derive(Debug)]
-pub(crate) struct Embedded{{ adapter | pascal }}Adapter;
+pub(crate) struct Embedded{{ adapter | pascal }}Adapter<I: Instruments> {
+    instruments: I,
+}
 
-impl EmbeddedOutboundPort for Embedded{{ adapter | pascal }}Adapter {}
+impl<I: Instruments> Embedded{{ adapter | pascal }}Adapter<I> {
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for Embedded{{ adapter | pascal }}Adapter<I> {
+{% if scaffold | default(false) %}    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+{% endif -%}
+}
 '''
 
 [given]
@@ -22,12 +47,35 @@ given.files.'src/outbound/embedded/adapters/demo_framework/adapter.rs' = '''
 //! The embedded port, implemented for `demo_framework` files.
 
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
 
-/// The `demo_framework` embedded adapter.
 #[derive(Debug)]
-pub(crate) struct EmbeddedDemoFrameworkAdapter;
+pub(crate) struct EmbeddedDemoFrameworkAdapter<I: Instruments> {
+    instruments: I,
+}
 
-impl EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter {}
+impl<I: Instruments> EmbeddedDemoFrameworkAdapter<I> {
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+}
 '''
 
 [[scenarios]]
@@ -37,12 +85,35 @@ given.files.'src/outbound/embedded/adapters/demo_framework/adapter.rs' = '''
 //! The embedded port, implemented for `demo_framework` files.
 
 use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
 
-/// The `demo_framework` embedded adapter.
 #[derive(Debug)]
-pub(crate) struct EmbeddedDemoFrameworkAdapter;
+pub(crate) struct EmbeddedDemoFrameworkAdapter<I: Instruments> {
+    instruments: I,
+}
 
-impl EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter {}
+impl<I: Instruments> EmbeddedDemoFrameworkAdapter<I> {
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+}
 // More.
 '''
 
@@ -52,3 +123,42 @@ scenario = 'The file is missing.'
 then.findings = [
   { rule = 'language-embedded-adapter#count', path = '.' },
 ]
+
+[[scenarios]]
+id = 'missing-constructor'
+scenario = 'The adapter must provide a constructor for the provider’s kit.'
+given.files.'src/outbound/embedded/adapters/demo_framework/adapter.rs' = '''
+//! The embedded port, implemented for `demo_framework` files.
+
+use crate::outbound::embedded::interface::EmbeddedOutboundPort;
+use ryo_language::Instruments;
+use crate::outbound::embedded::types::{Blocks, Markup};
+use ryo_language::{Recognition, SourcePath};
+
+#[derive(Debug)]
+pub(crate) struct EmbeddedDemoFrameworkAdapter<I: Instruments> {
+    instruments: I,
+}
+
+impl<I: Instruments> EmbeddedDemoFrameworkAdapter<I> {
+    pub(crate) const fn alternate(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<I: Instruments> EmbeddedOutboundPort for EmbeddedDemoFrameworkAdapter<I> {
+    // Match this provider's interface and implement the format-specific helpers here.
+    fn claims(&self, path: SourcePath<'_>) -> Recognition {
+        self.instruments.measure(concat!(module_path!(), "::claims").into(), || {
+            recognize_path(path)
+        })
+    }
+
+    fn blocks<'a>(&self, text: Markup<'a>) -> Blocks<'a> {
+        self.instruments.measure(concat!(module_path!(), "::blocks").into(), || {
+            extract_blocks(text)
+        })
+    }
+}
+'''
+then.findings = [{ rule = 'language-embedded-adapter#template', path = 'src/outbound/embedded/adapters/demo_framework/adapter.rs' }]

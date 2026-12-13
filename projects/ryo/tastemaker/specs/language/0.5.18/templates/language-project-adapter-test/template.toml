@@ -4,6 +4,7 @@ content = '''
 //! The `{{ adapter }}` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::ManifestReading{{ adapter | pascal }}Adapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::fixtures::contract::check;
 
@@ -22,7 +23,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&ManifestReading{{ adapter | pascal }}Adapter);
+        let adapter = ManifestReading{{ adapter | pascal }}Adapter::new(QuietKit);
+        check(&adapter);
         Ok(())
     });
 }
@@ -38,6 +40,7 @@ given.files.'src/outbound/manifest_reading/adapters/demo_tool/adapter_test.rs' =
 //! The `demo_tool` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::ManifestReadingDemoToolAdapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::fixtures::contract::check;
 
@@ -56,7 +59,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&ManifestReadingDemoToolAdapter);
+        let adapter = ManifestReadingDemoToolAdapter::new(QuietKit);
+        check(&adapter);
         Ok(())
     });
 }
@@ -69,6 +73,7 @@ given.files.'src/outbound/manifest_reading/adapters/demo_tool/adapter_test.rs' =
 //! The `demo_tool` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::ManifestReadingDemoToolAdapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::fixtures::contract::check;
 
@@ -87,7 +92,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&ManifestReadingDemoToolAdapter);
+        let adapter = ManifestReadingDemoToolAdapter::new(QuietKit);
+        check(&adapter);
         Ok(())
     });
 }
@@ -108,6 +114,7 @@ given.files.'src/outbound/manifest_reading/adapters/demo_tool/adapter_test.rs' =
 //! The `demo_tool` adapter runs the manifest reading port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::ManifestReadingDemoToolAdapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::fixtures::contract::check;
 

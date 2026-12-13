@@ -4,6 +4,7 @@ content = '''
 //! The `{{ adapter }}` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::Embedded{{ adapter | pascal }}Adapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::embedded::fixtures::contract::check;
 
@@ -22,7 +23,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&Embedded{{ adapter | pascal }}Adapter, ".{{ adapter }}");
+        let adapter = Embedded{{ adapter | pascal }}Adapter::new(QuietKit);
+        check(&adapter, ".{{ adapter }}");
         Ok(())
     });
 }
@@ -38,6 +40,7 @@ given.files.'src/outbound/embedded/adapters/demo_framework/adapter_test.rs' = ''
 //! The `demo_framework` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::EmbeddedDemoFrameworkAdapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::embedded::fixtures::contract::check;
 
@@ -56,7 +59,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&EmbeddedDemoFrameworkAdapter, ".demo_framework");
+        let adapter = EmbeddedDemoFrameworkAdapter::new(QuietKit);
+        check(&adapter, ".demo_framework");
         Ok(())
     });
 }
@@ -69,6 +73,7 @@ given.files.'src/outbound/embedded/adapters/demo_framework/adapter_test.rs' = ''
 //! The `demo_framework` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::EmbeddedDemoFrameworkAdapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::embedded::fixtures::contract::check;
 
@@ -87,7 +92,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&EmbeddedDemoFrameworkAdapter, ".demo_framework");
+        let adapter = EmbeddedDemoFrameworkAdapter::new(QuietKit);
+        check(&adapter, ".demo_framework");
         Ok(())
     });
 }
@@ -108,6 +114,7 @@ given.files.'src/outbound/embedded/adapters/demo_framework/adapter_test.rs' = ''
 //! The `demo_framework` adapter runs the embedded port's contract: the shared cases, then the cases specific to it.
 
 use super::adapter::EmbeddedDemoFrameworkAdapter;
+use crate::fixtures::contract::QuietKit;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::embedded::fixtures::contract::check;
 
