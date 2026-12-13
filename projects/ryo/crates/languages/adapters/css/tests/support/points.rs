@@ -118,6 +118,14 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
             b".card { background: url(img/bg.png); }\n",
         ),
     ];
+    // The source point predates reader injection. Count it per file to catch bypasses and duplicates.
+    let prefix_reads = |events: &[Event]| {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, Event::Enter("language.source.prefix")))
+            .count()
+    };
+    let mut visited = 0;
     for (idx, (path, bytes)) in sources.iter().enumerate() {
         let visit = VisitRequest {
             request: WalkRequest {
@@ -133,6 +141,12 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         reader
             .visit(visit, &mut tree, &mut symbols, &mut |_file, _syms| {})
             .map_err(|err| format!("walk of {path} failed: {err:?}"))?;
+        visited += 1;
+        assert_eq!(
+            prefix_reads(&log.snapshot()?),
+            visited,
+            "one source prefix per parse through {path}"
+        );
     }
 
     let events = log.snapshot()?;
@@ -153,6 +167,11 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert!(declined.is_err(), "non-CSS file must return Err from walk");
 
     let after_error = log.snapshot()?;
+    assert_eq!(
+        prefix_reads(&after_error),
+        visited,
+        "declined path must not read a prefix"
+    );
     assert_lifo_and_points_paired(&after_error, sources.len());
     Ok(())
 }

@@ -9,6 +9,7 @@ use ryo_language::{
     AbsenceCause, Catalog as _, CatalogService, Coverage, FixedNamesError, Instruments,
     LanguageBuild, LanguageName, LanguageRegistration, NumberedWalk, PointName, ProjectEngine,
 };
+use std::sync::{Arc, Mutex};
 
 /// Test registrar verifying that `register` passes concrete walk and project implementations.
 struct CaptureRegistrar;
@@ -158,7 +159,7 @@ fn succeeds() {
 
 /// Records the tokens handed to the root's URL policy by the parser.
 #[derive(Clone)]
-struct RecordingTargets(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+struct RecordingTargets(Arc<Mutex<Vec<String>>>);
 
 impl ryo_language::Targets for RecordingTargets {
     fn reach_of(&self, written: ryo_language::WrittenTarget<'_>) -> ryo_language::TargetReach {
@@ -178,17 +179,42 @@ impl ryo_language::Targets for RecordingTargets {
     }
 }
 
+/// A separate source-reader kit distinguishes the injected reader from a local default.
+#[derive(Clone, Default)]
+struct PrefixReads(Arc<Mutex<Vec<u64>>>);
+
+impl Instruments for PrefixReads {
+    type Start = ();
+    fn enter(&self, point: PointName) {
+        assert_eq!(<&str>::from(point), "language.source.prefix");
+    }
+    fn leave(&self, (): Self::Start, counts: &[ryo_language::MeasurementCount]) {
+        let [bytes] = counts else {
+            panic!("expected a byte count")
+        };
+        self.0
+            .lock()
+            .expect("prefix reads")
+            .push(u64::from(bytes.value));
+    }
+    fn outcome(&self, _point: PointName, _outcome: ryo_language::OutcomeName) {}
+}
+
 #[test]
-fn selected_policy_reads_import_and_both_url_forms() {
-    let policy = RecordingTargets(std::sync::Arc::default());
-    let walk = crate::walk_with(QuietKit, policy.clone());
+fn selected_readers_handle_source_import_and_both_url_forms() {
+    let policy = RecordingTargets(Arc::default());
+    let reads = PrefixReads::default();
+    let walk = crate::walk_with(
+        QuietKit,
+        policy.clone(),
+        ryo_language::SourceTextService::owned(reads.clone()),
+    );
+    let source = br#"@import "base.css"; a { background: url(img.svg), url("bg.png"); }"#;
     let relation = ryo_language::Relation::Reference;
     let summary = crate::inbound::use_cases::walk::fixtures::fill_with(
         &walk,
         ryo_language::SourcePath::from("assets/main.css"),
-        crate::outbound::syntax::types::SyntaxSource(
-            br#"@import "base.css"; a { background: url(img.svg), url("bg.png"); }"#,
-        ),
+        crate::outbound::syntax::types::SyntaxSource(source),
         relation,
         crate::inbound::use_cases::walk::fixtures::all_columns(ryo_language::Count::from(
             CatalogService.kinds(relation).len(),
@@ -196,6 +222,10 @@ fn selected_policy_reads_import_and_both_url_forms() {
     )
     .expect("fill CSS references");
     assert_eq!(summary.row_count, 2);
+    assert_eq!(
+        reads.0.lock().expect("prefix reads").as_slice(),
+        [u64::try_from(source.len()).expect("source length")]
+    );
     assert_eq!(
         policy.0.lock().expect("recorded URL tokens").as_slice(),
         ["base.css", "img.svg", "bg.png"]

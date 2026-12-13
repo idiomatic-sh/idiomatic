@@ -1,14 +1,15 @@
-//! Implementation of `WalkedTargets` over a walked CSS file's syntax view.
+//! Resolves CSS target rows through the walk's selected readers.
+//! The three `TargetWriter` point names are stable identifiers used by saved replays.
 
 use super::constants::{DOT, EMPTY_DIR, EVERY_RULE, NAMESPACE, PARENT};
 use super::interface::WalkedTargets;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextIndex, TextRange};
-use crate::domain::nodes::service as nodes;
+use crate::domain::nodes::interface::Nodes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
-use crate::domain::tokens::{service::emit_url_rows, types::Token};
+use crate::domain::tokens::{interface::Tokens, types::Token};
 use ryo_language::{
     Flag, NameText, Position, SourcePath, TargetReach, Targets, TreeRead as _, WrittenTarget,
 };
@@ -16,9 +17,13 @@ use ryo_language::{ReferenceRow, StaticImportRow, StringLiteralRow, Terms};
 
 /// Resolves stylesheet targets and writes their rows using the walk's file operations.
 #[derive(Clone, Debug)]
-pub(crate) struct WalkedTargetsService<V, T, E, I> {
+pub(crate) struct WalkedTargetsService<V, N, U, T, E, I> {
     /// Syntax and decoded token operations.
     view: V,
+    /// Selects enclosing owners and string tokens.
+    nodes: N,
+    /// Reads bare and functional URLs.
+    tokens: U,
     /// Classifies local and external links.
     targets: T,
     /// Supplies the unknown binding for a stylesheet import.
@@ -27,38 +32,26 @@ pub(crate) struct WalkedTargetsService<V, T, E, I> {
     instruments: I,
 }
 
-impl<V: FileView, T: Targets, E: Terms, I: ryo_language::Instruments>
-    WalkedTargetsService<V, T, E, I>
+impl<V: FileView, N: Nodes, U: Tokens, T: Targets, E: Terms, I: ryo_language::Instruments>
+    WalkedTargetsService<V, N, U, T, E, I>
 {
     /// Bind the link and row readers once per provider.
-    pub(crate) const fn new(view: V, targets: T, terms: E, instruments: I) -> Self {
+    pub(crate) const fn new(
+        view: V,
+        nodes: N,
+        tokens: U,
+        targets: T,
+        terms: E,
+        instruments: I,
+    ) -> Self {
         Self {
             view,
+            nodes,
+            tokens,
             targets,
             terms,
             instruments,
         }
-    }
-
-    /// Read one parent category without making the grammar depend on the file reader.
-    fn node_at(
-        &self,
-        syntax: &Syntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Option<Node> {
-        match self.view.kind(syntax, at) {
-            Kind::Node(node) => Some(node),
-            Kind::Token(_) | Kind::Extra(_) => None,
-        }
-    }
-
-    /// Resolve one non-string target's containing rule.
-    fn owner(&self, syntax: &Syntax<'_, impl ryo_language::Instruments>, at: Position) -> Position {
-        nodes::owner(
-            at,
-            |id| self.view.parent(syntax, id),
-            |id| self.node_at(syntax, id),
-        )
     }
 }
 
@@ -96,8 +89,8 @@ fn normalize_into(path: NameText<'_>, out: &mut TextBuffer, parts: &mut Vec<Text
     }
 }
 
-impl<V: FileView, T: Targets, E: Terms, I: ryo_language::Instruments> WalkedTargets
-    for WalkedTargetsService<V, T, E, I>
+impl<V: FileView, N: Nodes, U: Tokens, T: Targets, E: Terms, I: ryo_language::Instruments>
+    WalkedTargets for WalkedTargetsService<V, N, U, T, E, I>
 {
     fn import_token(
         &self,
@@ -202,48 +195,6 @@ impl<V: FileView, T: Targets, E: Terms, I: ryo_language::Instruments> WalkedTarg
         out.0.push_str(rest);
     }
 
-    fn urls<'a>(
-        &self,
-        syntax: &Syntax<'a, impl ryo_language::Instruments>,
-        visit: impl FnMut(Position, NameText<'a>),
-    ) {
-        emit_url_rows(
-            &crate::domain::tokens::types::UrlBatch {
-                instruments: &self.instruments,
-                plain: syntax.table.ids_of_kind(kind_bits(Kind::Token(Token::Url))),
-                functions: syntax
-                    .table
-                    .ids_of_kind(kind_bits(Kind::Node(Node::Function))),
-            },
-            |at, token| {
-                self.view
-                    .children(syntax, at)
-                    .find(|child| self.view.kind(syntax, *child) == Kind::Token(token))
-            },
-            |at| self.view.decoded(syntax, at),
-            visit,
-        );
-    }
-
-    fn string_owners<'a>(
-        &self,
-        syntax: &Syntax<'a, impl ryo_language::Instruments>,
-        visit: impl FnMut(Position, Position, NameText<'a>),
-    ) {
-        nodes::emit_owned_string_rows(
-            &crate::domain::nodes::types::StringBatch {
-                instruments: &self.instruments,
-                selected: syntax
-                    .table
-                    .ids_of_kind(kind_bits(Kind::Token(Token::String))),
-            },
-            |at| self.view.decoded(syntax, at),
-            |at| self.view.parent(syntax, at),
-            |at| self.node_at(syntax, at),
-            visit,
-        );
-    }
-
     fn reference_rows(
         &self,
         syntax: Syntax<'_, impl ryo_language::Instruments>,
@@ -257,11 +208,11 @@ impl<V: FileView, T: Targets, E: Terms, I: ryo_language::Instruments> WalkedTarg
                 stringify!(::),
                 stringify!(TargetWriter.reference_rows)
             )));
-        self.urls(&syntax, |at, target| {
+        self.tokens.emit_url_rows(&syntax, |at, target| {
             if let Some(url) = self.reference(&syntax, at) {
                 rows.write(ReferenceRow {
                     occurrence: self.view.node_cell(&syntax, url),
-                    owner: self.view.node_cell(&syntax, self.owner(&syntax, url)),
+                    owner: self.view.node_cell(&syntax, self.nodes.owner(&syntax, url)),
                     target: self.view.word(words, target),
                     file: syntax.file,
                     span: self.view.span_at(&syntax, url),
@@ -295,7 +246,7 @@ impl<V: FileView, T: Targets, E: Terms, I: ryo_language::Instruments> WalkedTarg
             };
             rows.write(StaticImportRow {
                 occurrence: self.view.node_cell(&syntax, at),
-                owner: self.view.node_cell(&syntax, self.owner(&syntax, at)),
+                owner: self.view.node_cell(&syntax, self.nodes.owner(&syntax, at)),
                 binding: self.terms.unknown_symbol(EVERY_RULE),
                 target: self.view.word(words, target),
                 file: syntax.file,
@@ -317,16 +268,17 @@ impl<V: FileView, T: Targets, E: Terms, I: ryo_language::Instruments> WalkedTarg
                 stringify!(::),
                 stringify!(TargetWriter.string_literal_rows)
             )));
-        self.string_owners(&syntax, |id, rule, value| {
-            rows.write(StringLiteralRow {
-                occurrence: self.view.node_cell(&syntax, id),
-                owner: self.view.node_cell(&syntax, rule),
-                value: self.view.word(words, value),
-                file: syntax.file,
-                span: self.view.span_at(&syntax, id),
-                import: self.specifier(&syntax, id, rule),
+        self.nodes
+            .emit_owned_string_rows(&syntax, |id, rule, value| {
+                rows.write(StringLiteralRow {
+                    occurrence: self.view.node_cell(&syntax, id),
+                    owner: self.view.node_cell(&syntax, rule),
+                    value: self.view.word(words, value),
+                    file: syntax.file,
+                    span: self.view.span_at(&syntax, id),
+                    import: self.specifier(&syntax, id, rule),
+                });
             });
-        });
         self.instruments.leave(start, &[]);
     }
 }

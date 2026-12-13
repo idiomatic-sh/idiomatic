@@ -20,8 +20,9 @@ where
     T: ryo_language::Trees + Send + Sync,
 {
     super::adapters::cssparser::adapter::SyntaxCssparserAdapter {
-        view,
+        instruments: instruments.clone(),
         writer: SheetWriter {
+            view,
             resolver,
             trees,
             instruments,

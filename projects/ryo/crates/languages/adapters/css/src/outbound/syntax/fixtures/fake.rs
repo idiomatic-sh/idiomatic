@@ -3,8 +3,7 @@
 use super::super::interface::SyntaxPort;
 use super::super::types::SyntaxSource;
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
@@ -15,9 +14,9 @@ use ryo_language::{
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a stylesheet holding one comment, whose text is the
 /// whole file.
-pub(crate) struct SyntaxFake;
+pub(crate) struct SyntaxFake<V>(pub(crate) V);
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
+impl<I: ryo_language::Instruments, V: FileView + Send + Sync> SyntaxPort<I> for SyntaxFake<V> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -37,11 +36,7 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxFake {
             end,
             comment,
         );
-        FileViewService::new(
-            ryo_language::CellsService,
-            crate::fixtures::contract::QuietKit,
-        )
-        .record(&mut scratch.decodings, start, end, comment);
+        self.0.record(&mut scratch.decodings, start, end, comment);
         builder.leave_node(end);
         builder.set_syntax_acceptance(SyntaxAcceptance::Accepted);
     }

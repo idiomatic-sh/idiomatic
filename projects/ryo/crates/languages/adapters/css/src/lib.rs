@@ -10,7 +10,9 @@ mod types;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::CssWalk;
+use crate::domain::nodes::service::NodesService;
 use crate::domain::relations::interface::ReadFile;
+use crate::domain::tokens::service::TokensService;
 use crate::domain::walked_targets::{interface::WalkedTargets, service::WalkedTargetsService};
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -58,7 +60,14 @@ type ProviderWalk<S, I, V, T = ryo_language::TargetsService> = CssWalk<
         ryo_language::CatalogService,
         FileReaders<
             V,
-            WalkedTargetsService<V, T, ryo_language::TermsService, I>,
+            WalkedTargetsService<
+                V,
+                NodesService<V, I>,
+                TokensService<V, I>,
+                T,
+                ryo_language::TermsService,
+                I,
+            >,
             ryo_language::DiagnosticRowsService<ryo_language::CellsService, I>,
         >,
     >,
@@ -69,21 +78,30 @@ fn build_walk<I>(instruments: I) -> ProviderWalk<impl SyntaxPort<I>, I, Provider
 where
     I: Instruments,
 {
-    walk_with(instruments, ryo_language::TargetsService)
+    walk_with(
+        instruments.clone(),
+        ryo_language::TargetsService,
+        ryo_language::SourceTextService::owned(instruments),
+    )
 }
 
 /// Share the selected URL policy between parser callbacks and relation readers.
-fn walk_with<I, T>(
+fn walk_with<I, T, S>(
     instruments: I,
     policy: T,
+    source: S,
 ) -> ProviderWalk<impl SyntaxPort<I>, I, ProviderView<I>, T>
 where
     I: Instruments,
+    S: ryo_language::Trees + Send + Sync + 'static,
     T: ryo_language::Targets + Clone + Send + Sync + 'static,
 {
-    let view = FileViewService::new(ryo_language::CellsService, instruments.clone());
+    let cells = ryo_language::CellsService;
+    let view = FileViewService::new(cells, instruments.clone());
     let targets = WalkedTargetsService::new(
         view.clone(),
+        NodesService::new(view.clone(), instruments.clone()),
+        TokensService::new(view.clone(), instruments.clone()),
         policy,
         ryo_language::TermsService,
         instruments.clone(),
@@ -91,10 +109,7 @@ where
     let readers = FileReaders {
         view: view.clone(),
         targets: targets.clone(),
-        diagnostics: ryo_language::DiagnosticRowsService::new(
-            ryo_language::CellsService,
-            instruments.clone(),
-        ),
+        diagnostics: ryo_language::DiagnosticRowsService::new(cells, instruments.clone()),
     };
     CssWalk {
         fills: ryo_language::FillService::with_readers(
@@ -104,12 +119,7 @@ where
         ),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: cssparser(
-                instruments.clone(),
-                view.clone(),
-                targets,
-                ryo_language::SourceTextService::owned(instruments.clone()),
-            ),
+            syntax: cssparser(instruments.clone(), view.clone(), targets, source),
             opener: view,
         },
         instruments,

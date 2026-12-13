@@ -266,6 +266,7 @@ fn assert_value_order(events: &[Event], source: &str) {
     const ELEMENT_FILL: &str = "ryo_toml::domain::relations::collections::relations::sequence_element::item::SequenceElementItem.fill";
     const PREFIX: &str = "language.source.prefix";
     const MODEL_CLEAR: &str = "ryo_toml::domain::model::service::ModelService.clear";
+    // Preserve published replay labels across changes in reader ownership.
     const VISIT: &str = "ryo_toml::domain::documents::service::DocumentReader.visit_document";
     const RESET: &str = "ryo_toml::domain::key_slots::service::SlotReset.clear";
     const BUILD: &str = "ryo_toml::domain::walked_documents::service::FileViews.build";

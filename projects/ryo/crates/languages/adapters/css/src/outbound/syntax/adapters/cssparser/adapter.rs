@@ -1,9 +1,8 @@
 //! The syntax port, implemented with `cssparser`, Servo's CSS Syntax Level 3 parser.
 
 use super::constants::{CHARSET, CUSTOM_PROPERTY};
-use super::types::{Body, ByteIndex, Contents, SheetWriter, TargetScratch, WriterBuffers};
-use super::walk::{HeldBuffers, Numbered};
-use super::writer::service::Writer;
+use super::types::{Body, ByteIndex, Contents};
+use super::writer::service::{WriteSheet, Writer};
 use super::writer::{Out, body_of, contents, place};
 use crate::domain::file_view::types::CssScratch;
 use crate::domain::nodes::types::Node;
@@ -16,16 +15,16 @@ use cssparser::{
     ParserState, QualifiedRuleParser, RuleBodyItemParser,
 };
 use ryo_language::{
-    ByteSlice, FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance, TreeWrite as _,
+    FileTreeWriter, NameText, Offset, SourcePath, SyntaxAcceptance, TreeWrite as _,
 };
 
 /// The `cssparser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxCssparserAdapter<I, V, R, T> {
-    /// Records decoded tokens as the parser visits them.
-    pub(crate) view: V,
-    /// The instrument kit supplied by the language composition root.
-    pub(crate) writer: SheetWriter<I, R, T>,
+pub(crate) struct SyntaxCssparserAdapter<I, W> {
+    /// Measures the entire parse operation.
+    pub(crate) instruments: I,
+    /// Writes the stylesheet with the selected file, target and source readers.
+    pub(crate) writer: W,
 }
 
 impl<'i, O: Out, R: crate::domain::walked_targets::interface::WalkedTargets> QualifiedRuleParser<'i>
@@ -138,12 +137,8 @@ impl<O: Out, R: crate::domain::walked_targets::interface::WalkedTargets>
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    V: crate::domain::file_view::interface::FileView + Send + Sync,
-    R: crate::domain::walked_targets::interface::WalkedTargets + Send + Sync,
-    T: ryo_language::Trees + Send + Sync,
-> SyntaxPort<I> for SyntaxCssparserAdapter<I, V, R, T>
+impl<I: ryo_language::Instruments, W: WriteSheet<I> + Send + Sync> SyntaxPort<I>
+    for SyntaxCssparserAdapter<I, W>
 {
     fn read(
         &self,
@@ -153,7 +148,6 @@ impl<
         builder: &mut FileTreeWriter<'_, I>,
     ) {
         let mark = self
-            .writer
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -165,40 +159,12 @@ impl<
             field_bits(Field::None),
             Offset::from(0_u32),
         );
-        let held = HeldBuffers {
-            ops: &mut scratch.buffers.held_ops,
-            text: &mut scratch.buffers.held_text,
-            parts: &mut scratch.buffers.decl_parts,
-            roles: &mut scratch.buffers.decl_roles,
-        };
-        let writer_buffers = WriterBuffers {
-            open: &mut scratch.buffers.open,
-            error_text: &mut scratch.buffers.error_text,
-            targets: TargetScratch {
-                url_text: &mut scratch.buffers.url_text,
-                resolved_text: &mut scratch.buffers.resolved_text,
-                joined_text: &mut scratch.buffers.joined_text,
-                path_parts: &mut scratch.buffers.path_parts,
-            },
-        };
-        let out = self.writer.sheet_into(
-            Numbered::new(
-                &self.view,
-                builder,
-                ByteSlice::from(text.0),
-                &mut scratch.decodings,
-                held,
-            ),
-            text,
-            at,
-            writer_buffers,
-        );
-        let said = usize::from(out.said);
-        out.builder.set_syntax_acceptance(if said == 0 {
+        let said = usize::from(self.writer.sheet_into(builder, text, at, scratch));
+        builder.set_syntax_acceptance(if said == 0 {
             SyntaxAcceptance::Accepted
         } else {
             SyntaxAcceptance::Rejected
         });
-        self.writer.instruments.leave(mark, &[]);
+        self.instruments.leave(mark, &[]);
     }
 }

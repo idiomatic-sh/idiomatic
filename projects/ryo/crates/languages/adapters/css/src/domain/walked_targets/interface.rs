@@ -3,7 +3,7 @@
 use crate::domain::file_view::types::{Syntax, TextBuffer, TextRange};
 use ryo_language::{Flag, NameText, Position, SourcePath};
 
-/// Operations identifying CSS target tokens and their owning rules or declarations.
+/// Resolves CSS targets and writes import, reference and literal rows with their owners.
 pub(crate) trait WalkedTargets {
     /// Returns the token carrying what the `@import` at `at` imports, if decoded.
     fn import_token(
@@ -37,18 +37,6 @@ pub(crate) trait WalkedTargets {
         parts: &mut Vec<TextRange>,
     );
 
-    /// Emit decoded URL rows for both token forms in one file batch.
-    fn urls<'a>(
-        &self,
-        syntax: &Syntax<'a, impl ryo_language::Instruments>,
-        visit: impl FnMut(Position, NameText<'a>),
-    );
-    /// Emit decoded strings with their enclosing owners in one file batch.
-    fn string_owners<'a>(
-        &self,
-        syntax: &Syntax<'a, impl ryo_language::Instruments>,
-        visit: impl FnMut(Position, Position, NameText<'a>),
-    );
     /// Write reference rows from the walked stylesheet.
     fn reference_rows(
         &self,

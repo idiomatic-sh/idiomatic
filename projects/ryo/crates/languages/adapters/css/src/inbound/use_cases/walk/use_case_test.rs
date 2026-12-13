@@ -77,10 +77,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Given::KindCount => {
-            let count =
-                usize::from(
-                    <crate::ProviderWalk<SyntaxFake,QuietKit,crate::ProviderView<QuietKit>> as WalkUseCase>::KIND_COUNT,
-                );
+            let count = usize::from(
+                <crate::ProviderWalk<
+                    SyntaxFake<crate::ProviderView<QuietKit>>,
+                    QuietKit,
+                    crate::ProviderView<QuietKit>,
+                > as WalkUseCase>::KIND_COUNT,
+            );
             Ok(count == kinds().count())
         }
         Given::Vocabulary => {

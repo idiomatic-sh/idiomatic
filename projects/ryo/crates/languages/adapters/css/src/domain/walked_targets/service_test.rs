@@ -4,9 +4,10 @@ use super::interface::WalkedTargets as _;
 use super::service::WalkedTargetsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{CssScratch, Syntax};
-use crate::domain::nodes::types::Node;
+use crate::domain::nodes::{interface::Nodes as _, service::NodesService, types::Node};
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::{interface::Tokens as _, service::TokensService};
 use crate::outbound::syntax::interface::SyntaxPort as _;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::{ByteSlice, Count, FileId, Flag, SourcePath, TreeRead as _, finished, writer};
@@ -48,8 +49,12 @@ fn subject(scenario: Input) -> Value {
     let kit = crate::fixtures::contract::QuietKit;
     let view =
         crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
+    let nodes = NodesService::new(view.clone(), kit);
+    let tokens = TokensService::new(view.clone(), kit);
     let targets = WalkedTargetsService::new(
         view,
+        nodes.clone(),
+        tokens.clone(),
         ryo_language::TargetsService,
         ryo_language::TermsService,
         kit,
@@ -81,7 +86,7 @@ fn subject(scenario: Input) -> Value {
                 .iter()
                 .any(|&at| targets.import_token(&syntax, at).is_some());
             let mut has_specifier = false;
-            targets.string_owners(&syntax, |at, rule, _| {
+            nodes.emit_owned_string_rows(&syntax, |at, rule, _| {
                 has_specifier |= targets.specifier(&syntax, at, rule) == Flag::Raised;
             });
             has_import && has_specifier
@@ -103,7 +108,7 @@ fn subject(scenario: Input) -> Value {
                 decodings: &scratch.decodings,
             };
             let mut refs = Vec::new();
-            targets.urls(&syntax, |at, target| {
+            tokens.emit_url_rows(&syntax, |at, target| {
                 if targets.reference(&syntax, at).is_some() {
                     refs.push(<&str>::from(target));
                 }

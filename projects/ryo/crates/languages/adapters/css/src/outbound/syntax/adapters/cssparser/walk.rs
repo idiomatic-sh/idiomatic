@@ -33,7 +33,7 @@ pub(super) struct HeldBuffers<'a> {
 }
 
 /// The tree written into the builder of a file's tree.
-pub(super) struct Numbered<'b, 'w, 't, 'd, I, V> {
+pub(super) struct CssTokenWriter<'b, 'w, 't, 'd, I, V> {
     /// Records decoded tokens on the selected file view.
     view: &'b V,
     /// What the tree is written through.
@@ -75,7 +75,9 @@ fn word_of<'a>(source: ByteSlice<'a>, held_text: &'a TextBuffer, part: DeclPart)
     }
 }
 
-impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView> Numbered<'b, 'w, 't, 'd, I, V> {
+impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView>
+    CssTokenWriter<'b, 'w, 't, 'd, I, V>
+{
     /// A tree written through `builder`, whose stylesheet node is open, over the bytes `text` of the file.
     pub(super) fn new(
         view: &'b V,
@@ -209,7 +211,7 @@ impl<'b, 'w, 't, 'd, I: ryo_language::Instruments, V: FileView> Numbered<'b, 'w,
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView> Out for Numbered<'_, '_, '_, '_, I, V> {
+impl<I: ryo_language::Instruments, V: FileView> Out for CssTokenWriter<'_, '_, '_, '_, I, V> {
     fn enter(&mut self, kind: Kind, at: Offset) {
         if self.holding == HoldState::Buffering {
             self.held.ops.push(HeldOp::Enter(kind, at));

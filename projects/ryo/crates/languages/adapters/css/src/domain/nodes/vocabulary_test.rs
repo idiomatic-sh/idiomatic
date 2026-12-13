@@ -1,7 +1,8 @@
 //! The `nodes` vocabulary cases: each node is in the standard's category.
 
 use super::constants::STANDARD;
-use super::service::category;
+use super::interface::Nodes as _;
+use super::service::NodesService;
 use super::types::{Category, Node};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -35,8 +36,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 /// Classifies `node` into its CSS Syntax Level 3 category.
-const fn subject(node: Input) -> Value {
-    category(node)
+fn subject(node: Input) -> Value {
+    let kit = crate::fixtures::contract::QuietKit;
+    let view =
+        crate::domain::file_view::service::FileViewService::new(ryo_language::CellsService, kit);
+    NodesService::new(view, kit).category(node)
 }
 
 #[test]

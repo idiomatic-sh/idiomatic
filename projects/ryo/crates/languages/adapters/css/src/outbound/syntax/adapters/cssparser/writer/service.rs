@@ -6,9 +6,10 @@ use super::super::types::{
     ByteIndex, CssText, Met, Pieces, Recovered, RecoveryList, TargetMatch, TargetScratch,
 };
 use super::super::types::{SheetWriter, WriterBuffers};
+use super::super::walk::{CssTokenWriter, HeldBuffers};
 use super::{Out, closer, place, recovered_start};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{OpenClosing, OpenFrame, TextBuffer};
+use crate::domain::file_view::types::{CssScratch, OpenClosing, OpenFrame, TextBuffer};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::types::SyntaxSource;
@@ -361,23 +362,55 @@ impl<O: Out, R: crate::domain::walked_targets::interface::WalkedTargets> Writer<
     }
 }
 
-impl<
-    I: ryo_language::Instruments,
-    R: crate::domain::walked_targets::interface::WalkedTargets,
-    T: Trees,
-> SheetWriter<I, R, T>
-{
-    /// Reads `text` into `out`, which holds the stylesheet node open, and closes the stylesheet.
-    pub(in super::super) fn sheet_into<O>(
+/// Writes one complete stylesheet and reports its diagnostic count.
+pub(in super::super) trait WriteSheet<I: ryo_language::Instruments> {
+    /// Read the requested file with reusable worker buffers.
+    fn sheet_into(
         &self,
-        out: O,
+        builder: &mut ryo_language::FileTreeWriter<'_, I>,
         text: SyntaxSource<'_>,
         at: SourcePath<'_>,
-        buffers: WriterBuffers<'_>,
-    ) -> O
-    where
-        O: Out,
-    {
+        scratch: &mut CssScratch,
+    ) -> Count;
+}
+
+impl<
+    I: ryo_language::Instruments,
+    V: crate::domain::file_view::interface::FileView,
+    R: crate::domain::walked_targets::interface::WalkedTargets,
+    T: Trees,
+> WriteSheet<I> for SheetWriter<I, V, R, T>
+{
+    fn sheet_into(
+        &self,
+        builder: &mut ryo_language::FileTreeWriter<'_, I>,
+        text: SyntaxSource<'_>,
+        at: SourcePath<'_>,
+        scratch: &mut CssScratch,
+    ) -> Count {
+        let held = HeldBuffers {
+            ops: &mut scratch.buffers.held_ops,
+            text: &mut scratch.buffers.held_text,
+            parts: &mut scratch.buffers.decl_parts,
+            roles: &mut scratch.buffers.decl_roles,
+        };
+        let buffers = WriterBuffers {
+            open: &mut scratch.buffers.open,
+            error_text: &mut scratch.buffers.error_text,
+            targets: TargetScratch {
+                url_text: &mut scratch.buffers.url_text,
+                resolved_text: &mut scratch.buffers.resolved_text,
+                joined_text: &mut scratch.buffers.joined_text,
+                path_parts: &mut scratch.buffers.path_parts,
+            },
+        };
+        let out = CssTokenWriter::new(
+            &self.view,
+            builder,
+            ByteSlice::from(text.0),
+            &mut scratch.decodings,
+            held,
+        );
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -433,6 +466,6 @@ impl<
         }
         writer.out.leave(length);
         self.instruments.leave(mark, &[]);
-        writer.out
+        writer.out.said
     }
 }
