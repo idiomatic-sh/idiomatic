@@ -1,0 +1,15 @@
+error[E0308]: mismatched types
+  --> tests/ui/fail_wrong_fill_view.rs:17:51
+   |
+17 |     let _answer = worker.filled::<Functions<Off>>(bytes, words, &Demand::Exists, rows);
+   |                          ------------------------ ^^^^^ expected `&mut &str`, found `&mut &[u8]`
+   |                          |
+   |                          arguments to this method are incorrect
+   |
+   = note: expected mutable reference `&mut &str`
+              found mutable reference `&mut &[u8]`
+note: method defined here
+  --> src/connection/concepts/filler_writer/interface.rs
+   |
+   |     fn filled<I>(
+   |        ^^^^^^

@@ -5,8 +5,7 @@ use crate::domain::language::types::GoFileKind;
 use ryo_language::{ByteSlice, Dictionary, FileId, FileTree, Offset};
 use std::cell::RefCell;
 
-/// The go language as the engine walks it, over the ports `P` its walk calls. Its fillers call no port, so a `fills!` item names the
-/// language with none (`GoWalk`), and the same fillers serve the walk an edge composes over its ports.
+/// Go walk with the ports and relation dispatcher selected during registration.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GoWalk<P = ()> {
     /// The ports the walk calls.

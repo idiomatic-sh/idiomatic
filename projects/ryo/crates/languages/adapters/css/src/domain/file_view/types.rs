@@ -27,7 +27,7 @@ pub(crate) struct OpIndex(pub(crate) usize);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TextBuffer(pub(crate) String);
 
-/// The CSS language as the engine walks it, over the ports `P` its walk calls.
+/// CSS walk with the ports and relation dispatcher selected during registration.
 #[derive(Debug)]
 pub(crate) struct CssWalk<P, I, D> {
     /// Dispatch for the relation items of this worker.

@@ -58,7 +58,9 @@ pub(crate) struct ConnFileState {
 }
 
 /// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
-pub(crate) struct ConnWalk<I>(pub(crate) ryo_language::FillService<I>);
+pub(crate) struct ConnWalk<I>(
+    pub(crate) ryo_language::FillService<I, ryo_language::CatalogService>,
+);
 
 /// Keyed `TokenLink` filler declared via `ryo_language::fills!`.
 pub(crate) struct ConnTokenLinkFill<I>(std::marker::PhantomData<I>);
@@ -535,7 +537,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
         tree,
         walk: crate::numbered_fake::BatchWalk {
             files: std::collections::HashMap::new(),
-            fills: ryo_language::FillService::new(kit.clone()),
+            fills: ryo_language::FillService::new(ryo_language::CatalogService, kit.clone()),
         },
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
@@ -546,7 +548,7 @@ pub(crate) fn linked_grammars<const SINGLE: bool>(
     if let Some(facts) = facts {
         let connection = link!(
             facts,
-            walk: ConnWalk(ryo_language::FillService::new(kit.clone())),
+            walk: ConnWalk(ryo_language::FillService::new(ryo_language::CatalogService, kit.clone())),
             project: ConnProject,
             dictionaries: DictionaryFactory::new(kit.clone()),
             instruments: kit.clone(),
@@ -602,7 +604,10 @@ pub(crate) fn registration(
         return Err(ReplayError::new("expected registration name and build"));
     };
     let walk = NumberedWalk::new(
-        ConnWalk(ryo_language::FillService::new(kit.clone())),
+        ConnWalk(ryo_language::FillService::new(
+            ryo_language::CatalogService,
+            kit.clone(),
+        )),
         DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

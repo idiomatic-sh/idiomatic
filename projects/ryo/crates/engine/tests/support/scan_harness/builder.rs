@@ -351,7 +351,7 @@ pub(crate) fn build_host_scan_service() -> ScanService<HostScanEnv> {
         openers: HostOpeners {
             walk: Arc::new(
                 NumberedWalk::new(
-                    DemoWalk(ryo_language::FillService::new(Off)),
+                    DemoWalk(ryo_language::FillService::new(CatalogService, Off)),
                     ryo_symbols::DictionaryFactory::new(Off),
                     Off,
                 )

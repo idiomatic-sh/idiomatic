@@ -39,6 +39,8 @@ const KIND_EMBEDDED: u16 = 4;
 /// A language whose library parse allocates a scratch buffer in every file, and whose reader allocates per element or not.
 #[derive(Clone, Copy, Debug)]
 struct AllocatingLanguage {
+    /// Relation dispatcher bound to this worker.
+    fills: ryo_language::FillService<Off, ryo_language::CatalogService>,
     /// Whether the reader allocates a heap block for every element it visits.
     greedy_reader: bool,
 }
@@ -111,7 +113,7 @@ impl Fillers for AllocatingLanguage {
 
     compact_methods! {
         fn function(&self, file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillService::new(Off).filled::<FunctionFiller>(file, words, demand, rows)
+            self.fills.filled::<FunctionFiller>(file, words, demand, rows)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -360,12 +362,14 @@ fn reading_allocates_as_the_parser_library_does() {
     }
     assert!(
         held(AllocatingLanguage {
+            fills: ryo_language::FillService::new(ryo_language::CatalogService, Off),
             greedy_reader: false,
         }),
         "a library parse that allocates in every file is the library's, and the row holds"
     );
     assert!(
         !held(AllocatingLanguage {
+            fills: ryo_language::FillService::new(ryo_language::CatalogService, Off),
             greedy_reader: true,
         }),
         "a reader that allocates in every element is not the library's, and the row does not hold"

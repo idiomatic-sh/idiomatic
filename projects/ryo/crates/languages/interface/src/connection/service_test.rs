@@ -295,14 +295,14 @@ compact_methods! {
 }
 
 struct MockWalk<I> {
-    fills: crate::FillService<I>,
+    fills: crate::FillService<I, CatalogService>,
     link_count: u32,
 }
 
 impl<I: Instruments> MockWalk<I> {
     fn new(kit: I, link_count: u32) -> Self {
         Self {
-            fills: crate::FillService::new(kit),
+            fills: crate::FillService::new(CatalogService, kit),
             link_count,
         }
     }

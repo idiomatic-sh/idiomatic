@@ -19,12 +19,16 @@ use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageReg
 /// Builds the concrete TOML walk wired with its `toml_parser` syntax adapter and measuring kit.
 fn build_walk<I>(
     instruments: I,
-) -> TomlWalk<WalkPorts<impl SyntaxPort<I>, I>, I, ryo_language::FillService<I>>
+) -> TomlWalk<
+    WalkPorts<impl SyntaxPort<I>, I>,
+    I,
+    ryo_language::FillService<I, ryo_language::CatalogService>,
+>
 where
     I: Instruments,
 {
     TomlWalk {
-        fills: ryo_language::FillService::new(instruments.clone()),
+        fills: ryo_language::FillService::new(ryo_language::CatalogService, instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),

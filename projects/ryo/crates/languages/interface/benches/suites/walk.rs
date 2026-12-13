@@ -6,13 +6,15 @@ use crate::language_capture::{
 use crate::store_table::{PreparedShape, Store, open_worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_language::DictionaryFactory;
 use ryo_language::{
     ByteSlice, Catalog as _, ColumnNumber, ColumnSet, Demand, FactAnswer, FactSource, FieldRequest,
     FileCompleteness, FileId, FileTree, LanguageNaming, NO_SYMBOL, NoteRequest, NumberedConsumer,
     NumberedFile, NumberedWalk, Position, Relation, SourcePath, Symbol, Symbols,
     SyntaxCompleteness, TreeRead as _, TypedReader as _, VisitRequest, WalkEngine as _, WalkError,
     WalkRequest, WordRequest,
+};
+use ryo_language::{
+    Column, Count, DictionaryFactory, FillDispatch as _, FillService, TokenLinkColumn,
 };
 use ryo_language::{FileTreeFactory, FileTrees as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
@@ -163,7 +165,7 @@ impl<I: Instruments> ReplayCase<I> for WalkReplay {
         let walk = NumberedWalk::new(
             BatchWalk {
                 files: files_map,
-                fills: ryo_language::FillService::new(kit.clone()),
+                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -315,7 +317,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let Ok(walk) = NumberedWalk::new(
         BatchWalk {
             files: files_map,
-            fills: ryo_language::FillService::new(Off),
+            fills: FillService::new(ryo_language::CatalogService, Off),
         },
         DictionaryFactory::new(Off),
         Off,
@@ -564,7 +566,7 @@ impl SingleVisit {
         let walk = NumberedWalk::new(
             BatchWalk {
                 files: HashMap::from([(0_u32, record)]),
-                fills: ryo_language::FillService::new(kit.clone()),
+                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -662,7 +664,7 @@ impl ReplayCase<RecordingKit> for VocabularyReplay {
         let walk = NumberedWalk::new(
             BatchWalk {
                 files: std::mem::take(files),
-                fills: ryo_language::FillService::new(kit.clone()),
+                fills: FillService::new(ryo_language::CatalogService, kit.clone()),
             },
             DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -775,5 +777,73 @@ impl crate::walk_requests::ScratchReplay {
                 },
             );
         (result, calls)
+    }
+}
+
+/// Select one typed arm in the supplied declaration order without invoking a provider.
+pub(crate) struct KeyReplay;
+impl ReplayCase<RecordingKit> for KeyReplay {
+    const OPERATION: OperationId = OperationId::new("language.walk.match_key");
+    type Prepared = (
+        [Column; 2],
+        Column,
+        FillService<ComponentKit, ryo_language::CatalogService>,
+    );
+    type Expected = usize;
+    type Output<'a> = Count;
+
+    fn prepare(
+        capture: &Capture,
+        kit: RecordingKit,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        check_operation_count(capture, Self::OPERATION, 1)?;
+        let column = |name: &str| match name {
+            "source" => Ok(Column::TokenLink(TokenLinkColumn::Source)),
+            "target" => Ok(Column::TokenLink(TokenLinkColumn::Target)),
+            _ => Err(ReplayError::new(format!("unknown token-link key {name}"))),
+        };
+        let request = str::from_utf8(capture.file("columns.txt")?)
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let [first, second, requested]: [&str; 3] = request
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .try_into()
+            .map_err(|tokens: Vec<_>| {
+                ReplayError::new(format!("expected two arms and a request, got {tokens:?}"))
+            })?;
+        let expected = str::from_utf8(capture.file("expected.txt")?)
+            .map_err(|err| ReplayError::new(err.to_string()))?
+            .trim()
+            .parse::<usize>()
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        Ok(Preparation {
+            prepared: (
+                [column(first)?, column(second)?],
+                column(requested)?,
+                FillService::new(
+                    ryo_language::CatalogService,
+                    kit.at_point("ryo_language::walk::service::FillKeyService.key_ordinal"),
+                ),
+            ),
+            expected,
+        })
+    }
+
+    fn run((declared, requested, selector): &mut Self::Prepared) -> Self::Output<'_> {
+        selector.key_ordinal(declared, *requested)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "key-ordinal",
+            (usize::from(actual) == *expected)
+                .then_some(())
+                .ok_or_else(|| {
+                    ReplayError::new(format!("expected arm {expected}, observed {actual:?}"))
+                }),
+        );
     }
 }

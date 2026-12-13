@@ -197,7 +197,7 @@ where
         NumberedWalk::new(
             ScanWalk(
                 Arc::clone(&shared_map),
-                ryo_language::FillService::new(kit.clone()),
+                ryo_language::FillService::new(CatalogService, kit.clone()),
             ),
             ryo_symbols::DictionaryFactory::new(kit.clone()),
             kit.clone(),
@@ -205,7 +205,10 @@ where
         .map_err(|err| ReplayError::new(err.to_string()))?,
     );
     let conn_walk = NumberedWalk::new(
-        ScanWalk(shared_map, ryo_language::FillService::new(kit.clone())),
+        ScanWalk(
+            shared_map,
+            ryo_language::FillService::new(CatalogService, kit.clone()),
+        ),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit.clone(),
     )

@@ -328,7 +328,10 @@ where
             links: file.links.clone(),
             named_rows: file.links.len(),
         };
-        let walk = ConnWalk(ryo_language::FillService::new(kit.clone()));
+        let walk = ConnWalk(ryo_language::FillService::new(
+            ryo_language::CatalogService,
+            kit.clone(),
+        ));
         let sources = WalkFiles::new(&walk, kit);
         {
             let mut source = sources.file_source(&mut state);
@@ -414,7 +417,7 @@ where
 {
     let Ok(connection) = link!(
         "bench-lang",
-        walk: ConnWalk(ryo_language::FillService::new(kit.clone())),
+        walk: ConnWalk(ryo_language::FillService::new(ryo_language::CatalogService, kit.clone())),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -531,7 +534,10 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
-        let walk = ConnWalk(ryo_language::FillService::new(Off));
+        let walk = ConnWalk(ryo_language::FillService::new(
+            ryo_language::CatalogService,
+            Off,
+        ));
         let sources = WalkFiles::new(&walk, &Off);
         let mut source = sources.file_source(&mut state);
 
@@ -585,7 +591,10 @@ impl ReplayCase<RecordingKit> for FillReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let walk = ConnWalk(ryo_language::FillService::new(kit.clone()));
+        let walk = ConnWalk(ryo_language::FillService::new(
+            ryo_language::CatalogService,
+            kit.clone(),
+        ));
         let sources = WalkFiles::new(&walk, kit);
         let mut source = sources.file_source(file);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);

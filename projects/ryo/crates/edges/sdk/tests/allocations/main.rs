@@ -36,8 +36,11 @@ use std::path::PathBuf;
 static ALLOCATOR: dhat::Alloc = dhat::Alloc;
 
 /// Minimal deterministic `WalkUseCase` recognizing `.demo` files for SDK DHAT allocation tests.
-#[derive(Clone, Copy, Default)]
-struct AllocDemoWalk;
+#[derive(Clone, Copy)]
+struct AllocDemoWalk {
+    /// Relation dispatcher bound to this worker.
+    fills: ryo_language::FillService<InstrumentsOff, ryo_language::CatalogService>,
+}
 
 /// Per-file state lent to `AllocDemoWalk` fillers.
 struct AllocFileState<'f> {
@@ -104,7 +107,7 @@ impl Fillers for AllocDemoWalk {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillService::new(InstrumentsOff)
+        self.fills
             .filled::<AllocFunctionItem>(file, words, demand, rows)
     }
 
@@ -315,7 +318,9 @@ fn alloc_languages() -> LanguageRegistrations<InstrumentsOff> {
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| AllocDemoWalk,
+            |worker| AllocDemoWalk {
+                fills: ryo_language::FillService::new(ryo_language::CatalogService, worker),
+            },
             |_| AllocProject,
         )
         .expect("unique registration");

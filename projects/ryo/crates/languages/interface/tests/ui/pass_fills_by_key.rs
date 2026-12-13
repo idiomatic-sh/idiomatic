@@ -109,7 +109,7 @@ impl Rows<TokenLinkRow> for Kept {
 
 fn main() {
     assert_eq!(
-        <ryo_language::FillService<instrumentation::Off> as KeyedFillItem<Links>>::KEYS,
+        <ryo_language::FillService<instrumentation::Off, ryo_language::CatalogService> as KeyedFillItem<Links>>::KEYS,
         [
             Column::TokenLink(TokenLinkColumn::Source),
             Column::TokenLink(TokenLinkColumn::Target),
@@ -122,8 +122,10 @@ fn main() {
     let base = FrozenDictionary::default();
     let mut words = DictionaryFactory::new(instrumentation::Off).layer(&base);
 
+    let fills = ryo_language::FillService::new(ryo_language::CatalogService, instrumentation::Off);
     let mut whole = Kept::default();
-    let fill = ryo_language::FillService::new(instrumentation::Off).filled_keyed::<Links>(&mut file,
+    let fill = fills.filled_keyed::<Links>(
+        &mut file,
         &mut words,
         &Demand::Exists,
         &mut whole,
@@ -135,7 +137,8 @@ fn main() {
     let key = CellWord::from(u64::from(
         CellsService.node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
-    let fill = ryo_language::FillService::new(instrumentation::Off).filled_keyed::<Links>(&mut file,
+    let fill = fills.filled_keyed::<Links>(
+        &mut file,
         &mut words,
         &Demand::Key {
             column: ColumnNumber::from(0_u32),

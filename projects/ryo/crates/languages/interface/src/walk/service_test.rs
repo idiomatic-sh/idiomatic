@@ -509,12 +509,8 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
     };
     let mut words = DictionaryFactory::new(Off).layer(&ryo_symbols::FrozenDictionary::default());
     let mut rows = crate::connection::concepts::project_rows::types::ProjectFileRows::new();
-    let answer = crate::FillService::new(kit.clone()).filled::<CountingDiagnostics>(
-        &mut file,
-        &mut words,
-        &Demand::Exists,
-        &mut rows,
-    );
+    let answer = crate::FillService::new(crate::CatalogService, kit.clone())
+        .filled::<CountingDiagnostics>(&mut file, &mut words, &Demand::Exists, &mut rows);
     assert_eq!(answer, Fill::Written(FillExtent::Asked));
     assert_eq!(
         kit.events.load(Ordering::SeqCst),
@@ -616,7 +612,7 @@ fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
     use crate::{Column, TokenLinkColumn};
     let source = Column::TokenLink(TokenLinkColumn::Source);
     let target = Column::TokenLink(TokenLinkColumn::Target);
-    let selector = crate::FillService::new(Off);
+    let selector = crate::FillService::new(crate::CatalogService, Off);
     assert_eq!(
         usize::from(selector.key_ordinal(&[source, target], target)),
         2
@@ -712,8 +708,8 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
             step: Arc::default(),
             ordinal: u64::from(ordinal),
         };
-        <crate::FillService<_> as crate::KeyedFillItem<MultiArmLinks>>::fill_key(
-            &crate::FillService::new(kit.clone()),
+        <crate::FillService<_, crate::CatalogService> as crate::KeyedFillItem<MultiArmLinks>>::fill_key(
+            &crate::FillService::new(crate::CatalogService, kit.clone()),
             &mut file,
             &mut words,
             Column::TokenLink(column),

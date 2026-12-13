@@ -1115,7 +1115,7 @@ fn check_worker_pool_over() -> RunVerdict {
 #[derive(Clone, Copy)]
 struct MiniWalk<K> {
     /// Worker instrumentation type for the fixture.
-    fills: ryo_language::FillService<K>,
+    fills: ryo_language::FillService<K, CatalogService>,
 }
 
 /// Per-file state lent to `MiniWalk`'s fillers.
@@ -1530,7 +1530,7 @@ where
         .register_provider(|worker, dictionaries, registrar| {
             let numbered = NumberedWalk::new(
                 MiniWalk {
-                    fills: ryo_language::FillService::new(worker.clone()),
+                    fills: ryo_language::FillService::new(CatalogService, worker.clone()),
                 },
                 dictionaries,
                 worker,

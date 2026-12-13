@@ -208,7 +208,7 @@ fn build_walk<I>(
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::ExtractNote,
         impl domain::model::interface::Model,
-        ryo_language::FillService<I>,
+        ryo_language::FillService<I, ryo_language::CatalogService>,
     >,
 >
 where
@@ -219,7 +219,10 @@ where
     let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
     TypeScriptWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::new(instruments.clone()),
+            fills: ryo_language::FillService::new(
+                ryo_language::CatalogService,
+                instruments.clone(),
+            ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             model: domain::model::service::ModelService,

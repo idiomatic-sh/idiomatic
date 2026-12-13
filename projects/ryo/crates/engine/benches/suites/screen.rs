@@ -289,7 +289,7 @@ where
         .map_err(|_overflow| ReplayError::new("screen fixture contains too many files"))?;
     let walk = ScanWalk(
         std::sync::Arc::new((0..count).zip(raw).collect()),
-        ryo_language::FillService::new(Off),
+        ryo_language::FillService::new(ryo_language::CatalogService, Off),
     );
     let sources = ryo_language::WalkFiles::new(&walk, &Off);
     let empty_table = fill_token_links(

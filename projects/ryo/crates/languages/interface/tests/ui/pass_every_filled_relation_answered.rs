@@ -39,7 +39,10 @@ macro_rules! no_manifests {
     };
 }
 
-struct CompleteLanguage;
+struct CompleteLanguage {
+    /// Relation dispatcher bound to this worker.
+    fills: ryo_language::FillService<instrumentation::Off, ryo_language::CatalogService>,
+}
 
 struct FunctionItem;
 
@@ -61,7 +64,7 @@ impl Fillers for CompleteLanguage {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillService::new(instrumentation::Off).filled::<FunctionItem>(file, words, demand, rows)
+        self.fills.filled::<FunctionItem>(file, words, demand, rows)
     }
 
     fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
@@ -181,4 +184,8 @@ impl ProjectUseCase for CompleteLanguage {
     ryo_language::each_relation!(no_manifests);
 }
 
-fn main() {}
+fn main() {
+    let _language = CompleteLanguage {
+        fills: ryo_language::FillService::new(ryo_language::CatalogService, instrumentation::Off),
+    };
+}

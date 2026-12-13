@@ -75,7 +75,7 @@ pub(crate) struct DemoWalk<K = Off> {
     /// Measurement kit shared with the worker.
     pub(crate) kit: K,
     /// Worker for the fixture relations.
-    pub(crate) fills: ryo_language::FillService<K>,
+    pub(crate) fills: ryo_language::FillService<K, ryo_language::CatalogService>,
     /// Parser configuration identity distinguishing two provider configurations for cache tests.
     pub(crate) config: &'static [u8; 7],
     /// When true, emits a function row even for tokens without the `fn_` prefix.
@@ -94,7 +94,7 @@ impl<K: Instruments> DemoWalk<K> {
     /// Binds the fixture to the registering edge's kit.
     pub(crate) fn new(kit: K) -> Self {
         Self {
-            fills: ryo_language::FillService::new(kit.clone()),
+            fills: ryo_language::FillService::new(ryo_language::CatalogService, kit.clone()),
             kit,
             config: b"demo-v1",
             include_plain: false,
@@ -348,8 +348,11 @@ impl<K: Instruments> WalkUseCase for DemoWalk<K> {
 
 /// Second language walk (`beta`) recognizing `.beta` files and emitting one `FunctionRow` per
 /// `beta_<name>` token, verifying multi-language registration (ordinal >= 1) in `RegisteredOpeners`.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct BetaWalk;
+#[derive(Clone, Copy)]
+pub(crate) struct BetaWalk {
+    /// Relation dispatcher bound to this worker.
+    fills: ryo_language::FillService<Off, ryo_language::CatalogService>,
+}
 
 /// Per-file state for [`BetaWalk`].
 pub(crate) struct BetaFileState<'f> {
@@ -403,7 +406,8 @@ impl Fillers for BetaWalk {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
-        ryo_language::FillService::new(Off).filled::<BetaFunctionItem>(file, words, demand, rows)
+        self.fills
+            .filled::<BetaFunctionItem>(file, words, demand, rows)
     }
 
     fn completeness(&self, _file: &Self::File<'_>) -> FileCompleteness {
@@ -728,8 +732,10 @@ where
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
             |worker| DemoWalk {
-                kit: worker,
-                ..walk
+                config: walk.config,
+                include_plain: walk.include_plain,
+                uses_project: walk.uses_project,
+                ..DemoWalk::new(worker)
             },
             |_| NoopProjectEngine,
         )
@@ -835,18 +841,14 @@ pub(crate) fn observing_demo_registrations<K>(kit: K) -> Result<LanguageRegistra
 where
     K: Instruments,
 {
-    let walk = DemoWalk {
-        uses_project: true,
-        ..DemoWalk::new(kit)
-    };
-    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
+    let mut bundle = LanguageRegistrations::instrumented(kit);
     let _ordinal = bundle
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
             |worker| DemoWalk {
-                kit: worker,
-                ..walk
+                uses_project: true,
+                ..DemoWalk::new(worker)
             },
             |_| ObservingProjectEngine,
         )
@@ -859,18 +861,14 @@ pub(crate) fn module_id_demo_registrations<K>(kit: K) -> Result<LanguageRegistra
 where
     K: Instruments,
 {
-    let walk = DemoWalk {
-        uses_project: true,
-        ..DemoWalk::new(kit)
-    };
-    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
+    let mut bundle = LanguageRegistrations::instrumented(kit);
     let _ordinal = bundle
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
             |worker| DemoWalk {
-                kit: worker,
-                ..walk
+                uses_project: true,
+                ..DemoWalk::new(worker)
             },
             |_| ModuleIdProjectEngine,
         )
@@ -886,7 +884,7 @@ pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off
         .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| DemoWalk::default(),
+            DemoWalk::new,
             |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
@@ -894,7 +892,9 @@ pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off
         .register_walk(
             LanguageName::from(String::from("beta")),
             LanguageBuild::from(String::from("0.1.0")),
-            |_| BetaWalk,
+            |worker| BetaWalk {
+                fills: ryo_language::FillService::new(ryo_language::CatalogService, worker),
+            },
             |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;

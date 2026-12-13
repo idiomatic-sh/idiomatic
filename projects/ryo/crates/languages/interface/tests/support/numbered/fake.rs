@@ -47,7 +47,7 @@ where
     type Relation = TokenLink;
 }
 impl<I: Instruments> ryo_language::FillRows<BatchTokenLinkFill<I>>
-    for ryo_language::FillService<I>
+    for ryo_language::FillService<I, ryo_language::CatalogService>
 {
     fn fill(
         &self,
@@ -90,7 +90,7 @@ pub(crate) struct BatchWalk<I> {
     /// Pre-indexed corpus file records keyed by file ordinal.
     pub(crate) files: HashMap<u32, FixtureFile>,
     /// Instrumentation type of the worker reading these files.
-    pub(crate) fills: ryo_language::FillService<I>,
+    pub(crate) fills: ryo_language::FillService<I, ryo_language::CatalogService>,
 }
 
 impl<I: Instruments> Fillers for BatchWalk<I> {

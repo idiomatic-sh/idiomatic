@@ -125,21 +125,31 @@ where
     )
 }
 
+/// Concrete worker graph selected for Python at the provider root.
+type ProviderWalk<I, S, N, B, F, L> = PythonWalk<
+    WalkPorts<
+        S,
+        N,
+        I,
+        B,
+        F,
+        L,
+        <PythonSemantics as SemanticProvider<I>>::Builder,
+        ryo_language::FillService<I, ryo_language::CatalogService>,
+    >,
+>;
+
 /// Bind the syntax worker and its semantic passes for both entry points.
 fn build_walk<I>(
     settings: PythonParserSettings,
     instruments: I,
-) -> PythonWalk<
-    WalkPorts<
-        impl outbound::syntax::interface::SyntaxPort<I>,
-        impl outbound::notes::interface::NotesPort,
-        I,
-        impl outbound::brace_format::interface::BraceFormatPort,
-        impl outbound::format_syntax::interface::FormatSyntaxPort,
-        impl outbound::literal_expression::interface::LiteralExpressionPort,
-        <PythonSemantics as SemanticProvider<I>>::Builder,
-        ryo_language::FillService<I>,
-    >,
+) -> ProviderWalk<
+    I,
+    impl outbound::syntax::interface::SyntaxPort<I>,
+    impl outbound::notes::interface::NotesPort,
+    impl outbound::brace_format::interface::BraceFormatPort,
+    impl outbound::format_syntax::interface::FormatSyntaxPort,
+    impl outbound::literal_expression::interface::LiteralExpressionPort,
 >
 where
     I: Instruments,
@@ -147,7 +157,10 @@ where
     let builder = model_builder(instruments.clone());
     PythonWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::new(instruments.clone()),
+            fills: ryo_language::FillService::new(
+                ryo_language::CatalogService,
+                instruments.clone(),
+            ),
             bindings: domain::binding_facts::service::BindingFactsService
                 .writer(instruments.clone()),
             keyed: domain::keyed_rows::service::KeyedRowsService::new(instruments.clone()),

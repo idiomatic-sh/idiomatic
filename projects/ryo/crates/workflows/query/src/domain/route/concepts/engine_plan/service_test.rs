@@ -241,7 +241,7 @@ fn build_routed_shards_omits_project_only_rules_while_keeping_them_in_closed_rul
 /// Minimal test language recognizing `*.ext` files and declining unclaimed files (`README.md`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ExtWalk {
-    fills: ryo_language::FillService<Off>,
+    fills: ryo_language::FillService<Off, CatalogService>,
 }
 
 pub(crate) struct ExtFileState<'f> {
@@ -523,7 +523,7 @@ impl ExtLanguagePort {
     pub(crate) fn new() -> Self {
         let walk = NumberedWalk::new(
             ExtWalk {
-                fills: ryo_language::FillService::new(Off),
+                fills: ryo_language::FillService::new(CatalogService, Off),
             },
             ryo_symbols::DictionaryFactory::new(Off),
             Off,
@@ -743,7 +743,7 @@ impl FullOpeners {
             walk: Arc::new(
                 NumberedWalk::new(
                     ExtWalk {
-                        fills: ryo_language::FillService::new(Off),
+                        fills: ryo_language::FillService::new(CatalogService, Off),
                     },
                     ryo_symbols::DictionaryFactory::new(Off),
                     Off,

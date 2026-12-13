@@ -21,12 +21,16 @@ use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageReg
 /// Builds the concrete JSON walk wired with its parser and measuring kit.
 fn build_walk<I>(
     instruments: I,
-) -> JsonWalk<WalkPorts<impl SyntaxPort<I>, I>, I, ryo_language::FillService<I>>
+) -> JsonWalk<
+    WalkPorts<impl SyntaxPort<I>, I>,
+    I,
+    ryo_language::FillService<I, ryo_language::CatalogService>,
+>
 where
     I: Instruments,
 {
     JsonWalk {
-        fills: ryo_language::FillService::new(instruments.clone()),
+        fills: ryo_language::FillService::new(ryo_language::CatalogService, instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),

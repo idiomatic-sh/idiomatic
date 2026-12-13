@@ -134,7 +134,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix::<connection::ColumnReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::WalkReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<walk::VocabularyReplay>(&subject_dir)?;
-    suite.run::<walk_requests::KeyReplay>(
+    suite.run::<walk::KeyReplay>(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/walk/keyed_fill/case.toml"),
     )?;

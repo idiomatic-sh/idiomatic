@@ -83,7 +83,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                 <CssWalk<
                     WalkPorts<SyntaxFake, QuietKit>,
                     QuietKit,
-                    ryo_language::FillService<QuietKit>,
+                    ryo_language::FillService<QuietKit, CatalogService>,
                 > as WalkUseCase>::KIND_COUNT,
             );
             Ok(count == kinds().count())

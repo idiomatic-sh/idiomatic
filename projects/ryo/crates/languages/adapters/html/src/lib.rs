@@ -20,12 +20,16 @@ use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageReg
 /// Builds the concrete HTML walk wired with its parser and measuring kit.
 fn build_walk<I>(
     instruments: I,
-) -> HtmlWalk<WalkPorts<impl SyntaxPort, I>, I, ryo_language::FillService<I>>
+) -> HtmlWalk<
+    WalkPorts<impl SyntaxPort, I>,
+    I,
+    ryo_language::FillService<I, ryo_language::CatalogService>,
+>
 where
     I: Instruments,
 {
     HtmlWalk {
-        fills: ryo_language::FillService::new(instruments.clone()),
+        fills: ryo_language::FillService::new(ryo_language::CatalogService, instruments.clone()),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),

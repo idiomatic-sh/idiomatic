@@ -90,7 +90,7 @@ pub(crate) fn named_shape(relation: &FileRelation) -> Shape {
 #[derive(Clone)]
 pub(crate) struct FixtureWalk {
     /// Worker for the fixture relations.
-    fills: ryo_language::FillService<PointLog>,
+    fills: ryo_language::FillService<PointLog, ryo_language::CatalogService>,
     /// Optional forced refusal returned from `walk`.
     force_error: Option<WalkError>,
 }
@@ -99,14 +99,14 @@ impl FixtureWalk {
     /// Creates a healthy `FixtureWalk`.
     pub(crate) const fn new(kit: PointLog) -> Self {
         Self {
-            fills: ryo_language::FillService::new(kit),
+            fills: ryo_language::FillService::new(ryo_language::CatalogService, kit),
             force_error: None,
         }
     }
     /// Creates a `FixtureWalk` that refuses every file with `error`.
     pub(crate) const fn refusing(kit: PointLog, error: WalkError) -> Self {
         Self {
-            fills: ryo_language::FillService::new(kit),
+            fills: ryo_language::FillService::new(ryo_language::CatalogService, kit),
             force_error: Some(error),
         }
     }

@@ -6,7 +6,7 @@ use crate::connection::concepts::filler_writer::interface::{
 use crate::connection::types::{Fill, FillExtent};
 use instrumentation::Instruments;
 use ryo_operators::Demand;
-use ryo_relations::{Catalog as _, CatalogMembership, CatalogService, RelationsItem, Rows};
+use ryo_relations::{Catalog, CatalogMembership, RelationsItem, Rows};
 use ryo_symbols::Dictionary;
 
 impl super::interface::WalkScratch for () {
@@ -16,19 +16,24 @@ impl super::interface::WalkScratch for () {
 
 /// Dispatch catalog relations and select keyed arms on the registered worker.
 #[derive(Clone, Copy, Debug)]
-pub struct FillService<I> {
-    /// Worker that requested the keyed relation.
+pub struct FillService<I, C> {
+    /// Resolves catalog ordinals in the same schema as this worker.
+    catalog: C,
+    /// Recorder chosen for the registered walk and its relation readers.
     instruments: I,
 }
 
-impl<I: Instruments> FillService<I> {
+impl<I: Instruments, C: Catalog> FillService<I, C> {
     /// Bind the worker for all dispatches.
     #[must_use = "use the bound service to select a keyed fill"]
-    pub const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub const fn new(catalog: C, instruments: I) -> Self {
+        Self {
+            catalog,
+            instruments,
+        }
     }
 }
-impl<Worker: Instruments> FillDispatch for FillService<Worker> {
+impl<Worker: Instruments, C: Catalog> FillDispatch for FillService<Worker, C> {
     fn filled<I>(
         &self,
         file: &mut I::File<'_>,
@@ -62,7 +67,7 @@ impl<Worker: Instruments> FillDispatch for FillService<Worker> {
     {
         match demand {
             Demand::Key { column, key } => {
-                let relation_columns = CatalogService.columns(I::Relation::relation());
+                let relation_columns = self.catalog.columns(I::Relation::relation());
                 let matched = match usize::try_from(u32::from(*column)) {
                     Ok(ordinal) => relation_columns
                         .get(ordinal)
@@ -93,7 +98,11 @@ impl<Worker: Instruments> FillDispatch for FillService<Worker> {
 
     // Keep the original keyed-selector point stable across worker migration.
     #[inline]
-    fn key_ordinal(&self, declared: &[crate::Column], requested: crate::Column) -> crate::Count {
+    fn key_ordinal(
+        &self,
+        declared: &[ryo_relations::Column],
+        requested: ryo_relations::Column,
+    ) -> ryo_table::Count {
         self.instruments.measure_leaf(
             instrumentation::PointName::from(concat!(
                 module_path!(),
@@ -101,7 +110,7 @@ impl<Worker: Instruments> FillDispatch for FillService<Worker> {
                 stringify!(FillKeyService.key_ordinal)
             )),
             || {
-                crate::Count::from(
+                ryo_table::Count::from(
                     declared
                         .iter()
                         .position(|column| *column == requested)
@@ -150,7 +159,7 @@ macro_rules! fills {
         fn $method(&self, $( $arg: $ty ),*) {
             let instruments = &self.instruments;
             $(let $worker = instruments;)?
-            $(let $view = &self.view;)?
+            $(let $view = self;)?
             $crate::fills!(@measure instruments, $item.$method, $body)
         }
     };
@@ -189,8 +198,8 @@ macro_rules! fills {
             type Relation = $relation;
         }
 
-        impl<Recorder: $crate::Instruments $(, $kit: $crate::Instruments)?>
-            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder>
+        impl<Recorder: $crate::Instruments, Schema: $crate::Catalog $(, $kit: $crate::Instruments)?>
+            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder, Schema>
         {
             fn fill(
                 &self,
@@ -237,8 +246,8 @@ macro_rules! fills {
             };
         )+
 
-        impl<Recorder: $crate::Instruments $(, $kit: $crate::Instruments)?>
-            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder>
+        impl<Recorder: $crate::Instruments, Schema: $crate::Catalog $(, $kit: $crate::Instruments)?>
+            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder, Schema>
         {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 

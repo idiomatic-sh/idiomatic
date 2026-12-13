@@ -158,7 +158,9 @@ impl<I: Instruments> FillItem for FunctionFill<I> {
     type Instruments = I;
     type Relation = Function;
 }
-impl<I: Instruments> ryo_language::FillRows<FunctionFill<I>> for ryo_language::FillService<I> {
+impl<I: Instruments> ryo_language::FillRows<FunctionFill<I>>
+    for ryo_language::FillService<I, ryo_language::CatalogService>
+{
     fn fill(
         &self,
         file: &mut WalkFile<'_, I>,
@@ -197,7 +199,9 @@ impl<I: Instruments> FillItem for TokenLinkFill<I> {
     type Instruments = I;
     type Relation = TokenLink;
 }
-impl<I: Instruments> ryo_language::FillRows<TokenLinkFill<I>> for ryo_language::FillService<I> {
+impl<I: Instruments> ryo_language::FillRows<TokenLinkFill<I>>
+    for ryo_language::FillService<I, ryo_language::CatalogService>
+{
     fn fill(
         &self,
         file: &mut WalkFile<'_, I>,
@@ -282,7 +286,7 @@ pub(crate) fn fill_functions(
 #[derive(Clone)]
 pub(crate) struct ScanWalk<I>(
     pub Arc<HashMap<u32, FixtureFile>>,
-    pub ryo_language::FillService<I>,
+    pub ryo_language::FillService<I, ryo_language::CatalogService>,
 );
 impl<I: Instruments> Fillers for ScanWalk<I> {
     type Instruments = I;

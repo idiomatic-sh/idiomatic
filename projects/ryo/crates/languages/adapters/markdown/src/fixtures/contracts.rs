@@ -14,10 +14,10 @@ use crate::outbound::syntax::interface::SyntaxPort;
 pub(crate) fn walk() -> MarkdownWalk<
     WalkPorts<impl SyntaxPort<QuietKit>, QuietKit>,
     QuietKit,
-    ryo_language::FillService<QuietKit>,
+    ryo_language::FillService<QuietKit, ryo_language::CatalogService>,
 > {
     MarkdownWalk {
-        fills: ryo_language::FillService::new(QuietKit),
+        fills: ryo_language::FillService::new(ryo_language::CatalogService, QuietKit),
         views: FileViewService.opener(QuietKit),
         ports: WalkPorts {
             language: crate::domain::language::service::LanguageService::new(QuietKit),

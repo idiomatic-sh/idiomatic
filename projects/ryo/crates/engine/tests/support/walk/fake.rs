@@ -33,7 +33,9 @@ pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk<I>(pub(crate) ryo_language::FillService<I>);
+pub(crate) struct DemoWalk<I>(
+    pub(crate) ryo_language::FillService<I, ryo_language::CatalogService>,
+);
 
 /// Per-file state lent to `DemoWalk`'s fillers.
 pub(crate) struct DemoFileState<'f, I> {
@@ -341,7 +343,10 @@ where
     I: Instruments,
 {
     let walk = NumberedWalk::new(
-        DemoWalk(ryo_language::FillService::new(kit.clone())),
+        DemoWalk(ryo_language::FillService::new(
+            ryo_language::CatalogService,
+            kit.clone(),
+        )),
         ryo_symbols::DictionaryFactory::new(kit.clone()),
         kit,
     )

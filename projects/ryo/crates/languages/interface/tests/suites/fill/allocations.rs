@@ -33,7 +33,10 @@ const KIND_FUNC: u16 = 2;
 
 /// Local fixture language double filling whole `Function` and keyed `TokenLink` across files.
 #[derive(Clone, Copy, Debug)]
-struct PooledFillWalk;
+struct PooledFillWalk {
+    /// Relation dispatcher bound to this worker.
+    fills: ryo_language::FillService<Off, ryo_language::CatalogService>,
+}
 
 /// Per-file state lent to `Function` and `TokenLink` filling.
 struct PooledFillState<'f> {
@@ -148,10 +151,10 @@ impl Fillers for PooledFillWalk {
 
     compact_methods! {
         fn function(&self, file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<FunctionRow>) -> Fill {
-            ryo_language::FillService::new(Off).filled::<PooledFunctionItem>(file, words, demand, rows)
+            self.fills.filled::<PooledFunctionItem>(file, words, demand, rows)
         }
         fn token_link(&self, file: &mut Self::File<'_>, words: &mut Dictionary<Off>, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            ryo_language::FillService::new(Off).filled_keyed::<PooledTokenLinkItem>(file, words, demand, rows)
+            self.fills.filled_keyed::<PooledTokenLinkItem>(file, words, demand, rows)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -352,8 +355,11 @@ fn a_second_files_fill_allocates_no_column() {
     }
     let _profiler = dhat::Profiler::builder().testing().build();
 
-    let numbered = NumberedWalk::new(PooledFillWalk, DictionaryFactory::new(Off), Off)
-        .expect("pooled fill walk links");
+    let walk = PooledFillWalk {
+        fills: ryo_language::FillService::new(ryo_language::CatalogService, Off),
+    };
+    let numbered =
+        NumberedWalk::new(walk, DictionaryFactory::new(Off), Off).expect("pooled fill walk links");
     let (mut reader, mut store) = (numbered.open_typed(), open_worker(Off));
     let fn_shape = store.prepare(&catalog_shape(Relation::Function));
     let link_shape = store.prepare(&catalog_shape(Relation::TokenLink));

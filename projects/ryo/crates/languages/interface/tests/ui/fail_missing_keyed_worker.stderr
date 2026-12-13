@@ -1,0 +1,23 @@
+error[E0277]: the trait bound `FillService<instrumentation::Off, CatalogService>: ProviderRelations<instrumentation::Off>` is not satisfied
+  --> tests/ui/fail_missing_keyed_worker.rs:20:14
+   |
+20 |     register(FillService::new(ryo_language::CatalogService, Off));
+   |     -------- ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `KeyedFillItem<Functions<instrumentation::Off>>` is not implemented for `FillService<instrumentation::Off, CatalogService>`
+   |     |
+   |     required by a bound introduced by this call
+   |
+note: required for `FillService<instrumentation::Off, CatalogService>` to implement `ProviderRelations<instrumentation::Off>`
+  --> tests/ui/fail_missing_keyed_worker.rs:11:1
+   |
+11 | / ryo_language::require_fill_rows! {
+12 | |     KeyedFillItem, filled_keyed {
+13 | |         function: Function => Functions<I>;
+14 | |     }
+15 | | }
+   | |_^ unsatisfied trait bound introduced here
+note: required by a bound in `register`
+  --> tests/ui/fail_missing_keyed_worker.rs:17:45
+   |
+17 | fn register<I: Instruments>(_dispatch: impl ProviderRelations<I>) {}
+   |                                             ^^^^^^^^^^^^^^^^^^^^ required by this bound in `register`
+   = note: this error originates in the macro `ryo_language::require_fill_rows` (in Nightly builds, run with -Z macro-backtrace for more info)

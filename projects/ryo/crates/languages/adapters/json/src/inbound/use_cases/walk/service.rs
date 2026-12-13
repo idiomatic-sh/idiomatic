@@ -36,7 +36,7 @@ macro_rules! relations {
 }
 relations!(require_fill_rows);
 
-/// Generates whole-relation `Fillers` methods delegating to `ConnectionService::filled`.
+/// Generates whole-relation `Fillers` methods delegating to `FillDispatch::filled`.
 macro_rules! written {
     (FillRows, filled { $( $module:ident: $relation:ident => $item:path; )* }) => {
         $(
