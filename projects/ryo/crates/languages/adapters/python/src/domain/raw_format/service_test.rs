@@ -3,6 +3,7 @@
 use super::interface::RawFormat as _;
 use super::types::RawFormatToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::fixtures::contract::QuietKit;
 
 use ryo_language::SyntaxCompleteness;
 use std::borrow::Cow;
@@ -98,12 +99,9 @@ fn subject(input: Input) -> Value {
         Input::Token(token) => Value::Body(
             super::service::RawFormatService::new(
                 crate::domain::node::service::NodeService,
-                crate::domain::model_names::service::ModelNamesService,
-                crate::composition::format_syntax(
-                    crate::domain::model_names::service::ModelNamesService,
-                    crate::fixtures::contract::QuietKit,
-                ),
-                crate::fixtures::contract::QuietKit,
+                crate::model_names(&QuietKit),
+                crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
+                QuietKit,
             )
             .body(RawFormatToken(token))
             .map(|each| each.0),
@@ -122,12 +120,10 @@ fn succeeds() {
 fn shared_format() {
     use crate::domain::format_syntax::interface::FormatSyntax as _;
     use crate::domain::format_syntax::types::{FormatFlags, FormatProperty};
-    use crate::domain::model_names::service::ModelNamesService;
-    use crate::fixtures::contract::QuietKit;
     let grammar = super::service::RawFormatService::new(
         crate::domain::node::service::NodeService,
-        ModelNamesService,
-        crate::composition::format_syntax(ModelNamesService, QuietKit),
+        crate::model_names(&QuietKit),
+        crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
         QuietKit,
     );
     let format = grammar.format();
@@ -185,19 +181,17 @@ fn partial_fields(source: SyntaxCompleteness, segment: Segment) -> Value {
     use super::interface::WriteRawFields as _;
     use super::types::{RawFieldWriter, RawSegments};
     use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
-    use crate::domain::model_names::service::ModelNamesService;
     use crate::domain::{nodes::types::Node, syntax::types::Kind, tokens::types::Token};
-    use crate::fixtures::contract::QuietKit;
     use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
     use ryo_language::{Position, TreeRead as _};
     let grammar = super::service::RawFormatService::new(
         crate::domain::node::service::NodeService,
-        ModelNamesService,
-        crate::composition::format_syntax(ModelNamesService, QuietKit),
+        crate::model_names(&QuietKit),
+        crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
         QuietKit,
     );
     let parser = crate::outbound::format_syntax::factory::ruff_literal_cformat(
-        crate::composition::format_syntax(ModelNamesService, QuietKit),
+        crate::composition::format_syntax(crate::model_names(&QuietKit), QuietKit),
         QuietKit,
     );
     let parse = |text| Some(parser.parse(FormatInput(text), FormatDialect::PercentString));

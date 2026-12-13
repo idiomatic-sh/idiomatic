@@ -57,7 +57,7 @@ fn subject(source: Input) -> &'static str {
                 shown.push(<&str>::from(
                     TerminalFactsService::new(
                         NodeService,
-                        crate::domain::model_names::service::ModelNamesService,
+                        crate::model_names(&crate::fixtures::contract::QuietKit),
                         crate::domain::terminal_flow::service::TerminalFlowService::new(
                             crate::fixtures::contract::QuietKit,
                         ),

@@ -1,6 +1,6 @@
 //! The requirements file's cases: names, markers, comments, includes, constraints, paths and URLs.
 
-use super::{declared, read_manifest};
+use super::super::adapter::ManifestReadingPipAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::types::ManifestPath;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
@@ -156,13 +156,31 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_with(declared, files).map(|line| &*Box::leak(line.into_boxed_str()))
+    declared_with(
+        |path, text, available| {
+            ManifestReadingPipAdapter::new(
+                crate::composition::packages(&crate::fixtures::contract::QuietKit),
+                crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+                crate::fixtures::contract::QuietKit,
+                Vec::new(),
+            )
+            .declared(path, text, available)
+        },
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, subject);
-    let reading = read_manifest(
+    let reading = ManifestReadingPipAdapter::new(
+        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+        Vec::new(),
+    )
+    .read_manifest(
         &ManifestPath("requirements.txt".into()),
         NameText::from("requests>=2\n-r base.txt\n-r missing.txt\n"),
         &[ryo_language::ManifestFile {

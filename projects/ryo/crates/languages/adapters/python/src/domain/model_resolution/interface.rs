@@ -2,7 +2,6 @@
 
 use super::types::{OriginProof, ResolutionModel};
 use crate::domain::model_definitions::types::DefinitionModel;
-use crate::domain::model_lexical::interface::ModelLexical;
 use crate::domain::model_lexical::types::{LexicalModel, TypedTree};
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ryo_language::Position;
@@ -10,7 +9,9 @@ use ryo_language::Position;
 /// The `model_resolution` concept interface.
 pub(crate) trait ModelResolution: ResolveName {
     /// Whole-file resolution pass. Its lexical input selects reads and its resolver handles scope lookup.
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, R: ResolveName>: BuildResolution;
+    type Builder: BuildResolution;
+    /// Bind the whole-file pass to these lookup policies and their recorder.
+    fn into_pass(self) -> Self::Builder;
 
     /// The definition the name expression `at` resolves to, when it is read and resolves to one.
     #[must_use = "returns a value that should be used by the caller"]

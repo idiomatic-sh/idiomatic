@@ -141,6 +141,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Answer::Observed("2|1")),
     },
     Case {
+        name: CaseName("selected_workspace_controls_membership_and_dependency_overrides"),
+        word: Word::Succeeds,
+        input: || Ask::Scenario(Scenario::SelectedWorkspace),
+        expect: Expect::Value(Answer::Observed("1|0|requests==2")),
+    },
+    Case {
         name: CaseName("batch_observations_match_project_receipt"),
         word: Word::Succeeds,
         input: || Ask::Scenario(Scenario::BatchObservations),
@@ -227,6 +233,8 @@ enum Scenario {
     PrimaryMetadataRejection,
     /// Examining Python files when source-link relations are requested.
     LinksExamined,
+    /// Swap the workspace policy for both package projections.
+    SelectedWorkspace,
     /// Batch observations matching the project receipt and `file_entries`.
     BatchObservations,
     /// Per-file `file_rows` matching the whole-project resolution.
@@ -242,6 +250,7 @@ fn scenario(given: Scenario) -> &'static str {
         Scenario::ModuleIdentityOnly => fixtures::module_identity_only::module_identity_only_preserves_inputs_without_projecting_or_validating(),
         Scenario::IndependentApplicability => fixtures::independent_applicability::metadata_rejection_and_dependency_refusal_have_independent_applicability(),
         Scenario::PrimaryMetadataRejection => fixtures::primary_metadata_rejection::primary_metadata_rejection_keeps_real_dependency_projection(),
+        Scenario::SelectedWorkspace => fixtures::links_and_receipts::selected_workspace(),
         Scenario::LinksExamined => fixtures::links_and_receipts::python_files_examined_for_links(),
         Scenario::BatchObservations => fixtures::links_and_receipts::batch_observations_match_receipt(),
         Scenario::FileReadAlone => fixtures::links_and_receipts::file_read_alone_matches_whole(),

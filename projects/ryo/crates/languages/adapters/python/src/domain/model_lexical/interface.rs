@@ -1,16 +1,12 @@
 //! The `model_lexical` concept's interface.
 
 use super::types::{ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree};
-use crate::domain::model_names::interface::InternNames;
 use crate::domain::model_names::types::{NameCode, NameTable};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{ByteSpan, Count, Position};
 
 /// The `model_lexical` concept interface.
-pub(crate) trait ModelLexical {
-    /// Whole-file writer with the provider's selected interner.
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, N: InternNames>: BuildLexical;
-
+pub(crate) trait ModelLexical: BuildLexical {
     /// Converts a node position to a slice index.
     #[must_use = "the caller indexes into per-node vectors with this offset"]
     fn index_of(&self, at: Position) -> Count;

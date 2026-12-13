@@ -2,7 +2,6 @@
 //! source is evaluated in.
 
 use super::interface::{BuildLexical as _, ModelLexical as _};
-use super::service::ModelLexicalService;
 use super::types::{NodeClass, ScopeForm, SyntaxForm};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_names::types::{NameCode, NameTable};
@@ -115,16 +114,12 @@ impl crate::domain::model_names::interface::InternNames for ImportNames<'_> {
 fn subject(input: Input) -> Value {
     match input {
         Question::Class(class) => Answer::Class(
-            ModelLexicalService.scope_form(class),
-            ModelLexicalService.syntax_form(class),
+            crate::lexical_reader(&QuietKit).scope_form(class),
+            crate::lexical_reader(&QuietKit).syntax_form(class),
         ),
         Question::Wildcard => {
             let calls = std::cell::RefCell::new(Vec::new());
-            let builder = super::types::LexicalBuilder {
-                lexical: ModelLexicalService,
-                names: ImportNames(&calls),
-                instruments: QuietKit,
-            };
+            let builder = super::service::ModelLexicalService::new(ImportNames(&calls), QuietKit);
             let mut model = super::types::LexicalModel::default();
             let mut names = NameTable::default();
             viewed(
@@ -157,7 +152,7 @@ fn subject(input: Input) -> Value {
                     let lexical = &view.semantics(ModelPart::Lexical).model.lexical;
                     for (number, class) in lexical.class.iter().enumerate() {
                         if *class == NodeClass::Name {
-                            let scope = ModelLexicalService.scope_at(
+                            let scope = crate::lexical_reader(&QuietKit).scope_at(
                                 lexical,
                                 Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
                             );

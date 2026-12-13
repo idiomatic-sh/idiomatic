@@ -1,6 +1,6 @@
 //! The `Pipfile`'s cases: each table gives its kind, a table form its marker and its directory.
 
-use super::declared;
+use super::super::adapter::ManifestReadingPipenvAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
@@ -72,8 +72,20 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_with(|path, text, _| declared(path, text), files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    declared_with(
+        |path, text, _| {
+            ManifestReadingPipenvAdapter {
+                packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+                dependencies: crate::composition::dependencies(
+                    &crate::fixtures::contract::QuietKit,
+                ),
+                instruments: crate::fixtures::contract::QuietKit,
+            }
+            .declared(path, text)
+        },
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]

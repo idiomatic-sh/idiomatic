@@ -180,6 +180,8 @@ fn names_the_poetry_shape(failure: &Failure) -> Selection {
 fn subject(files: Input) -> Result<Value, Failure> {
     declared_by(
         |_| ManifestReadingPoetryAdapter {
+            packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+            dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
             instruments: crate::fixtures::contract::QuietKit,
         },
         files,

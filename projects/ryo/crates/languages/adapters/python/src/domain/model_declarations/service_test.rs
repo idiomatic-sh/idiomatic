@@ -1,12 +1,9 @@
 //! The `declarations` service's cases: where the innermost function of a parsed source binds a name.
 
 use super::interface::ModelDeclarations as _;
-use super::service::ModelDeclarationsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_names::interface::FindName as _;
-use crate::domain::model_names::service::ModelNamesService;
 
 use crate::domain::model_lexical::types::{NodeClass, ScopeRedirect};
 
@@ -73,9 +70,10 @@ fn subject((source, name): Input) -> Value {
                 .class
                 .iter()
                 .rposition(|class| *class == NodeClass::FunctionDef);
-            let code = ModelNamesService.find(&model.names, NameText::from(name));
+            let code = crate::model_names(&crate::fixtures::contract::QuietKit)
+                .find(&model.names, NameText::from(name));
             if let (Some(function), Some(code)) = (function, code) {
-                answer = ModelDeclarationsService.redirect_of(
+                answer = crate::declarations(&crate::fixtures::contract::QuietKit).redirect_of(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
                     code,
@@ -142,14 +140,16 @@ fn bound_in((source, name): Input) -> Where {
                 .class
                 .iter()
                 .rposition(|class| *class == NodeClass::FunctionDef);
-            let code = ModelNamesService.find(&model.names, NameText::from(name));
+            let code = crate::model_names(&crate::fixtures::contract::QuietKit)
+                .find(&model.names, NameText::from(name));
             if let (Some(function), Some(code)) = (function, code) {
-                let scope = ModelDeclarationsService.redirected(
+                let scope = crate::declarations(&crate::fixtures::contract::QuietKit).redirected(
                     &model.lexical,
                     Position::from(u32::try_from(function).unwrap_or(u32::MAX)),
                     code,
                 );
-                let span = ModelLexicalService.span_of(tree, scope);
+                let span = crate::lexical_reader(&crate::fixtures::contract::QuietKit)
+                    .span_of(tree, scope);
                 let text = source
                     .get(
                         usize::try_from(u32::from(span.start)).unwrap_or(0)

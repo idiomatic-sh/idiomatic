@@ -49,7 +49,7 @@ fn subject(source: Input) -> usize {
         let mut sink = ScopeSink::default();
         crate::lexical_facts(
             crate::model_builder(crate::fixtures::contract::QuietKit),
-            crate::domain::model_names::service::ModelNamesService,
+            crate::model_names(&crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit,
         )
         .scope_rows((&mut *view).into(), &mut sink);

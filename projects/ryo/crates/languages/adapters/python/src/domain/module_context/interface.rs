@@ -8,21 +8,13 @@ use std::{
 };
 
 /// The `module_context` concept interface.
-pub(crate) trait ModuleContext {
+pub(crate) trait ModuleContext: InventoryContext {
     /// Raw names are separate from dotted qualified identity; no absolute path is exposed.
     fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>>;
 
     /// Resolve an absolute disk source using only supplied marker observations, bounded at `root`
     /// so markers above the repository root are never inspected.
     fn disk(&self, root: &Path, file: &Path, markers: &Markers) -> ModuleDecision;
-
-    /// Resolves source ancestry using a supplied project inventory.
-    type Inventory<I: ryo_language::Instruments>: InventoryContext;
-
-    /// Bind the shared project kit before processing source files.
-    fn inventory<I>(&self, instruments: I) -> Self::Inventory<I>
-    where
-        I: ryo_language::Instruments;
 
     /// A normalized absolute path expressed from the normalized absolute run root, as the `/`-separated text a file path is recorded in.
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf>;

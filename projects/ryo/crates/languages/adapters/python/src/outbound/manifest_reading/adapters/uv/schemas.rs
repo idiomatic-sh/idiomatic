@@ -4,8 +4,6 @@
 //! the place of others.
 
 use crate::domain::packages::constants::TOOL_TABLE;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{
     Checkout, Declared, ManifestPath, Marker, Naming, PackageName, Redirect, Reference, Revision,
     Written,
@@ -109,8 +107,11 @@ struct SourceEntrySchema {
     marker: Option<UvTextSchema>,
 }
 
-impl From<ManifestSchema> for Declared {
-    fn from(schema: ManifestSchema) -> Self {
+impl<I: ryo_language::Instruments, P: crate::domain::packages::interface::Packages + Send + Sync>
+    super::adapter::ManifestReadingUvAdapter<I, P>
+{
+    /// Project a decoded manifest through the selected policies.
+    fn convert(&self, schema: ManifestSchema) -> Declared {
         let uv = schema.uv;
         let workspace = uv.workspace.unwrap_or_default();
         let directory = Directory(&schema.directory.0);
@@ -137,7 +138,10 @@ impl From<ManifestSchema> for Declared {
                 sources.push(Redirect {
                     name: PackageName(name.0.clone().into()),
                     location: entry.path.and_then(|path| {
-                        match PackagesService.locating(directory, PatternPart(path.0.as_str())) {
+                        match self
+                            .packages
+                            .locating(directory, PatternPart(path.0.as_str()))
+                        {
                             Reference::Located(location) => Some(location),
                             Reference::Named | Reference::Unresolvable => None,
                         }
@@ -162,7 +166,7 @@ impl From<ManifestSchema> for Declared {
                 });
             }
         }
-        Self {
+        Declared {
             name: Naming::Unnamed,
             members: workspace
                 .members
@@ -183,36 +187,34 @@ impl From<ManifestSchema> for Declared {
                 .collect(),
         }
     }
-}
-
-/// What the `uv` tables of the text of the `pyproject.toml` at `manifest` declare.
-///
-/// # Errors
-///
-/// `Unreadable` when the text is not TOML.
-pub(super) fn declared(
-    manifest: &ManifestPath,
-    text: NameText<'_>,
-) -> Result<Declared, ManifestReadingError> {
-    let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
-        reason: ToolMessage::from(error.message().to_owned()),
-    };
-    let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
-    let tool = match pyproject.get(TOOL_TABLE) {
-        Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
-        None => ToolSchema::default(),
-    };
-    let uv = match tool.uv {
-        Some(table) => table.try_into::<UvSchema>().map_err(unreadable)?,
-        None => UvSchema::default(),
-    };
-    Ok(ManifestSchema {
-        directory: UvDirectorySchema(PackagesService.directory_of(manifest).0.into()),
-        uv,
+    /// What the `uv` tables of the text of the `pyproject.toml` at `manifest` declare.
+    ///
+    /// # Errors
+    ///
+    /// `Unreadable` when the text is not TOML.
+    pub(super) fn declared(
+        &self,
+        manifest: &ManifestPath,
+        text: NameText<'_>,
+    ) -> Result<Declared, ManifestReadingError> {
+        let unreadable = |error: toml::de::Error| ManifestReadingError::Unreadable {
+            reason: ToolMessage::from(error.message().to_owned()),
+        };
+        let pyproject: toml::Table = toml::from_str(<&str>::from(text)).map_err(unreadable)?;
+        let tool = match pyproject.get(TOOL_TABLE) {
+            Some(table) => table.clone().try_into::<ToolSchema>().map_err(unreadable)?,
+            None => ToolSchema::default(),
+        };
+        let uv = match tool.uv {
+            Some(table) => table.try_into::<UvSchema>().map_err(unreadable)?,
+            None => UvSchema::default(),
+        };
+        Ok(self.convert(ManifestSchema {
+            directory: UvDirectorySchema(self.packages.directory_of(manifest).0.into()),
+            uv,
+        }))
     }
-    .into())
 }
-
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;

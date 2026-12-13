@@ -1,13 +1,17 @@
 //! Compose the module context filesystem boundary.
-use crate::domain::module_context::{interface::ModuleContext as _, service::ModuleContextService};
+use crate::domain::module_context::interface::ModuleContext;
 
 /// Package marker lookup with explicit repository isolation.
-pub(crate) fn filesystem<I>(instruments: I) -> impl super::interface::ModuleContextPort
+pub(crate) fn filesystem<I, M>(
+    context: M,
+    instruments: I,
+) -> impl super::interface::ModuleContextPort
 where
     I: ryo_language::Instruments,
+    M: ModuleContext + Send + Sync,
 {
     super::adapters::filesystem::adapter::ModuleContextFilesystemAdapter {
-        inventory: ModuleContextService.inventory(instruments.clone()),
+        context,
         instruments,
     }
 }

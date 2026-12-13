@@ -1,13 +1,7 @@
-//! The `links` service: free functions named by verb over the domain's types, with no IO and no ports. It links each import a Python
-//! file writes to the file of the module it names, as Python's import system finds it: an absolute import under the directories of the
-//! repository's packages and their `src` directories, a relative one from the file's own package; a module is its `__init__.py`, its
-//! `.py`, or failing those their stubs, and a directory of Python files without either is a namespace package. `from m import n` names
-//! the module `m.n` when there is one, and `m` otherwise.
+//! Resolve imports against the packages and source directories of the project.
 
-use super::interface::{Links, ResolveLinks};
-use super::types::LinkResolver;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use super::interface::Links;
+use crate::domain::packages::interface::Packages;
 use std::collections::BTreeSet;
 
 use ryo_language::{FileId, FilePath};
@@ -56,76 +50,66 @@ fn directory_of_file(path: FilePlace<'_>) -> Directory<'_> {
     )
 }
 
-/// The number of the file at `path`, if the run lists it.
-fn listed(listing: Listing<'_>, path: FilePlace<'_>) -> Option<FileId> {
-    match listing
-        .files
-        .binary_search_by(|each| (*each.as_ref()).cmp(path.0))
-    {
-        Ok(place) => Some(LinksService.file_id(PythonFileIndex(place))),
-        // The search answers where the path would go: the run does not list it.
-        Err(_) => None,
-    }
-}
-
-/// What `import` names under `directory`: the module its path names, or, for `from m import n` with no module `m.n`, the module `m`.
-fn import_at(listing: Listing<'_>, directory: Directory<'_>, import: &ImportNote) -> Found {
-    let found = LinksService.module_at(listing, directory, Dotted(&import.path.0));
-    if found != Found::Nothing || import.form != ImportForm::Name {
-        return found;
-    }
-    let from = import
-        .path
-        .0
-        .rsplit_once(DOT)
-        .map_or(ROOT, |(from, _)| from);
-    match LinksService.module_at(listing, directory, Dotted(from)) {
-        Found::File(file) => Found::File(file),
-        Found::Namespace | Found::Nothing => Found::Nothing,
-    }
-}
-
 /// The import as it is written, its dots kept.
 fn written_import(import: &ImportNote) -> WrittenImport {
     let dots = usize::try_from(import.level.0).unwrap_or(usize::MAX);
     WrittenImport(format!("{}{}", DOT.to_string().repeat(dots), import.path.0).into())
 }
 
-/// The `links` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
-
-impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
-
-    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        LinkResolver { instruments }
+/// Project links bound to the provider's policies and recorder.
+#[derive(Clone, Debug)]
+pub(crate) struct LinksService<P, I> {
+    /// Manifest paths and package identity.
+    packages: P,
+    /// Provider recording kit.
+    instruments: I,
+}
+impl<P: Packages, I: ryo_language::Instruments> LinksService<P, I> {
+    /// Bind project policies once for all requested rows.
+    #[must_use = "returns the bound project service"]
+    pub(crate) const fn new(packages: P, instruments: I) -> Self {
+        Self {
+            packages,
+            instruments,
+        }
     }
-
-    fn file_id(&self, place: PythonFileIndex) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
-    }
-
-    fn link_span(&self, link: &Link) -> ryo_language::ByteSpan {
-        ryo_language::ByteSpan {
-            start: link.start,
-            end: link.end,
+    /// The number of the file at `path`, if the run lists it.
+    fn listed(&self, listing: Listing<'_>, path: FilePlace<'_>) -> Option<FileId> {
+        match listing
+            .files
+            .binary_search_by(|each| (*each.as_ref()).cmp(path.0))
+        {
+            Ok(place) => Some(self.file_id(PythonFileIndex(place))),
+            // The search answers where the path would go: the run does not list it.
+            Err(_) => None,
         }
     }
 
-    fn cause_of(&self, unresolved: &UnlinkedImport) -> Cause {
-        Cause(format!("`{}` {UNRESOLVED_CAUSE}", unresolved.written.0).into())
+    /// What `import` names under `directory`: the module its path names, or, for `from m import n` with no module `m.n`, the module `m`.
+    fn import_at(
+        &self,
+        listing: Listing<'_>,
+        directory: Directory<'_>,
+        import: &ImportNote,
+    ) -> Found {
+        let found = self.module_at(listing, directory, Dotted(&import.path.0));
+        if found != Found::Nothing || import.form != ImportForm::Name {
+            return found;
+        }
+        let from = import
+            .path
+            .0
+            .rsplit_once(DOT)
+            .map_or(ROOT, |(from, _)| from);
+        match self.module_at(listing, directory, Dotted(from)) {
+            Found::File(file) => Found::File(file),
+            Found::Namespace | Found::Nothing => Found::Nothing,
+        }
     }
-
-    fn linked_in<'a>(&self, input: &ryo_language::ManifestInput<'a, Linked>) -> &'a Linked {
-        input.derived
-    }
-
-    fn packages_in<'a>(&self, input: &ryo_language::ManifestInput<'a, Linked>) -> &'a PackageSet {
-        &input.derived.packages
+}
+impl<P: Packages, I: ryo_language::Instruments> Links for LinksService<P, I> {
+    fn file_id(&self, place: PythonFileIndex) -> FileId {
+        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
 
     fn python_directories<'a>(&self, files: &'a [FilePath]) -> BTreeSet<Directory<'a>> {
@@ -164,7 +148,7 @@ impl Links for LinksService {
             module.map(|each| format!("{}{STUB}", each.0)),
         ];
         for candidate in candidates.iter().flatten() {
-            if let Some(file) = listed(listing, FilePlace(candidate)) {
+            if let Some(file) = self.listed(listing, FilePlace(candidate)) {
                 return Found::File(file);
             }
         }
@@ -187,7 +171,7 @@ impl Links for LinksService {
             for _ in 1..import.level.0 {
                 directory = directory.and_then(above);
             }
-            return match directory.map(|each| import_at(listing, each, import)) {
+            return match directory.map(|each| self.import_at(listing, each, import)) {
                 Some(Found::File(file)) => ImportOutcome::File(file),
                 Some(Found::Namespace) => ImportOutcome::Namespace,
                 Some(Found::Nothing) | None => ImportOutcome::Unresolved,
@@ -195,7 +179,7 @@ impl Links for LinksService {
         }
         let mut namespace = false;
         for root in roots {
-            match import_at(listing, Directory(&root.0), import) {
+            match self.import_at(listing, Directory(&root.0), import) {
                 Found::File(file) => return ImportOutcome::File(file),
                 Found::Namespace => namespace = true,
                 Found::Nothing => {}
@@ -205,9 +189,10 @@ impl Links for LinksService {
             return ImportOutcome::Namespace;
         }
         let first = Dotted(import.path.0.split(DOT).next().unwrap_or_default());
-        if roots.iter().any(|root| {
-            LinksService.module_at(listing, Directory(&root.0), first) != Found::Nothing
-        }) {
+        if roots
+            .iter()
+            .any(|root| self.module_at(listing, Directory(&root.0), first) != Found::Nothing)
+        {
             ImportOutcome::Unresolved
         } else {
             ImportOutcome::Outside
@@ -244,9 +229,7 @@ impl Links for LinksService {
         let mut directories: Vec<PackageLocation> = packages
             .packages
             .iter()
-            .map(|package| {
-                PackageLocation(PackagesService.directory_of(&package.manifest).0.into())
-            })
+            .map(|package| PackageLocation(self.packages.directory_of(&package.manifest).0.into()))
             .collect();
         directories.sort_by(|left, right| left.0.cmp(&right.0));
         directories.dedup();
@@ -257,7 +240,9 @@ impl Links for LinksService {
     }
 }
 
-impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
+impl<P: Packages, I: ryo_language::Instruments> super::interface::ResolveLinks
+    for LinksService<P, I>
+{
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
         let start = self
             .instruments
@@ -266,23 +251,22 @@ impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
                 stringify!(::),
                 stringify!(LinkResolver.linked)
             )));
-        let directories = LinksService.python_directories(files);
+        let directories = self.python_directories(files);
         let listing = Listing {
             files,
             directories: &directories,
         };
-        let directories_of_packages = LinksService.package_directories(&packages);
+        let directories_of_packages = self.package_directories(&packages);
         let mut found = Linked::default();
         for (place, (file, note)) in files.iter().zip(notes).enumerate() {
             let Some(note) = note else {
                 continue;
             };
-            let source = LinksService.file_id(PythonFileIndex(place));
+            let source = self.file_id(PythonFileIndex(place));
             found.analyzed.push(source);
-            let roots =
-                LinksService.roots_for(listing, &directories_of_packages, FilePlace(file.as_ref()));
+            let roots = self.roots_for(listing, &directories_of_packages, FilePlace(file.as_ref()));
             for import in &note.imports {
-                match LinksService.outcome(listing, &roots, FilePlace(file.as_ref()), import) {
+                match self.outcome(listing, &roots, FilePlace(file.as_ref()), import) {
                     ImportOutcome::File(target) if target != source => {
                         found.dependencies.push(Link {
                             source,
@@ -294,7 +278,9 @@ impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
                     }
                     ImportOutcome::Unresolved => found.unresolved.push(UnlinkedImport {
                         file: source,
-                        written: written_import(import),
+                        cause: Cause(
+                            format!("`{}` {UNRESOLVED_CAUSE}", written_import(import).0).into(),
+                        ),
                     }),
                     ImportOutcome::File(_) | ImportOutcome::Namespace | ImportOutcome::Outside => {}
                 }

@@ -1,15 +1,14 @@
 //! Shared test fixtures for `project` use case tests: zero-erasure reader factories and row collectors.
 
-use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::project::service::ReaderFactory;
+
+use crate::composition::filesystem;
 use crate::outbound::manifest_reading::factory::pep621;
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
-use crate::outbound::module_context::factory::filesystem;
 use crate::outbound::notes::factory::postcard;
 use ryo_language::{FileId, ManifestFile, ManifestName, Missing, ReportText, Rows};
 
@@ -30,7 +29,11 @@ impl ReaderFactory for PepReaders {
         demand_of: &mut impl FnMut(&ManifestFile) -> Option<MetadataDemand>,
         on_reading: &mut impl FnMut(&ManifestFile, ManifestRead),
     ) {
-        let adapter = pep621(QuietKit);
+        let adapter = pep621(
+            crate::composition::packages(&QuietKit),
+            crate::composition::dependencies(&QuietKit),
+            QuietKit,
+        );
         for manifest in available {
             let Some(demand) = demand_of(manifest) else {
                 continue;
@@ -85,69 +88,55 @@ impl ReaderFactory for EmptyReaders {
 }
 
 /// Builds a `ProjectContract` using the PEP 621 adapter alone.
-pub(in crate::inbound::use_cases::project) fn pep_contract() -> ProjectContract<
+pub(in crate::inbound::use_cases::project) fn pep_contract() -> crate::composition::ProviderProject<
     PepReaders,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
+    crate::composition::Patterns<QuietKit>,
 > {
-    ProjectContract::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::language(QuietKit),
-        readers: PepReaders,
-        module_context: filesystem(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    })
+    crate::composition::project_with(
+        crate::composition::Patterns::new(QuietKit),
+        PepReaders,
+        filesystem(QuietKit),
+        postcard(QuietKit),
+        QuietKit,
+    )
 }
 
 /// Builds a `ProjectContract` using `ManifestReadingFake` alone.
-pub(in crate::inbound::use_cases::project) fn fake_contract() -> ProjectContract<
+pub(in crate::inbound::use_cases::project) fn fake_contract() -> crate::composition::ProviderProject<
     FakeReaders,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
+    crate::composition::Patterns<QuietKit>,
 > {
-    ProjectContract::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::language(QuietKit),
-        readers: FakeReaders,
-        module_context: filesystem(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    })
+    crate::composition::project_with(
+        crate::composition::Patterns::new(QuietKit),
+        FakeReaders,
+        filesystem(QuietKit),
+        postcard(QuietKit),
+        QuietKit,
+    )
 }
 
 /// Builds a `ProjectContract` with no manifest readers.
-pub(in crate::inbound::use_cases::project) fn empty_contract() -> ProjectContract<
+pub(in crate::inbound::use_cases::project) fn empty_contract()
+-> crate::composition::ProviderProject<
     EmptyReaders,
     impl crate::outbound::module_context::interface::ModuleContextPort,
     impl crate::outbound::notes::interface::NotesPort,
     QuietKit,
+    crate::composition::Patterns<QuietKit>,
 > {
-    ProjectContract::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::language(QuietKit),
-        readers: EmptyReaders,
-        module_context: filesystem(QuietKit),
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    })
+    crate::composition::project_with(
+        crate::composition::Patterns::new(QuietKit),
+        EmptyReaders,
+        filesystem(QuietKit),
+        postcard(QuietKit),
+        QuietKit,
+    )
 }
 
 /// Counts emitted rows and collects partial causes.

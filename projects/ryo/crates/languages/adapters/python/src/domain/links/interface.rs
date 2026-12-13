@@ -1,43 +1,17 @@
 //! The `links` concept's interface.
 
-use super::types::{
-    Dotted, FilePlace, Found, ImportOutcome, Link, Linked, Listing, PythonFileIndex, UnlinkedImport,
-};
+use super::types::{Dotted, FilePlace, Found, ImportOutcome, Linked, Listing, PythonFileIndex};
 use crate::domain::fact_notes::types::{ImportNote, Note};
-use crate::domain::packages::types::{Cause, PackageLocation, PackageSet};
+use crate::domain::packages::types::{PackageLocation, PackageSet};
 use crate::domain::patterns::types::Directory;
 use ryo_language::{FileId, FilePath};
 use std::collections::BTreeSet;
 
 /// The `links` concept interface.
-pub(crate) trait Links {
-    /// Resolver constructed at provider link time.
-    type Resolver<I: ryo_language::Instruments>: ResolveLinks;
-
-    /// Bind the kit once for all project requests.
-    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait Links: ResolveLinks {
     /// The number of the file at `place` among the files of the run.
     #[must_use = "returns a value that should be used by the caller"]
     fn file_id(&self, place: PythonFileIndex) -> FileId;
-
-    /// Where the import of a link is written.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn link_span(&self, link: &Link) -> ryo_language::ByteSpan;
-
-    /// Why an unresolved import makes the relation read in part.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn cause_of(&self, unresolved: &UnlinkedImport) -> Cause;
-
-    /// What linking was handed to the readers of a run: all of it.
-    #[must_use = "caller reads derived project links from this reference"]
-    fn linked_in<'a>(&self, input: &ryo_language::ManifestInput<'a, Linked>) -> &'a Linked;
-
-    /// The packages the manifests declared, handed to the readers of a run.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn packages_in<'a>(&self, input: &ryo_language::ManifestInput<'a, Linked>) -> &'a PackageSet;
 
     /// Every directory that holds a Python file of `files`, at any depth, the root included.
     #[must_use = "returns a value that should be used by the caller"]

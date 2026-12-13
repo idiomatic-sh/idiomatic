@@ -5,7 +5,6 @@
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::{DIRECTORY, NAMES, PREFIX, SUFFIX};
-use super::schemas::read_manifest;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
@@ -15,25 +14,41 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pip` manifest reading adapter, over every manifest of the run's repository: the files a requirements file includes are read from them.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPipAdapter<I> {
+pub(crate) struct ManifestReadingPipAdapter<I, P, D> {
+    /// Package path and requirement syntax.
+    pub(crate) packages: P,
+    /// Version and checkout policy.
+    pub(crate) dependencies: D,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
     /// Every manifest of the repository.
     available: Vec<ManifestFile>,
 }
 
-impl<I> ManifestReadingPipAdapter<I> {
+impl<I, P, D> ManifestReadingPipAdapter<I, P, D> {
     /// The adapter over every manifest of the run's repository.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) fn new(instruments: I, available: Vec<ManifestFile>) -> Self {
+    pub(crate) fn new(
+        packages: P,
+        dependencies: D,
+        instruments: I,
+        available: Vec<ManifestFile>,
+    ) -> Self {
         Self {
+            packages,
+            dependencies,
             instruments,
             available,
         }
     }
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPipAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    P: crate::domain::packages::interface::Packages + Send + Sync,
+    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+> ManifestReadingPort for ManifestReadingPipAdapter<I, P, D>
+{
     fn manifests(&self) -> &'static [ManifestName] {
         NAMES
     }
@@ -59,7 +74,7 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPipAda
                 stringify!(ManifestReadingPipAdapter.read)
             )),
             || {
-                let mut reading = read_manifest(
+                let mut reading = self.read_manifest(
                     &ManifestPath(manifest.path.as_ref().into()),
                     ryo_language::NameText::from(manifest.text.as_ref()),
                     &self.available,

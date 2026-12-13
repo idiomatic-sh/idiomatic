@@ -10,45 +10,53 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-/// Derive a dotted identity only within a fully observed package ancestry.
-fn module_path(file: &Path, package: Option<&Path>) -> ModuleDecision {
-    let Some(package) = package else {
-        return ModuleDecision::Known(None);
-    };
-    let Some(parent) = package.parent() else {
-        return ModuleDecision::Unknown;
-    };
-    let Ok(relative) = file.strip_prefix(parent) else {
-        return ModuleDecision::Unknown;
-    };
-    let mut parts = Vec::new();
-    for component in relative.parent().into_iter().flat_map(Path::components) {
-        let Component::Normal(component) = component else {
-            return ModuleDecision::Unknown;
-        };
-        let Some(directory) = component.to_str() else {
-            return ModuleDecision::Unknown;
-        };
-        parts.push(directory);
-    }
-    let Some(names) = ModuleContextService.basenames(file) else {
-        return ModuleDecision::Unknown;
-    };
-    parts.push(<&str>::from(names.module));
-    let Some(root_name) = package.file_name().and_then(|name| name.to_str()) else {
-        return ModuleDecision::Unknown;
-    };
-    ModuleDecision::Known(Some(PackageModule {
-        path: ModuleDottedPath(parts.join(constants::DOT)),
-        package_root_name: PackageRootName(root_name.to_owned()),
-    }))
+/// Locate modules in a supplied inventory or from observed disk markers.
+#[derive(Clone, Debug)]
+pub(crate) struct ModuleContextService<I> {
+    /// Provider recorder for inventory traversal.
+    instruments: I,
 }
-
-/// The `module_context` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModuleContextService;
-
-impl ModuleContext for ModuleContextService {
+impl<I: ryo_language::Instruments> ModuleContextService<I> {
+    /// Bind ancestry searches to the selected project recorder.
+    #[must_use = "returns the bound ancestry policy"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+    /// Derive a dotted identity only within a fully observed package ancestry.
+    fn module_path(&self, file: &Path, package: Option<&Path>) -> ModuleDecision {
+        let Some(package) = package else {
+            return ModuleDecision::Known(None);
+        };
+        let Some(parent) = package.parent() else {
+            return ModuleDecision::Unknown;
+        };
+        let Ok(relative) = file.strip_prefix(parent) else {
+            return ModuleDecision::Unknown;
+        };
+        let mut parts = Vec::new();
+        for component in relative.parent().into_iter().flat_map(Path::components) {
+            let Component::Normal(component) = component else {
+                return ModuleDecision::Unknown;
+            };
+            let Some(directory) = component.to_str() else {
+                return ModuleDecision::Unknown;
+            };
+            parts.push(directory);
+        }
+        let Some(names) = self.basenames(file) else {
+            return ModuleDecision::Unknown;
+        };
+        parts.push(<&str>::from(names.module));
+        let Some(root_name) = package.file_name().and_then(|name| name.to_str()) else {
+            return ModuleDecision::Unknown;
+        };
+        ModuleDecision::Known(Some(PackageModule {
+            path: ModuleDottedPath(parts.join(constants::DOT)),
+            package_root_name: PackageRootName(root_name.to_owned()),
+        }))
+    }
+}
+impl<I: ryo_language::Instruments> ModuleContext for ModuleContextService<I> {
     fn basenames<'a>(&self, file: &'a Path) -> Option<Basenames<'a>> {
         let name = file.file_name()?.to_str()?;
         let module = name
@@ -73,7 +81,7 @@ impl ModuleContext for ModuleContextService {
             let marker = directory.join(constants::INIT_FILE);
             match markers.0.get(&marker) {
                 None => return ModuleDecision::Need(marker),
-                Some(false) => return module_path(file, package),
+                Some(false) => return self.module_path(file, package),
                 Some(true) => {
                     if directory == root {
                         return ModuleDecision::Unknown;
@@ -89,15 +97,6 @@ impl ModuleContext for ModuleContextService {
             };
             directory = parent;
         }
-    }
-
-    type Inventory<I: ryo_language::Instruments> = super::types::InventoryResolver<I>;
-
-    fn inventory<I>(&self, instruments: I) -> Self::Inventory<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::InventoryResolver { instruments }
     }
 
     fn relative_to(&self, root: &Path, path: &Path) -> Option<PathBuf> {
@@ -128,9 +127,7 @@ impl ModuleContext for ModuleContextService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::InventoryContext
-    for super::types::InventoryResolver<I>
-{
+impl<I: ryo_language::Instruments> super::interface::InventoryContext for ModuleContextService<I> {
     fn given(
         &self,
         file: &Path,
@@ -152,7 +149,7 @@ impl<I: ryo_language::Instruments> super::interface::InventoryContext
                     if !files.contains(&directory.join(constants::INIT_FILE)) {
                         return match completeness {
                             ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
-                                module_path(file, package)
+                                self.module_path(file, package)
                             }
                             ProjectInventoryCompleteness::Partial => ModuleDecision::Unknown,
                         };

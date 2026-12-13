@@ -4,7 +4,6 @@
 use ryo_language::{FilePath, ManifestFile, ManifestName};
 
 use super::constants::MANIFESTS;
-use super::schemas::declared;
 use crate::domain::packages::types::ManifestPath;
 use crate::domain::packages::types::MetadataDemand;
 use crate::domain::patterns::constants::SEPARATOR;
@@ -14,12 +13,16 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `uv` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingUvAdapter<I> {
+pub(crate) struct ManifestReadingUvAdapter<I, P> {
+    /// Package path and requirement syntax.
+    pub(crate) packages: P,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingUvAdapter<I> {
+impl<I: ryo_language::Instruments, P: crate::domain::packages::interface::Packages + Send + Sync>
+    ManifestReadingPort for ManifestReadingUvAdapter<I, P>
+{
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -53,7 +56,7 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingUvAdap
                     };
                 }
                 ManifestRead {
-                    declaration: Some(declared(
+                    declaration: Some(self.declared(
                         &ManifestPath(manifest.path.as_ref().into()),
                         ryo_language::NameText::from(manifest.text.as_ref()),
                     )),

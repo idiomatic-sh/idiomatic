@@ -41,7 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Classifies `path` via `SemanticSyntaxService::typing_form`.
 fn subject(path: Input) -> Value {
     crate::composition::semantic_syntax(
-        crate::domain::model_names::service::ModelNamesService,
+        crate::model_names(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     )
     .typing_form(NameText::from(path))

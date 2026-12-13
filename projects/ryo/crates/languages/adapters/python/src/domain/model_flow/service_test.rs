@@ -150,11 +150,9 @@ fn subject((source, visibility): Input) -> Value {
             match visibility {
                 Visibility::Linked => crate::model_passes(&QuietKit).flow.build(&mut flow, input),
                 Visibility::Empty => {
-                    let lexical = crate::domain::model_lexical::service::ModelLexicalService;
-                    let definitions =
-                        crate::domain::model_definitions::service::ModelDefinitionsService;
-                    let declarations =
-                        crate::domain::model_declarations::service::ModelDeclarationsService;
+                    let lexical = crate::lexical_reader(&QuietKit);
+                    let definitions = crate::definitions(&QuietKit);
+                    let declarations = crate::declarations(&QuietKit);
                     let frames =
                         crate::domain::model_frames::service::ModelFramesService::new(QuietKit);
                     let reaching =
@@ -163,7 +161,7 @@ fn subject((source, visibility): Input) -> Value {
                             definitions,
                             declarations,
                             EmptyFrames,
-                            crate::domain::model_names::service::ModelNamesService,
+                            crate::model_names(&QuietKit),
                             QuietKit,
                         );
                     super::service::ModelFlowService::new(

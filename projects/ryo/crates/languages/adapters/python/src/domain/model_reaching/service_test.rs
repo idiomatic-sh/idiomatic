@@ -49,13 +49,13 @@ fn subject(source: Input) -> Value {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
             crate::domain::model_reaching::service::ModelReachingService::new(
-                crate::domain::model_lexical::service::ModelLexicalService,
-                crate::domain::model_definitions::service::ModelDefinitionsService,
-                crate::domain::model_declarations::service::ModelDeclarationsService,
+                crate::lexical_reader(&crate::fixtures::contract::QuietKit),
+                crate::definitions(&crate::fixtures::contract::QuietKit),
+                crate::declarations(&crate::fixtures::contract::QuietKit),
                 crate::domain::model_frames::service::ModelFramesService::new(
                     crate::fixtures::contract::QuietKit,
                 ),
-                crate::domain::model_names::service::ModelNamesService,
+                crate::model_names(&crate::fixtures::contract::QuietKit),
                 crate::fixtures::contract::QuietKit,
             )
             .list_mutations(

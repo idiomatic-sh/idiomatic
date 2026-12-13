@@ -17,11 +17,7 @@ fn is_builtin(name: NameText<'_>) -> ryo_language::Flag {
     }
 }
 
-/// The `qualification` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct QualificationService;
-
-impl BuiltinCatalog for QualificationService {
+impl BuiltinCatalog for super::types::BuiltinInventory {
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version> {
         if is_builtin(name) == ryo_language::Flag::Lowered {
             return None;
@@ -34,14 +30,37 @@ impl BuiltinCatalog for QualificationService {
     }
 }
 
-impl<S: BuiltinCatalog, N, I> BuiltinCatalog for super::types::BuiltinWriter<S, N, I> {
+/// Projects a catalog through the worker's selected dictionary policy.
+#[derive(Clone, Debug)]
+pub(crate) struct QualificationService<S, N, I> {
+    /// Catalog shared with file interning.
+    qualification: S,
+    /// Dictionary policy for projected names.
+    names: N,
+    /// Provider's recorder.
+    instruments: I,
+}
+impl<S: BuiltinCatalog, N: BuiltinNames, I: ryo_language::Instruments>
+    QualificationService<S, N, I>
+{
+    /// Select a catalog, dictionary and recording kit together.
+    #[must_use = "returns the bound builtin projection"]
+    pub(crate) const fn new(qualification: S, names: N, instruments: I) -> Self {
+        Self {
+            qualification,
+            names,
+            instruments,
+        }
+    }
+}
+impl<S: BuiltinCatalog, N, I> BuiltinCatalog for QualificationService<S, N, I> {
     fn builtin_named(&self, name: NameText<'_>) -> Option<Version> {
         self.qualification.builtin_named(name)
     }
 }
 
 impl<S: BuiltinCatalog, N: BuiltinNames, I: ryo_language::Instruments>
-    super::interface::Qualification for super::types::BuiltinWriter<S, N, I>
+    super::interface::Qualification for QualificationService<S, N, I>
 {
     type Names = N;
     fn builtin_rows(

@@ -3,9 +3,8 @@
 use super::service::{ProjectPorts, ReadPackages, ReaderFactory};
 use crate::domain::fact_notes::types::Note;
 use crate::domain::language::interface::Language as _;
-use crate::domain::links::interface::ResolveLinks as _;
-use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
-use crate::domain::project_namespace::interface::ProjectNamespace as _;
+
+use crate::domain::manifests::interface::LinksDemand;
 
 use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem;
@@ -26,29 +25,54 @@ use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{
     ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestName, ManifestReader,
     MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState, PointName,
-    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEntries, ProjectError,
-    ProjectInventoryCompleteness, ProjectNamespaceMembershipRow, ProjectRequest,
-    ProjectSearchScope, Refused, Relation, ReportText, Repository, Resolved, RowWriter, Rows,
-    SourcePath, Support, SymbolTable as _, SymbolTableService, Symbols, ToolMessage,
+    PrimaryFileRole, ProjectEntries, ProjectError, ProjectInventoryCompleteness,
+    ProjectNamespaceMembershipRow, ProjectRequest, ProjectSearchScope, Refused, Relation,
+    ReportText, Repository, Resolved, RowWriter, Rows, SourcePath, Support, Symbols, ToolMessage,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I: Instruments> {
+pub(crate) struct ProjectContract<R, C, N, I: Instruments, M, L, S, G, D, P, X, T> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I>,
+    ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X, T>,
 }
 
-impl<R, C, N, I> ProjectContract<R, C, N, I>
+impl<R, C, N, I, M, L, S, G, D, P, X, T> ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>
 where
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
+    M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
+    L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
+    S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
+    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
+    D: crate::domain::dependencies::interface::ReadDependencies + Send + Sync + 'static,
+    P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
+    X: ryo_language::ProjectContext + Send + Sync + 'static,
+    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I>) -> Self {
+    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X, T>) -> Self {
         Self { ports }
+    }
+
+    /// Interprets an observed entry state as a `EntryPresence` for the requested `shape`.
+    fn observed_presence(
+        &self,
+        observed: &ObservedEntries,
+        path: &FilePath,
+        shape: EntryShape,
+    ) -> Option<EntryPresence> {
+        let state = self.ports.context.state(observed, path);
+        match state {
+            ObservedEntryState::Unknown => None,
+            ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
+            ObservedEntryState::Directory => {
+                Some(EntryPresence::from(shape == EntryShape::Directory))
+            }
+            ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
+        }
     }
 
     /// Determines whether `path` is provably an existing or absent directory from observed entries,
@@ -60,7 +84,7 @@ where
         path: &FilePath,
     ) -> Option<EntryPresence> {
         if let Some(observed) =
-            observed_presence(request.observed_entries, path, EntryShape::Directory)
+            self.observed_presence(request.observed_entries, path, EntryShape::Directory)
         {
             return Some(observed);
         }
@@ -135,7 +159,7 @@ where
             search_roots(request.search_scope),
             &roots,
             incomplete_notes,
-            |path, shape| observed_presence(request.observed_entries, path, shape),
+            |path, shape| self.observed_presence(request.observed_entries, path, shape),
         )
     }
 }
@@ -148,27 +172,21 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-/// Interprets an observed entry state as a `EntryPresence` for the requested `shape`.
-fn observed_presence(
-    observed: &ObservedEntries,
-    path: &FilePath,
-    shape: EntryShape,
-) -> Option<EntryPresence> {
-    let state = ProjectContextService.state(observed, path);
-    match state {
-        ObservedEntryState::Unknown => None,
-        ObservedEntryState::File => Some(EntryPresence::from(shape == EntryShape::File)),
-        ObservedEntryState::Directory => Some(EntryPresence::from(shape == EntryShape::Directory)),
-        ObservedEntryState::Other | ObservedEntryState::Missing => Some(EntryPresence::Absent),
-    }
-}
-
-impl<R, C, N, I> PerFileProject for ProjectContract<R, C, N, I>
+impl<R, C, N, I, M, L, S, G, D, P, X, T> PerFileProject
+    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>
 where
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
+    M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
+    L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
+    S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
+    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
+    D: crate::domain::dependencies::interface::ReadDependencies + Send + Sync + 'static,
+    P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
+    X: ryo_language::ProjectContext + Send + Sync + 'static,
+    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
     const RELATIONS: &'static [Relation] = &[Relation::ProjectNamespaceMembership];
@@ -222,10 +240,12 @@ where
             search_roots(request.search_scope),
             &roots,
             incomplete,
-            |path, shape| observed_presence(observed, path, shape),
+            |path, shape| self.observed_presence(observed, path, shape),
         );
         let intern = |table: &mut Symbols, text: NameText<'_>| {
-            SymbolTableService.intern_derived(table, ByteSlice::from(&[][..]), text)
+            self.ports
+                .symbols
+                .intern_derived(table, ByteSlice::from(&[][..]), text)
         };
         for incomplete_file in &found.incomplete_notes {
             Rows::<ProjectNamespaceMembershipRow>::partial_at(
@@ -277,18 +297,27 @@ where
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: ProjectContextService.receipt(observed),
+            observed_entries: self.ports.context.receipt(observed),
             derived: (),
         })
     }
 }
 
-impl<R, C, N, I> ProjectUseCase for ProjectContract<R, C, N, I>
+impl<R, C, N, I, M, L, S, G, D, P, X, T> ProjectUseCase
+    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>
 where
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
+    M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
+    L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
+    S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
+    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
+    D: crate::domain::dependencies::interface::ReadDependencies + Send + Sync + 'static,
+    P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
+    X: ryo_language::ProjectContext + Send + Sync + 'static,
+    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     type Derived = Linked;
     type PerFile = Self;
@@ -378,6 +407,27 @@ where
             );
             derived.module_context = context_result?;
         }
+        if request.wanted.contains(&Relation::PackageDependency) {
+            derived.wirings = Some(
+                self.ports
+                    .dependencies
+                    .wirings_in(request.files, &derived.packages),
+            );
+        }
+        if request.wanted.contains(&Relation::WorkspaceMember) {
+            derived.holdings = Some(
+                self.ports
+                    .packages
+                    .holdings_in(request.files, &derived.packages),
+            );
+        }
+        if request.wanted.contains(&Relation::FilePackage) {
+            derived.placements = Some(
+                self.ports
+                    .packages
+                    .placed_in(request.files, &derived.packages),
+            );
+        }
         derived.manifest_validation = validation;
         if request
             .wanted
@@ -392,7 +442,7 @@ where
             refused,
             unlisted: Vec::new(),
             consulted,
-            observed_entries: ProjectContextService.receipt(request.observed_entries),
+            observed_entries: self.ports.context.receipt(request.observed_entries),
             derived,
         })
     }
@@ -497,12 +547,22 @@ where
 /// Compile each manifest dispatch against the Python project model.
 pub(crate) struct PythonManifests;
 
-impl<R, C, N, I> ryo_language::ManifestPlan<ProjectContract<R, C, N, I>> for PythonManifests
+impl<R, C, N, I, M, L, S, G, D, P, X, T>
+    ryo_language::ManifestPlan<ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>>
+    for PythonManifests
 where
     R: ReaderFactory,
     C: ModuleContextPort,
     N: NotesPort,
     I: Instruments,
+    M: crate::domain::manifests::interface::Manifests + Send + Sync + 'static,
+    L: crate::domain::links::interface::ResolveLinks + Send + Sync + 'static,
+    S: crate::domain::project_namespace::interface::ProjectNamespace + Send + Sync + 'static,
+    G: crate::domain::merging::interface::Merging + Send + Sync + 'static,
+    D: crate::domain::dependencies::interface::ReadDependencies + Send + Sync + 'static,
+    P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
+    X: ryo_language::ProjectContext + Send + Sync + 'static,
+    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

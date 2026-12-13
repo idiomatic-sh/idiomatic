@@ -1,7 +1,7 @@
 //! Manifest reading for `ProjectContract`, from classifying demand through collecting adapter results.
 
 use crate::domain::links::types::Linked;
-use crate::domain::merging::interface::Merging as _;
+
 use crate::domain::packages::types::{
     FileValidation, ManifestPath, ManifestValidations, MetadataDemand, Package, PackageSet,
     PythonManifestRefusal, Reason as Said,
@@ -28,15 +28,23 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into `ProjectContract::new`.
-pub(crate) struct ProjectPorts<R, C, N, I: Instruments> {
-    /// Determines whether the request needs source links.
-    pub(crate) manifests: crate::domain::manifests::service::ManifestsService<I>,
-    /// Project link resolution over decoded notes.
-    pub(crate) links: crate::domain::links::types::LinkResolver<I>,
-    /// Resolves namespace memberships for grouped and per-file project requests.
-    pub(crate) namespace: crate::domain::project_namespace::service::ProjectNamespaceService<I>,
-    /// Groups declarations by manifest directory.
-    pub(crate) merging: crate::domain::merging::service::MergingService<I>,
+pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X, T> {
+    /// Manifest demand.
+    pub(crate) manifests: M,
+    /// Import resolution.
+    pub(crate) links: L,
+    /// Namespace membership.
+    pub(crate) namespace: S,
+    /// Groups declarations by directory.
+    pub(crate) merging: G,
+    /// Package dependency rows.
+    pub(crate) dependencies: D,
+    /// Workspace and placement rows.
+    pub(crate) packages: P,
+    /// Observed entry lookup and receipts.
+    pub(crate) context: X,
+    /// Intern project symbols.
+    pub(crate) symbols: T,
     /// File classification, bound at provider construction.
     pub(crate) language:
         <crate::types::PythonSemantics as crate::types::SemanticProvider<I>>::Language,
@@ -59,10 +67,11 @@ pub(super) struct ReadPackages {
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I> ProjectPorts<R, C, N, I>
+impl<R, C, N, I, M, L, S, G, D, P, X, T> ProjectPorts<R, C, N, I, M, L, S, G, D, P, X, T>
 where
     R: ReaderFactory,
     I: Instruments,
+    G: crate::domain::merging::interface::Merging,
 {
     /// Reads requested manifests across all configured adapters, emitting `python.project.manifest`.
     pub(super) fn read_packages(&self, request: &ProjectRequest<'_>) -> ReadPackages {

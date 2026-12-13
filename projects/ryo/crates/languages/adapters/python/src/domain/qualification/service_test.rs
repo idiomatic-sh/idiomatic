@@ -1,7 +1,7 @@
 //! The `qualification` service's cases: the builtin catalog answers for builtins only.
 
 use super::interface::BuiltinCatalog as _;
-use super::service::QualificationService;
+use super::types::BuiltinInventory;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::NameText;
 
@@ -29,7 +29,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(name: Input) -> bool {
-    QualificationService
+    BuiltinInventory
         .builtin_named(NameText::from(name))
         .is_some()
 }

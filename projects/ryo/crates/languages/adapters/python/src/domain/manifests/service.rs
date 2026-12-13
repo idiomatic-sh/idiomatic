@@ -10,7 +10,7 @@ pub(crate) struct ManifestsService<I> {
     instruments: I,
 }
 
-impl<I> ManifestsService<I> {
+impl<I: ryo_language::Instruments> ManifestsService<I> {
     /// Bind the kit selected by the project composition root.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }

@@ -54,7 +54,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Looks up the canonical fixed word for each binding classification.
 fn subject(ask: Input) -> &'static str {
     let kit = crate::fixtures::contract::QuietKit;
-    let names = crate::domain::model_names::service::ModelNamesService;
+    let names = crate::model_names(&crate::fixtures::contract::QuietKit);
     let facts = crate::lexical_facts(crate::model_builder(kit), names, kit);
     let paths = crate::lookup_paths(facts.clone(), names, kit);
     let text = match ask {

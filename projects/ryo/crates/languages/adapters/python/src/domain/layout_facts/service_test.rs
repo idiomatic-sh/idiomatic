@@ -51,7 +51,7 @@ fn subject(source: Input) -> &'static str {
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
         let layout = crate::composition::layout_facts(
-            crate::domain::model_names::service::ModelNamesService,
+            crate::model_names(&crate::fixtures::contract::QuietKit),
             crate::fixtures::contract::QuietKit,
         );
         let pairing = layout.token_links(file, &mut stack, &mut |link| {

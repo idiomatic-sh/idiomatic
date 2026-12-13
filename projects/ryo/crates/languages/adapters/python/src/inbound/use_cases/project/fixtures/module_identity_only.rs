@@ -2,11 +2,10 @@
 //!
 //! The case `module_identity_only_preserves_inputs_without_projecting_or_validating`.
 
-use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::MetadataDemand;
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::service::{ProjectPorts, ReaderFactory};
-use crate::inbound::use_cases::project::use_case::ProjectContract;
+use crate::inbound::use_cases::project::service::ReaderFactory;
+
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
 use crate::outbound::manifest_reading::interface::ManifestReadingPort as _;
 use crate::outbound::manifest_reading::types::{Claim, ManifestRead};
@@ -61,24 +60,16 @@ impl ReaderFactory for NoProjectionFactory {
 pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_validating() -> String {
     let mut seen: Vec<String> = Vec::new();
     let reads = Arc::new(AtomicUsize::new(0_usize));
-    let (probe, lookups) = ContextProbe::around(
-        crate::outbound::module_context::factory::filesystem(QuietKit),
-    );
-    let contract = ProjectContract::new(ProjectPorts {
-        manifests: crate::domain::manifests::service::ManifestsService::new(QuietKit),
-        links: LinksService.resolver(QuietKit),
-        namespace: crate::domain::project_namespace::service::ProjectNamespaceService::new(
-            QuietKit,
-        ),
-        merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::language(QuietKit),
-        readers: NoProjectionFactory {
+    let (probe, lookups) = ContextProbe::around(crate::composition::filesystem(QuietKit));
+    let contract = crate::composition::project_with(
+        crate::composition::Patterns::new(QuietKit),
+        NoProjectionFactory {
             reads: Arc::clone(&reads),
         },
-        module_context: probe,
-        notes: postcard(QuietKit),
-        instruments: QuietKit,
-    });
+        probe,
+        postcard(QuietKit),
+        QuietKit,
+    );
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();

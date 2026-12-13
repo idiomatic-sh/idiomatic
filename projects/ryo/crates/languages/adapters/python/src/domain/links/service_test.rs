@@ -2,7 +2,6 @@
 //! directories before the others', and a namespace package or a module outside the repository is no file and no doubt.
 
 use super::interface::{Links as _, ResolveLinks as _};
-use super::service::LinksService;
 use super::types::{FilePlace, ImportOutcome, Listing};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{
@@ -121,7 +120,11 @@ fn subject((path, form, level, dotted): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    let directories = LinksService.python_directories(&files);
+    let resolver = super::service::LinksService::new(
+        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+    );
+    let directories = resolver.python_directories(&files);
     let listing = Listing {
         files: &files,
         directories: &directories,
@@ -130,8 +133,8 @@ fn subject((path, form, level, dotted): Input) -> Value {
         .iter()
         .map(|each| PackageLocation((*each).into()))
         .collect();
-    let roots = LinksService.roots_for(listing, &packages, FilePlace(path));
-    LinksService.outcome(
+    let roots = resolver.roots_for(listing, &packages, FilePlace(path));
+    resolver.outcome(
         listing,
         &roots,
         FilePlace(path),
@@ -155,7 +158,10 @@ fn succeeds() {
         FilePath::from("missing.py".to_owned()),
         FilePath::from("empty.py".to_owned()),
     ];
-    let resolver = LinksService.resolver(crate::fixtures::contract::QuietKit);
+    let resolver = super::service::LinksService::new(
+        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+    );
     let found = resolver.linked(
         &files,
         &[None, Some(Note::default())],

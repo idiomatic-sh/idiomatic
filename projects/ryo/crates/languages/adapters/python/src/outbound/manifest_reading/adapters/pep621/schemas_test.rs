@@ -81,6 +81,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(files: Input) -> Result<Value, Failure> {
     declared_by(
         |_| ManifestReadingPep621Adapter {
+            packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+            dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
             instruments: crate::fixtures::contract::QuietKit,
         },
         files,
@@ -168,10 +170,14 @@ fn succeeds() {
 }
 
 fn invalid_author_retains_valid_dependency_projection() {
-    use super::super::schemas::read;
     use crate::domain::packages::types::{MetadataDemand, Phase};
     let text = "[project]\nname = 'example'\nversion = '1.0'\nauthors = [{name = 'author', email = 1}]\ndependencies = ['requests>=2; python_version > \"3.8\"']\n";
-    let result = read(ryo_language::NameText::from(text), MetadataDemand::Both);
+    let result = ManifestReadingPep621Adapter {
+        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read_text(ryo_language::NameText::from(text), MetadataDemand::Both);
     let declaration = result
         .declaration
         .expect("projection requested")
@@ -188,9 +194,13 @@ fn invalid_author_retains_valid_dependency_projection() {
 }
 
 fn invalid_dependency_shape_never_publishes_a_fabricated_requirement() {
-    use super::super::schemas::read;
     use crate::domain::packages::types::MetadataDemand;
-    let result = read(
+    let result = ManifestReadingPep621Adapter {
+        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read_text(
         ryo_language::NameText::from(
             "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n",
         ),
@@ -233,9 +243,13 @@ fn cloned_document_preserves_unicode_error_span_without_reparsing() {
 }
 
 fn invalid_requirement_text_is_not_a_projected_dependency() {
-    use super::super::schemas::read;
     use crate::domain::packages::types::MetadataDemand;
-    let result = read(
+    let result = ManifestReadingPep621Adapter {
+        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read_text(
         ryo_language::NameText::from(
             "[project]\nname = 'example'\nversion = '1.0'\ndependencies = ['...']\n",
         ),
@@ -256,9 +270,13 @@ fn invalid_requirement_text_is_not_a_projected_dependency() {
 }
 
 fn metadata_only_does_not_project_rejected_dependencies() {
-    use super::super::schemas::read;
     use crate::domain::packages::types::MetadataDemand;
-    let result = read(
+    let result = ManifestReadingPep621Adapter {
+        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        instruments: crate::fixtures::contract::QuietKit,
+    }
+    .read_text(
         ryo_language::NameText::from(
             "[project]\nname = 'example'\nversion = '1.0'\ndependencies = [1]\n",
         ),

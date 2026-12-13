@@ -166,7 +166,7 @@ pub(crate) struct ProjectNamespaceService<I> {
     instruments: I,
 }
 
-impl<I> ProjectNamespaceService<I> {
+impl<I: ryo_language::Instruments> ProjectNamespaceService<I> {
     /// Bind the project kit before either file or project resolution.
     #[must_use = "returns the namespace resolver"]
     pub(crate) const fn new(instruments: I) -> Self {

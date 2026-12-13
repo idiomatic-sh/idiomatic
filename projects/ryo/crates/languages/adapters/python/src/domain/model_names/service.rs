@@ -1,4 +1,4 @@
-//! The `names` service of the model: free functions named by verb over the names of one file, with no IO and no ports.
+//! Intern Python names and project them into worker dictionaries.
 
 use super::constants::{EMPTY_WORD, HASH_START, HASH_STEP, UNKNOWN_NAME};
 use super::interface::ModelNames;
@@ -6,10 +6,8 @@ use super::types::{
     FactWords, FixedWords, KeyHasher, NameCode, NameEntry, NameHash, NameSlot, NameTable,
     NameWords, TextPlace,
 };
-use crate::domain::qualification::interface::BuiltinCatalog as _;
-use crate::domain::qualification::service::QualificationService;
-use crate::domain::unresolved_names::interface::UnresolvedNames as _;
-use crate::domain::unresolved_names::service::UnresolvedNamesService;
+use crate::domain::qualification::interface::BuiltinCatalog;
+use crate::domain::unresolved_names::interface::UnresolvedNames;
 use std::hash::Hasher;
 
 use crate::domain::unresolved_names::types::Unresolved;
@@ -97,19 +95,40 @@ fn grow(table: &mut NameTable) {
     }
 }
 
-/// The `model_names` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelNamesService;
-
-impl ModelNames for ModelNamesService {
-    type Batch<I: ryo_language::Instruments> = super::types::NameBatch<Self, I>;
-    fn batch<I>(&self, instruments: I) -> Self::Batch<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::NameBatch {
-            names: *self,
+/// File interning and dictionary projection for the linked vocabulary.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModelNamesService<Q, U, I> {
+    /// Builtin introduction versions.
+    catalog: Q,
+    /// Wildcard import symbols.
+    unresolved: U,
+    /// Recorder for vocabulary batches.
+    instruments: I,
+}
+impl<Q: BuiltinCatalog, U: UnresolvedNames, I: ryo_language::Instruments>
+    ModelNamesService<Q, U, I>
+{
+    /// Select builtin and unresolved-name policies at the provider root.
+    #[must_use = "returns the bound name policy"]
+    pub(crate) const fn new(catalog: Q, unresolved: U, instruments: I) -> Self {
+        Self {
+            catalog,
+            unresolved,
             instruments,
+        }
+    }
+}
+impl<
+    Q: BuiltinCatalog + Clone + Send + Sync,
+    U: UnresolvedNames + Clone + Send + Sync,
+    I: ryo_language::Instruments,
+> ModelNames for ModelNamesService<Q, U, I>
+{
+    type Batch = super::types::NameBatch<Self, I>;
+    fn batch(&self) -> Self::Batch {
+        super::types::NameBatch {
+            names: self.clone(),
+            instruments: self.instruments.clone(),
         }
     }
 
@@ -145,7 +164,7 @@ impl ModelNames for ModelNamesService {
         code: NameCode,
     ) -> Symbol {
         let Some(text) = self.text_of(names, code) else {
-            return UnresolvedNamesService.unknown(Unresolved::WildcardImport);
+            return self.unresolved.unknown(Unresolved::WildcardImport);
         };
         if let Some(Some(found)) = known.0.get(usize::from(code))
             && <&[u8]>::from(words.text(TextId::from(u32::from(*found))))
@@ -249,7 +268,7 @@ impl<S: ModelNames, I: ryo_language::Instruments> super::interface::BatchNames
     }
 }
 
-impl super::interface::InternNames for ModelNamesService {
+impl<Q: BuiltinCatalog, U, I> super::interface::InternNames for ModelNamesService<Q, U, I> {
     fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
         let hash = hashed(text);
         if let Some(code) = found(table, text, hash) {
@@ -263,14 +282,14 @@ impl super::interface::InternNames for ModelNamesService {
             start,
             end: Offset::from(u32::try_from(table.texts.0.len()).unwrap_or(u32::MAX)),
             hash,
-            builtin: QualificationService.builtin_named(text),
+            builtin: self.catalog.builtin_named(text),
         });
         place(table, code, hash);
         code
     }
 }
 
-impl super::interface::FindName for ModelNamesService {
+impl<Q, U, I> super::interface::FindName for ModelNamesService<Q, U, I> {
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
         found(table, text, hashed(text))
     }

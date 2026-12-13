@@ -3,10 +3,6 @@
 //! building needs.
 
 use super::constants::NO_VALID_SOURCE_MAPPING;
-use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{
     Declared, Interpreter, Location, ManifestDiagnostic, MetadataDemand, Naming, PackageName,
     Phase, Reason, Reference, Requirement, Validation, Written,
@@ -72,163 +68,6 @@ struct BuildSystemSchema {
     requires: Vec<TextSchema>,
 }
 
-/// The requirements `texts` are, all of one kind.
-fn requirements(
-    texts: Vec<TextSchema>,
-    kind: DependencyKind,
-    optional: Optionality,
-) -> impl Iterator<Item = Requirement> {
-    texts.into_iter().map(move |text| {
-        let written = Written(text.0.into());
-        let specifier = PackagesService.specifier_of(&written);
-        Requirement {
-            exact: DependenciesService.pep440_exactness(&specifier),
-            specifier,
-            origin: PackagesService.origin_of(&written),
-            checkout: DependenciesService.checkout_of(&written),
-            interpreter: Interpreter::default(),
-            written,
-            kind,
-            optional,
-            reference: Reference::Named,
-        }
-    })
-}
-
-impl From<PyprojectSchema> for Declared {
-    fn from(schema: PyprojectSchema) -> Self {
-        let project = schema.project.unwrap_or_default();
-        let name = project.name.map_or(Naming::Unnamed, |name| {
-            Naming::Named(PackageName(name.0.into()))
-        });
-        let mut all: Vec<Requirement> = requirements(
-            project.dependencies,
-            DependencyKind::Normal,
-            Optionality::Required,
-        )
-        .collect();
-        for texts in project.optional_dependencies.into_values() {
-            all.extend(requirements(
-                texts,
-                DependencyKind::Normal,
-                Optionality::Optional,
-            ));
-        }
-        for entries in schema.dependency_groups.into_values() {
-            let texts = entries
-                .into_iter()
-                .filter_map(|entry| match entry {
-                    GroupEntrySchema::Requirement(text) => Some(text),
-                    GroupEntrySchema::Inclusion(table) => {
-                        drop(table);
-                        None
-                    }
-                })
-                .collect();
-            all.extend(requirements(
-                texts,
-                DependencyKind::Dev,
-                Optionality::Required,
-            ));
-        }
-        all.extend(requirements(
-            schema.build_system.unwrap_or_default().requires,
-            DependencyKind::Build,
-            Optionality::Required,
-        ));
-        Self {
-            name,
-            members: Vec::new(),
-            excludes: Vec::new(),
-            requirements: all,
-            sources: Vec::new(),
-            overrides: Vec::new(),
-        }
-    }
-}
-
-/// Parse once, retaining borrowed spelling and source ranges across the two deserializer views.
-pub(super) fn read(text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
-    let raw = <&str>::from(text);
-    let document = match toml::de::DeTable::parse(raw) {
-        Ok(document) => document,
-        Err(error) => {
-            let validation = (demand != MetadataDemand::Projection)
-                .then(|| validation_error(text, Phase::Parse, &error));
-            return ManifestRead {
-                declaration: (demand != MetadataDemand::Diagnostics).then(|| {
-                    Err(ManifestReadingError::Unreadable {
-                        reason: ToolMessage::from(error.message().to_owned()),
-                    })
-                }),
-                validation,
-                consulted: Vec::new(),
-            };
-        }
-    };
-    let validation = if demand == MetadataDemand::Projection {
-        None
-    } else {
-        Some(
-            match pyproject_toml::PyProjectToml::deserialize(toml::de::Deserializer::from(
-                document.clone(),
-            )) {
-                Ok(_) => Validation::default(),
-                Err(error) => validation_error(text, Phase::Validation, &error),
-            },
-        )
-    };
-    let declaration = if demand == MetadataDemand::Diagnostics {
-        None
-    } else {
-        Some(
-            PyprojectSchema::deserialize(toml::de::Deserializer::from(document))
-                .map_err(|error| ManifestReadingError::Unreadable {
-                    reason: ToolMessage::from(error.message().to_owned()),
-                })
-                .and_then(projected),
-        )
-    };
-    ManifestRead {
-        declaration,
-        validation,
-        consulted: Vec::new(),
-    }
-}
-
-/// PEP dependency fields must contain real requirements; retain their original spelling after validation.
-fn projected(schema: PyprojectSchema) -> Result<Declared, ManifestReadingError> {
-    let project = schema.project.as_ref();
-    let normal = project
-        .into_iter()
-        .flat_map(|project| project.dependencies.iter());
-    let optional = project
-        .into_iter()
-        .flat_map(|project| project.optional_dependencies.values().flatten());
-    let build = schema
-        .build_system
-        .iter()
-        .flat_map(|build| build.requires.iter());
-    let groups = schema
-        .dependency_groups
-        .values()
-        .flatten()
-        .filter_map(|entry| match entry {
-            GroupEntrySchema::Requirement(text) => Some(text),
-            GroupEntrySchema::Inclusion(_) => None,
-        });
-    for text in normal.chain(optional).chain(build).chain(groups) {
-        drop(
-            text.0
-                .parse::<pep508_rs::Requirement<pep508_rs::VerbatimUrl>>()
-                .map_err(|error| ManifestReadingError::Unreadable {
-                    reason: ToolMessage::from(error.to_string()),
-                })?,
-        );
-    }
-    Ok(Declared::from(schema))
-}
-
 /// Builds a `Validation` record from a TOML parse or schema error.
 fn validation_error(text: NameText<'_>, phase: Phase, error: &toml::de::Error) -> Validation {
     let raw = <&str>::from(text);
@@ -266,6 +105,159 @@ fn validation_error(text: NameText<'_>, phase: Phase, error: &toml::de::Error) -
     }
 }
 
+impl<
+    I: ryo_language::Instruments,
+    P: crate::domain::packages::interface::Packages + Send + Sync,
+    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+> super::adapter::ManifestReadingPep621Adapter<I, P, D>
+{
+    /// The requirements `texts` are, all of one kind.
+    fn requirements(
+        &self,
+        texts: Vec<TextSchema>,
+        kind: DependencyKind,
+        optional: Optionality,
+    ) -> impl Iterator<Item = Requirement> {
+        texts.into_iter().map(move |text| {
+            let written = Written(text.0.into());
+            let specifier = self.packages.specifier_of(&written);
+            Requirement {
+                exact: self.dependencies.pep440_exactness(&specifier),
+                specifier,
+                origin: self.packages.origin_of(&written),
+                checkout: self.dependencies.checkout_of(&written),
+                interpreter: Interpreter::default(),
+                written,
+                kind,
+                optional,
+                reference: Reference::Named,
+            }
+        })
+    }
+    /// Project a decoded manifest through the selected policies.
+    fn convert(&self, schema: PyprojectSchema) -> Declared {
+        let project = schema.project.unwrap_or_default();
+        let name = project.name.map_or(Naming::Unnamed, |name| {
+            Naming::Named(PackageName(name.0.into()))
+        });
+        let mut all: Vec<Requirement> = self
+            .requirements(
+                project.dependencies,
+                DependencyKind::Normal,
+                Optionality::Required,
+            )
+            .collect();
+        for texts in project.optional_dependencies.into_values() {
+            all.extend(self.requirements(texts, DependencyKind::Normal, Optionality::Optional));
+        }
+        for entries in schema.dependency_groups.into_values() {
+            let texts = entries
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    GroupEntrySchema::Requirement(text) => Some(text),
+                    GroupEntrySchema::Inclusion(table) => {
+                        drop(table);
+                        None
+                    }
+                })
+                .collect();
+            all.extend(self.requirements(texts, DependencyKind::Dev, Optionality::Required));
+        }
+        all.extend(self.requirements(
+            schema.build_system.unwrap_or_default().requires,
+            DependencyKind::Build,
+            Optionality::Required,
+        ));
+        Declared {
+            name,
+            members: Vec::new(),
+            excludes: Vec::new(),
+            requirements: all,
+            sources: Vec::new(),
+            overrides: Vec::new(),
+        }
+    }
+    /// Parse once, retaining borrowed spelling and source ranges across the two deserializer views.
+    pub(super) fn read_text(&self, text: NameText<'_>, demand: MetadataDemand) -> ManifestRead {
+        let raw = <&str>::from(text);
+        let document = match toml::de::DeTable::parse(raw) {
+            Ok(document) => document,
+            Err(error) => {
+                let validation = (demand != MetadataDemand::Projection)
+                    .then(|| validation_error(text, Phase::Parse, &error));
+                return ManifestRead {
+                    declaration: (demand != MetadataDemand::Diagnostics).then(|| {
+                        Err(ManifestReadingError::Unreadable {
+                            reason: ToolMessage::from(error.message().to_owned()),
+                        })
+                    }),
+                    validation,
+                    consulted: Vec::new(),
+                };
+            }
+        };
+        let validation = if demand == MetadataDemand::Projection {
+            None
+        } else {
+            Some(
+                match pyproject_toml::PyProjectToml::deserialize(toml::de::Deserializer::from(
+                    document.clone(),
+                )) {
+                    Ok(_) => Validation::default(),
+                    Err(error) => validation_error(text, Phase::Validation, &error),
+                },
+            )
+        };
+        let declaration = if demand == MetadataDemand::Diagnostics {
+            None
+        } else {
+            Some(
+                PyprojectSchema::deserialize(toml::de::Deserializer::from(document))
+                    .map_err(|error| ManifestReadingError::Unreadable {
+                        reason: ToolMessage::from(error.message().to_owned()),
+                    })
+                    .and_then(|schema| self.projected(schema)),
+            )
+        };
+        ManifestRead {
+            declaration,
+            validation,
+            consulted: Vec::new(),
+        }
+    }
+    /// PEP dependency fields must contain real requirements; retain their original spelling after validation.
+    fn projected(&self, schema: PyprojectSchema) -> Result<Declared, ManifestReadingError> {
+        let project = schema.project.as_ref();
+        let normal = project
+            .into_iter()
+            .flat_map(|project| project.dependencies.iter());
+        let optional = project
+            .into_iter()
+            .flat_map(|project| project.optional_dependencies.values().flatten());
+        let build = schema
+            .build_system
+            .iter()
+            .flat_map(|build| build.requires.iter());
+        let groups = schema
+            .dependency_groups
+            .values()
+            .flatten()
+            .filter_map(|entry| match entry {
+                GroupEntrySchema::Requirement(text) => Some(text),
+                GroupEntrySchema::Inclusion(_) => None,
+            });
+        for text in normal.chain(optional).chain(build).chain(groups) {
+            drop(
+                text.0
+                    .parse::<pep508_rs::Requirement<pep508_rs::VerbatimUrl>>()
+                    .map_err(|error| ManifestReadingError::Unreadable {
+                        reason: ToolMessage::from(error.to_string()),
+                    })?,
+            );
+        }
+        Ok(self.convert(schema))
+    }
+}
 #[cfg(test)]
 #[path = "schemas_test.rs"]
 mod tests;

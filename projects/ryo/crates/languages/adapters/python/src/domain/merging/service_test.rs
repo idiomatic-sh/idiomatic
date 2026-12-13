@@ -78,24 +78,27 @@ fn subject(manifests: Input) -> Value {
             },
         })
         .collect();
-    let lines: Vec<String> = MergingService::new(crate::fixtures::contract::QuietKit)
-        .merged(found)
-        .iter()
-        .map(|package| {
-            let name = match &package.declared.name {
-                Naming::Named(name) => name.0.to_string(),
-                Naming::Unnamed => String::new(),
-            };
-            let needs: Vec<&str> = package
-                .declared
-                .requirements
-                .iter()
-                .map(|each| &*each.written.0)
-                .collect();
-            let line = format!("{} {name} {}", package.manifest.0, needs.join(","));
-            line.trim_end().to_owned()
-        })
-        .collect();
+    let lines: Vec<String> = MergingService::new(
+        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+    )
+    .merged(found)
+    .iter()
+    .map(|package| {
+        let name = match &package.declared.name {
+            Naming::Named(name) => name.0.to_string(),
+            Naming::Unnamed => String::new(),
+        };
+        let needs: Vec<&str> = package
+            .declared
+            .requirements
+            .iter()
+            .map(|each| &*each.written.0)
+            .collect();
+        let line = format!("{} {name} {}", package.manifest.0, needs.join(","));
+        line.trim_end().to_owned()
+    })
+    .collect();
     Box::leak(lines.join(" ; ").into_boxed_str())
 }
 

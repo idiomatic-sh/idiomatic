@@ -44,8 +44,8 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     let literals = LiteralFactsService::new(
         NodeService,
-        crate::domain::model_names::service::ModelNamesService,
-        crate::domain::unresolved_names::service::UnresolvedNamesService,
+        crate::model_names(&crate::fixtures::contract::QuietKit),
+        crate::unresolved(&crate::fixtures::contract::QuietKit),
         crate::fixtures::contract::QuietKit,
     );
     with_file(source, &mut |file| {

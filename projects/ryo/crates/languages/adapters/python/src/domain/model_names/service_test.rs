@@ -1,7 +1,6 @@
 //! The `names` service's cases, on values alone.
 
 use super::interface::{FindName as _, InternNames as _, ModelNames as _};
-use super::service::ModelNamesService;
 use super::types::{NameCode, NameTable};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::NameText;
@@ -55,17 +54,21 @@ const MANY: [&str; 100] = [
 fn subject((names, asked): Input) -> Value {
     let mut table = NameTable::default();
     for name in names {
-        let _: NameCode = ModelNamesService.intern(&mut table, NameText::from(*name));
+        let _: NameCode = crate::model_names(&crate::fixtures::contract::QuietKit)
+            .intern(&mut table, NameText::from(*name));
     }
-    let code = ModelNamesService.find(&table, NameText::from(asked))?;
-    let text = ModelNamesService
+    let code = crate::model_names(&crate::fixtures::contract::QuietKit)
+        .find(&table, NameText::from(asked))?;
+    let text = crate::model_names(&crate::fixtures::contract::QuietKit)
         .text_of(&table, code)
         .filter(|text| <&str>::from(*text) == asked)
         .map(|_| asked)?;
     Some((
         code,
         text,
-        ModelNamesService.builtin_of(&table, code).is_some(),
+        crate::model_names(&crate::fixtures::contract::QuietKit)
+            .builtin_of(&table, code)
+            .is_some(),
     ))
 }
 

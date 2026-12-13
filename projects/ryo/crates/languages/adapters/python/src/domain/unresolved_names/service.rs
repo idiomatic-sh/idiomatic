@@ -1,9 +1,8 @@
-//! The `unresolved_names` service: free functions named by verb over the domain's types, with no IO and no ports. A name a row holds is made
-//! from the tokens of the file, in the file's names; what cannot be resolved statically is the unknown value of its reason.
+//! Encode unresolved Python names through the selected dictionary terms.
 
 use super::interface::UnresolvedNames;
 use super::types::Unresolved;
-use ryo_language::{Symbol, Terms as _, TermsService, UnknownReason, unknown_reason_from_le_bytes};
+use ryo_language::{Symbol, Terms, UnknownReason, unknown_reason_from_le_bytes};
 
 /// Numeric unknown-reason code for `reason` in the language's reserved 16..=31 range.
 const fn reason_code(reason: Unresolved) -> UnknownReason {
@@ -21,38 +20,37 @@ const fn reason_code(reason: Unresolved) -> UnknownReason {
 }
 
 /// The `unresolved_names` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct UnresolvedNamesService;
-
-impl UnresolvedNames for UnresolvedNamesService {
-    type Origins<I: ryo_language::Instruments> = super::types::OriginSymbols<Self, I>;
-    fn origins<I>(&self, instruments: I) -> Self::Origins<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OriginSymbols {
-            origins: *self,
-            instruments,
-        }
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct UnresolvedNamesService<T, I> {
+    /// Reserved terms in language dictionaries.
+    terms: T,
+    /// Provider's recorder.
+    instruments: I,
+}
+impl<T: Terms, I: ryo_language::Instruments> UnresolvedNamesService<T, I> {
+    /// Select the dictionary terms and the recording kit.
+    #[must_use = "returns the bound unknown symbol policy"]
+    pub(crate) const fn new(terms: T, instruments: I) -> Self {
+        Self { terms, instruments }
     }
-
+}
+impl<T: Terms, I: ryo_language::Instruments> UnresolvedNames for UnresolvedNamesService<T, I> {
     fn unknown(&self, reason: Unresolved) -> Symbol {
-        TermsService.unknown_symbol(reason_code(reason))
+        self.terms.unknown_symbol(reason_code(reason))
     }
 }
 
-impl<S: UnresolvedNames, I: ryo_language::Instruments> super::interface::UnresolvedOrigins
-    for super::types::OriginSymbols<S, I>
+impl<T: Terms, I: ryo_language::Instruments> super::interface::UnresolvedOrigins
+    for UnresolvedNamesService<T, I>
 {
     fn unknown_path(&self) -> Symbol {
-        let origins = &self.origins;
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(OriginSymbols.unknown_path)
             )),
-            || origins.unknown(Unresolved::QualifiedOrigin),
+            || self.unknown(Unresolved::QualifiedOrigin),
         )
     }
 }

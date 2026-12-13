@@ -1,8 +1,7 @@
 //! Combines manifest declarations into packages grouped by directory.
 
 use super::interface::Merging;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::Packages;
 
 use crate::domain::packages::types::{Declared, Naming, Package};
 
@@ -54,20 +53,25 @@ where
 
 /// The `merging` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct MergingService<I> {
+pub(crate) struct MergingService<I, P> {
+    /// Manifest directory policy.
+    packages: P,
     /// The provider's measuring kit.
     instruments: I,
 }
 
-impl<I> MergingService<I> {
+impl<I: ryo_language::Instruments, P: Packages> MergingService<I, P> {
     /// Binds the kit once when linking the provider.
     #[must_use = "returns the package merger"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(packages: P, instruments: I) -> Self {
+        Self {
+            packages,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> Merging for MergingService<I> {
+impl<I: ryo_language::Instruments, P: Packages> Merging for MergingService<I, P> {
     fn merged(&self, mut found: Vec<Package>) -> Vec<Package> {
         let mark = self
             .instruments
@@ -79,11 +83,11 @@ impl<I: ryo_language::Instruments> Merging for MergingService<I> {
         found.sort_by(|left, right| left.manifest.cmp(&right.manifest));
         let mut groups: Vec<Vec<Package>> = Vec::new();
         for package in found {
-            let directory = PackagesService.directory_of(&package.manifest).0.to_owned();
+            let directory = self.packages.directory_of(&package.manifest).0.to_owned();
             match groups.iter_mut().find(|group| {
-                group.first().is_some_and(|first| {
-                    PackagesService.directory_of(&first.manifest).0 == directory
-                })
+                group
+                    .first()
+                    .is_some_and(|first| self.packages.directory_of(&first.manifest).0 == directory)
             }) {
                 Some(group) => group.push(package),
                 None => groups.push(vec![package]),

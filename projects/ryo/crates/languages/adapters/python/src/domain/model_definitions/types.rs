@@ -115,17 +115,3 @@ pub(crate) struct DefinitionModel {
     /// Where the definitions of each (namespace, name) are in `sorted`.
     pub index: HashMap<NamespaceKey, DefinitionRange, BuildHasherDefault<KeyHasher>>,
 }
-
-/// The whole-file definitions pass selected at link time.
-#[derive(Clone, Debug)]
-pub(crate) struct DefinitionsBuilder<I, L, D, N> {
-    /// Lexical for the linked worker.
-    pub(crate) lexical: L,
-    /// Declarations for the linked worker.
-    pub(crate) declarations: D,
-    /// Names for the linked worker.
-    pub(crate) names: N,
-
-    /// Kit selected by the provider.
-    pub(crate) instruments: I,
-}

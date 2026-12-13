@@ -4,11 +4,11 @@ use super::interface::BuildModel as _;
 use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::model_lexical::types::{
     ImportOrigin, LexicalModel, NodeClass, ScopeForm, SyntaxForm, TypedTree,
 };
 use crate::domain::model_names::types::{NameCode, NameTable};
+use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::{ByteSpan, Count, Position};
@@ -32,6 +32,8 @@ enum Request {
     BrokenSchedule,
     /// Route declaration, definition, and resolution passes through test policies.
     SelectedLookups,
+    /// Substitute readers inside the lookup policies themselves.
+    NestedLookups,
 }
 /// What is built after the asks, and how many steps the schedule has.
 type Value = (Built, usize);
@@ -178,6 +180,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             0,
         )),
     },
+    Case {
+        name: CaseName("nonlocal_resolution_and_origin_proof_use_the_selected_readers"),
+        word: Word::Succeeds,
+        input: || Request::NestedLookups,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                resolution: PartState::Ready,
+                ..PENDING
+            },
+            0,
+        )),
+    },
 ];
 
 fn subject(input: Input) -> Value {
@@ -185,6 +200,7 @@ fn subject(input: Input) -> Value {
     use crate::domain::model_flow::types::FlowState;
     let parts = match input {
         Request::Standard(parts) => parts,
+        Request::NestedLookups => return nested_lookups(),
         Request::SelectedLookups => return with_lookups(),
         Request::EmptySchedule => return with_schedule(None, FlowState::Complete),
         Request::BrokenSchedule => {
@@ -194,15 +210,12 @@ fn subject(input: Input) -> Value {
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(
-        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(
-            crate::fixtures::contract::QuietKit,
-        )),
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
         "x = y\n",
         FileId::from(0),
         &mut |view| {
             for part in parts {
-                crate::model_builder(crate::fixtures::contract::QuietKit)
-                    .built(&mut model, &mut state, *part, view.tree);
+                crate::model_builder(QuietKit).built(&mut model, &mut state, *part, view.tree);
             }
         },
     );
@@ -295,8 +308,6 @@ fn with_schedule(
     action: Option<crate::domain::model::types::BindingAction>,
     expected: crate::domain::model_flow::types::FlowState,
 ) -> Value {
-    use crate::fixtures::contract::QuietKit;
-
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     let calls = std::cell::Cell::new(0);
@@ -376,54 +387,58 @@ impl crate::domain::model_resolution::interface::ResolveName for SelectedPositio
 }
 
 /// Track the exact reader selected by each pass, without changing the parser's data.
+#[derive(Clone, Copy)]
 struct LexicalProbe<'a>(&'a std::cell::Cell<usize>);
 
+impl crate::domain::model_lexical::interface::BuildLexical for LexicalProbe<'_> {
+    fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
+        self.0.set(self.0.get().saturating_add(1));
+        crate::lexical_reader(&QuietKit).build(model, names, tree);
+    }
+}
 impl ModelLexical for LexicalProbe<'_> {
-    type Builder<
-        I: Instruments,
-        L: ModelLexical,
-        N: crate::domain::model_names::interface::InternNames,
-    > = crate::domain::model_lexical::types::LexicalBuilder<I, L, N>;
     fn index_of(&self, at: Position) -> Count {
-        ModelLexicalService.index_of(at)
+        self.0.set(self.0.get().saturating_add(1));
+        crate::lexical_reader(&QuietKit).index_of(at)
     }
     fn id_of<'a>(&self, node: impl Into<AnyNodeRef<'a>>) -> Position {
-        ModelLexicalService.id_of(node)
+        crate::lexical_reader(&QuietKit).id_of(node)
     }
     fn parent_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
-        ModelLexicalService.parent_of(tree, at)
+        crate::lexical_reader(&QuietKit).parent_of(tree, at)
     }
     fn subtree_end_of(&self, tree: TypedTree<'_, '_>, at: Position) -> Position {
-        ModelLexicalService.subtree_end_of(tree, at)
+        crate::lexical_reader(&QuietKit).subtree_end_of(tree, at)
     }
     fn span_of(&self, tree: TypedTree<'_, '_>, at: Position) -> ByteSpan {
-        ModelLexicalService.span_of(tree, at)
+        crate::lexical_reader(&QuietKit).span_of(tree, at)
     }
     fn node_at<'a>(&self, tree: TypedTree<'_, 'a>, at: Position) -> Option<AnyNodeRef<'a>> {
         self.0.set(self.0.get().saturating_add(1));
-        ModelLexicalService.node_at(tree, at)
+        crate::lexical_reader(&QuietKit).node_at(tree, at)
     }
     fn entry<T>(&self, column: &[T], at: Position) -> T
     where
         T: Copy + Default,
     {
         self.0.set(self.0.get().saturating_add(1));
-        ModelLexicalService.entry(column, at)
+        crate::lexical_reader(&QuietKit).entry(column, at)
     }
     fn put<T>(&self, column: &mut [T], at: Position, value: T) {
-        ModelLexicalService.put(column, at, value);
+        crate::lexical_reader(&QuietKit).put(column, at, value);
     }
     fn scope_at(&self, model: &LexicalModel, at: Position) -> Position {
-        ModelLexicalService.scope_at(model, at)
+        self.0.set(self.0.get().saturating_add(1));
+        crate::lexical_reader(&QuietKit).scope_at(model, at)
     }
     fn name_of(&self, model: &LexicalModel, at: Position) -> NameCode {
-        ModelLexicalService.name_of(model, at)
+        crate::lexical_reader(&QuietKit).name_of(model, at)
     }
     fn scope_form(&self, class: NodeClass) -> Option<ScopeForm> {
-        ModelLexicalService.scope_form(class)
+        crate::lexical_reader(&QuietKit).scope_form(class)
     }
     fn syntax_form(&self, class: NodeClass) -> SyntaxForm {
-        ModelLexicalService.syntax_form(class)
+        crate::lexical_reader(&QuietKit).syntax_form(class)
     }
     fn opened(
         &self,
@@ -433,7 +448,7 @@ impl ModelLexical for LexicalProbe<'_> {
         name: NameCode,
         origin: Option<ImportOrigin>,
     ) {
-        ModelLexicalService.opened(model, tree, at, name, origin);
+        crate::lexical_reader(&QuietKit).opened(model, tree, at, name, origin);
     }
 }
 
@@ -448,9 +463,7 @@ impl crate::domain::model_names::interface::FindName for ImportHead {
 
 fn with_lookups() -> Value {
     use crate::domain::model_declarations::types::DeclarationsBuilder;
-    use crate::domain::model_definitions::types::DefinitionsBuilder;
     use crate::domain::model_resolution::types::ResolutionBuilder;
-    use crate::fixtures::contract::QuietKit;
 
     let declarations = std::cell::Cell::new(0);
     let definitions = std::cell::Cell::new(0);
@@ -464,12 +477,12 @@ fn with_lookups() -> Value {
                 declarations: SelectedPosition(Position::from(31)),
                 instruments: QuietKit,
             },
-            definitions: DefinitionsBuilder {
-                lexical: LexicalProbe(&definitions),
-                declarations: SelectedPosition(Position::from(32)),
-                names: ImportHead,
-                instruments: QuietKit,
-            },
+            definitions: crate::ModelDefinitionsService::new(
+                LexicalProbe(&definitions),
+                SelectedPosition(Position::from(32)),
+                ImportHead,
+                QuietKit,
+            ),
             resolution: ResolutionBuilder {
                 lexical: LexicalProbe(&resolution),
                 resolution: SelectedPosition(Position::from(33)),
@@ -514,6 +527,83 @@ fn with_lookups() -> Value {
             .all
             .iter()
             .any(|definition| definition.name == NameCode(47))
+    );
+    (state, model.schedule.steps.len())
+}
+
+/// Exercise lookup inside the nonlocal declaration, definition and resolution services.
+fn nested_lookups() -> Value {
+    use crate::domain::model_resolution::interface::ModelResolution as _;
+    use crate::domain::model_resolution::types::OriginProof;
+    let scopes = std::cell::Cell::new(0);
+    let index = std::cell::Cell::new(0);
+    let reads = std::cell::Cell::new(0);
+    let declarations = crate::ModelDeclarationsService::new(LexicalProbe(&scopes), QuietKit);
+    let definitions = crate::ModelDefinitionsService::new(
+        LexicalProbe(&index),
+        declarations,
+        crate::model_names(&QuietKit),
+        QuietKit,
+    );
+    let resolution = crate::ModelResolutionService::new(
+        LexicalProbe(&reads),
+        declarations,
+        definitions,
+        crate::model_names(&QuietKit),
+        QuietKit,
+    );
+    let passes = crate::model_passes(&QuietKit);
+    let custom = super::service::ModelViewService::new(
+        super::types::ModelPasses {
+            lexical: passes.lexical,
+            declarations: passes.declarations,
+            definitions: passes.definitions,
+            resolution: resolution.into_pass(),
+            schedule: passes.schedule,
+            flow: passes.flow,
+            names: passes.names,
+            routing: passes.routing,
+        },
+        QuietKit,
+    );
+    let mut model = SemanticModel::default();
+    let mut state = Built::default();
+    viewed(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        "def outer():\n    x = 1\n    def inner():\n        nonlocal x\n        del x\n        return x\n",
+        FileId::from(0),
+        &mut |view| {
+            custom.built(&mut model, &mut state, ModelPart::Resolution, view.tree);
+            assert!(scopes.get() > 0);
+            assert!(reads.get() > 0);
+            let at = Position::from(
+                u32::try_from(model.lexical.class.len().saturating_sub(1)).expect("last read"),
+            );
+            let found = resolution
+                .resolved_at(&model.resolution, at)
+                .expect("outer binding");
+            assert_eq!(
+                u32::from(
+                    crate::lexical_reader(&QuietKit)
+                        .span_of(view.tree, found)
+                        .start
+                ),
+                17
+            );
+            let name = crate::lexical_reader(&QuietKit).name_of(&model.lexical, at);
+            assert_eq!(
+                resolution.proof_of(
+                    &model.definitions,
+                    &model.lexical,
+                    &model.names,
+                    at,
+                    name,
+                    Some(found)
+                ),
+                OriginProof::Unproven
+            );
+            assert!(index.get() > 0);
+        },
     );
     (state, model.schedule.steps.len())
 }

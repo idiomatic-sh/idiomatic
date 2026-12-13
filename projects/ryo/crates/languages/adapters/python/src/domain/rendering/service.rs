@@ -65,7 +65,7 @@ pub(crate) struct RenderingService<I> {
     instruments: I,
 }
 
-impl<I> RenderingService<I> {
+impl<I: ryo_language::Instruments> RenderingService<I> {
     /// Bind the provider kit before the walk.
     #[must_use = "returns the expression renderer"]
     pub(crate) const fn new(instruments: I) -> Self {

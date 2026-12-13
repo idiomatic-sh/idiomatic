@@ -30,7 +30,7 @@ fn subject((): Input) -> &'static str {
     .map(|each| {
         <&str>::from(
             crate::composition::literal_expression_parsing(
-                crate::domain::model_names::service::ModelNamesService,
+                crate::model_names(&crate::fixtures::contract::QuietKit),
                 crate::fixtures::contract::QuietKit,
             )
             .outcome_name(each),

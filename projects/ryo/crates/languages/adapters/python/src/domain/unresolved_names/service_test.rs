@@ -1,7 +1,6 @@
 //! The `unresolved_names` service's cases: the reasons are declared in their order.
 
 use super::interface::UnresolvedNames as _;
-use super::service::UnresolvedNamesService;
 use super::types::Unresolved;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::language::constants::UNKNOWN_REASONS;
@@ -30,7 +29,7 @@ fn subject((): Input) -> Result<Value, Failure> {
     let numbered = Unresolved::iter()
         .zip(UNKNOWN_REASONS)
         .all(|(reason, each)| {
-            UnresolvedNamesService.unknown(reason)
+            crate::unresolved(&crate::fixtures::contract::QuietKit).unknown(reason)
                 == ryo_language::Terms::unknown_symbol(&ryo_language::TermsService, each.reason)
         });
     if !numbered
@@ -39,8 +38,9 @@ fn subject((): Input) -> Result<Value, Failure> {
         || declared.last() != Some(&"semantic-rendering-unsupported")
         || UNKNOWN_REASONS[reasons.len()].reason
             != ryo_language::unknown_reason_from_le_bytes((24_u8).to_le_bytes())
-        || UnresolvedNamesService.unknown(Unresolved::WildcardImport)
-            == UnresolvedNamesService.unknown(Unresolved::StarBase)
+        || crate::unresolved(&crate::fixtures::contract::QuietKit)
+            .unknown(Unresolved::WildcardImport)
+            == crate::unresolved(&crate::fixtures::contract::QuietKit).unknown(Unresolved::StarBase)
     {
         return Err(());
     }

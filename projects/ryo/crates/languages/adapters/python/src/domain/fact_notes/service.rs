@@ -42,7 +42,7 @@ pub(crate) struct FactNotesService<I> {
     instruments: I,
 }
 
-impl<I> FactNotesService<I> {
+impl<I: ryo_language::Instruments> FactNotesService<I> {
     /// Bind extraction to the provider's instruments.
     pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }

@@ -3,7 +3,6 @@
 use super::interface::LookupPath as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
 use crate::domain::{
     model_flow::types::FlowContext,
     model_lexical::constants::MODULE,
@@ -129,7 +128,7 @@ fn modelled_node(
     if at == MODULE {
         return "module".to_owned();
     }
-    let span = ModelLexicalService.span_of(read.tree, at);
+    let span = crate::lexical_reader(&crate::fixtures::contract::QuietKit).span_of(read.tree, at);
     let (start, end) = (
         usize::try_from(u32::from(span.start)).unwrap_or(0),
         usize::try_from(u32::from(span.end)).unwrap_or(0),
@@ -151,10 +150,10 @@ fn subject((source, line, text): Input) -> &'static str {
     let paths = crate::lookup_paths(
         crate::lexical_facts(
             crate::model_builder(kit),
-            crate::domain::model_names::service::ModelNamesService,
+            crate::model_names(&crate::fixtures::contract::QuietKit),
             kit,
         ),
-        crate::domain::model_names::service::ModelNamesService,
+        crate::model_names(&crate::fixtures::contract::QuietKit),
         kit,
     );
     let wanted = format!("{line}:{text}");

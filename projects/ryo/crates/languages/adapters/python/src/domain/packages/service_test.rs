@@ -1,11 +1,9 @@
 //! The `packages` service's cases: names and requirements.
 
 use super::interface::Packages as _;
-use super::service::PackagesService;
 use super::types::{PackageName, Specifier, Written};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::dependencies::interface::Dependencies as _;
-use crate::domain::dependencies::service::DependenciesService;
 
 /// What a row asks: which of the service's questions, and its text.
 type Input = (Question, &'static str);
@@ -116,22 +114,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject((question, first): Input) -> Value {
     let text = match question {
-        Question::Normalized => PackagesService
+        Question::Normalized => crate::composition::packages(&crate::fixtures::contract::QuietKit)
             .normalized(&PackageName(first.into()))
             .0
             .into_string(),
         Question::Parsed => {
-            let read = PackagesService.parsed(&Written(first.into()));
+            let read = crate::composition::packages(&crate::fixtures::contract::QuietKit)
+                .parsed(&Written(first.into()));
             format!("{} | {} | {}", read.written.0, read.name.0, read.marker.0)
         }
         Question::Pep440 => {
-            let specifier = PackagesService.specifier_of(&Written(first.into()));
-            let exact = DependenciesService.pep440_exactness(&specifier);
+            let specifier = crate::composition::packages(&crate::fixtures::contract::QuietKit)
+                .specifier_of(&Written(first.into()));
+            let exact = crate::composition::dependencies(&crate::fixtures::contract::QuietKit)
+                .pep440_exactness(&specifier);
             shown_version(&specifier, exact)
         }
         Question::Poetry => {
             let specifier = Specifier(first.into());
-            let exact = DependenciesService.poetry_exactness(&specifier);
+            let exact = crate::composition::dependencies(&crate::fixtures::contract::QuietKit)
+                .poetry_exactness(&specifier);
             shown_version(&specifier, exact)
         }
     };

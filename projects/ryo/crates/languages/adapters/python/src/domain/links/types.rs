@@ -3,7 +3,9 @@
 use ryo_language::{FileId, Offset};
 
 use crate::domain::fact_notes::types::ImportSpelling;
-use crate::domain::packages::types::PackageSet;
+use crate::domain::packages::types::{
+    Cause, FilePlacement, PackageSet, Wired, Wiring, WorkspaceMembership,
+};
 
 /// An import written in one file that names a module another file is, by the files' numbers.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,17 +28,23 @@ pub(crate) struct WrittenImport(pub Box<str>);
 
 /// An import that names a module of the repository no file is: a relative import, or an absolute one whose first part is a module or a
 /// package of the repository.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct UnlinkedImport {
     /// The file it is written in.
     pub file: FileId,
-    /// The import, as written.
-    pub written: WrittenImport,
+    /// Why the import could not be linked.
+    pub cause: Cause,
 }
 
 /// What linking the files of a repository came to, with the packages the manifests declared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Linked {
+    /// Dependency projection when requested.
+    pub wirings: Option<Wired<Wiring>>,
+    /// Workspace membership projection when requested.
+    pub holdings: Option<Wired<WorkspaceMembership>>,
+    /// File placement projection when requested.
+    pub placements: Option<Wired<FilePlacement>>,
     /// Host-scoped imported-root membership, independent of successful dependency linking.
     pub namespace_memberships: crate::domain::project_namespace::types::NamespaceMemberships,
     /// Requested metadata diagnostics, independent of dependency projection.
@@ -98,10 +106,3 @@ pub(crate) struct Dotted<'a>(pub &'a str);
 /// The place of a file among the files the run lists, in the order of their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PythonFileIndex(pub usize);
-
-/// Resolves all imports in one project with the provider's measuring kit.
-#[derive(Debug)]
-pub(crate) struct LinkResolver<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
-}

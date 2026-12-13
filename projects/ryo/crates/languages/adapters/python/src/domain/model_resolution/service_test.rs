@@ -1,10 +1,8 @@
 //! The `resolution` service's cases: the one definition the static rule gives the last name a parsed source reads.
 
 use super::interface::ModelResolution as _;
-use super::service::ModelResolutionService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_definitions::interface::ModelDefinitions as _;
-use crate::domain::model_definitions::service::ModelDefinitionsService;
 
 use crate::domain::model_lexical::types::{NameUse, NodeClass};
 use crate::domain::model_view::types::ModelPart;
@@ -63,12 +61,19 @@ fn subject(source: Input) -> Value {
             });
             answer = last
                 .and_then(|number| {
-                    ModelResolutionService.resolved_at(
+                    crate::resolution(
+                        crate::model_names(&crate::fixtures::contract::QuietKit),
+                        &crate::fixtures::contract::QuietKit,
+                    )
+                    .resolved_at(
                         &model.resolution,
                         Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
                     )
                 })
-                .and_then(|found| ModelDefinitionsService.definition_of(&model.definitions, found))
+                .and_then(|found| {
+                    crate::definitions(&crate::fixtures::contract::QuietKit)
+                        .definition_of(&model.definitions, found)
+                })
                 .map(|definition| u32::from(definition.named.start));
         },
     );

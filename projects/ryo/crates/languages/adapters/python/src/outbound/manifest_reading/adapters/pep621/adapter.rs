@@ -12,12 +12,21 @@ use crate::outbound::manifest_reading::types::ManifestRead;
 
 /// The `pep621` manifest reading adapter.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingPep621Adapter<I> {
+pub(crate) struct ManifestReadingPep621Adapter<I, P, D> {
+    /// Package path and requirement syntax.
+    pub(crate) packages: P,
+    /// Version and checkout policy.
+    pub(crate) dependencies: D,
     /// Kit chosen by the provider composition root.
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPep621Adapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    P: crate::domain::packages::interface::Packages + Send + Sync,
+    D: crate::domain::dependencies::interface::Dependencies + Send + Sync,
+> ManifestReadingPort for ManifestReadingPep621Adapter<I, P, D>
+{
     fn manifests(&self) -> &'static [ManifestName] {
         MANIFESTS
     }
@@ -42,7 +51,7 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingPep621
                 stringify!(::),
                 stringify!(ManifestReadingPep621Adapter.read)
             )),
-            || super::schemas::read(ryo_language::NameText::from(manifest.text.as_ref()), demand),
+            || self.read_text(ryo_language::NameText::from(manifest.text.as_ref()), demand),
         )
     }
 }

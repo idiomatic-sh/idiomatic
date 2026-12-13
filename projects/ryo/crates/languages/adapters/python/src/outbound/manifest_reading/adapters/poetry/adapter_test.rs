@@ -32,6 +32,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(path: Input) -> Value {
     ManifestReadingPoetryAdapter {
+        packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
         instruments: crate::fixtures::contract::QuietKit,
     }
     .claims(&FilePath::from(String::from(path)))
@@ -41,6 +43,8 @@ fn subject(path: Input) -> Value {
 fn succeeds() {
     check(
         |_| ManifestReadingPoetryAdapter {
+            packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+            dependencies: crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
             instruments: crate::fixtures::contract::QuietKit,
         },
         Sample {

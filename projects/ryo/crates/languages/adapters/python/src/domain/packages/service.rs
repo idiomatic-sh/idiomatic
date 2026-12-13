@@ -1,6 +1,4 @@
-//! The `packages` service: free functions named by verb that read the requirements of a package, find the packages a repository's
-//! manifests hold and need, and place each file in one, with no IO and no ports. A name is normalized as PEP 503 does it: lower case,
-//! each run of `-`, `_` and `.` one `-`. A requirement is a PEP 508 string, `name[extras] (>=1) ; marker`, read for its name and marker.
+//! Read package requirements and project file ownership and workspace membership.
 
 use super::constants::{
     CAUSE_SEPARATOR, DIRECT, FILE_SCHEME, GIT_SCHEME, JOINER, MARKER, NO_MARKER, PARTS, ROOT, UP,
@@ -13,12 +11,20 @@ use super::types::{
 };
 use super::types::{Package, PackageMembership};
 use crate::domain::patterns::constants::{HERE, SEPARATOR};
-use crate::domain::patterns::interface::{MatchWorkspaces as _, Patterns as _};
-use crate::domain::patterns::service::PatternsService;
+use crate::domain::patterns::interface::MatchWorkspaces;
 use crate::domain::patterns::types::Pattern;
 
 use crate::domain::patterns::types::{Directory, PatternPart};
 
+/// Directory shared by package lookup and workspace entry projections.
+fn manifest_directory(manifest: &ManifestPath) -> Directory<'_> {
+    Directory(
+        manifest
+            .0
+            .rsplit_once(SEPARATOR)
+            .map_or(ROOT, |(directory, _)| directory),
+    )
+}
 /// The directory above `directory`; the root above the root.
 fn above(directory: Directory<'_>) -> Directory<'_> {
     Directory(
@@ -29,20 +35,25 @@ fn above(directory: Directory<'_>) -> Directory<'_> {
     )
 }
 
-/// The `packages` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PackagesService;
-
-impl Packages for PackagesService {
-    type Reader<'i, I: ryo_language::Instruments + 'i> = super::types::PackageReader<'i, I>;
-
-    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::PackageReader { instruments }
+/// Project packages bound to the provider's policies and recorder.
+#[derive(Clone, Debug)]
+pub(crate) struct PackagesService<M, I> {
+    /// Workspace matching policy.
+    patterns: M,
+    /// Provider recording kit.
+    instruments: I,
+}
+impl<M: MatchWorkspaces, I: ryo_language::Instruments> PackagesService<M, I> {
+    /// Bind project policies once for all requested rows.
+    #[must_use = "returns the bound project service"]
+    pub(crate) const fn new(patterns: M, instruments: I) -> Self {
+        Self {
+            patterns,
+            instruments,
+        }
     }
-
+}
+impl<M: MatchWorkspaces, I: ryo_language::Instruments> Packages for PackagesService<M, I> {
     fn normalized(&self, name: &PackageName) -> Normalized {
         let mut text = String::with_capacity(name.0.len());
         let mut joined = false;
@@ -81,7 +92,7 @@ impl Packages for PackagesService {
             .next()
             .and_then(|head| head.split_once(DIRECT))
             .map_or(ryo_language::DependencyOrigin::Registry, |(_, url)| {
-                PackagesService.url_origin(PatternPart(url))
+                self.url_origin(PatternPart(url))
             })
     }
 
@@ -98,7 +109,7 @@ impl Packages for PackagesService {
             .unwrap_or(head.len());
         let written = PackageName(head.get(..end).unwrap_or(head).into());
         Parsed {
-            name: PackagesService.normalized(&written),
+            name: self.normalized(&written),
             written,
             marker: Marker(marker.into()),
         }
@@ -128,12 +139,7 @@ impl Packages for PackagesService {
     }
 
     fn directory_of<'a>(&self, manifest: &'a ManifestPath) -> Directory<'a> {
-        Directory(
-            manifest
-                .0
-                .rsplit_once(SEPARATOR)
-                .map_or(ROOT, |(directory, _)| directory),
-        )
+        manifest_directory(manifest)
     }
 
     fn locating(&self, directory: Directory<'_>, relative: PatternPart<'_>) -> Reference {
@@ -178,19 +184,6 @@ impl Packages for PackagesService {
         }
     }
 
-    fn named(
-        &self,
-        symbols: &mut ryo_language::Symbols,
-        text: ryo_language::NameText<'_>,
-    ) -> ryo_language::Symbol {
-        ryo_language::SymbolTable::intern_derived(
-            &ryo_language::SymbolTableService,
-            symbols,
-            ryo_language::ByteSlice::from(&[][..]),
-            text,
-        )
-    }
-
     fn causes_of(&self, packages: &PackageSet) -> Vec<Cause> {
         packages
             .refused
@@ -208,8 +201,8 @@ impl Packages for PackagesService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ReadPackages
-    for super::types::PackageReader<'_, I>
+impl<M: MatchWorkspaces, I: ryo_language::Instruments> super::interface::ReadPackages
+    for PackagesService<M, I>
 {
     fn holdings_in(
         &self,
@@ -223,20 +216,20 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages
                 stringify!(::),
                 stringify!(PackageReader.holdings_in)
             )));
-        let rows = PatternsService
-            .matcher(self.instruments)
+        let rows = self
+            .patterns
             .members_of(&packages.packages)
             .into_iter()
             .filter_map(|membership| {
                 Some(WorkspaceMembership {
-                    workspace: PackagesService.file_of(files, &membership.workspace)?,
-                    package: PackagesService.file_of(files, &membership.package)?,
+                    workspace: self.file_of(files, &membership.workspace)?,
+                    package: self.file_of(files, &membership.package)?,
                 })
             })
             .collect();
         let result = Wired {
             rows,
-            refused: PackagesService.causes_of(packages),
+            refused: self.causes_of(packages),
         };
         self.instruments.leave(mark, &[]);
         result
@@ -257,21 +250,22 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages
         let mut rows = Vec::new();
         for (place, file) in files.iter().enumerate() {
             let path = ManifestPath(file.as_ref().into());
-            let mut directory = PackagesService.directory_of(&path);
-            let owner =
-                loop {
-                    if let Some(package) = packages.packages.iter().find(|package| {
-                        PackagesService.directory_of(&package.manifest) == directory
-                    }) {
-                        break Some(package);
-                    }
-                    if directory.0.is_empty() {
-                        break None;
-                    }
-                    directory = above(directory);
-                };
+            let mut directory = self.directory_of(&path);
+            let owner = loop {
+                if let Some(package) = packages
+                    .packages
+                    .iter()
+                    .find(|package| self.directory_of(&package.manifest) == directory)
+                {
+                    break Some(package);
+                }
+                if directory.0.is_empty() {
+                    break None;
+                }
+                directory = above(directory);
+            };
             if let Some(package) = owner
-                && let Some(manifest) = PackagesService.file_of(files, &package.manifest)
+                && let Some(manifest) = self.file_of(files, &package.manifest)
             {
                 rows.push(FilePlacement {
                     path: ryo_language::FileId::from(u32::try_from(place).unwrap_or(u32::MAX)),
@@ -281,7 +275,7 @@ impl<I: ryo_language::Instruments> super::interface::ReadPackages
         }
         let result = Wired {
             rows,
-            refused: PackagesService.causes_of(packages),
+            refused: self.causes_of(packages),
         };
         self.instruments.leave(mark, &[]);
         result
@@ -296,7 +290,7 @@ impl crate::domain::patterns::interface::WorkspaceEntry for Package {
         &self.manifest
     }
     fn directory(&self) -> Directory<'_> {
-        PackagesService.directory_of(&self.manifest)
+        manifest_directory(&self.manifest)
     }
     fn members(&self) -> &[Pattern] {
         &self.declared.members

@@ -120,14 +120,23 @@ fn annotation_of(parent: AnyNodeRef<'_>, child: AnyNodeRef<'_>) -> AnnotationMar
 }
 
 /// The `model_lexical` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelLexicalService;
-
-impl ModelLexicalService {
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModelLexicalService<I, N> {
+    /// Selected file interner.
+    names: N,
+    /// Recorder shared with the other model passes.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments, N: InternNames> ModelLexicalService<I, N> {
+    /// Bind lexical indexing to the provider's interner and recorder.
+    #[must_use = "returns the lexical pass"]
+    pub(crate) const fn new(names: N, instruments: I) -> Self {
+        Self { names, instruments }
+    }
     /// The scope a child of the scope node `parent` is evaluated in: the scope itself for what runs inside it (a definition's body
     /// and type parameters, a lambda's expressions), the scope around it for the rest.
     fn evaluated(
-        self,
+        &self,
         model: &LexicalModel,
         parent: Position,
         parent_class: NodeClass,
@@ -152,7 +161,7 @@ impl ModelLexicalService {
     /// comprehension. Read as `child` opens: the owner's children before `clause` are closed, so their subtree ends are final,
     /// and `clause` is itself a comprehension, so the search ends there at the latest.
     fn first_iterable(
-        self,
+        &self,
         model: &LexicalModel,
         nodes: &[AnyNodeRef<'_>],
         parents: &[Position],
@@ -186,7 +195,7 @@ impl ModelLexicalService {
     }
     /// Reads the node `at` into the model: its name, what it does with it, the annotations it holds, and whether it may define a name.
     fn read(
-        self,
+        &self,
         model: &mut LexicalModel,
         nodes: &[AnyNodeRef<'_>],
         at: Position,
@@ -253,10 +262,7 @@ impl ModelLexicalService {
         }
     }
 }
-impl ModelLexical for ModelLexicalService {
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> =
-        super::types::LexicalBuilder<I, L, N>;
-
+impl<I: ryo_language::Instruments, N: InternNames> ModelLexical for ModelLexicalService<I, N> {
     fn index_of(&self, at: Position) -> Count {
         Count::from(usize::try_from(u32::from(at)).unwrap_or(usize::MAX))
     }
@@ -453,8 +459,8 @@ impl ModelLexical for ModelLexicalService {
     }
 }
 
-impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::interface::BuildLexical
-    for super::types::LexicalBuilder<I, L, N>
+impl<I: ryo_language::Instruments, N: InternNames> super::interface::BuildLexical
+    for ModelLexicalService<I, N>
 {
     fn build(&self, model: &mut LexicalModel, names: &mut NameTable, tree: TypedTree<'_, '_>) {
         let mark = self
@@ -481,19 +487,18 @@ impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::inter
             let origin = if let AnyNodeRef::Alias(alias) = node {
                 let written = alias.name.as_str();
                 let head = written.split(DOT).next().unwrap_or_default();
-                let parent = self.lexical.parent_of(tree, at);
-                let (level, module) = if let Some(AnyNodeRef::StmtImportFrom(from)) =
-                    self.lexical.node_at(tree, parent)
-                {
-                    (
-                        Some(ImportLevel(from.level)),
-                        from.module.as_ref().map_or(NO_NAME, |module| {
-                            self.names.intern(names, NameText::from(module.as_str()))
-                        }),
-                    )
-                } else {
-                    (None, NO_NAME)
-                };
+                let parent = self.parent_of(tree, at);
+                let (level, module) =
+                    if let Some(AnyNodeRef::StmtImportFrom(from)) = self.node_at(tree, parent) {
+                        (
+                            Some(ImportLevel(from.level)),
+                            from.module.as_ref().map_or(NO_NAME, |module| {
+                                self.names.intern(names, NameText::from(module.as_str()))
+                            }),
+                        )
+                    } else {
+                        (None, NO_NAME)
+                    };
                 Some(ImportOrigin {
                     at,
                     level,
@@ -509,7 +514,7 @@ impl<I: ryo_language::Instruments, L: ModelLexical, N: InternNames> super::inter
             } else {
                 None
             };
-            self.lexical.opened(model, tree, at, name, origin);
+            self.opened(model, tree, at, name, origin);
         }
         self.instruments.leave(mark, &[]);
     }

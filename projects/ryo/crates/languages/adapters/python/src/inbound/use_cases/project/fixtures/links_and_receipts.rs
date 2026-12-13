@@ -408,3 +408,73 @@ pub(in super::super) fn project_entries_prunes_absent_parent_children() -> Strin
         });
     format!("{project_absent_children}|{project_present_sub}|{file_absent_children}|{sub_present}")
 }
+
+/// Force the two manifests into one workspace even without a membership glob.
+#[derive(Clone)]
+struct Pair;
+impl crate::domain::patterns::interface::MatchWorkspaces for Pair {
+    fn members_of<P>(&self, packages: &[P]) -> Vec<P::Membership>
+    where
+        P: crate::domain::patterns::interface::WorkspaceEntry,
+    {
+        let [member, root] = packages else {
+            panic!("expected one member and one workspace root")
+        };
+        vec![root.membership(member)]
+    }
+}
+
+/// Both the row and the applied override must come from the selected workspace policy.
+pub(in super::super) fn selected_workspace() -> String {
+    use crate::fixtures::contract::QuietKit;
+    let project = crate::composition::project_with(
+        Pair,
+        crate::composition::project_readers(&QuietKit),
+        crate::composition::filesystem(QuietKit),
+        crate::outbound::notes::factory::postcard(QuietKit),
+        QuietKit,
+    );
+    let manifests = [
+        (
+            "app/pyproject.toml",
+            "[project]\nname='app'\ndependencies=['requests']\n",
+        ),
+        (
+            "pyproject.toml",
+            "[project]\nname='root'\n[tool.uv]\noverride-dependencies=['requests==2']\n",
+        ),
+    ]
+    .map(|(path, text)| ManifestFile {
+        path: FilePath::from(path.to_owned()),
+        text: ManifestText::from(text.to_owned()),
+    });
+    let files = manifests.each_ref().map(|file| file.path.clone());
+    let request = ProjectRequest {
+        search_scope: &ProjectSearchScope::default(),
+        given_inventory: &GivenProjectInventory::default(),
+        observed_entries: &ObservedEntries::default(),
+        repository: Repository::Given,
+        root: &RootPath::from(String::new()),
+        files: &files,
+        manifests: &manifests,
+        notes: &[],
+        wanted: &[Relation::WorkspaceMember, Relation::PackageDependency],
+    };
+    let derived = project
+        .resolve(&request)
+        .expect("read paired manifests")
+        .derived;
+    let workspace = derived.holdings.expect("workspace requested");
+    let dependencies = derived.wirings.expect("dependencies requested");
+    let ([holding], [dependency]) = (workspace.rows.as_slice(), dependencies.rows.as_slice())
+    else {
+        panic!("expected one workspace member and one dependency")
+    };
+    assert!(derived.placements.is_none());
+    format!(
+        "{}|{}|{}",
+        u32::from(holding.workspace),
+        u32::from(holding.package),
+        dependency.dependency.replacement.0
+    )
+}

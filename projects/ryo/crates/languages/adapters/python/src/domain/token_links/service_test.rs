@@ -4,6 +4,7 @@ use super::interface::TokenLinks as _;
 use super::types::LinkKind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::layout_facts::interface::LayoutFacts as _;
+use crate::fixtures::contract::QuietKit;
 
 /// Every kind, in order.
 type Input = ();
@@ -25,12 +26,9 @@ fn subject((): Input) -> &'static str {
         .into_iter()
         .map(|kind| {
             <&str>::from(
-                crate::composition::layout_facts(
-                    crate::domain::model_names::service::ModelNamesService,
-                    crate::fixtures::contract::QuietKit,
-                )
-                .links()
-                .link_kind(kind),
+                crate::composition::layout_facts(crate::model_names(&QuietKit), QuietKit)
+                    .links()
+                    .link_kind(kind),
             )
         })
         .collect();
@@ -45,14 +43,10 @@ fn succeeds() {
 
 /// The first native token of f(x) spans only the function name.
 fn projected_link() {
-    use crate::fixtures::contract::QuietKit;
     use ryo_language::{
         Cells as _, Dictionaries as _, Intern as _, Offset, Position, TreeRead as _,
     };
-    let layout = crate::composition::layout_facts(
-        crate::domain::model_names::service::ModelNamesService,
-        QuietKit,
-    );
+    let layout = crate::composition::layout_facts(crate::model_names(&QuietKit), QuietKit);
     crate::fixtures::syntax_files::with_file("f(x)\n", &mut |file| {
         let first = u32::try_from(usize::from(file.table.node_count())).expect("small fixture");
         let source = Position::from(first);

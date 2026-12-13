@@ -17,13 +17,6 @@ pub(crate) struct Builtin {
     pub since: Version,
 }
 
-/// Writes one batch with the worker's instruments.
-#[derive(Clone, Debug)]
-pub(crate) struct BuiltinWriter<S, N, I> {
-    /// Source selected by the provider.
-    pub(crate) qualification: S,
-    /// Intern each name using the linked lexical policy.
-    pub(crate) names: N,
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: I,
-}
+/// The sorted Python builtin inventory shared by interning and vocabulary projection.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BuiltinInventory;

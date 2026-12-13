@@ -1,6 +1,6 @@
 //! The `uv` tables' cases: a workspace gives its members and its exclusions, a source its directory.
 
-use super::declared;
+use super::super::adapter::ManifestReadingUvAdapter;
 use crate::cases::{Case, CaseName, Expect, Selection, Word, run};
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
 use crate::outbound::manifest_reading::fixtures::shown::{Files, declared_with};
@@ -135,8 +135,17 @@ fn names_the_uv_shape(failure: &Failure) -> Selection {
 }
 
 fn subject(files: Input) -> Result<Value, Failure> {
-    declared_with(|path, text, _| declared(path, text), files)
-        .map(|line| &*Box::leak(line.into_boxed_str()))
+    declared_with(
+        |path, text, _| {
+            ManifestReadingUvAdapter {
+                packages: crate::composition::packages(&crate::fixtures::contract::QuietKit),
+                instruments: crate::fixtures::contract::QuietKit,
+            }
+            .declared(path, text)
+        },
+        files,
+    )
+    .map(|line| &*Box::leak(line.into_boxed_str()))
 }
 
 #[test]

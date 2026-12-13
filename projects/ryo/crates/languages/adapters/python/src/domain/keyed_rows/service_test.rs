@@ -3,7 +3,6 @@
 use super::interface::ReadKeys as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_names::interface::{FindName, InternNames, ModelNames};
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_names::types::{FactWords, FixedWords, NameCode, NameTable, NameWords};
 use crate::domain::model_view::types::ModelPart;
 use crate::domain::qualification::types::Version;
@@ -53,35 +52,32 @@ struct ObservedNames {
 impl FindName for ObservedNames {
     fn find(&self, table: &NameTable, text: NameText<'_>) -> Option<NameCode> {
         let _before = self.finds.fetch_add(1, Ordering::Relaxed);
-        ModelNamesService.find(table, text)
+        crate::model_names(&QuietKit).find(table, text)
     }
 }
 
 impl InternNames for ObservedNames {
     fn intern(&self, table: &mut NameTable, text: NameText<'_>) -> NameCode {
-        ModelNamesService.intern(table, text)
+        crate::model_names(&QuietKit).intern(table, text)
     }
 }
 
 impl ModelNames for ObservedNames {
-    type Batch<I: Instruments> = <ModelNamesService as ModelNames>::Batch<I>;
-    fn batch<I>(&self, instruments: I) -> Self::Batch<I>
-    where
-        I: Instruments,
-    {
-        ModelNamesService.batch(instruments)
+    type Batch = <crate::Names<QuietKit> as ModelNames>::Batch;
+    fn batch(&self) -> Self::Batch {
+        crate::model_names(&QuietKit).batch()
     }
 
     fn text_of<'a>(&self, table: &'a NameTable, code: NameCode) -> Option<NameText<'a>> {
-        ModelNamesService.text_of(table, code)
+        crate::model_names(&QuietKit).text_of(table, code)
     }
 
     fn builtin_of(&self, table: &NameTable, code: NameCode) -> Option<Version> {
-        ModelNamesService.builtin_of(table, code)
+        crate::model_names(&QuietKit).builtin_of(table, code)
     }
 
     fn word(&self, words: &mut Dictionary<impl Instruments>, text: NameText<'_>) -> Symbol {
-        ModelNamesService.word(words, text)
+        crate::model_names(&QuietKit).word(words, text)
     }
 
     fn name_word(
@@ -92,7 +88,7 @@ impl ModelNames for ObservedNames {
         code: NameCode,
     ) -> Symbol {
         let _before = self.writes.fetch_add(1, Ordering::Relaxed);
-        ModelNamesService.name_word(names, words, known, code)
+        crate::model_names(&QuietKit).name_word(names, words, known, code)
     }
 
     fn fixed_word(
@@ -108,11 +104,11 @@ impl ModelNames for ObservedNames {
         if <&str>::from(text) == "abs" {
             let _before = self.abs.fetch_add(1, Ordering::Relaxed);
         }
-        ModelNamesService.fixed_word(words, known, text)
+        crate::model_names(&QuietKit).fixed_word(words, known, text)
     }
 
     fn clear_words(&self, known: &mut FactWords) {
-        ModelNamesService.clear_words(known);
+        crate::model_names(&QuietKit).clear_words(known);
     }
 }
 
@@ -243,8 +239,12 @@ fn subject(source: Input) -> usize {
         let mut sink = KeyedSink::<ScopeRow>(Vec::new());
         crate::semantic_rows(
             crate::model_builder(QuietKit),
-            crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
-            ModelNamesService,
+            crate::lexical_facts(
+                crate::model_builder(QuietKit),
+                crate::model_names(&QuietKit),
+                QuietKit,
+            ),
+            crate::model_names(&QuietKit),
             ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
             QuietKit,
         )
@@ -277,8 +277,12 @@ fn succeeds() {
             let invalid = key(words.intern(TextBytes::from(b"x\xff".as_slice())));
             let reader = crate::semantic_rows(
                 crate::model_builder(QuietKit),
-                crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
-                ModelNamesService,
+                crate::lexical_facts(
+                    crate::model_builder(QuietKit),
+                    crate::model_names(&QuietKit),
+                    QuietKit,
+                ),
+                crate::model_names(&QuietKit),
                 ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
                 QuietKit,
             );
@@ -318,7 +322,7 @@ fn check_selected_diagnostics() {
     let walk = crate::build_walk(
         crate::settings::parser_settings::value::PythonParserSettings::default(),
         QuietKit,
-        ModelNamesService,
+        crate::model_names(&QuietKit),
         ObservedDiagnostics {
             calls: Arc::clone(&calls),
             inner: ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
@@ -355,7 +359,7 @@ fn check_selected_projection_names() {
     let language = ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
-        project: crate::build_project(QuietKit),
+        project: crate::composition::build_project(QuietKit),
         manifests: crate::inbound::use_cases::project::use_case::PythonManifests,
         dictionaries: ryo_language::DictionaryFactory::new(QuietKit),
         instruments: QuietKit,

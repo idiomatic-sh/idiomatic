@@ -8,11 +8,9 @@ use ryo_language::{Dictionary, NameText, Symbol};
 /// The `model_names` concept interface.
 pub(crate) trait ModelNames: InternNames + FindName {
     /// Ordered word batches tied to the requesting worker.
-    type Batch<I: ryo_language::Instruments>: BatchNames + Clone + Send + Sync;
-    /// Bind the worker kit for all batches of fixed names.
-    fn batch<I>(&self, instruments: I) -> Self::Batch<I>
-    where
-        I: ryo_language::Instruments;
+    type Batch: BatchNames + Clone + Send + Sync;
+    /// Use this worker's recorder for the entire vocabulary.
+    fn batch(&self) -> Self::Batch;
 
     /// The text of the name `code`; none for the code of no name and for the unknown names of a wildcard import.
     #[must_use = "returns a value that should be used by the caller"]

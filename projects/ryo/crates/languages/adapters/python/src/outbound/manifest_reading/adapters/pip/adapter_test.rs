@@ -49,14 +49,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    ManifestReadingPipAdapter::new(crate::fixtures::contract::QuietKit, Vec::new())
-        .claims(&FilePath::from(String::from(path)))
+    ManifestReadingPipAdapter::new(
+        crate::composition::packages(&crate::fixtures::contract::QuietKit),
+        crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+        Vec::new(),
+    )
+    .claims(&FilePath::from(String::from(path)))
 }
 
 #[test]
 fn succeeds() {
     check(
-        |available| ManifestReadingPipAdapter::new(crate::fixtures::contract::QuietKit, available),
+        |available| {
+            ManifestReadingPipAdapter::new(
+                crate::composition::packages(&crate::fixtures::contract::QuietKit),
+                crate::composition::dependencies(&crate::fixtures::contract::QuietKit),
+                crate::fixtures::contract::QuietKit,
+                available,
+            )
+        },
         Sample {
             path: "requirements.txt",
             readable: "requests>=2\n",

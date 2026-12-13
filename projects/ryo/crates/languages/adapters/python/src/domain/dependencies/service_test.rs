@@ -1,11 +1,9 @@
 //! The `dependencies` service's cases: a requirement is found by name, by the directory it names, or by the directory its manifest sends
 //! the name to, and a requirement that names no package of the repository has no target; each says where its package comes from.
 
-use super::interface::{Dependencies as _, ReadDependencies as _};
-use super::service::DependenciesService;
+use super::interface::ReadDependencies as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{
     Checkout, Declared, Interpreter, ManifestPath, Marker, Naming, Package, PackageLocation,
     PackageName, PackageSet, Redirect, Reference, Requirement, Revision, Written,
@@ -179,7 +177,8 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
             Reference::Located(PackageLocation(each.into()))
         }),
         origin: directory.map_or(DependencyOrigin::Registry, |_| DependencyOrigin::Path),
-        specifier: PackagesService.specifier_of(&Written(text.into())),
+        specifier: crate::composition::packages(&crate::fixtures::contract::QuietKit)
+            .specifier_of(&Written(text.into())),
         exact: ryo_language::Flag::Lowered,
         checkout: Checkout::default(),
         interpreter: Interpreter::default(),
@@ -218,33 +217,33 @@ fn subject((text, directory, redirects, overrides, holding): Input) -> Value {
         .collect(),
         refused: Vec::new(),
     };
-    let targets: Vec<String> = DependenciesService
-        .reader(&crate::fixtures::contract::QuietKit)
-        .dependencies_of(&packages)
-        .into_iter()
-        .map(|each| {
-            let target = each.target.as_ref().map_or("", |target| &*target.0);
-            // A tag and a replacement are shown only where there is one.
-            let tag = if each.checkout.tag.0.is_empty() {
-                String::new()
-            } else {
-                format!(" tag={}", each.checkout.tag.0)
-            };
-            let replacement = if each.replacement.0.is_empty() {
-                String::new()
-            } else {
-                format!(" replaced by {}", each.replacement.0)
-            };
-            if each.condition.0.is_empty() {
-                format!("{target}:{:?}{tag}{replacement}", each.origin)
-            } else {
-                format!(
-                    "{target}:{:?} ; {}{tag}{replacement}",
-                    each.origin, each.condition.0
-                )
-            }
-        })
-        .collect();
+    let targets: Vec<String> =
+        crate::composition::dependencies(&crate::fixtures::contract::QuietKit)
+            .dependencies_of(&packages)
+            .into_iter()
+            .map(|each| {
+                let target = each.target.as_ref().map_or("", |target| &*target.0);
+                // A tag and a replacement are shown only where there is one.
+                let tag = if each.checkout.tag.0.is_empty() {
+                    String::new()
+                } else {
+                    format!(" tag={}", each.checkout.tag.0)
+                };
+                let replacement = if each.replacement.0.is_empty() {
+                    String::new()
+                } else {
+                    format!(" replaced by {}", each.replacement.0)
+                };
+                if each.condition.0.is_empty() {
+                    format!("{target}:{:?}{tag}{replacement}", each.origin)
+                } else {
+                    format!(
+                        "{target}:{:?} ; {}{tag}{replacement}",
+                        each.origin, each.condition.0
+                    )
+                }
+            })
+            .collect();
     Box::leak(targets.join(",").into_boxed_str())
 }
 

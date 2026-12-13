@@ -7,15 +7,7 @@ use crate::domain::packages::types::{
 use crate::domain::patterns::types::PatternPart;
 
 /// The `dependencies` concept interface.
-pub(crate) trait Dependencies {
-    /// Repository reader bound to the project worker.
-    type Reader<'i, I: ryo_language::Instruments + 'i>: ReadDependencies;
-
-    /// Borrow the worker's instruments for a manifest relation.
-    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait Dependencies: ReadDependencies {
     /// The revision a git URL names after the `@` that ends its path (`git+https://host/repo.git@v1.0#egg=repo` names `v1.0`); empty for
     /// a URL of another scheme or one that names none. The `@` of a user before the host is not it.
     #[must_use = "returns a value that should be used by the caller"]

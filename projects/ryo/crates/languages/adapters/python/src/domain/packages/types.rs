@@ -238,6 +238,8 @@ pub(crate) struct PackageTarget<'a> {
 /// A requirement between two manifests the run lists, as the relation `package_dependency` writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wiring {
+    /// Dictionary symbol for an unnamed package or binding.
+    pub unnamed: ryo_language::Symbol,
     /// The file of the manifest of the package that needs.
     pub source: ryo_language::FileId,
     /// The file of the manifest of the package needed.
@@ -335,11 +337,4 @@ pub(crate) struct ManifestValidations {
     pub files: Vec<FileValidation>,
     /// Missing validators or unrepresentable file identities cannot imply known absence.
     pub incomplete: Vec<Reason>,
-}
-
-/// Read a repository relation with the worker selected by the project.
-#[derive(Debug)]
-pub(crate) struct PackageReader<'i, I> {
-    /// The project worker's instruments.
-    pub(crate) instruments: &'i I,
 }

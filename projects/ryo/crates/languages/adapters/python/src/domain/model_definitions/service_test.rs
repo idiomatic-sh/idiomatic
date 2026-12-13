@@ -1,12 +1,10 @@
 //! The `definitions` service's cases: the definitions a parsed source makes of a name in its module, in source order.
 
 use super::interface::ModelDefinitions as _;
-use super::service::ModelDefinitionsService;
 use super::types::DefinitionWord;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_names::interface::FindName as _;
-use crate::domain::model_names::service::ModelNamesService;
 
 use crate::domain::model_view::types::ModelPart;
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
@@ -67,11 +65,13 @@ fn subject((source, name): Input) -> Value {
         FileId::from(0),
         &mut |view| {
             let model = view.semantics(ModelPart::Lexical).model;
-            let Some(code) = ModelNamesService.find(&model.names, NameText::from(name)) else {
+            let Some(code) = crate::model_names(&crate::fixtures::contract::QuietKit)
+                .find(&model.names, NameText::from(name))
+            else {
                 return;
             };
-            for definition in
-                ModelDefinitionsService.definitions_of(&model.definitions, MODULE, code)
+            for definition in crate::definitions(&crate::fixtures::contract::QuietKit)
+                .definitions_of(&model.definitions, MODULE, code)
             {
                 words.extend(
                     model

@@ -1,5 +1,4 @@
-//! The `patterns` service: free functions named by verb over the packages' patterns and directories, with no IO and no ports. A pattern
-//! is a glob of path parts: `*` and `?` inside one part, `**` for any number of parts.
+//! Match workspace package directories against include and exclude globs.
 
 use super::interface::{Patterns, WorkspaceEntry};
 
@@ -66,19 +65,20 @@ fn text_matches(pattern: PatternPart<'_>, text: PatternPart<'_>) -> Matching {
     }
 }
 
-/// The `patterns` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PatternsService;
-
-impl Patterns for PatternsService {
-    type Matcher<'i, I: ryo_language::Instruments + 'i> = super::types::WorkspaceMatcher<'i, I>;
-    fn matcher<'i, I>(&self, instruments: &'i I) -> Self::Matcher<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::WorkspaceMatcher { instruments }
+/// Project patterns bound to the provider's policies and recorder.
+#[derive(Clone, Debug)]
+pub(crate) struct PatternsService<I> {
+    /// Provider recording kit.
+    instruments: I,
+}
+impl<I: ryo_language::Instruments> PatternsService<I> {
+    /// Bind project policies once for all requested rows.
+    #[must_use = "returns the bound project service"]
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
-
+}
+impl<I: ryo_language::Instruments> Patterns for PatternsService<I> {
     fn matches_directory(&self, pattern: &Pattern, directory: Directory<'_>) -> Matching {
         let wanted: Vec<PatternPart<'_>> = pattern
             .0
@@ -107,9 +107,7 @@ fn within<'a>(base: Directory<'_>, directory: Directory<'a>) -> Option<Directory
         .and_then(|rest| rest.strip_prefix(SEPARATOR))
         .map(Directory)
 }
-impl<I: ryo_language::Instruments> super::interface::MatchWorkspaces
-    for super::types::WorkspaceMatcher<'_, I>
-{
+impl<I: ryo_language::Instruments> super::interface::MatchWorkspaces for PatternsService<I> {
     fn members_of<P>(&self, packages: &[P]) -> Vec<P::Membership>
     where
         P: WorkspaceEntry,
@@ -135,9 +133,9 @@ impl<I: ryo_language::Instruments> super::interface::MatchWorkspaces
                     continue;
                 };
                 let named_by = |patterns: &[Pattern]| {
-                    patterns.iter().any(|pattern| {
-                        PatternsService.matches_directory(pattern, inside) == Matching::Matches
-                    })
+                    patterns
+                        .iter()
+                        .any(|pattern| self.matches_directory(pattern, inside) == Matching::Matches)
                 };
                 if named_by(workspace.members()) && !named_by(workspace.excludes()) {
                     found.push(workspace.membership(member));

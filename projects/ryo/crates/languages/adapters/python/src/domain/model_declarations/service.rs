@@ -4,7 +4,6 @@
 use super::interface::{BindingScopes, ModelDeclarations};
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::interface::ModelLexical;
-use crate::domain::model_lexical::service::ModelLexicalService;
 
 use crate::domain::model_lexical::types::{
     LexicalModel, NameHazard, NamespaceKey, NodeClass, ScopeForm, ScopeRedirect, TypedTree,
@@ -12,41 +11,63 @@ use crate::domain::model_lexical::types::{
 use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
-/// The `model_declarations` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelDeclarationsService;
+/// Lookup policies shared by the declarations pass and its readers.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModelDeclarationsService<L, I> {
+    /// Provider-selected lexical for this pass.
+    lexical: L,
+    /// Provider-selected instruments for this pass.
+    instruments: I,
+}
+impl<L: ModelLexical + Clone, I: ryo_language::Instruments> ModelDeclarationsService<L, I> {
+    /// Bind the lookup policies and worker kit at the provider root.
+    #[must_use = "returns the selected model service"]
+    pub(crate) const fn new(lexical: L, instruments: I) -> Self {
+        Self {
+            lexical,
+            instruments,
+        }
+    }
+}
 
-impl ModelDeclarations for ModelDeclarationsService {
-    type Builder<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes> =
-        super::types::DeclarationsBuilder<I, L, C>;
-
+impl<L: ModelLexical + Clone, I: ryo_language::Instruments> ModelDeclarations
+    for ModelDeclarationsService<L, I>
+{
+    type Builder = super::types::DeclarationsBuilder<I, L, Self>;
+    fn into_pass(self) -> Self::Builder {
+        super::types::DeclarationsBuilder {
+            lexical: self.lexical.clone(),
+            instruments: self.instruments.clone(),
+            declarations: self,
+        }
+    }
     fn lexical_scope(
         &self,
         model: &LexicalModel,
         tree: TypedTree<'_, '_>,
         at: Position,
     ) -> Position {
-        let mut scope = ModelLexicalService.scope_at(model, at);
-        let parent = ModelLexicalService.parent_of(tree, at);
-        if ModelLexicalService.entry(&model.class, parent) == NodeClass::NamedExpr
+        let mut scope = self.lexical.scope_at(model, at);
+        let parent = self.lexical.parent_of(tree, at);
+        if self.lexical.entry(&model.class, parent) == NodeClass::NamedExpr
             && u32::from(parent).saturating_add(1) == u32::from(at)
         {
             while matches!(
-                ModelLexicalService.scope_form(ModelLexicalService.entry(&model.class, scope)),
+                self.lexical
+                    .scope_form(self.lexical.entry(&model.class, scope)),
                 Some(ScopeForm::Comprehension | ScopeForm::Generator)
             ) {
-                scope = ModelLexicalService.scope_at(model, scope);
+                scope = self.lexical.scope_at(model, scope);
             }
         }
         scope
     }
 
     fn function_around(&self, model: &LexicalModel, scope: Position) -> Position {
-        let mut around = ModelLexicalService.scope_at(model, scope);
-        while ModelLexicalService.entry(&model.class, around) != NodeClass::FunctionDef
-            && around != MODULE
+        let mut around = self.lexical.scope_at(model, scope);
+        while self.lexical.entry(&model.class, around) != NodeClass::FunctionDef && around != MODULE
         {
-            around = ModelLexicalService.scope_at(model, around);
+            around = self.lexical.scope_at(model, around);
         }
         around
     }
@@ -125,7 +146,9 @@ impl<I: ryo_language::Instruments, L: ModelLexical, C: BindingScopes>
     }
 }
 
-impl BindingScopes for ModelDeclarationsService {
+impl<L: ModelLexical + Clone, I: ryo_language::Instruments> BindingScopes
+    for ModelDeclarationsService<L, I>
+{
     fn binding_scope(
         &self,
         model: &LexicalModel,

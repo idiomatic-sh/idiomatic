@@ -69,10 +69,3 @@ pub(crate) struct Basenames<'a> {
     /// The containing directory basename.
     pub package: NameText<'a>,
 }
-
-/// Ancestry search for sources in a host-supplied inventory.
-#[derive(Debug)]
-pub(crate) struct InventoryResolver<I> {
-    /// Kit selected at provider construction.
-    pub(crate) instruments: I,
-}
