@@ -13,21 +13,18 @@ use ryo_language::{
 use tree_sitter::{Node as Library, Parser};
 
 use crate::domain::extras::types::Extra;
-use crate::domain::grammar::interface::{AssembleGrammar as _, Grammar as _};
-use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::interface::AssembleGrammar;
 use crate::domain::grammar::types::{
     ByteIndex, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::ArrangePieces as _;
+use crate::domain::pieces::interface::ArrangePieces;
 use crate::domain::pieces::types::AstPieces;
-use crate::domain::pieces::types::PieceArranger;
 use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use crate::domain::tree_shapes::interface::TreeShapes as _;
-use crate::domain::tree_shapes::service::TreeShapesService;
+use crate::domain::tree_shapes::interface::TreeShapes;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 
@@ -40,13 +37,15 @@ use super::types::{Base, Misreading, Report, Said, TreeSitterScratch, WriteCurso
 
 /// The `tree_sitter_go` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTreeSitterGoAdapter<I> {
+pub(crate) struct SyntaxTreeSitterGoAdapter<I, A, S, O> {
     /// The instrument kit supplied by the language composition root.
     pub(crate) instruments: I,
+    /// Build the grammar links in parser order.
+    pub(crate) assembler: A,
     /// Concrete-to-Go syntax discovery.
-    pub(crate) shapes: TreeShapesService<I>,
+    pub(crate) shapes: S,
     /// Final nesting order of the completed file.
-    pub(crate) order: PieceArranger<I>,
+    pub(crate) order: O,
 }
 
 /// The offset of a byte index of the file.
@@ -167,10 +166,11 @@ pub(super) fn concrete<'t>(
     text: GoText<'t>,
     reports: &mut Vec<Report>,
 ) -> crate::domain::grammar::types::Concrete<'t> {
+    use crate::domain::grammar::interface::Grammar as _;
     let mut nodes = Vec::new();
     let mut open = Vec::new();
-    GrammarService
-        .assembler(&crate::fixtures::contract::QuietKit)
+    crate::domain::grammar::service::GrammarService
+        .assembler(crate::fixtures::contract::QuietKit)
         .assemble(text, &mut nodes, records(tree, &mut open, reports))
 }
 
@@ -429,7 +429,13 @@ impl ryo_language::WalkScratch for TreeSitterScratch {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    A: AssembleGrammar + Send + Sync,
+    S: TreeShapes + Send + Sync,
+    O: ArrangePieces + Send + Sync,
+> SyntaxPort for SyntaxTreeSitterGoAdapter<I, A, S, O>
+{
     type Scratch = TreeSitterScratch;
 
     fn read(
@@ -465,7 +471,7 @@ impl<I: ryo_language::Instruments> SyntaxPort for SyntaxTreeSitterGoAdapter<I> {
         if let Some(go_parser) = scratch.parser.as_mut()
             && let Some(tree) = go_parser.parse(content, None)
         {
-            let concrete = GrammarService.assembler(&self.instruments).assemble(
+            let concrete = self.assembler.assemble(
                 GoText(content),
                 &mut scratch.nodes,
                 records(&tree, &mut scratch.open_concrete, &mut scratch.reports),

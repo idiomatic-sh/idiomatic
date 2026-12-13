@@ -13,7 +13,7 @@ use crate::domain::modfile::interface::Modfile as _;
 use crate::domain::modfile::service::ModfileService;
 use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::nodes::types::Node;
-use crate::domain::roles::{interface::ClassifyRoles as _, types::RoleClassifier};
+use crate::domain::roles::interface::ClassifyRoles;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesPort;
@@ -40,12 +40,12 @@ pub(crate) struct WalkNotes<N, I> {
 
 /// Collaborators injected into the Go walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I>
+pub(crate) struct WalkPorts<S, N, I, F>
 where
     I: Instruments,
 {
     /// Assigns grammar roles once the complete tree is available.
-    pub(crate) fields: RoleClassifier<I>,
+    pub(crate) fields: F,
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Parser for module manifests.
@@ -96,9 +96,10 @@ impl<S: WalkScratch> WalkScratch for GoScratch<S> {
     }
 }
 
-impl<S, N, I> WalkUseCase for GoWalk<WalkPorts<S, N, I>>
+impl<S, N, I, F> WalkUseCase for GoWalk<WalkPorts<S, N, I, F>>
 where
     S: SyntaxPort + 'static,
+    F: ClassifyRoles + Send + Sync + 'static,
     N: NotesPort + 'static,
     I: Instruments,
 {

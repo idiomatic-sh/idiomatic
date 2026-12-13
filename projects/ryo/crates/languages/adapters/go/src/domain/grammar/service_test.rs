@@ -223,7 +223,7 @@ fn answer(question: Input) -> String {
         Question::Assemble => {
             use super::interface::AssembleGrammar as _;
             let mut scratch = tree.nodes.clone();
-            let assembler = GrammarService.assembler(&crate::fixtures::contract::QuietKit);
+            let assembler = GrammarService.assembler(crate::fixtures::contract::QuietKit);
             let rebuilt = assembler.assemble(tree.text, &mut scratch, |index| {
                 let raw = *tree.nodes.get(usize::try_from(index.0).ok()?)?;
                 Some(Raw {

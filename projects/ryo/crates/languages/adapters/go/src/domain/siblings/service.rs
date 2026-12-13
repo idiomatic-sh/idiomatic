@@ -15,14 +15,6 @@ use ryo_language::{Count, Position};
 pub(crate) struct SiblingsService;
 
 impl Siblings for SiblingsService {
-    type Reader<'i, I: ryo_language::Instruments + 'i> = DeclarationReader<'i, I>;
-    fn declarations<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        DeclarationReader { instruments }
-    }
-
     fn triviality(&self, each: Kind) -> Triviality {
         if matches!(each, Kind::Token(Token::Comment) | Kind::Extra(_)) {
             Triviality::Trivia
@@ -158,7 +150,19 @@ impl Siblings for SiblingsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ReadDeclarations for DeclarationReader<'_, I> {
+impl<I: ryo_language::Instruments, S: Siblings> DeclarationReader<I, S> {
+    /// Bind sibling navigation and measurement before classification begins.
+    pub(crate) const fn new(instruments: I, siblings: S) -> Self {
+        Self {
+            instruments,
+            siblings,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, S: Siblings> super::interface::ReadDeclarations
+    for DeclarationReader<I, S>
+{
     fn name_or_type(
         &self,
         tree: &WalkedTree<'_, impl ryo_language::Instruments>,
@@ -171,8 +175,8 @@ impl<I: ryo_language::Instruments> super::interface::ReadDeclarations for Declar
                 stringify!(::),
                 stringify!(DeclarationReader.name_or_type)
             )));
-        let part = if usize::from(SiblingsService.before(tree, at, WantedSibling::Node)) == 0
-            || SiblingsService.previous(tree, at) == Some(Kind::Token(Token::Comma))
+        let part = if usize::from(self.siblings.before(tree, at, WantedSibling::Node)) == 0
+            || self.siblings.previous(tree, at) == Some(Kind::Token(Token::Comma))
         {
             DeclarationPart::Name
         } else {

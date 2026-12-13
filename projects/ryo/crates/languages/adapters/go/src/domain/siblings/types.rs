@@ -54,7 +54,9 @@ pub(crate) enum DeclarationPart {
 
 /// Read value declaration siblings on the field classifier's worker.
 #[derive(Debug)]
-pub(crate) struct DeclarationReader<'i, I> {
+pub(crate) struct DeclarationReader<I, S> {
     /// The linked provider's kit.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
+    /// Sibling navigation shared with the classifier.
+    pub(crate) siblings: S,
 }

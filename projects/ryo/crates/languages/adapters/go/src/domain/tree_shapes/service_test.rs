@@ -1,7 +1,6 @@
 //! The `shapes` service's cases: the nodes of `go/ast` the library's nodes are, whole, with the nodes the other services of the domain find. Each row finds the nodes of a source's tree, in order.
 
 use super::interface::TreeShapes as _;
-use super::service::TreeShapesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::pieces::interface::ArrangePieces as _;
 use crate::domain::pieces::interface::Pieces as _;
@@ -307,7 +306,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
-            TreeShapesService::new(crate::fixtures::contract::QuietKit).find(tree, pieces);
+            crate::build_shapes(crate::fixtures::contract::QuietKit).find(tree, pieces);
             PiecesService
                 .arranger(crate::fixtures::contract::QuietKit)
                 .arrange(pieces);

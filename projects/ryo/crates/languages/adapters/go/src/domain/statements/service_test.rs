@@ -7,6 +7,7 @@ use crate::domain::grammar::interface::Grammar as _;
 use crate::domain::grammar::service::GrammarService;
 use crate::domain::grammar::types::{GrammarForm, Index};
 use crate::domain::nodes::types::Node;
+use crate::domain::pieces::service::PiecesService;
 use crate::fixtures::found::found_by;
 
 /// A source.
@@ -77,7 +78,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(source: Input) -> Value {
     Box::leak(
         found_by(source, |tree, pieces| {
-            let statements = StatementsService::new(&crate::fixtures::contract::QuietKit);
+            let statements = StatementsService::new(
+                crate::fixtures::contract::QuietKit,
+                GrammarService,
+                PiecesService,
+            );
             for at in (0..tree.nodes.len()).map(|n| Index(u32::try_from(n).unwrap_or(u32::MAX))) {
                 let kind = GrammarService.form(tree, at);
                 if kind == GrammarForm::Switch {

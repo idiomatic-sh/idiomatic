@@ -186,7 +186,7 @@ pub(crate) struct Concrete<'a> {
 
 /// Rebuilds the concrete grammar links once per parsed file.
 #[derive(Debug)]
-pub(crate) struct GrammarAssembler<'i, I> {
-    /// Kit borrowed from the parsing worker.
-    pub(crate) instruments: &'i I,
+pub(crate) struct GrammarAssembler<I> {
+    /// Kit selected for the parsing worker.
+    pub(crate) instruments: I,
 }

@@ -2,9 +2,7 @@
 
 use super::interface::Pieces;
 use super::types::{AstPieces, Lexeme, PieceOrder, Placed};
-use crate::domain::grammar::interface::Grammar as _;
-use crate::domain::grammar::service::GrammarService;
-use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
+use crate::domain::grammar::types::ByteIndex;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 
@@ -21,15 +19,6 @@ impl Pieces for PiecesService {
             end: to,
             order,
         });
-    }
-
-    fn over(&self, pieces: &mut AstPieces, tree: &Concrete<'_>, kind: Node, at: Index) {
-        self.node(
-            pieces,
-            kind,
-            GrammarService.start(tree, at),
-            GrammarService.ending(tree, at),
-        );
     }
 
     fn token(&self, pieces: &mut AstPieces, kind: Token, from: ByteIndex, to: ByteIndex) {

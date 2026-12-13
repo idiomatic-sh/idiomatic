@@ -7,14 +7,21 @@ pub(crate) mod outbound;
 mod domain;
 mod types;
 
+use domain::grammar::interface::Grammar as _;
+use domain::grammar::service::GrammarService;
 use domain::pieces::interface::Pieces as _;
+use domain::pieces::service::PiecesService;
+use domain::tree_shapes::interface::TreeShapes;
 pub use types::GoPoint;
 
 use crate::domain::fact_notes::service::FactNotesService;
 use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::GoWalk;
-use crate::domain::roles::{interface::Roles as _, service::RolesService};
+use crate::domain::roles::{
+    interface::ClassifyRoles, service::RolesService, types::RoleClassifier,
+};
+use crate::domain::siblings::{service::SiblingsService, types::DeclarationReader};
 use crate::inbound::use_cases::project::use_case::{ProjectContract, ProjectPorts};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
@@ -54,21 +61,64 @@ where
     }
 }
 
+/// Compose all projections once. Each file shares the same grammar and piece writers.
+fn build_shapes<I>(instruments: I) -> impl TreeShapes + Send + Sync
+where
+    I: Instruments,
+{
+    let grammar = GrammarService;
+    let pieces = PiecesService;
+    let declarations = domain::declarations::service::DeclarationsService::new(
+        instruments.clone(),
+        grammar,
+        pieces,
+    );
+    let expressions = domain::expressions::service::ExpressionsService::new(
+        instruments.clone(),
+        grammar,
+        pieces,
+        declarations.clone(),
+    );
+    let statements =
+        domain::statements::service::StatementsService::new(instruments.clone(), grammar, pieces);
+    domain::tree_shapes::service::TreeShapesService::new(
+        instruments,
+        grammar,
+        pieces,
+        declarations,
+        expressions,
+        statements,
+    )
+}
+
+/// Construct the field classifier and its value-declaration reader over the same sibling rules.
+fn build_fields<I>(instruments: I) -> impl ClassifyRoles + Send + Sync
+where
+    I: Instruments,
+{
+    let siblings = SiblingsService;
+    let declarations = DeclarationReader::new(instruments.clone(), siblings);
+    RoleClassifier::new(instruments, siblings, RolesService, declarations)
+}
+
 /// Builds the concrete Go walk wired with its parser, notes codec, and measuring kit.
-fn build_walk<I>(instruments: I) -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I>>
+fn build_walk<I>(
+    instruments: I,
+) -> GoWalk<WalkPorts<impl SyntaxPort, impl NotesPort, I, impl ClassifyRoles + Send + Sync>>
 where
     I: Instruments,
 {
     GoWalk {
         ports: WalkPorts {
-            fields: RolesService.classifier(instruments.clone()),
+            fields: build_fields(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
             modfile: domain::modfile::service::ModfileService::new(instruments.clone()),
             views: FileViewService.opener(instruments.clone()),
             syntax: tree_sitter_go(
                 instruments.clone(),
-                domain::tree_shapes::service::TreeShapesService::new(instruments.clone()),
-                domain::pieces::service::PiecesService.arranger(instruments.clone()),
+                GrammarService.assembler(instruments.clone()),
+                build_shapes(instruments.clone()),
+                PiecesService.arranger(instruments.clone()),
             ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone()),

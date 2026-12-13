@@ -7,9 +7,9 @@ use ryo_language::Count;
 /// Operations for navigating the parser library's concrete Go tree.
 pub(crate) trait Grammar {
     /// File-level grammar assembly over a stream of parser records.
-    type Assembler<'i, I: ryo_language::Instruments + 'i>: AssembleGrammar;
+    type Assembler<I: ryo_language::Instruments>: AssembleGrammar;
     /// Bind the concrete grammar builder to one parser worker.
-    fn assembler<'i, I>(&self, instruments: &'i I) -> Self::Assembler<'i, I>
+    fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
     where
         I: ryo_language::Instruments;
 

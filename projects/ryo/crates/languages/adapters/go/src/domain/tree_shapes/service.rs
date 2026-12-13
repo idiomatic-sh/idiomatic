@@ -2,104 +2,141 @@
 
 use super::interface::TreeShapes;
 use super::types::{Descent, ShapeVisit, Silence};
-use crate::domain::declarations::interface::Declarations as _;
-use crate::domain::declarations::service::DeclarationsService;
+use crate::domain::declarations::interface::Declarations;
 use crate::domain::declarations::types::Grouping;
-use crate::domain::expressions::interface::Expressions as _;
-use crate::domain::expressions::service::ExpressionsService;
+use crate::domain::expressions::interface::Expressions;
 use crate::domain::expressions::types::Conversion;
-use crate::domain::grammar::interface::Grammar as _;
-use crate::domain::grammar::service::GrammarService;
+use crate::domain::grammar::interface::Grammar;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, NodePresence};
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::Pieces as _;
-use crate::domain::pieces::service::PiecesService;
+use crate::domain::pieces::interface::Pieces;
 use crate::domain::pieces::types::AstPieces;
-use crate::domain::statements::interface::Statements as _;
-use crate::domain::statements::service::StatementsService;
+use crate::domain::statements::interface::Statements;
 use crate::domain::tokens::constants::LINE_COMMENT;
 use crate::domain::tokens::types::Token;
 
 /// File-level Go syntax discovery.
 #[derive(Debug)]
-pub(crate) struct TreeShapesService<I> {
-    /// Kit selected by the provider.
+pub(crate) struct TreeShapesService<I, G, P, D, E, S> {
+    /// Instruments selected at provider construction.
     instruments: I,
+    /// Navigate the concrete grammar.
+    grammar: G,
+    /// Record syntax nodes and tokens.
+    pieces: P,
+    /// Project declaration and parameter shapes.
+    declarations: D,
+    /// Project expression and type shapes.
+    expressions: E,
+    /// Project statement shapes.
+    statements: S,
 }
 
-impl<I> TreeShapesService<I> {
-    /// Bind the pass once for a linked Go provider.
-    #[must_use = "returns the bound discovery service"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<
+    I: ryo_language::Instruments,
+    G: Grammar,
+    P: Pieces,
+    D: Declarations,
+    E: Expressions,
+    S: Statements,
+> TreeShapesService<I, G, P, D, E, S>
+{
+    /// Bind the projection to the worker's instruments and syntax collaborators.
+    pub(crate) const fn new(
+        instruments: I,
+        grammar: G,
+        pieces: P,
+        declarations: D,
+        expressions: E,
+        statements: S,
+    ) -> Self {
+        Self {
+            instruments,
+            grammar,
+            pieces,
+            declarations,
+            expressions,
+            statements,
+        }
+    }
+    /// Finds the token of a comment: the comment without the carriage return that ends a line comment on a file with Windows line ends.
+    fn comment(
+        &self,
+        tree: &Concrete<'_>,
+        pieces: &mut AstPieces,
+        at: Index,
+        from: ByteIndex,
+        to: ByteIndex,
+    ) {
+        let text = self.grammar.written(tree, at).0;
+        let end = if text.starts_with(LINE_COMMENT) && text.ends_with('\r') {
+            ByteIndex(to.0.saturating_sub(1))
+        } else {
+            to
+        };
+        self.pieces.token(pieces, Token::Comment, from, end);
+    }
+
+    /// Finds a node over the same bytes, a `CaseClause` being a `CommClause` in a `select`, as the other clauses of it are.
+    fn same(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, kind: Node) -> Descent {
+        if kind == Node::StarExpr && pieces.consumed.contains(&at) {
+            return Descent::Below;
+        }
+        let kind = if kind == Node::CaseClause
+            && self.grammar.parent_form(tree, at) == Some(GrammarForm::Select)
+        {
+            Node::CommClause
+        } else {
+            kind
+        };
+        self.pieces.node(
+            pieces,
+            kind,
+            self.grammar.raw(tree, at).start,
+            self.grammar.ending(tree, at),
+        );
+        Descent::Below
     }
 }
 
-/// Finds the token of a comment: the comment without the carriage return that ends a line comment on a file with Windows line ends.
-fn comment(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, from: ByteIndex, to: ByteIndex) {
-    let text = GrammarService.written(tree, at).0;
-    let end = if text.starts_with(LINE_COMMENT) && text.ends_with('\r') {
-        ByteIndex(to.0.saturating_sub(1))
-    } else {
-        to
-    };
-    PiecesService.token(pieces, Token::Comment, from, end);
-}
-
-/// Finds a node over the same bytes, a `CaseClause` being a `CommClause` in a `select`, as the other clauses of it are.
-fn same(tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, kind: Node) -> Descent {
-    if kind == Node::StarExpr && pieces.consumed.contains(&at) {
-        return Descent::Below;
-    }
-    let kind = if kind == Node::CaseClause
-        && GrammarService.parent_form(tree, at) == Some(GrammarForm::Select)
-    {
-        Node::CommClause
-    } else {
-        kind
-    };
-    PiecesService.node(
-        pieces,
-        kind,
-        GrammarService.raw(tree, at).start,
-        GrammarService.ending(tree, at),
-    );
-    Descent::Below
-}
-
-impl<I: ryo_language::Instruments> TreeShapes for TreeShapesService<I> {
+impl<
+    I: ryo_language::Instruments,
+    G: Grammar,
+    P: Pieces,
+    D: Declarations,
+    E: Expressions,
+    S: Statements,
+> TreeShapes for TreeShapesService<I, G, P, D, E, S>
+{
     fn build(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index, form: GrammarForm) {
-        let declarations = DeclarationsService::new(&self.instruments);
-        let expressions = ExpressionsService::new(&self.instruments);
-        let statements = StatementsService::new(&self.instruments);
         match form {
             GrammarForm::Function | GrammarForm::Method => {
-                declarations.function(tree, pieces, at);
+                self.declarations.function(tree, pieces, at);
             }
-            GrammarForm::Closure => declarations.closure(tree, pieces, at),
-            GrammarForm::Signature => declarations.signature(tree, pieces, at),
-            GrammarForm::MethodElement => declarations.method_element(tree, pieces, at),
-            GrammarForm::Union => expressions.union(tree, pieces, at),
-            GrammarForm::GenericType => expressions.generic_type(tree, pieces, at),
-            GrammarForm::Instantiation => expressions.instantiation(tree, pieces, at),
-            GrammarForm::Call => expressions.call(tree, pieces, at, Conversion::Call),
-            GrammarForm::Conversion => expressions.call(tree, pieces, at, Conversion::Written),
-            GrammarForm::Unary => expressions.unary(tree, pieces, at),
-            GrammarForm::Interface => expressions.interface(tree, pieces, at),
-            GrammarForm::FieldDeclaration => expressions.field_declaration(tree, pieces, at),
-            GrammarForm::Variadic => expressions.variadic_parameter(tree, pieces, at),
-            GrammarForm::ImplicitArray => expressions.implicit_array(tree, pieces, at),
-            GrammarForm::Elements => expressions.elements(tree, pieces, at),
+            GrammarForm::Closure => self.declarations.closure(tree, pieces, at),
+            GrammarForm::Signature => self.declarations.signature(tree, pieces, at),
+            GrammarForm::MethodElement => self.declarations.method_element(tree, pieces, at),
+            GrammarForm::Union => self.expressions.union(tree, pieces, at),
+            GrammarForm::GenericType => self.expressions.generic_type(tree, pieces, at),
+            GrammarForm::Instantiation => self.expressions.instantiation(tree, pieces, at),
+            GrammarForm::Call => self.expressions.call(tree, pieces, at, Conversion::Call),
+            GrammarForm::Conversion => self.expressions.call(tree, pieces, at, Conversion::Written),
+            GrammarForm::Unary => self.expressions.unary(tree, pieces, at),
+            GrammarForm::Interface => self.expressions.interface(tree, pieces, at),
+            GrammarForm::FieldDeclaration => self.expressions.field_declaration(tree, pieces, at),
+            GrammarForm::Variadic => self.expressions.variadic_parameter(tree, pieces, at),
+            GrammarForm::ImplicitArray => self.expressions.implicit_array(tree, pieces, at),
+            GrammarForm::Elements => self.expressions.elements(tree, pieces, at),
             GrammarForm::Declaration | GrammarForm::Import => {
-                declarations.declaration(tree, pieces, at);
+                self.declarations.declaration(tree, pieces, at);
             }
-            GrammarForm::Switch => statements.clauses(tree, pieces, Node::SwitchStmt, at),
-            GrammarForm::Select => statements.clauses(tree, pieces, Node::SelectStmt, at),
-            GrammarForm::TypeSwitch => statements.type_switch(tree, pieces, at),
-            GrammarForm::Loop => statements.repetition(tree, pieces, at),
-            GrammarForm::Receive => statements.receive(tree, pieces, at),
-            GrammarForm::Labeled => statements.labeled(tree, pieces, at),
-            GrammarForm::Branch(jump) => statements.branch(tree, pieces, at, jump),
+            GrammarForm::Switch => self.statements.clauses(tree, pieces, Node::SwitchStmt, at),
+            GrammarForm::Select => self.statements.clauses(tree, pieces, Node::SelectStmt, at),
+            GrammarForm::TypeSwitch => self.statements.type_switch(tree, pieces, at),
+            GrammarForm::Loop => self.statements.repetition(tree, pieces, at),
+            GrammarForm::Receive => self.statements.receive(tree, pieces, at),
+            GrammarForm::Labeled => self.statements.labeled(tree, pieces, at),
+            GrammarForm::Branch(jump) => self.statements.branch(tree, pieces, at, jump),
             GrammarForm::Source
             | GrammarForm::Broken
             | GrammarForm::Comment
@@ -128,49 +165,50 @@ impl<I: ryo_language::Instruments> TreeShapes for TreeShapesService<I> {
         at: Index,
         silence: Silence,
     ) -> Descent {
-        let this = GrammarService.raw(tree, at);
+        let this = self.grammar.raw(tree, at);
         if this.presence == NodePresence::Missing {
             return Descent::Stop;
         }
-        let (from, to) = (this.start, GrammarService.ending(tree, at));
+        let (from, to) = (this.start, self.grammar.ending(tree, at));
         match this.form {
             GrammarForm::Spelled(kind) => {
                 if this.end > this.start {
-                    PiecesService.token(pieces, kind, this.start, this.end);
+                    self.pieces.token(pieces, kind, this.start, this.end);
                 }
                 Descent::Stop
             }
             GrammarForm::Unspelled => {
                 if this.end > this.start {
-                    PiecesService.token(pieces, Token::Illegal, this.start, this.end);
+                    self.pieces
+                        .token(pieces, Token::Illegal, this.start, this.end);
                 }
                 Descent::Stop
             }
             GrammarForm::Inside => Descent::Stop,
             GrammarForm::Comment => {
-                comment(tree, pieces, at, from, to);
+                self.comment(tree, pieces, at, from, to);
                 Descent::Stop
             }
             GrammarForm::Name | GrammarForm::TypeName => {
-                PiecesService.node(pieces, Node::Ident, from, to);
-                PiecesService.token(pieces, Token::Ident, from, to);
+                self.pieces.node(pieces, Node::Ident, from, to);
+                self.pieces.token(pieces, Token::Ident, from, to);
                 Descent::Stop
             }
             GrammarForm::Dot => {
-                PiecesService.node(pieces, Node::Ident, from, to);
-                PiecesService.token(pieces, Token::Period, from, to);
+                self.pieces.node(pieces, Node::Ident, from, to);
+                self.pieces.token(pieces, Token::Period, from, to);
                 Descent::Stop
             }
             GrammarForm::Literal(kind) => {
-                PiecesService.node(pieces, Node::BasicLit, from, to);
-                PiecesService.token(pieces, kind, from, to);
+                self.pieces.node(pieces, Node::BasicLit, from, to);
+                self.pieces.token(pieces, kind, from, to);
                 Descent::Stop
             }
             GrammarForm::Text => {
                 // Preserve source spelling in syntax rows. Readers needing the literal value
                 // decode it on demand from this span with syntax::decoded_at.
-                PiecesService.node(pieces, Node::BasicLit, from, to);
-                PiecesService.token(pieces, Token::String, from, to);
+                self.pieces.node(pieces, Node::BasicLit, from, to);
+                self.pieces.token(pieces, Token::String, from, to);
                 Descent::Stop
             }
             GrammarForm::Source
@@ -178,8 +216,8 @@ impl<I: ryo_language::Instruments> TreeShapes for TreeShapesService<I> {
             | GrammarForm::StatementList
             | GrammarForm::RangeClause => Descent::Below,
             GrammarForm::Broken | GrammarForm::Unknown => {
-                if usize::from(GrammarService.child_count(tree, at)) == 0 && to > from {
-                    PiecesService.token(pieces, Token::Illegal, from, to);
+                if usize::from(self.grammar.child_count(tree, at)) == 0 && to > from {
+                    self.pieces.token(pieces, Token::Illegal, from, to);
                     Descent::Stop
                 } else {
                     Descent::Below
@@ -188,10 +226,10 @@ impl<I: ryo_language::Instruments> TreeShapes for TreeShapesService<I> {
             GrammarForm::Node(Node::Field) | GrammarForm::Variadic if silence == Silence::Quiet => {
                 Descent::Below
             }
-            GrammarForm::Node(kind) => same(tree, pieces, at, kind),
+            GrammarForm::Node(kind) => self.same(tree, pieces, at, kind),
             GrammarForm::Parameters => {
-                PiecesService.node(pieces, Node::FieldList, from, to);
-                match DeclarationsService::new(&self.instruments).fields(tree, pieces, at) {
+                self.pieces.node(pieces, Node::FieldList, from, to);
+                match self.declarations.fields(tree, pieces, at) {
                     Grouping::Grouped => Descent::Fieldless,
                     Grouping::Ungrouped => Descent::Below,
                 }
@@ -251,7 +289,7 @@ impl<I: ryo_language::Instruments> TreeShapes for TreeShapesService<I> {
                 Descent::Below => Silence::Speaks,
                 Descent::Fieldless => Silence::Quiet,
             };
-            for child in GrammarService.children_back(tree, visit.at) {
+            for child in self.grammar.children_back(tree, visit.at) {
                 pending.push(ShapeVisit { at: child, silence });
             }
         }

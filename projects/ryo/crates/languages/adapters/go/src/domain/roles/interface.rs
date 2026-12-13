@@ -6,14 +6,6 @@ use ryo_language::{ByteSlice, Count, FieldCode, FileId, FileTreeWriter, NameText
 
 /// Operations for Go `go/ast` field roles and `Field` node name/type splitting.
 pub(crate) trait Roles {
-    /// Whole-file classifier bound at provider construction.
-    type Classifier<I: ryo_language::Instruments>: ClassifyRoles;
-
-    /// Bind the provider kit for the field pass.
-    fn classifier<I>(&self, instruments: I) -> Self::Classifier<I>
-    where
-        I: ryo_language::Instruments;
-
     /// Encodes `field` into its element-table `FieldCode`.
     fn field_bits(&self, field: AstField) -> FieldCode;
     /// Returns the kebab-case field name for `field`.

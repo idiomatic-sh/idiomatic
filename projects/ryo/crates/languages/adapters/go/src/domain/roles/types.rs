@@ -185,7 +185,13 @@ pub(crate) enum Holding {
 
 /// Assigns grammar roles across a single written file.
 #[derive(Debug)]
-pub(crate) struct RoleClassifier<I> {
+pub(crate) struct RoleClassifier<I, S, R, D> {
     /// Instruments bound at provider construction.
     pub(crate) instruments: I,
+    /// Sibling order and token selection.
+    pub(crate) siblings: S,
+    /// Field code vocabulary.
+    pub(crate) roles: R,
+    /// Resolve names versus types in value declarations.
+    pub(crate) declarations: D,
 }

@@ -33,8 +33,8 @@ const fn index_of(link: NodeLink) -> Index {
 }
 
 impl Grammar for GrammarService {
-    type Assembler<'i, I: ryo_language::Instruments + 'i> = super::types::GrammarAssembler<'i, I>;
-    fn assembler<'i, I>(&self, instruments: &'i I) -> Self::Assembler<'i, I>
+    type Assembler<I: ryo_language::Instruments> = super::types::GrammarAssembler<I>;
+    fn assembler<I>(&self, instruments: I) -> Self::Assembler<I>
     where
         I: ryo_language::Instruments,
     {
@@ -175,7 +175,7 @@ fn linked_node(nodes: &mut [Raw], link: NodeLink) -> Option<&mut Raw> {
 }
 
 impl<I: ryo_language::Instruments> super::interface::AssembleGrammar
-    for super::types::GrammarAssembler<'_, I>
+    for super::types::GrammarAssembler<I>
 {
     fn assemble<'t>(
         &self,
