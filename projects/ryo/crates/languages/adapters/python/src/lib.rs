@@ -110,7 +110,16 @@ where
 fn build_walk<I>(
     settings: PythonParserSettings,
     instruments: I,
-) -> impl ryo_language::walk::interface::WalkUseCase<Instruments = I>
+) -> PythonWalk<
+    WalkPorts<
+        impl outbound::syntax::interface::SyntaxPort<I>,
+        impl outbound::notes::interface::NotesPort,
+        I,
+        impl outbound::brace_format::interface::BraceFormatPort,
+        impl outbound::format_syntax::interface::FormatSyntaxPort,
+        impl outbound::literal_expression::interface::LiteralExpressionPort,
+    >,
+>
 where
     I: Instruments,
 {
