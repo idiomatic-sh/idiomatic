@@ -16,7 +16,7 @@ templates = [
   { alias = "allocation-suite", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/suites/{subject}/allocations.rs", count = { min = 0 }, description = "The allocation suite module." },
   { alias = "fake", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/support/{port}/fake.rs", count = { min = 0 }, description = "The fake module." },
   { alias = "recorder", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/support/{port}/recorder.rs", count = { min = 0 }, description = "The recorder module." },
-  { alias = "builder", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/support/{subject}/builder.rs", count = { min = 0 }, description = "The builder module." },
+  { alias = "builder", template = "idiomatic.arch/unchecked@0.1.0", file = "tests/support/{builder}/builder.rs", count = { min = 0 }, description = "The builder module." },
 ]
 rules = [
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "contract-suite-module" }, { placed-by = "allocation-suite-module" }, { placed-by = "support-index" }, { placed-by = "support-module" }], params = { case-table = "refused" }, description = "Suite and support registry shells contain module declarations only." },

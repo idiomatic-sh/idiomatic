@@ -1,7 +1,5 @@
 ## 0.1.1
 
-- Declare flat domain concepts on first writing when both the concept directory and its sibling module are placed. Keep the crate root and test support under their own declarations.
-
 - Replace RyoQL `in [...]` with `glob_any` for published tm 0.1.4 compatibility.
 
 # rust-crate 0.1.0

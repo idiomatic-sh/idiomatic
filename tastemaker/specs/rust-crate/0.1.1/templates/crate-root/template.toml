@@ -46,15 +46,6 @@ mod outbound;
 
 mod domain;
 {%- endif %}
-{#- A flat concept needs both its directory and its sibling module file. #}
-{%- if scaffold | default(false) %}
-{%- for part in instances["concept"] | default([]) %}
-{%- if part.path == "src/" ~ part.name and part.name in captures["concept"] | default([]) and part.name != "lib" and not (part.name == "cases" and present.cases | default(false)) %}
-
-pub mod {{ part.name }};
-{%- endif %}
-{%- endfor %}
-{%- endif %}
 {#- The test support a crate of the one test shape keeps (the `cases` entry): compiled for its tests. #}
 {%- if present.cases | default(false) %}
 

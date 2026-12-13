@@ -238,7 +238,30 @@ specs = [{{ spec = "idiomatic.ryo/{spec}", include = ["model"], params = {{ adap
                 directory,
             );
         };
+        let regenerate_root = || {
+            let library = source.join("lib.rs");
+            if library.exists() {
+                std::fs::remove_file(&library).expect("remove generated root");
+            }
+            run(
+                Command::new(env!("CARGO_BIN_EXE_tm")).args([
+                    "scaffold",
+                    "idiomatic.arch/rust-crate",
+                    "--at",
+                    "model",
+                ]),
+                directory,
+            );
+            std::fs::read_to_string(library).expect("regenerated root")
+        };
+        let bare = regenerate_root();
+        assert!(!bare.contains("mod decoy;"), "{spec} {bare}");
+        std::fs::remove_file(source.join("lib.rs")).expect("remove empty root");
         scaffold(spec, "concept=prism");
+        assert!(!source.join("decoy.rs").exists());
+        assert!(!directory.join("model/tests/suites").exists());
+        assert!(!directory.join("model/tests/support/decoy.rs").exists());
+        assert!(!directory.join("model/benches").exists());
         let library = std::fs::read_to_string(source.join("lib.rs")).expect("crate root");
         assert!(
             library.lines().any(|line| line == "pub mod prism;"),
@@ -256,13 +279,44 @@ specs = [{{ spec = "idiomatic.ryo/{spec}", include = ["model"], params = {{ adap
             );
         }
         std::fs::write(source.join("decoy/interface.rs"), "").expect("interface only");
-        scaffold("idiomatic.arch/part-module", "concept=decoy");
+        scaffold("concept-module", "concept=decoy");
         let partial = std::fs::read_to_string(source.join("decoy.rs")).expect("partial module");
         assert!(partial.contains("pub mod interface;"), "{spec} {partial}");
         assert!(!partial.contains("mod service;"), "{spec} {partial}");
-        scaffold("idiomatic.arch/part-module", "concept=vacant");
+        assert!(!partial.contains("mod types;"), "{spec} {partial}");
+        assert_eq!(
+            std::fs::read_to_string(source.join("lib.rs")).expect("existing root"),
+            library
+        );
+        scaffold("concept-module", "concept=vacant");
         let empty = std::fs::read_to_string(source.join("vacant.rs")).expect("empty module");
         assert!(!empty.contains("mod "), "{spec} {empty}");
+        assert_eq!(
+            std::fs::read_to_string(source.join("lib.rs")).expect("existing root"),
+            library
+        );
+
+        // An instance alone and a bare sibling alone must each stay unlinked.
+        std::fs::remove_file(source.join("prism.rs")).expect("remove the sibling");
+        let rebuilt = regenerate_root();
+        assert!(rebuilt.contains("pub mod decoy;"), "{spec} {rebuilt}");
+        for absent in ["prism", "vacant"] {
+            assert!(
+                !rebuilt.contains(&format!("mod {absent};")),
+                "{spec} {rebuilt}"
+            );
+        }
+        for name in ["domain", "outbound", "cases"] {
+            std::fs::remove_file(source.join("lib.rs")).expect("remove generated root");
+            scaffold(spec, &format!("concept={name}"));
+            let root = std::fs::read_to_string(source.join("lib.rs")).expect("new root");
+            assert_eq!(
+                root.matches(&format!("mod {name};")).count(),
+                1,
+                "{spec} {root}"
+            );
+            assert!(source.join(format!("{name}.rs")).is_file());
+        }
     }
 }
 

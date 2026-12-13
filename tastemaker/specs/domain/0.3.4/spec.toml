@@ -4,7 +4,7 @@ specs = [
   { spec = "idiomatic.arch/concept@0.3.4", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
 ]
 templates = [
-  { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+  { template = "concept-module", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
 ]
 rules = [
   { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and re-exports names." },

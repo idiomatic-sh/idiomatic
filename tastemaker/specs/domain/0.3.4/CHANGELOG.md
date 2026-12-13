@@ -1,3 +1,7 @@
+## 0.3.4
+
+Own the flat concept module locally. A new module declares only its own placed interface and service.
+
 ## 0.3.3
 
 Use the service and collection scaffolds of concept 0.3.4.

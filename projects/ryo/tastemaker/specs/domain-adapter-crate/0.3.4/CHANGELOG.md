@@ -1,4 +1,8 @@
-# domain-crate 0.3.3
+# domain-adapter-crate 0.3.4
+
+Link the flat module and its roles on first writing. Keep benchmark builder captures separate from source and suite names.
+
+# domain-adapter-crate 0.3.3
 
 Require service port implementations throughout the crate.
 
@@ -13,14 +17,6 @@ Check for discarded constructor inputs on services, adapters, use cases and exec
 # 0.3.0
 
 Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
-
-# 0.2.2
-
-Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
-
-# 0.2.1
-
-Classify catalog relation descriptors as checked data declarations.
 
 # 0.2.0
 
