@@ -134,13 +134,10 @@ impl<S: Tables> FileFactCache<S> {
 
     /// Records an unavailable-capability catalog partial read for `relation`.
     pub(crate) fn record_unavailable(&self, relation: Relation) {
+        let cause = PartialCause::from(<&str>::from(UNAVAILABLE_CAPABILITY).to_owned());
         self.record_partial(
             relation,
-            PartialRead::catalog(
-                relation,
-                PartialCause::from(<&str>::from(UNAVAILABLE_CAPABILITY).to_owned()),
-                Missing::Any,
-            ),
+            PartialRead::catalog(relation, cause, Missing::Any),
         );
     }
 
@@ -192,12 +189,12 @@ where
     S: Tables,
     F: FactAccess<I>,
 {
-    let fail = |refusal: FileRefusal| -> Result<(), FileRefusal> {
+    let fail = |refusal: FileRefusal| {
         if req.timing == FillTiming::Lazy {
             req.facts.record_lazy_failure(req.relation);
         }
         let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
-        Err(refusal)
+        refusal
     };
     if let Some(report) = partial {
         // A file fill may only report rows for the visited file. Downstream partial
@@ -205,30 +202,24 @@ where
         if let ryo_language::ReportScope::File(file) = report.scope
             && file != req.provider.bounds.home
         {
-            return fail(FileRefusal::Provider {
+            return Err(fail(FileRefusal::Provider {
                 language: req.provider.language.clone(),
                 relation: rel_name,
                 fault: ProviderFault::FileNotVisited,
-            });
+            }));
         }
+        let cause = PartialCause::from(report.cause.as_ref().to_owned());
         req.facts.record_partial(
             req.relation,
-            PartialRead::catalog(
-                req.relation,
-                PartialCause::from(report.cause.as_ref().to_owned()),
-                report.missing,
-            ),
+            PartialRead::catalog(req.relation, cause, report.missing),
         );
     }
-    let validated = match buffers.filled(filler) {
-        Ok(slot) => slot,
-        Err(error) => {
-            return fail(FileRefusal::Fill {
-                relation: rel_name,
-                error,
-            });
-        }
-    };
+    let validated = buffers.filled(filler).map_err(|error| {
+        fail(FileRefusal::Fill {
+            relation: rel_name,
+            error,
+        })
+    })?;
     let file_words = req.provider.file_words.borrow();
     let mut word_cache = req.provider.word_cache.borrow_mut();
     let meta = CatalogFillMeta {
@@ -242,13 +233,11 @@ where
         run_dict: run_words,
         word_cache: &mut word_cache,
     };
-    match validate_and_bind_catalog_fill(req.catalog, &meta, &validated, &mut word_state, buffers) {
-        Ok(table) => {
-            let _set = slot_cell.set(RelationSlot::Table(table));
-            Ok(())
-        }
-        Err(refusal) => fail(refusal),
-    }
+    let table =
+        validate_and_bind_catalog_fill(req.catalog, &meta, &validated, &mut word_state, buffers)
+            .map_err(fail)?;
+    let _set = slot_cell.set(RelationSlot::Table(table));
+    Ok(())
 }
 
 /// Stores an empty `RelationSlot::Absent` table for `prepared` inside `slot_cell`.

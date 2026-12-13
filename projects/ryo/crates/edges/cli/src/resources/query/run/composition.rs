@@ -3,7 +3,7 @@
 //! and one shared `SchedulerPort` with zero SDK dependency.
 
 use core::marker::PhantomData;
-use ryo_plan::{ArgumentsService, OperatorsService, ParsersService, TextOpsService};
+use ryo_plan::{ArgumentsService, LowerService, OperatorsService, ParsersService, TextOpsService};
 use ryo_relations::catalog::service::CatalogReader;
 use ryo_relations::description::service::DescriptionReader;
 use ryo_validate::inbound::use_cases::validate::service::ValidationLanguagesService;
@@ -22,7 +22,6 @@ use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, PrepareService, RunService,
     StopsService,
 };
-use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
 use ryo_plan::partition::service::PartitionService;
 use ryo_plan::passes::service::PassesService;
@@ -637,11 +636,8 @@ where
         captured: captured_budget,
     };
 
-    let languages = registered.languages.clone();
-    let language = SharedLanguage(Arc::new(ryo_language::language_port(
-        languages,
-        kit.clone(),
-    )));
+    let port = ryo_language::language_port(registered.languages.clone(), kit.clone());
+    let language = SharedLanguage(Arc::new(port));
     let tools = build_query_tools(&kit);
 
     let loader = LoadService::<CliLoad<I>>::new(
