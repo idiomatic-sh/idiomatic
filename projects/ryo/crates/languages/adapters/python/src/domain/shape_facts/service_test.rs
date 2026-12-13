@@ -1,11 +1,11 @@
 //! The `shape_facts` service's cases: which expression statements of a source are written with one structure.
 
 use super::interface::ShapeFacts as _;
-use super::service::ShapeFactsService;
 use super::types::ShapeBuild;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{IndexNodes as _, NodeWords as _};
 use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
@@ -68,7 +68,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(crate::fixtures::contract::QuietKit).shapes(
+        crate::shapes_pass(crate::fixtures::contract::QuietKit).shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,
@@ -118,7 +118,7 @@ fn preflight() -> Failure {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        ShapeFactsService::new(probe.clone()).shapes(
+        crate::shapes_pass(probe.clone()).shapes(
             file,
             &mut ShapeBuild {
                 index: &mut index,

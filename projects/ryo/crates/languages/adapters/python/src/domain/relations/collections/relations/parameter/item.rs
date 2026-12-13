@@ -5,8 +5,7 @@ use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::node::types::Numbered;
@@ -24,7 +23,7 @@ ryo_language::fills! {
         /// One row of the relation.
         type Row = <ryo_language::Parameter as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;
-        for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::Arg)) {
+        for Numbered { id, node } in file.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::Arg)) {
             let AnyNodeRef::Parameter(parameter) = node else {
                 continue;
             };
@@ -35,14 +34,14 @@ ryo_language::fills! {
                 continue;
             }
             rows.write(Row {
-                id: NodeService.node_cell(&file.syntax, id),
+                id: file.nodes.node_cell(&file.syntax, id),
                 kind: place.kind,
                 refinement: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(place.word.0)),
-                name: NodeService.word(words, ryo_language::NameText::from(parameter.name.id.as_str())),
+                name: file.nodes.word(words, ryo_language::NameText::from(parameter.name.id.as_str())),
                 ordinal: place.ordinal,
-                owner: NodeService.node_cell(&file.syntax, place.callable),
+                owner: file.nodes.node_cell(&file.syntax, place.callable),
                 file: file.syntax.file,
-                span: NodeService.span_at(&file.syntax, id),
+                span: file.nodes.span_at(&file.syntax, id),
             });
         }
     }

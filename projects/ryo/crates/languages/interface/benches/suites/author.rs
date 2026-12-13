@@ -384,7 +384,7 @@ fn build_lossless_scratch(
 fn exercise_author_contract_coverage(file: &FixtureFile) {
     let decoded_svc = AuthorService::decoded();
     let reads = AuthorService::element_reads();
-    let files_svc = ryo_language::FilesService::new(&instrumentation::Off);
+    let files_svc = ryo_language::FilesService::new(instrumentation::Off);
     let name_svc = AuthorService::names();
     let project_ctx = AuthorService::project_context();
     let sym_svc = AuthorService::symbol_table();
@@ -579,7 +579,7 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         FileId,
         Dictionary<ComponentKit>,
         DiagnosticBatch,
-        DiagnosticRowsService<'static, ComponentKit>,
+        DiagnosticRowsService<ComponentKit>,
     );
     type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary<ComponentKit>);
     type Expected = Vec<String>;
@@ -591,14 +591,9 @@ impl ReplayCase<RecordingKit> for DiagnosticsReplay {
         let kit = kit.at_point("language.diagnostics.rows");
         let (tree, id, expected) = crate::connection_fake::diagnostic_input(&kit, capture)?;
         let words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
+        let writer = DiagnosticRowsService::new(kit);
         Ok(Preparation {
-            prepared: (
-                tree,
-                id,
-                words,
-                DiagnosticBatch::default(),
-                DiagnosticRowsService::owned(kit),
-            ),
+            prepared: (tree, id, words, DiagnosticBatch::default(), writer),
             expected,
         })
     }
@@ -758,17 +753,13 @@ impl ReplayCase<RecordingKit> for KeyReplay {
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
         let count = Count::from(AuthorService::element_reads().positions(&elements).count());
+        let keys = KeyBatchService::new(
+            ryo_language::KeysService,
+            kit.at_point("language.keys.classify"),
+        );
+        let index = RetainedKeyIndex::default();
         Ok(Preparation {
-            prepared: (
-                elements,
-                RetainedKeyIndex::default(),
-                Vec::new(),
-                count,
-                KeyBatchService::new(
-                    ryo_language::KeysService,
-                    kit.at_point("language.keys.classify"),
-                ),
-            ),
+            prepared: (elements, index, Vec::new(), count, keys),
             expected,
         })
     }

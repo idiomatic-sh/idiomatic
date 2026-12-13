@@ -1,15 +1,20 @@
 //! Contract for reading a walked TypeScript file's syntax tree and interning row text cells.
 
 use super::types::{NameMark, WordSink};
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::types::WordBuffer;
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
-    ByteSlice, Dictionary, KindBits, NameText, Offset, ParameterKind, Position, PropertyId, Symbol,
+    ByteSlice, Decoded, Dictionary, KindBits, NameText, Offset, ParameterKind, Position,
+    PropertyId, Symbol,
 };
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReading {
+    /// Numeric literals projected with the selected file and decoding operations.
+    type Numbers<I: ryo_language::Instruments, V: FileView, D: Decoded>: WriteNumbers;
+
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w, K>(
         &self,
@@ -169,6 +174,14 @@ pub(crate) trait SyntaxReading {
 
 /// Whole-file numeric literal projection.
 pub(crate) trait WriteNumbers {
+    /// Whether the written digits survive the parser's numeric conversion.
+    fn exactness_of(
+        &self,
+        kind: NameText<'_>,
+        value: NameText<'_>,
+        raw: NameText<'_>,
+    ) -> ryo_language::Flag;
+
     /// Emit the file's numeric literal rows in their original order.
     fn numeric_literal_rows(
         &self,

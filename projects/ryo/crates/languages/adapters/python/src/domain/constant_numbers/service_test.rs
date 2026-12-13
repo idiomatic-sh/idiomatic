@@ -61,7 +61,7 @@ fn shown(key: RealKey) -> String {
 
 /// Reads the keys the row asks for.
 fn subject(given: Input) -> &'static str {
-    let numbers = ConstantNumbersService::new(&crate::fixtures::contract::QuietKit);
+    let numbers = ConstantNumbersService::new(crate::fixtures::contract::QuietKit);
     let texts: Vec<String> = match given {
         Given::Floats(floats) => floats
             .iter()

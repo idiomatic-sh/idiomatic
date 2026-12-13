@@ -1,6 +1,6 @@
 //! Read Rust scopes and stream their rows in syntax order.
 
-use super::interface::Scopes;
+use super::interface::ReadScopes as _;
 use super::types::Namelessness;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
@@ -44,20 +44,43 @@ fn is_nameless_function(tree: &Tree<'_>, at: ryo_language::Position) -> Nameless
     }
 }
 
-/// Read scopes with the selected syntax services.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ScopesService<C> {
+/// Read scopes with the worker selected at the provider root.
+#[derive(Clone, Debug)]
+pub(crate) struct ScopesService<V, I, C, P> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
     /// Node identities.
     cells: C,
+    /// First-token lookup.
+    tokens: P,
 }
-impl<C: ryo_language::Cells> ScopesService<C> {
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(cells: C) -> Self {
-        Self { cells }
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    C: ryo_language::Cells,
+    P: ryo_language::FirstTokens,
+> ScopesService<V, I, C, P>
+{
+    /// Bind grammar and instrumentation once for this worker.
+    #[must_use = "retain the selected reader"]
+    pub(crate) const fn new(reader: V, instruments: I, cells: C, tokens: P) -> Self {
+        Self {
+            reader,
+            instruments,
+            cells,
+            tokens,
+        }
     }
 }
-impl<C: ryo_language::Cells> Scopes for ScopesService<C> {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    C: ryo_language::Cells,
+    P: ryo_language::FirstTokens,
+> super::interface::ReadScopes for ScopesService<V, I, C, P>
+{
     #[cfg(test)]
     fn enclosing_function(
         &self,
@@ -86,47 +109,12 @@ impl<C: ryo_language::Cells> Scopes for ScopesService<C> {
         is_nameless_function(tree, at)
     }
 }
-
-/// Stream scopes from the selected file reader.
-pub(crate) struct ScopeWriter<V, I, S, C, T> {
-    /// File traversal and cell conversion.
-    reader: V,
-    /// Worker measuring kit.
-    instruments: I,
-    /// Lexical ownership.
-    scopes: S,
-    /// Node identities.
-    cells: C,
-    /// Measured first-token lookup.
-    tokens: T,
-}
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    S: Scopes,
     C: ryo_language::Cells,
-    T: ryo_language::FirstTokens,
-> ScopeWriter<V, I, S, C, T>
-{
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(reader: V, instruments: I, scopes: S, cells: C, tokens: T) -> Self {
-        Self {
-            reader,
-            instruments,
-            scopes,
-            cells,
-            tokens,
-        }
-    }
-}
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    S: Scopes,
-    C: ryo_language::Cells,
-    T: ryo_language::FirstTokens,
-> crate::domain::file_view::interface::WriteScopes for ScopeWriter<V, I, S, C, T>
+    P: ryo_language::FirstTokens,
+> super::interface::Scopes for ScopesService<V, I, C, P>
 {
     fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>) {
         let start_point = self
@@ -148,10 +136,10 @@ impl<
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            if self.scopes.is_nameless_function(&tree, at) != Namelessness::Named {
+            if self.is_nameless_function(&tree, at) != Namelessness::Named {
                 continue;
             }
-            let enclosing = self.scopes.enclosing_scope(&tree, at);
+            let enclosing = self.enclosing_scope(&tree, at);
             rows.write(ScopeRow {
                 parent: self.cells.node_id(tree.file, enclosing),
                 child: self.cells.node_id(tree.file, at),

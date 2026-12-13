@@ -4,8 +4,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
@@ -26,19 +25,19 @@ ryo_language::fills! {
         /// One row of the relation.
         type Row = <ryo_language::Decorates as ryo_language::RelationsItem>::Row;
         let names = &mut file.buffers.text;
-        for Numbered { id, .. } in NodeService.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
+        for Numbered { id, .. } in file.nodes.nodes_of_kind(&file.syntax, Kind::Extra(Extra::Decorator)) {
             let ordinal = NameFactsService.decorator_ordinal(&file.syntax, id);
             if let Some(found) = NameFactsService.decoration(&file.syntax, id, names) {
                 rows.write(Row {
-                    occurrence: NodeService.node_cell(&file.syntax, id),
-                    declaration: NodeService.node_cell(&file.syntax, (file.syntax.table).parent_of(id)),
+                    occurrence: file.nodes.node_cell(&file.syntax, id),
+                    declaration: file.nodes.node_cell(&file.syntax, (file.syntax.table).parent_of(id)),
                     ordinal,
                     target: found
                         .target
-                        .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| NodeService.word(words, name)),
-                    arguments: NodeService.word(words, found.arguments),
+                        .map_or(UnresolvedNamesService.unknown(Unresolved::DynamicDecorator), |name| file.nodes.word(words, name)),
+                    arguments: file.nodes.word(words, found.arguments),
                     file: file.syntax.file,
-                    span: NodeService.span_at(&file.syntax, id),
+                    span: file.nodes.span_at(&file.syntax, id),
                 });
             }
         }

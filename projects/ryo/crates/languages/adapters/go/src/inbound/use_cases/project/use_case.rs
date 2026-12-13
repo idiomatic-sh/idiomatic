@@ -21,15 +21,18 @@ use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files as _, FilesService,
-    ManifestDiagnostic, ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject,
-    PackageDependency, PrimaryFileRole, ProjectContext, ProjectError, ProjectNamespaceMembership,
-    ProjectRequest, Refused, Resolved, SourceDependency, SourcePath, Support, ToolMessage,
-    WorkspaceMember, absent, reads_manifests,
+    AbsenceCause, AnalyzedSource, FilePackage, FilePath, Files, ManifestDiagnostic, ManifestName,
+    ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
+    ProjectContext, ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Resolved,
+    SourceDependency, SourcePath, Support, ToolMessage, WorkspaceMember, absent, reads_manifests,
 };
 
 /// Environment trait bundling Go's outbound ports for `ProjectContract`.
 pub(crate) trait ProjectPorts: Send + Sync {
+    /// The file classifier shared by this project.
+    type Files: Files + Send + Sync;
+    /// Read the selected file classifier.
+    fn files(&self) -> &Self::Files;
     /// Manifest reading adapter (`gomod`).
     type Manifest: ManifestReadingPort;
     /// Per-file note codec (`postcard`).
@@ -164,7 +167,8 @@ where
                 stringify!(ProjectContract.primary_role)
             )),
             || {
-                FilesService::new(&self.instruments)
+                self.ports
+                    .files()
                     .primary_role_from_manifests(path, self.manifests().iter().copied())
             },
         )

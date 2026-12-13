@@ -5,28 +5,32 @@
 use crate::domain::language::constants::MANIFESTS;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
-    AbsenceCause, AnalyzedSource, FilePackage, Files as _, FilesService, ManifestDiagnostic,
-    ManifestName, ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency,
-    PrimaryFileRole, ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved,
-    SourceDependency, SourcePath, Support, WorkspaceMember, absent,
+    AbsenceCause, AnalyzedSource, FilePackage, Files, ManifestDiagnostic, ManifestName,
+    ManifestReader, ModuleIdentity, NoPerFileProject, PackageDependency, PrimaryFileRole,
+    ProjectError, ProjectNamespaceMembership, ProjectRequest, Resolved, SourceDependency,
+    SourcePath, Support, WorkspaceMember, absent,
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ProjectContract<I> {
+#[derive(Clone, Debug)]
+pub(crate) struct ProjectContract<I, F> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
+    /// File role policy selected by the provider.
+    files: F,
 }
 
-impl<I> ProjectContract<I> {
-    /// `project`, which calls no port.
+impl<I, F: Files> ProjectContract<I, F> {
+    /// Bind file classification at the provider root.
     #[must_use = "discarding the constructed project contract drops the reader"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(instruments: I, files: F) -> Self {
+        Self { instruments, files }
     }
 }
 
-impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
+impl<I: ryo_language::Instruments, F: Files + Send + Sync + 'static> ProjectUseCase
+    for ProjectContract<I, F>
+{
     type Derived = ();
     type PerFile = NoPerFileProject;
 
@@ -46,7 +50,7 @@ impl<I: ryo_language::Instruments> ProjectUseCase for ProjectContract<I> {
                 stringify!(ProjectContract.primary_role)
             )),
             || {
-                FilesService::new(&self.instruments)
+                self.files
                     .primary_role_from_manifests(path, self.manifests().iter().copied())
             },
         )

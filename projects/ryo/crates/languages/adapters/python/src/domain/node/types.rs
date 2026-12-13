@@ -183,9 +183,11 @@ pub(super) struct NodeCollector<'t, 'v> {
     pub nodes: &'v mut Vec<AnyNodeRef<'t>>,
 }
 
-/// Writes one batch with the worker's instruments.
+/// Project identifier rows for physical and embedded syntax.
 #[derive(Debug)]
-pub(crate) struct IdentifierWriter<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
+pub(crate) struct IdentifierWriter<I, N> {
+    /// Node projections chosen by the provider.
+    pub(crate) nodes: N,
+    /// Recording kit for the worker.
+    pub(crate) instruments: I,
 }

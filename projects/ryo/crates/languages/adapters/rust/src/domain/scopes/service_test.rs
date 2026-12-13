@@ -1,7 +1,7 @@
 //! The `scopes` service's cases, on trees written by hand: each answers what the service said, in full.
 
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
+use crate::domain::scopes::interface::ReadScopes as _;
 use ryo_language::{Position, Tree};
 
 use super::types::Namelessness;
@@ -50,14 +50,23 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .ok_or(())
     };
     Ok(match question {
-        Question::Enclosing(of) => crate::rust_scopes()
+        Question::Enclosing(of) => crate::build_walk(crate::fixtures::contract::QuietKit)
+            .ports
+            .files
+            .writers
+            .scopes
             .enclosing_function(&tree, first(of)?)
             .map_or(Answer::Free, |function| {
                 Answer::Enclosed(u32::from(function))
             }),
-        Question::Nameless(of) => {
-            Answer::Namelessness(crate::rust_scopes().is_nameless_function(&tree, first(of)?))
-        }
+        Question::Nameless(of) => Answer::Namelessness(
+            crate::build_walk(crate::fixtures::contract::QuietKit)
+                .ports
+                .files
+                .writers
+                .scopes
+                .is_nameless_function(&tree, first(of)?),
+        ),
     })
 }
 

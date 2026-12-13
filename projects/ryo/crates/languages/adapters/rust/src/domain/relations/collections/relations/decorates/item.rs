@@ -1,9 +1,9 @@
 //! The `decorates` relation of the language: an attribute of the declaration it is on, by the path it names and the arguments it passes, in its place.
 
-use crate::domain::file_view::interface::WriteReferences;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::references::interface::References as ReferencesPort;
 use ryo_language::{Decorates, DecoratesRow, Dictionary, Rows};
 
 /// The reader implementing the `decorates` relation's rows.
@@ -44,7 +44,7 @@ impl<
         >,
     >
 where
-    References: WriteReferences,
+    References: ReferencesPort,
 {
     ryo_language::fills! {
         method DecoratesItem => view;

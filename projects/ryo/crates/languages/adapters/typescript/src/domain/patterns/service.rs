@@ -1,18 +1,20 @@
 //! Implementation of `Patterns`: reads lazily parsed regular-expression pattern elements.
 
-use super::constants::{BODY, MALFORMED, MALFORMED_FLAGS, MAX, MIN, PARSED};
-use super::interface::Patterns;
-use super::types::PatternRole;
+use super::constants::{BODY, MALFORMED, MALFORMED_FLAGS, MAX, MIN, PARSED, REGEXP_CONSTRUCTOR};
+use super::interface::{DetectCarriers, Patterns};
+use super::types::{CarrierPresence, CarrierReader, PatternRole};
 use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{PatternElementFact, PatternParentKind, TypeScriptFile};
 use crate::domain::file_view::types::{PatternFlagStatus, PatternNesting};
+use crate::domain::file_view::types::{TokenOrdinal, TokenSpellings};
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service::kind_name;
+use crate::domain::syntax::service::{kind_bits, kind_name, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Integer, NO_SYMBOL};
-use ryo_language::{NameText, Symbol};
+use crate::domain::tokens::types::Token;
+use ryo_language::{ByteSlice, FileTree, Instruments, Position, TreeRead as _, Trees};
+use ryo_language::{Integer, NO_SYMBOL, NameText, Symbol};
 
 /// Whole-file pattern projection bound to the requesting worker.
 #[derive(Debug)]
@@ -25,7 +27,7 @@ pub(crate) struct PatternsService<I, S, V> {
     views: V,
 }
 
-impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> PatternsService<I, S, V> {
+impl<I: Instruments, S: SyntaxReading, V: FileView> PatternsService<I, S, V> {
     /// Bind the reader to the selected worker and its dependencies.
     pub(crate) const fn new(instruments: I, syntax: S, views: V) -> Self {
         Self {
@@ -35,13 +37,13 @@ impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> PatternsServic
         }
     }
 }
-impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> Patterns
-    for PatternsService<I, S, V>
-{
+impl<I: Instruments, S: SyntaxReading, V: FileView> Patterns for PatternsService<I, S, V> {
+    type Carriers<T: Trees> = CarrierReader<T>;
+
     fn pattern_parse_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut ryo_language::Dictionary<impl Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternParseRow>,
     ) {
         let start = self
@@ -85,8 +87,8 @@ impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> Patterns
 
     fn pattern_syntax_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut ryo_language::Dictionary<impl Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternSyntaxRow>,
     ) {
         let start = self
@@ -120,8 +122,8 @@ impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> Patterns
 
     fn pattern_child_rows(
         &self,
-        file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        file: &TypeScriptFile<'_, impl Instruments>,
+        words: &mut ryo_language::Dictionary<impl Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::PatternChildRow>,
     ) {
         let start = self
@@ -152,8 +154,8 @@ impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> Patterns
 
     fn text(
         &self,
-        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        tree: &TypeScriptFile<'_, impl Instruments>,
+        symbols: &mut WordSink<'_, impl Instruments>,
         element: &PatternElementFact,
     ) -> Symbol {
         self.syntax.derived(
@@ -176,7 +178,7 @@ impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> Patterns
 
     fn field(
         &self,
-        symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
+        symbols: &mut WordSink<'_, impl Instruments>,
         element: &PatternElementFact,
     ) -> Symbol {
         let name = match self.role(element) {
@@ -185,5 +187,103 @@ impl<I: ryo_language::Instruments, S: SyntaxReading, V: FileView> Patterns
             PatternRole::Max => MAX,
         };
         self.syntax.derived(symbols, NameText::from(name))
+    }
+}
+
+/// Returns the decoded text of `token_pos` from `decoded`, if present.
+fn decoded_token_text<'a>(
+    tree: &FileTree<impl Instruments>,
+    decoded: &'a TokenSpellings,
+    token_pos: Position,
+) -> Option<NameText<'a>> {
+    let Ok(index) = usize::try_from(u32::from(token_pos)) else {
+        return None;
+    };
+    let ordinal = index.checked_sub(usize::from(tree.node_count()))?;
+    let Ok(ordinal_u32) = u32::try_from(ordinal) else {
+        return None;
+    };
+    let Ok(found) = decoded
+        .places
+        .binary_search_by_key(&TokenOrdinal(ordinal_u32), |entry| entry.token)
+    else {
+        return None;
+    };
+    let entry = *decoded.places.get(found)?;
+    let Ok(from) = usize::try_from(u32::from(entry.start)) else {
+        return None;
+    };
+    let Ok(to) = usize::try_from(u32::from(entry.end)) else {
+        return None;
+    };
+    decoded.texts.0.get(from..to).map(NameText::from)
+}
+
+impl<T: Trees> DetectCarriers for CarrierReader<T> {
+    /// Checks whether `tree` contains any `RegExp(...)` or `new RegExp(...)` call expression.
+    fn has_regexp_constructor(
+        &self,
+        tree: &FileTree<impl Instruments>,
+        script: ByteSlice<'_>,
+        decoded: &TokenSpellings,
+    ) -> CarrierPresence {
+        let calls = tree.ids_of_kind(kind_bits(Kind::Node(Node::CallExpression)));
+        let news = tree.ids_of_kind(kind_bits(Kind::Node(Node::NewExpression)));
+        for &call in calls.iter().chain(news.iter()) {
+            let Some(callee) = tree
+                .children_of(call)
+                .iter()
+                .copied()
+                .find(|&child| matches!(kind_of(tree.kind_of(child)), Kind::Node(_)))
+            else {
+                continue;
+            };
+            if kind_of(tree.kind_of(callee)) != Kind::Node(Node::Identifier) {
+                continue;
+            }
+            let name = tree
+                .children_of(callee)
+                .iter()
+                .copied()
+                .find(|&child| {
+                    matches!(
+                        kind_of(tree.kind_of(child)),
+                        Kind::Token(Token::Identifier | Token::Keyword)
+                    )
+                })
+                .and_then(|tok| decoded_token_text(tree, decoded, tok))
+                .or_else(|| {
+                    let source = <&str>::from(self.trees.readable_text(script).0);
+                    let span = tree.span_of(callee);
+                    let Ok(from) = usize::try_from(u32::from(span.start)) else {
+                        return None;
+                    };
+                    let Ok(to) = usize::try_from(u32::from(span.end)) else {
+                        return None;
+                    };
+                    source.get(from..to).map(NameText::from)
+                });
+            if name.is_some_and(|word| <&str>::from(word) == REGEXP_CONSTRUCTOR) {
+                return CarrierPresence::Present;
+            }
+        }
+        CarrierPresence::Absent
+    }
+
+    /// Checks whether `tree` carries any regex literal (`/.../`) or `RegExp(...)` call.
+    fn has_pattern_carriers(
+        &self,
+        tree: &FileTree<impl Instruments>,
+        script: ByteSlice<'_>,
+        decoded: &TokenSpellings,
+    ) -> CarrierPresence {
+        let bytes = <&[u8]>::from(script);
+        for &lit in tree.ids_of_kind(kind_bits(Kind::Node(Node::Literal))) {
+            let start = usize::try_from(u32::from(tree.span_of(lit).start)).unwrap_or(usize::MAX);
+            if bytes.get(start) == Some(&b'/') {
+                return CarrierPresence::Present;
+            }
+        }
+        self.has_regexp_constructor(tree, script, decoded)
     }
 }

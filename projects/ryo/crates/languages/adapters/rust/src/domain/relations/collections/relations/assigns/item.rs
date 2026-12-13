@@ -1,6 +1,6 @@
 //! The `assigns` relation of the language: the string literal a single-name `let` binds, linked to the binding and the literal.
 
-use crate::domain::file_view::interface::WriteBindings;
+use crate::domain::bindings::interface::Bindings as BindingsPort;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
@@ -44,7 +44,7 @@ impl<
         >,
     >
 where
-    Bindings: WriteBindings,
+    Bindings: BindingsPort,
 {
     ryo_language::fills! {
         method AssignsItem => view;

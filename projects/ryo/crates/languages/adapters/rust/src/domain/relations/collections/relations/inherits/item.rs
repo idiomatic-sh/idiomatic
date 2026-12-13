@@ -1,6 +1,6 @@
 //! The `inherits` relation of the language: a supertrait a trait requires, and a trait an `impl` implements, for whatever type.
 
-use crate::domain::file_view::interface::WriteDeclarations;
+use crate::domain::declarations::interface::Declarations as DeclarationsPort;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
@@ -44,7 +44,7 @@ impl<
         >,
     >
 where
-    Declarations: WriteDeclarations,
+    Declarations: DeclarationsPort,
 {
     ryo_language::fills! {
         method InheritsItem => view;

@@ -436,7 +436,7 @@ struct CountingDiagnostics;
 crate::fills! {
     CountingDiagnostics => ryo_relations::syntax_error::SyntaxError, walk(CountingWalk<Off>) |file,words,rows,kit| {
         use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
-        crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
+        crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit.clone())
             .write_diagnostics(file.tree,file.file,words,rows);
     }
 }
@@ -450,7 +450,7 @@ impl MethodDiagnostics {
         method MethodDiagnostics, kit;
         fn fill(file: &mut CountingState<'_,Off>, words: &mut Dictionary<Off>, rows: &mut impl Rows<SyntaxErrorRow>) {
             use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
-            crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit)
+            crate::author::concepts::diagnostics::service::DiagnosticRowsService::new(kit.clone())
                 .write_diagnostics(file.tree, file.file, words, rows);
         }
     }

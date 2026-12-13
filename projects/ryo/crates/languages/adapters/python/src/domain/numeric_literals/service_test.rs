@@ -1,7 +1,7 @@
 //! Unit tests for `numeric_literals` canonical decimal normalization.
 
 use super::interface::NumericLiterals as _;
-use super::service::NumericLiteralsService;
+
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// Python integer literal text.
@@ -39,7 +39,10 @@ fn subject(source: Input) -> Value {
     let ruff_python_ast::Number::Int(int) = &number.value else {
         return format!("expected Int for {source}");
     };
-    if NumericLiteralsService.integer_text(int, &mut out).is_none() {
+    if crate::numeric_literals(crate::fixtures::contract::QuietKit)
+        .integer_text(int, &mut out)
+        .is_none()
+    {
         return format!("integer_text returned None for {source}");
     }
     let expected = if source == "1_000" {

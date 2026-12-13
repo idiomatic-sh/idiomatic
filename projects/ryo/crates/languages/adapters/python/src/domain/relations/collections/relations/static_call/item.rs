@@ -5,8 +5,9 @@ use crate::domain::model_view::interface::BuildModel as _;
 
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::{ExpressionChildren as _, Node as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
+use crate::domain::node_categories::interface::NodeCategories as _;
 use crate::domain::unresolved_names::interface::UnresolvedNames as _;
 use crate::domain::unresolved_names::service::UnresolvedNamesService;
 use crate::domain::unresolved_names::types::Unresolved;
@@ -28,14 +29,14 @@ pub(crate) struct StaticCallItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `static-call` from the walked file: every call, by the dotted name it calls.
 ryo_language::fills! {
-    StaticCallItem<I> => ryo_language::StaticCall, file('f, PythonFile<'f, I>) |file, words, rows, kit| {
+    StaticCallItem<I> => ryo_language::StaticCall, file('f, PythonFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::StaticCall as ryo_language::RelationsItem>::Row;
-        let children = NodeService.children(kit);
+        let children = file.children;
         file.builder.built(file.model, &mut file.built, ModelPart::Lexical, file.syntax.tree);
         let scope_of = &file.model.lexical.scope_of;
         let names = &mut file.buffers.text;
-        for Numbered { id, node } in NodeService.nodes_of_kind(&file.syntax, Kind::Node(Node::Call)) {
+        for Numbered { id, node } in file.nodes.nodes_of_kind(&file.syntax, Kind::Node(Node::Call)) {
             let Some(callee) = children.expressions_of(&file.syntax, id).next() else {
                 continue;
             };
@@ -44,16 +45,16 @@ ryo_language::fills! {
             };
             names.0.clear();
             let target = if NameFactsService.dotted(&call.func, names) == Dottedness::Dotted {
-                NodeService.word(words, ryo_language::NameText::from(names.0.as_ref()))
+                file.nodes.word(words, ryo_language::NameText::from(names.0.as_ref()))
             } else {
                 UnresolvedNamesService.unknown(Unresolved::DynamicCallee)
             };
             rows.write(Row {
-                occurrence: NodeService.node_cell(&file.syntax, id),
-                owner: NodeService.node_cell(&file.syntax, NodeService.scope_id(&file.syntax, scope_of, id)),
+                occurrence: file.nodes.node_cell(&file.syntax, id),
+                owner: file.nodes.node_cell(&file.syntax, file.nodes.scope_id(&file.syntax, scope_of, id)),
                 target,
                 file: file.syntax.file,
-                span: NodeService.span_at(&file.syntax, callee),
+                span: file.nodes.span_at(&file.syntax, callee),
             });
         }
     }

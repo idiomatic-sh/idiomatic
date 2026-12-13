@@ -35,6 +35,8 @@ pub(crate) struct Wrote {
 
 /// In-memory project environment using `RepositoryFake` and `JobSchedulingFake`.
 pub(crate) struct FakeProjectPorts<M, P, C, N> {
+    /// Cargo manifest classification.
+    manifest_roles: crate::CargoManifests<QuietKit>,
     /// Indexes retained repository files before linking.
     indexer: crate::CargoIndex<QuietKit>,
     /// Decides which project phases the request requires.
@@ -115,11 +117,9 @@ where
         &self.selector
     }
 
-    fn manifest_roles(&self) -> impl crate::domain::manifests::interface::Manifests {
-        crate::domain::manifests::service::ManifestsService::new(
-            self.instruments(),
-            ryo_language::FilesService::new(self.instruments()),
-        )
+    type ManifestRoles = crate::CargoManifests<QuietKit>;
+    fn manifest_roles(&self) -> &Self::ManifestRoles {
+        &self.manifest_roles
     }
     type Paths = PathsService;
     fn paths(&self) -> &Self::Paths {
@@ -414,6 +414,7 @@ pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl Pro
         files.push((source.to_owned(), String::new()));
     }
     FakeProjectPorts {
+        manifest_roles: crate::cargo_manifests(QuietKit),
         indexer: crate::package_index(QuietKit),
         selector: crate::CargoSelection::new(QuietKit),
         paths: PathsService,

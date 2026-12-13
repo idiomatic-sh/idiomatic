@@ -3,7 +3,7 @@
 //! language fills it here, beside its walk.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeRows as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 

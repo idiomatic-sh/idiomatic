@@ -1,6 +1,5 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no rows and nothing is refused.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::project::interface::ProjectUseCase as _;
 use ryo_language::{
@@ -25,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Verifies empty manifests, preserved observed-entry receipts, and exact absence causes.
 fn subject((): Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(crate::fixtures::contract::QuietKit);
+    let contract = crate::build_project(crate::fixtures::contract::QuietKit);
     let observed = vec![
         EntryObservation {
             path: FilePath::from("a.toml".to_owned()),

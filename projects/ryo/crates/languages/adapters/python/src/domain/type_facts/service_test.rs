@@ -3,6 +3,7 @@
 use super::interface::TypeFacts as _;
 use super::service::TypeFactsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::node::interface::IndexNodes as _;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 
@@ -47,7 +48,13 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut types = Vec::new();
-        TypeFactsService::new(crate::fixtures::contract::QuietKit).resolutions(file, &mut types);
+        TypeFactsService::new(
+            NodeService,
+            crate::literal_facts(crate::fixtures::contract::QuietKit),
+            crate::domain::expression_types::service::ExpressionTypesService,
+            crate::fixtures::contract::QuietKit,
+        )
+        .resolutions(file, &mut types);
         for numbered in NodeService.typed_nodes(file) {
             if let AnyNodeRef::StmtExpr(statement) = numbered.node
                 && let Some(found) = NodeService
@@ -64,4 +71,57 @@ fn subject(source: Input) -> &'static str {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    run(CHECKS, Word::Succeeds, |check| {
+        check();
+        Ok(())
+    });
 }
+
+/// A literal policy that treats parsed numbers as text.
+struct NumbersAsText;
+
+impl crate::domain::literal_facts::interface::PrimitiveProperties for NumbersAsText {
+    fn properties(
+        &self,
+        node: AnyNodeRef<'_>,
+    ) -> Option<crate::domain::literal_facts::types::Properties> {
+        use ryo_language::{Flag, NameText};
+        matches!(node, AnyNodeRef::ExprNumberLiteral(_)).then_some(
+            crate::domain::literal_facts::types::Properties {
+                kind: NameText::from(crate::domain::literal_facts::constants::STRING),
+                zero: Flag::Lowered,
+                empty: Flag::Lowered,
+                boolean: Flag::Lowered,
+            },
+        )
+    }
+}
+
+fn selected_primitive_policy_reaches_operands_of_a_binary_expression() {
+    use crate::domain::expression_types::types::{BasicType, Resolution};
+    let reader = TypeFactsService::new(
+        NodeService,
+        NumbersAsText,
+        crate::domain::expression_types::service::ExpressionTypesService,
+        crate::fixtures::contract::QuietKit,
+    );
+    with_file("1 + 2\n", &mut |file| {
+        let mut types = Vec::new();
+        reader.resolutions(file, &mut types);
+        let result = file
+            .tree
+            .nodes
+            .iter()
+            .zip(types)
+            .find_map(|(node, ty)| matches!(node, AnyNodeRef::ExprBinOp(_)).then_some(ty));
+        assert_eq!(result, Some(Resolution::Atom(BasicType::String)));
+    });
+}
+
+/// Substitution checks over a complete syntax tree.
+const CHECKS: &[Case<fn(), (), ()>] = &[Case {
+    name: CaseName("selected_primitive_policy_reaches_operands_of_a_binary_expression"),
+    word: Word::Succeeds,
+    input: || selected_primitive_policy_reaches_operands_of_a_binary_expression,
+    expect: Expect::Value(()),
+}];

@@ -17,19 +17,24 @@ use crate::outbound::syntax::factory::swc_html_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
 
-/// Builds the concrete HTML walk wired with its parser and measuring kit.
-fn build_walk<I>(
-    instruments: I,
-) -> HtmlWalk<
-    WalkPorts<impl SyntaxPort, I>,
+/// File worker and its reader for diagnostics from the parser.
+type ProviderFills<I> = ryo_language::FillService<
     I,
-    ryo_language::FillService<I, ryo_language::CatalogService>,
->
+    ryo_language::CatalogService,
+    ryo_language::DiagnosticRowsService<I>,
+>;
+
+/// Builds the concrete HTML walk wired with its parser and measuring kit.
+fn build_walk<I>(instruments: I) -> HtmlWalk<WalkPorts<impl SyntaxPort, I>, I, ProviderFills<I>>
 where
     I: Instruments,
 {
     HtmlWalk {
-        fills: ryo_language::FillService::new(ryo_language::CatalogService, instruments.clone()),
+        fills: ryo_language::FillService::with_readers(
+            ryo_language::CatalogService,
+            instruments.clone(),
+            ryo_language::DiagnosticRowsService::new(instruments.clone()),
+        ),
         views: FileViewService.opener(instruments.clone()),
         ports: WalkPorts {
             language: domain::language::service::LanguageService::new(instruments.clone()),
@@ -43,8 +48,14 @@ where
 }
 
 /// Builds the concrete HTML project reader.
-const fn build_project<I>(instruments: I) -> ProjectContract<I> {
-    ProjectContract::new(instruments)
+fn build_project<I>(instruments: I) -> ProjectContract<I, ryo_language::FilesService<I>>
+where
+    I: Instruments,
+{
+    ProjectContract::new(
+        instruments.clone(),
+        ryo_language::FilesService::new(instruments),
+    )
 }
 
 /// The HTML language, composed over its syntax port: what an edge links to read HTML.

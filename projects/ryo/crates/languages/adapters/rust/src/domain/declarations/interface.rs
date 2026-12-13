@@ -6,7 +6,7 @@ use crate::domain::syntax::types::Kind;
 use ryo_language::Tree;
 
 /// Operations provided by the `declarations` domain concept.
-pub(crate) trait Declarations {
+pub(crate) trait ReadDeclarations {
     /// What a declaration is under the shared closed set of kinds every language answers in.
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind;
 
@@ -50,4 +50,22 @@ pub(crate) trait Declarations {
         symbols: &mut ryo_language::Symbols,
         bound: ryo_language::Position,
     ) -> Option<Supertrait>;
+}
+
+/// Stream declarations in source order, one relation per request.
+pub(crate) trait Declarations: ReadDeclarations {
+    /// Declared names with refinements and lexical owners.
+    fn defines_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::DefinesRow>,
+    );
+    /// Supertrait and implementation targets in syntax order.
+    fn inherits_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::InheritsRow>,
+    );
 }

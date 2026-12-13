@@ -29,7 +29,7 @@ impl<
     V: ReadFile,
     I: ryo_language::Instruments,
     E: ryo_language::ElementReads,
-    D: crate::domain::declarations::interface::Declarations,
+    D: crate::domain::declarations::interface::ReadDeclarations,
     C: ryo_language::Cells,
     N: ryo_language::NameCompletion,
 > VisibilitiesService<V, I, E, D, C, N>
@@ -77,7 +77,7 @@ impl<
     V: ReadFile,
     I: ryo_language::Instruments,
     E: ryo_language::ElementReads,
-    D: crate::domain::declarations::interface::Declarations,
+    D: crate::domain::declarations::interface::ReadDeclarations,
     C: ryo_language::Cells,
     N: ryo_language::NameCompletion,
 > super::interface::Visibilities for VisibilitiesService<V, I, E, D, C, N>

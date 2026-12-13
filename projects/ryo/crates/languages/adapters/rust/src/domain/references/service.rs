@@ -2,7 +2,7 @@
 //! A path name joins its segments with `::` and omits generic arguments.
 
 use super::constants::{CFG, CFG_ATTR, CLOSERS, NO_ARGUMENTS, OPENERS, SEPARATOR};
-use super::interface::References;
+use super::interface::ReadReferences as _;
 use super::types::{Called, Singleness, Usage};
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, VisitScope};
@@ -95,31 +95,65 @@ fn passed(tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Sy
     }
 }
 
-/// Read references with the selected syntax services.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ReferencesService<E, N, T> {
+/// Read references with the worker selected at the provider root.
+#[derive(Clone, Debug)]
+pub(crate) struct ReferencesService<V, I, E, N, T, S, C> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
     /// Element traversal.
     elements: E,
     /// Composite name builder.
     names: N,
     /// Symbol table operations.
     symbols: T,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
 }
-impl<E: ryo_language::ElementReads, N: ryo_language::Names, T: ryo_language::SymbolTable>
-    ReferencesService<E, N, T>
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    T: ryo_language::SymbolTable,
+    S: crate::domain::scopes::interface::ReadScopes,
+    C: ryo_language::Cells,
+> ReferencesService<V, I, E, N, T, S, C>
 {
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(elements: E, names: N, symbols: T) -> Self {
+    /// Bind grammar and instrumentation once for this worker.
+    #[must_use = "retain the selected reader"]
+    pub(crate) const fn new(
+        reader: V,
+        instruments: I,
+        elements: E,
+        names: N,
+        symbols: T,
+        scopes: S,
+        cells: C,
+    ) -> Self {
         Self {
+            reader,
+            instruments,
             elements,
             names,
             symbols,
+            scopes,
+            cells,
         }
     }
 }
-impl<E: ryo_language::ElementReads, N: ryo_language::Names, T: ryo_language::SymbolTable> References
-    for ReferencesService<E, N, T>
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    T: ryo_language::SymbolTable,
+    S: crate::domain::scopes::interface::ReadScopes,
+    C: ryo_language::Cells,
+> super::interface::ReadReferences for ReferencesService<V, I, E, N, T, S, C>
 {
     fn segments(
         &self,
@@ -151,7 +185,7 @@ impl<E: ryo_language::ElementReads, N: ryo_language::Names, T: ryo_language::Sym
             _ => {
                 let from = self.names.begin_name(symbols);
                 let mut first = true;
-                segments(tree, path, &mut |segment| {
+                self.segments(tree, path, &mut |segment| {
                     if !first {
                         self.names
                             .push_text(symbols, ryo_language::NameText::from(SEPARATOR));
@@ -287,47 +321,15 @@ impl<E: ryo_language::ElementReads, N: ryo_language::Names, T: ryo_language::Sym
         passed(tree, argument)
     }
 }
-
-/// Stream references from the selected file reader.
-pub(crate) struct ReferenceWriter<V, I, R, S, C> {
-    /// File traversal and cell conversion.
-    reader: V,
-    /// Worker measuring kit.
-    instruments: I,
-    /// Path and call reader.
-    references: R,
-    /// Lexical ownership.
-    scopes: S,
-    /// Node identities.
-    cells: C,
-}
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    R: References,
-    S: crate::domain::scopes::interface::Scopes,
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    T: ryo_language::SymbolTable,
+    S: crate::domain::scopes::interface::ReadScopes,
     C: ryo_language::Cells,
-> ReferenceWriter<V, I, R, S, C>
-{
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(reader: V, instruments: I, references: R, scopes: S, cells: C) -> Self {
-        Self {
-            reader,
-            instruments,
-            references,
-            scopes,
-            cells,
-        }
-    }
-}
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    R: References,
-    S: crate::domain::scopes::interface::Scopes,
-    C: ryo_language::Cells,
-> crate::domain::file_view::interface::WriteReferences for ReferenceWriter<V, I, R, S, C>
+> super::interface::References for ReferencesService<V, I, E, N, T, S, C>
 {
     fn reference_rows(
         &self,
@@ -351,10 +353,10 @@ impl<
             if self.reader.element_kind(tree.elements, at) != path_kind {
                 continue;
             }
-            if self.references.is_written_use(&tree, at) != Usage::Written {
+            if self.is_written_use(&tree, at) != Usage::Written {
                 continue;
             }
-            let Some(target) = self.references.name(&tree, symbols, at) else {
+            let Some(target) = self.name(&tree, symbols, at) else {
                 continue;
             };
             let owner = self.scopes.owner(&tree, at);
@@ -393,7 +395,7 @@ impl<
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            let Some(call) = self.references.called(&tree, symbols, at) else {
+            let Some(call) = self.called(&tree, symbols, at) else {
                 continue;
             };
             let owner = self.scopes.owner(&tree, at);
@@ -432,12 +434,12 @@ impl<
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            let Some(call) = self.references.called(&tree, symbols, at) else {
+            let Some(call) = self.called(&tree, symbols, at) else {
                 continue;
             };
-            for (ordinal, argument) in self.references.arguments_of(&tree, at).enumerate() {
+            for (ordinal, argument) in self.arguments_of(&tree, at).enumerate() {
                 let position = Integer::from(i64::from(u32::try_from(ordinal).unwrap_or(u32::MAX)));
-                let passed = self.references.passed(&tree, argument);
+                let passed = self.passed(&tree, argument);
                 rows.write(CallArgumentRow {
                     call: self.cells.node_id(tree.file, call.callee),
                     position,
@@ -476,15 +478,15 @@ impl<
             if self.scopes.is_nameless_function(&tree, declaration) != Namelessness::Named {
                 continue;
             }
-            let Some(target) = self.references.attribute_target(&tree, symbols, at) else {
+            let Some(target) = self.attribute_target(&tree, symbols, at) else {
                 continue;
             };
-            let ordinal = Integer::from(i64::from(u32::from(self.references.attribute_ordinal(
+            let ordinal = Integer::from(i64::from(u32::from(self.attribute_ordinal(
                 &tree,
                 declaration,
                 at,
             ))));
-            let arguments = self.references.attribute_arguments(&tree, symbols, at);
+            let arguments = self.attribute_arguments(&tree, symbols, at);
             rows.write(DecoratesRow {
                 occurrence: self.cells.node_id(tree.file, at),
                 declaration: self.cells.node_id(tree.file, declaration),

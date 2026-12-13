@@ -6,7 +6,7 @@ use super::types::{ModulePath, StandardLibraryMembership, TargetVersion};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::name_facts::service::NameFactsService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::Numbered;
 use crate::domain::node::types::SyntaxFile;

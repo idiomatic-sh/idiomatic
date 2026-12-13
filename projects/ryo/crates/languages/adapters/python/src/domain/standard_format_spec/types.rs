@@ -113,12 +113,3 @@ pub(crate) struct FStringInput<'b, 'f, I> {
     /// Joined literal scratch space.
     pub(crate) text: &'b mut crate::domain::model::types::TextBuffer,
 }
-
-/// Writer for the interpolated part of the format specification relation.
-#[derive(Debug)]
-pub(crate) struct FStringWriter<'i, I> {
-    /// Worker kit for the current request.
-    pub(crate) instruments: &'i I,
-    /// Interpolation owner lookup for this worker.
-    pub(crate) facts: crate::domain::spec_facts::service::SpecFactsService<'i, I>,
-}

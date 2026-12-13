@@ -1,18 +1,17 @@
 //! The `node` service: implementation of `Node` over a walked file.
 
-use super::interface::{Node, NodeIdentity};
+use super::interface::{
+    IndexNodes, Node, NodeIdentity, NodePositions, NodeRows, NodeWords, SemanticNodes,
+};
 use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::interface::Labels as _;
 use crate::domain::labels::service::LabelsService;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
-use crate::domain::node_categories::interface::NodeCategories as _;
-use crate::domain::node_categories::service::NodeCategoriesService;
-use crate::domain::nodes::types::Category;
 use crate::domain::nodes::types::Node as TypedNode;
 use crate::domain::syntax::constants::{EVERYTHING, IDENTIFIERS_INCOMPLETE};
-use crate::domain::syntax::service::{kind_bits, kind_of};
+use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ruff_python_ast::token::TokenKind;
@@ -99,35 +98,7 @@ impl NodeIdentity for NodeService {
 }
 
 impl Node for NodeService {
-    type Children<'i, I: ryo_language::Instruments + 'i> = NodeCategoriesService<'i, I>;
-    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NodeCategoriesService::new(instruments)
-    }
-
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::IdentifierWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::IdentifierWriter { instruments }
-    }
-
-    fn index_of(&self, position: Position) -> Count {
-        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
-    }
-
-    fn field_code(&self, field: Field) -> FieldCode {
-        FieldCode::from(u16::from(LabelsService.field_bits(field)))
-    }
-
-    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
-        node.into().node_index().load().as_u32().map(Position::from)
-    }
-
+    type Writer<I: ryo_language::Instruments> = super::types::IdentifierWriter<I, Self>;
     fn keyed_node(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -135,17 +106,6 @@ impl Node for NodeService {
     ) -> Option<Position> {
         self.keyed_id(file.file, key)
             .filter(|id| usize::from(self.index_of(*id)) < file.nodes.len())
-    }
-
-    fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position {
-        file.tree.segments.first().map_or_else(
-            || {
-                Position::from(
-                    u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX),
-                )
-            },
-            |segment| segment.root,
-        )
     }
 
     fn node_at<'f>(
@@ -168,109 +128,6 @@ impl Node for NodeService {
             id: Position::from(u32::try_from(index).unwrap_or(u32::MAX)),
             node: *node,
         })
-    }
-
-    fn nodes_of_kind<'f, K>(
-        &self,
-        file: &SyntaxFile<'f, K>,
-        kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
-    where
-        K: ryo_language::Instruments,
-    {
-        let nodes = file.nodes;
-        file.table
-            .ids_of_kind(kind_bits(kind))
-            .iter()
-            .filter_map(move |id| {
-                nodes
-                    .get(usize::from(NodeService.index_of(*id)))
-                    .map(|node| Numbered {
-                        id: *id,
-                        node: *node,
-                    })
-            })
-    }
-
-    fn semantic_node<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Option<AnyNodeRef<'f>> {
-        let place = self.place_of_id(file.tree, id)?;
-        file.tree
-            .nodes
-            .get(usize::from(self.index_of(place)))
-            .copied()
-    }
-
-    fn semantic_nodes_of_kind<'f, K>(
-        &self,
-        file: &SyntaxFile<'f, K>,
-        kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
-    where
-        K: ryo_language::Instruments,
-    {
-        let syntax = *file;
-        syntax
-            .table
-            .ids_of_kind(kind_bits(kind))
-            .iter()
-            .filter_map(move |&id| {
-                NodeService
-                    .semantic_node(&syntax, id)
-                    .map(|node| Numbered { id, node })
-            })
-    }
-
-    fn span_at(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> ByteSpan {
-        let span = file.table.span_of(id);
-        ByteSpan {
-            start: span.start,
-            end: span.end,
-        }
-    }
-
-    fn node_cell(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> NodeId {
-        CellsService.node_id(file.file, id)
-    }
-
-    fn text_between<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        start: Offset,
-        end: Offset,
-    ) -> NameText<'f> {
-        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        NameText::from(<&str>::from(file.text).get(from..to).unwrap_or_default())
-    }
-
-    fn written<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> NameText<'f> {
-        let span = file.table.span_of(id);
-        self.text_between(file, span.start, span.end)
-    }
-
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
-        Symbol::from(u32::from(id))
     }
 
     fn token_field(&self, parent: AnyNodeRef<'_>, kind: TokenKind, named: Token) -> Field {
@@ -354,7 +211,9 @@ impl Node for NodeService {
             collector.visit_expr(&expr.body);
         }
     }
+}
 
+impl super::interface::IndexAst for NodeService {
     fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t> {
         let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
         let mut collector = NodeCollector { nodes: &mut nodes };
@@ -413,8 +272,8 @@ where
     visitor.leave_node(node);
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteNode
-    for super::types::IdentifierWriter<'_, I>
+impl<I: ryo_language::Instruments, N: NodeRows + NodeWords + NodePositions + NodeIdentity>
+    super::interface::WriteNode for super::types::IdentifierWriter<I, N>
 {
     fn identifier_rows(
         &self,
@@ -441,7 +300,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
                 Kind::Node(TypedNode::Name),
                 Kind::Extra(TypedExtra::Identifier),
             ] {
-                for Numbered { id, node } in NodeService.nodes_of_kind(syntax, kind) {
+                for Numbered { id, node } in self.nodes.nodes_of_kind(syntax, kind) {
                     // An identifier with no name is the parser's stand-in for a missing one, and `*` is no name.
                     let name = if let AnyNodeRef::ExprName(name) = node {
                         name.id.as_str()
@@ -454,10 +313,10 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
                         continue;
                     }
                     rows.write(Row {
-                        id: NodeService.node_cell(syntax, id),
-                        name: NodeService.word(words, NameText::from(name)),
+                        id: self.nodes.node_cell(syntax, id),
+                        name: self.nodes.word(words, NameText::from(name)),
                         file: syntax.file,
-                        span: NodeService.span_at(syntax, id),
+                        span: self.nodes.span_at(syntax, id),
                     });
                 }
             }
@@ -465,7 +324,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
             // table's list by kind does not hold: each by its place after the file's own nodes.
             let tree = syntax.tree;
             let first = tree.segments.first().map_or(tree.nodes.len(), |segment| {
-                usize::from(NodeService.index_of(segment.first))
+                usize::from(self.nodes.index_of(segment.first))
             });
             for (place, node) in tree.nodes.iter().enumerate().skip(first) {
                 let name = if let AnyNodeRef::ExprName(name) = node {
@@ -478,15 +337,15 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
                 if name.is_empty() || name == EVERYTHING {
                     continue;
                 }
-                let id = NodeService.table_id(
+                let id = self.nodes.table_id(
                     tree.segments,
                     Position::from(u32::try_from(place).unwrap_or(u32::MAX)),
                 );
                 rows.write(Row {
-                    id: NodeService.node_cell(syntax, id),
-                    name: NodeService.word(words, NameText::from(name)),
+                    id: self.nodes.node_cell(syntax, id),
+                    name: self.nodes.word(words, NameText::from(name)),
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, id),
+                    span: self.nodes.span_at(syntax, id),
                 });
             }
         }
@@ -494,17 +353,142 @@ impl<I: ryo_language::Instruments> super::interface::WriteNode
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ExpressionChildren
-    for NodeCategoriesService<'_, I>
-{
-    fn expressions_of(
+impl NodePositions for NodeService {
+    fn index_of(&self, position: Position) -> Count {
+        Count::from(usize::try_from(u32::from(position)).unwrap_or(usize::MAX))
+    }
+
+    fn field_code(&self, field: Field) -> FieldCode {
+        FieldCode::from(u16::from(LabelsService.field_bits(field)))
+    }
+}
+
+impl IndexNodes for NodeService {
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position> {
+        node.into().node_index().load().as_u32().map(Position::from)
+    }
+}
+
+impl NodeRows for NodeService {
+    fn nodes_of_kind<'f, K>(
+        &self,
+        file: &SyntaxFile<'f, K>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    where
+        K: ryo_language::Instruments,
+    {
+        let reader = *self;
+        let nodes = file.nodes;
+        file.table
+            .ids_of_kind(kind_bits(kind))
+            .iter()
+            .filter_map(move |id| {
+                nodes
+                    .get(usize::from(reader.index_of(*id)))
+                    .map(|node| Numbered {
+                        id: *id,
+                        node: *node,
+                    })
+            })
+    }
+
+    fn span_at(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         id: Position,
-    ) -> impl Iterator<Item = Position> {
-        let table = file.table;
-        table.children_of(id).iter().copied().filter(move |&child| {
-            matches!(kind_of(table.kind_of(child)), Kind::Node(node) if self.category(node) == Category::Expression)
-        })
+    ) -> ByteSpan {
+        let span = file.table.span_of(id);
+        ByteSpan {
+            start: span.start,
+            end: span.end,
+        }
+    }
+
+    fn node_cell(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NodeId {
+        CellsService.node_id(file.file, id)
+    }
+}
+
+impl NodeWords for NodeService {
+    fn text_between<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f> {
+        let from = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
+        let to = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
+        NameText::from(<&str>::from(file.text).get(from..to).unwrap_or_default())
+    }
+
+    fn written<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NameText<'f> {
+        let span = file.table.span_of(id);
+        self.text_between(file, span.start, span.end)
+    }
+
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol {
+        let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
+        Symbol::from(u32::from(id))
+    }
+}
+
+impl SemanticNodes for NodeService {
+    fn semantic_node<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>> {
+        let place = self.place_of_id(file.tree, id)?;
+        file.tree
+            .nodes
+            .get(usize::from(self.index_of(place)))
+            .copied()
+    }
+
+    fn semantic_nodes_of_kind<'f, K>(
+        &self,
+        file: &SyntaxFile<'f, K>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K>
+    where
+        K: ryo_language::Instruments,
+    {
+        let reader = *self;
+        let syntax = *file;
+        syntax
+            .table
+            .ids_of_kind(kind_bits(kind))
+            .iter()
+            .filter_map(move |&id| {
+                reader
+                    .semantic_node(&syntax, id)
+                    .map(|node| Numbered { id, node })
+            })
+    }
+}
+
+impl super::interface::NodeRange for NodeService {
+    fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position {
+        file.tree.segments.first().map_or_else(
+            || {
+                Position::from(
+                    u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX),
+                )
+            },
+            |segment| segment.root,
+        )
     }
 }

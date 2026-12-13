@@ -379,7 +379,7 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         ryo_language::ElementReadsService,
         Detached(ryo_language::ElementReadsService),
         ryo_language::CellsService,
-        crate::rust_scopes(),
+        crate::rust_scopes(ryo_language::ElementReadsService, QuietKit),
         QuietKit,
     );
     assert!(matches!(

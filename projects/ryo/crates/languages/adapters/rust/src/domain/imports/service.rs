@@ -69,10 +69,10 @@ pub(crate) struct ImportsService<V, I, R, N, T, S, C> {
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    R: crate::domain::references::interface::References,
+    R: crate::domain::references::interface::ReadReferences,
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ReadScopes,
     C: ryo_language::Cells,
 > ImportsService<V, I, R, N, T, S, C>
 {
@@ -210,10 +210,10 @@ impl<
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    R: crate::domain::references::interface::References,
+    R: crate::domain::references::interface::ReadReferences,
     N: ryo_language::Names,
     T: ryo_language::SymbolTable,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ReadScopes,
     C: ryo_language::Cells,
 > super::interface::Imports for ImportsService<V, I, R, N, T, S, C>
 {

@@ -22,46 +22,13 @@ use std::borrow::Cow;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NumericLiteralsService;
 
-/// Stream numeric literals from the selected file reader.
-pub(crate) struct NumberWriter<V, I, A, T, C> {
-    /// File traversal and cell conversion.
-    reader: V,
-    /// Worker measuring kit.
-    instruments: I,
-    /// Numeric literal reader.
-    numbers: A,
-    /// Symbol table operations.
-    symbols: T,
-    /// Node identities.
-    cells: C,
-}
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    A: super::interface::StoredNumbers,
+    L: ryo_language::Decoded,
     T: ryo_language::SymbolTable,
     C: ryo_language::Cells,
-> NumberWriter<V, I, A, T, C>
-{
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(reader: V, instruments: I, numbers: A, symbols: T, cells: C) -> Self {
-        Self {
-            reader,
-            instruments,
-            numbers,
-            symbols,
-            cells,
-        }
-    }
-}
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    A: super::interface::StoredNumbers,
-    T: ryo_language::SymbolTable,
-    C: ryo_language::Cells,
-> crate::domain::file_view::interface::WriteNumbers for NumberWriter<V, I, A, T, C>
+> super::interface::WriteNumbers for super::types::NumberWriter<V, I, L, T, C>
 {
     fn numeric_literal_rows(
         &self,
@@ -85,7 +52,7 @@ impl<
             if self.reader.element_kind(tree.elements, at) != literal_kind {
                 continue;
             }
-            match self.numbers.stored(&tree, at) {
+            match self.stored(&tree, at) {
                 LiteralNumber::NotNumeric => {}
                 LiteralNumber::Unread => {
                     rows.partial(ReportText::from(NUMBER_UNREAD), Missing::Any);
@@ -109,20 +76,27 @@ impl<
         }
         self.instruments.leave(start_point, &[]);
     }
-}
-
-/// Read stored numbers using the selected property decoder.
-pub(crate) struct StoredNumbersService<L> {
-    /// Decoded token text.
-    decoded: L,
-}
-impl<L: ryo_language::Decoded> StoredNumbersService<L> {
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(decoded: L) -> Self {
-        Self { decoded }
+    fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a> {
+        let number = [Token::IntNumber, Token::FloatNumber]
+            .into_iter()
+            .any(|token| child(tree, at, Kind::Token(token)).is_some());
+        if !number {
+            return LiteralNumber::NotNumeric;
+        }
+        match (
+            self.decoded.property_at(tree.elements, at, NUMERIC_KIND),
+            self.decoded.property_at(tree.elements, at, NUMERIC_VALUE),
+        ) {
+            (DecodedText::Text(kind), DecodedText::Text(value)) => LiteralNumber::Known {
+                kind,
+                value,
+                exact: self.exactness(tree, at, kind, value),
+            },
+            (DecodedText::Text(_) | DecodedText::Unrecorded | DecodedText::NotUtf8, _) => {
+                LiteralNumber::Unread
+            }
+        }
     }
-    /// Checks whether a float's stored binary64 value preserves every written significant digit.
     fn exactness(
         &self,
         tree: &Tree<'_>,
@@ -166,30 +140,14 @@ impl<L: ryo_language::Decoded> StoredNumbersService<L> {
         }
     }
 }
-impl<L: ryo_language::Decoded> super::interface::StoredNumbers for StoredNumbersService<L> {
-    fn stored<'a>(&self, tree: &Tree<'a>, at: Position) -> LiteralNumber<'a> {
-        let number = [Token::IntNumber, Token::FloatNumber]
-            .into_iter()
-            .any(|token| child(tree, at, Kind::Token(token)).is_some());
-        if !number {
-            return LiteralNumber::NotNumeric;
-        }
-        match (
-            self.decoded.property_at(tree.elements, at, NUMERIC_KIND),
-            self.decoded.property_at(tree.elements, at, NUMERIC_VALUE),
-        ) {
-            (DecodedText::Text(kind), DecodedText::Text(value)) => LiteralNumber::Known {
-                kind,
-                value,
-                exact: self.exactness(tree, at, kind, value),
-            },
-            (DecodedText::Text(_) | DecodedText::Unrecorded | DecodedText::NotUtf8, _) => {
-                LiteralNumber::Unread
-            }
-        }
-    }
-}
 impl NumericLiterals for NumericLiteralsService {
+    type Writer<
+        V: ReadFile,
+        I: ryo_language::Instruments,
+        L: ryo_language::Decoded,
+        T: ryo_language::SymbolTable,
+        C: ryo_language::Cells,
+    > = super::types::NumberWriter<V, I, L, T, C>;
     fn decoded<'a>(&self, written: LexemeText<'a>) -> Option<DecodedNumber<'a>> {
         let text = written.0;
         let (suffix, value) = if let Some((rest, radix)) = BASES

@@ -17,6 +17,7 @@ use ryo_language::{NameText, Offset};
 /// Substitute only positional assignment, preserving the real marker and operator rules.
 struct DefaultPlacement;
 impl FieldPlacing for DefaultPlacement {
+    type Finder<I: ryo_language::Instruments> = <FieldPlacingService as FieldPlacing>::Finder<I>;
     fn setting(&self, child: Kind) -> Setting {
         FieldPlacingService.setting(child)
     }

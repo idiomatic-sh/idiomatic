@@ -2,39 +2,114 @@
 
 use super::interface::IndentRegion;
 use crate::domain::indent_region::constants::INCOMPLETE;
-use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::layout_facts::service::LayoutFactsService;
 use crate::domain::layout_facts::types::IndentationRegion;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::SyntaxFile;
 
 use ryo_language::{
-    Cells as _, CellsService, Dictionary, FileRows, Integer, SyntaxCompleteness, TableFill,
-    ToolMessage, Value,
+    Cells, Dictionary, FileRows, Integer, SyntaxCompleteness, TableFill, ToolMessage, Value,
 };
 
 /// The named relation reader selected by a linked walk.
 #[derive(Debug)]
-pub(crate) struct IndentRegionService<I> {
+pub(crate) struct IndentRegionService<I, L, N, C> {
     /// File-level indentation scan.
-    layout: LayoutFactsService<I>,
+    layout: L,
+    /// File row projections.
+    nodes: N,
+    /// Engine cell conversions.
+    cells: C,
     /// Kit selected at provider construction.
     instruments: I,
 }
 
-impl<I> IndentRegionService<I> {
+impl<
+    I: ryo_language::Instruments,
+    L,
+    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    C: Cells,
+> IndentRegionService<I, L, N, C>
+{
     /// Binds the measuring kit once at link time.
     #[must_use = "returns the named relation reader"]
-    pub(crate) const fn new(layout: LayoutFactsService<I>, instruments: I) -> Self {
+    pub(crate) const fn new(layout: L, nodes: N, cells: C, instruments: I) -> Self {
         Self {
             layout,
+            nodes,
+            cells,
             instruments,
         }
     }
+    /// Both direct file views and linked walks share the same complete and partial row policy.
+    fn write_regions(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        regions: &[IndentationRegion],
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        sink: &mut (impl TableFill + ?Sized),
+        completeness: SyntaxCompleteness,
+    ) -> FileRows {
+        if completeness == SyntaxCompleteness::Incomplete {
+            return FileRows::Partial(ToolMessage::from(INCOMPLETE.to_owned()));
+        }
+        let mut id_col = sink.take();
+        let mut parent_col = sink.take();
+        let mut indent_col = sink.take();
+        let mut start_col = sink.take();
+        let mut end_col = sink.take();
+        let mut file_col = sink.take();
+        let mut span_col = sink.take();
+
+        for region in regions {
+            let indentation =
+                self.nodes
+                    .text_between(file, region.span.start, region.indentation_end);
+            id_col.push(
+                self.cells
+                    .to_bits(Value::Node(self.nodes.node_cell(file, region.id))),
+            );
+            parent_col.push(
+                self.cells
+                    .to_bits(Value::Node(self.nodes.node_cell(file, region.parent))),
+            );
+            indent_col.push(
+                self.cells
+                    .to_bits(Value::Symbol(self.nodes.word(words, indentation))),
+            );
+            start_col.push(
+                self.cells
+                    .to_bits(Value::Number(Integer::from(i64::from(u32::from(
+                        region.span.start,
+                    ))))),
+            );
+            end_col.push(
+                self.cells
+                    .to_bits(Value::Number(Integer::from(i64::from(u32::from(
+                        region.span.end,
+                    ))))),
+            );
+            file_col.push(self.cells.to_bits(Value::File(file.file)));
+            span_col.push(self.cells.to_bits(Value::Span(region.span)));
+        }
+
+        sink.column(id_col);
+        sink.column(parent_col);
+        sink.column(indent_col);
+        sink.column(start_col);
+        sink.column(end_col);
+        sink.column(file_col);
+        sink.column(span_col);
+
+        FileRows::Complete
+    }
 }
 
-impl<I: ryo_language::Instruments> IndentRegion for IndentRegionService<I> {
+impl<
+    I: ryo_language::Instruments,
+    L: crate::domain::layout_facts::interface::LayoutFacts,
+    N: crate::domain::node::interface::NodeRows + crate::domain::node::interface::NodeWords,
+    C: Cells,
+> IndentRegion for IndentRegionService<I, L, N, C>
+{
     fn fill(
         &self,
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
@@ -51,58 +126,8 @@ impl<I: ryo_language::Instruments> IndentRegion for IndentRegionService<I> {
                 stringify!(IndentRegionService.fill)
             )));
         let completeness = self.layout.indent_regions(file, regions, open);
-        let answer = write_regions(file, regions, words, sink, completeness);
+        let answer = self.write_regions(file, regions, words, sink, completeness);
         self.instruments.leave(mark, &[]);
         answer
     }
-}
-
-/// Both direct file views and linked walks share the same complete and partial row policy.
-fn write_regions(
-    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-    regions: &[IndentationRegion],
-    words: &mut Dictionary<impl ryo_language::Instruments>,
-    sink: &mut (impl TableFill + ?Sized),
-    completeness: SyntaxCompleteness,
-) -> FileRows {
-    if completeness == SyntaxCompleteness::Incomplete {
-        return FileRows::Partial(ToolMessage::from(INCOMPLETE.to_owned()));
-    }
-    let mut id_col = sink.take();
-    let mut parent_col = sink.take();
-    let mut indent_col = sink.take();
-    let mut start_col = sink.take();
-    let mut end_col = sink.take();
-    let mut file_col = sink.take();
-    let mut span_col = sink.take();
-
-    for region in regions {
-        let indentation = NodeService.text_between(file, region.span.start, region.indentation_end);
-        id_col.push(CellsService.to_bits(Value::Node(NodeService.node_cell(file, region.id))));
-        parent_col
-            .push(CellsService.to_bits(Value::Node(NodeService.node_cell(file, region.parent))));
-        indent_col.push(CellsService.to_bits(Value::Symbol(NodeService.word(words, indentation))));
-        start_col.push(
-            CellsService.to_bits(Value::Number(Integer::from(i64::from(u32::from(
-                region.span.start,
-            ))))),
-        );
-        end_col.push(
-            CellsService.to_bits(Value::Number(Integer::from(i64::from(u32::from(
-                region.span.end,
-            ))))),
-        );
-        file_col.push(CellsService.to_bits(Value::File(file.file)));
-        span_col.push(CellsService.to_bits(Value::Span(region.span)));
-    }
-
-    sink.column(id_col);
-    sink.column(parent_col);
-    sink.column(indent_col);
-    sink.column(start_col);
-    sink.column(end_col);
-    sink.column(file_col);
-    sink.column(span_col);
-
-    FileRows::Complete
 }

@@ -33,7 +33,7 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I> {
+pub(crate) struct ProjectContract<R, C, N, I: Instruments> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
     ports: ProjectPorts<R, C, N, I>,
 }

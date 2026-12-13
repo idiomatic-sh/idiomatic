@@ -38,20 +38,22 @@ pub(crate) struct Implementation {
     pub declaration: ryo_language::Position,
 }
 
-/// Readers needed to write declarations and inheritance edges.
-pub(crate) struct DeclarationParts<D, B, R, S, C, F, X> {
-    /// Declaration reader.
-    pub(crate) declarations: D,
+/// Grammar and row readers needed by the declaration service.
+pub(crate) struct DeclarationParts<E, T, B, R, H, S, C, F> {
+    /// Element traversal.
+    pub(crate) elements: E,
+    /// Symbol table operations.
+    pub(crate) symbols: T,
     /// Pattern and parameter reader.
     pub(crate) bindings: B,
     /// Path and call reader.
     pub(crate) references: R,
+    /// Implementation header and unique type lookup.
+    pub(crate) implementations: H,
     /// Lexical ownership.
     pub(crate) scopes: S,
     /// Node identities.
     pub(crate) cells: C,
     /// Rust declaration vocabulary.
     pub(crate) refinements: F,
-    /// Unique type declarations.
-    pub(crate) index: X,
 }

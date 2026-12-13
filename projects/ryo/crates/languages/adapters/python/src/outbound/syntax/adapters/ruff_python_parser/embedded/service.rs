@@ -7,7 +7,8 @@ use super::super::types::{
     ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex, Walker,
 };
 use crate::domain::model_lexical::types::EmbeddedSite;
-use crate::domain::node::interface::{Node as _, NodeIdentity as _};
+use crate::domain::node::interface::NodeIdentity as _;
+use crate::domain::node::interface::NodePositions as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::node::types::{WalkBuffers, WalkedTree};

@@ -1,9 +1,11 @@
 //! The `syntax` service's cases.
 
-use super::service::{documentation_of, exactness_of, kind_bits, kind_name, kind_of, kinds};
+use super::service::{documentation_of, kind_bits, kind_name, kind_of, kinds};
 use super::types::Kind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::relations::interface::ReadNumbers as _;
+use crate::domain::syntax_reading::interface::WriteNumbers as _;
 use ryo_language::{Flag, NameText};
 
 /// What a row asks of the service.
@@ -69,9 +71,9 @@ fn subject(question: Input) -> Value {
         Question::Helpers => {
             let doc = documentation_of(NameText::from("/** docs */")) == Flag::Raised
                 && documentation_of(NameText::from("/**/")) == Flag::Lowered;
-            let exact = exactness_of(
-                Some(NameText::from("float")),
-                Some(NameText::from("1")),
+            let exact = crate::fixtures::quiet_readers().numbers().exactness_of(
+                NameText::from("float"),
+                NameText::from("1"),
                 NameText::from("1"),
             ) == Flag::Raised;
             (doc && exact).to_string()

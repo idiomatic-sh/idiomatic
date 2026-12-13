@@ -361,3 +361,50 @@ fn source_locations_report_the_html_fragment_file() {
     };
     assert_eq!(AsRef::<str>::as_ref(path), "sample.html");
 }
+
+/// Each project must use the CLI recorder, including providers with no manifests.
+#[test]
+fn every_registered_project_classifies_paths_on_the_root_recorder() {
+    use ryo_language::{PrimaryFileRole, SourcePath};
+
+    let kit = instrumentation::recording::Recorder::default();
+    let registered = LanguageRegistry::new(kit.clone())
+        .connect()
+        .expect("all registered languages link");
+    let calls = || {
+        kit.snapshot()
+            .expect("balanced project scopes")
+            .threads
+            .values()
+            .filter_map(|thread| thread.points.get(
+                "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
+            ))
+            .map(|point| point.calls)
+            .sum::<u64>()
+    };
+    assert!(!registered.languages.0.is_empty());
+    for language in &registered.languages.0 {
+        let project = language.project();
+        let check = |path: &str, expected| {
+            let before = calls();
+            assert_eq!(
+                project.primary_role(SourcePath::from(path)),
+                expected,
+                "classification by {:?} for {path}",
+                language.name(),
+            );
+            assert_eq!(
+                calls(),
+                before + 1,
+                "classifier for {:?} at {path}",
+                language.name()
+            );
+        };
+        check("pkg/source.example", PrimaryFileRole::Source);
+        for &name in project.manifest_names() {
+            let basename = <&str>::from(name);
+            check(&format!("pkg/{basename}"), PrimaryFileRole::Configuration);
+            check(&format!("pkg/other-{basename}"), PrimaryFileRole::Source);
+        }
+    }
+}

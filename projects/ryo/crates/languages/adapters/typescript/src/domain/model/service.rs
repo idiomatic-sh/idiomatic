@@ -18,6 +18,8 @@ const SOFT_CAP_WORD_BUF_BYTES: usize = 4_096;
 pub(crate) struct ModelService;
 
 impl Model for ModelService {
+    type Lines<I: ryo_language::Instruments> = super::types::LineIndexer<I>;
+
     fn clear(&self, indexes: &mut ReadIndexes) {
         let bindings = indexes.bindings.get_mut();
         bindings.names.clear();

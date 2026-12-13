@@ -2,7 +2,7 @@
 
 use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::types::FileViews;
+use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::model::types::WordBuffer;
@@ -59,6 +59,9 @@ pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkUseCase<Instruments = WalkQuietInstruments> {
     TypeScriptWalk {
         ports: WalkPorts {
+            carriers: crate::domain::patterns::types::CarrierReader {
+                trees: ryo_language::TreesService,
+            },
             fields: crate::domain::fields::types::OrderedFields {
                 instruments: WalkQuietInstruments,
                 fields: crate::domain::fields::service::FieldsService,
@@ -73,9 +76,7 @@ pub(crate) fn fake_walk()
                 ),
             ),
             language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
-            views: FileViews {
-                instruments: WalkQuietInstruments,
-            },
+            views: FileViewService::new(WalkQuietInstruments, ryo_language::CellsService),
             model: crate::domain::model::service::ModelService,
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,
@@ -97,6 +98,12 @@ pub(crate) fn fake_walk()
 pub(crate) struct TokenChildrenOnly;
 
 impl SyntaxReading for TokenChildrenOnly {
+    type Numbers<
+        I: Instruments,
+        V: crate::domain::file_view::interface::FileView,
+        D: ryo_language::Decoded,
+    > = <SyntaxReadingService as SyntaxReading>::Numbers<I, V, D>;
+
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,

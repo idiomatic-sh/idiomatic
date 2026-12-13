@@ -1,16 +1,10 @@
-//! The `type_facts` service: free functions over the parser's own expressions. The basic type of an expression is read from its
+//! The `type_facts` service: a pass over the parser's own expressions. The basic type of an expression is read from its
 //! own syntax and the types of its operands: a literal's from its payload, a display's and a comprehension's from what it
 //! builds, an operation's from Python's numeric tower, a conditional's and a boolean operation's as the union of its branches.
 //! The type algebra (inclusion, union, binary operations) is the `expression_types` concept's.
 
 use super::interface::TypeFacts;
 use crate::domain::expression_types::constants::literal_type;
-use crate::domain::expression_types::interface::ExpressionTypes as _;
-use crate::domain::expression_types::service::ExpressionTypesService;
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
 
 use crate::domain::expression_types::types::{BasicType, Resolution};
 
@@ -63,24 +57,43 @@ fn unary(written: UnaryOp, operand: &Resolution) -> Resolution {
 
 /// The `type_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TypeFactsService<I> {
+pub(crate) struct TypeFactsService<I, N, V, E> {
+    /// Syntax positions and projections.
+    nodes: N,
+    /// Parser payload decoder.
+    values: V,
+    /// Basic type algebra.
+    expressions: E,
+
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I> TypeFactsService<I> {
+
+impl<I: ryo_language::Instruments, N, V, E> TypeFactsService<I, N, V, E> {
     /// Bind one file pass at provider construction.
     #[must_use = "returns the bound expression pass"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: N, values: V, expressions: E, instruments: I) -> Self {
+        Self {
+            nodes,
+            values,
+            expressions,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> TypeFacts for TypeFactsService<I> {
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::IndexNodes + crate::domain::node::interface::NodePositions,
+    V: crate::domain::literal_facts::interface::PrimitiveProperties,
+    E: crate::domain::expression_types::interface::ExpressionTypes,
+> TypeFacts for TypeFactsService<I, N, V, E>
+{
     fn resolution(&self, node: AnyNodeRef<'_>, known: &[Resolution]) -> Resolution {
         let of = |operand: &Expr| {
-            NodeService
+            self.nodes
                 .id_of(operand)
-                .and_then(|id| known.get(usize::from(NodeService.index_of(id))))
+                .and_then(|id| known.get(usize::from(self.nodes.index_of(id))))
                 .cloned()
                 .unwrap_or(Resolution::Unknown)
         };
@@ -102,24 +115,23 @@ impl<I: ryo_language::Instruments> TypeFacts for TypeFactsService<I> {
         } else if let AnyNodeRef::ExprNamed(named) = node {
             of(&named.value)
         } else if let AnyNodeRef::ExprIf(conditional) = node {
-            ExpressionTypesService.union(of(&conditional.body), of(&conditional.orelse))
+            self.expressions
+                .union(of(&conditional.body), of(&conditional.orelse))
         } else if let AnyNodeRef::ExprBoolOp(operation) = node {
             let mut values = operation.values.iter().map(of);
             values.next().map_or(Resolution::Unknown, |first| {
-                values.fold(first, |left, right| {
-                    ExpressionTypesService.union(left, right)
-                })
+                values.fold(first, |left, right| self.expressions.union(left, right))
             })
         } else if let AnyNodeRef::ExprUnaryOp(operation) = node {
             unary(operation.op, &of(&operation.operand))
         } else if let AnyNodeRef::ExprBinOp(operation) = node {
-            ExpressionTypesService.binary(
+            self.expressions.binary(
                 operator(operation.op),
                 &of(&operation.left),
                 &of(&operation.right),
             )
         } else {
-            LiteralFactsService
+            self.values
                 .properties(node)
                 .map_or(Resolution::Unknown, |literal| {
                     Resolution::Atom(literal_type(literal.kind))

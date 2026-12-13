@@ -71,6 +71,7 @@ pub(crate) fn fake_project(
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
         ProjectPorts {
+            files: ryo_language::FilesService::new(crate::fixtures::contract::QuietKit),
             manifests: crate::domain::manifests::service::ManifestsService::new(
                 crate::fixtures::contract::QuietKit,
             ),

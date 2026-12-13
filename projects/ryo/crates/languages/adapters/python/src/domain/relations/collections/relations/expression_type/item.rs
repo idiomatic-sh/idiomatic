@@ -1,8 +1,8 @@
 //! Read one classification row per original expression and union member.
 use crate::domain::expression_types::interface::{ExpressionTypes as _, WriteExpressionTypes as _};
 use crate::domain::expression_types::service::ExpressionTypesService;
-use crate::domain::node::interface::{Node as _, NodeIdentity as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeIdentity as _;
+use crate::domain::node::interface::NodePositions as _;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::type_facts::interface::TypeFacts as _;
 
@@ -57,11 +57,11 @@ ryo_language::fills! {
     key(ryo_language::Column::ExpressionType(ryo_language::ExpressionTypeColumn::Id)) |file, words, key, rows| {
         told_incomplete(file, rows);
         typed(file);
-        let Some(place) = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key) else {
+        let Some(place) = file.nodes.keyed_place(file.syntax.file, file.syntax.tree, key) else {
             return;
         };
-        if let Some(found) = file.buffers.types.get(usize::from(NodeService.index_of(place))) {
-            let id = NodeService.table_id(file.syntax.tree.segments, place);
+        if let Some(found) = file.buffers.types.get(usize::from(file.nodes.index_of(place))) {
+            let id = file.nodes.table_id(file.syntax.tree.segments, place);
             ExpressionTypesService.type_rows(&file.syntax, words, &mut file.model.words.get_mut().fixed, id, found, rows);
         }
     }

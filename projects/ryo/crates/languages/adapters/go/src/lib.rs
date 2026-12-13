@@ -35,18 +35,25 @@ use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageReg
 
 /// Production project environment wiring Go's manifest reader and notes codec.
 #[derive(Debug)]
-struct GoProjectPorts<M, N> {
+struct GoProjectPorts<M, N, F> {
+    /// Classifier for project files.
+    files: F,
     /// Go manifest parser (`go.mod` / `go.work`).
     manifest: M,
     /// Per-file note codec (`postcard`).
     notes: N,
 }
 
-impl<M, N> ProjectPorts for GoProjectPorts<M, N>
+impl<M, N, F> ProjectPorts for GoProjectPorts<M, N, F>
 where
+    F: ryo_language::Files + Send + Sync,
     M: ManifestReadingPort,
     N: NotesPort,
 {
+    type Files = F;
+    fn files(&self) -> &F {
+        &self.files
+    }
     type Manifest = M;
     type Notes = N;
 
@@ -116,7 +123,11 @@ type ProviderWalk<I, S, N, F> = GoWalk<
         domain::modfile::service::ModfileService<I>,
         domain::file_view::types::FileViews<I>,
         FactNotesService<I, domain::go_names::service::GoNamesService>,
-        ryo_language::FillService<I, ryo_language::CatalogService>,
+        ryo_language::FillService<
+            I,
+            ryo_language::CatalogService,
+            ryo_language::DiagnosticRowsService<I>,
+        >,
     >,
 >;
 
@@ -134,9 +145,10 @@ where
 {
     GoWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::new(
+            fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
+                ryo_language::DiagnosticRowsService::new(instruments.clone()),
             ),
             fields: build_fields(instruments.clone()),
             language: domain::language::service::LanguageService::new(instruments.clone()),
@@ -196,6 +208,7 @@ where
     project_over(
         instruments.clone(),
         GoProjectPorts {
+            files: ryo_language::FilesService::new(instruments.clone()),
             manifest: gomod(
                 instruments.clone(),
                 domain::literals::service::LiteralsService,

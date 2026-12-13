@@ -3,14 +3,7 @@
 use super::types::{FormatSpecText, NestedFields, StandardFormatTarget, StandardSpecOutcome};
 
 /// The `standard_format_spec` concept interface.
-pub(crate) trait StandardFormatSpec {
-    /// Batch projection tied to the lifetime of the worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteFString;
-    /// Bind the kit for field analysis and row emission.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait StandardFormatSpec: WriteFString {
     /// The label of an outcome, as the relation names it.
     fn label(&self, outcome: StandardSpecOutcome) -> ryo_language::NameText<'static>;
 

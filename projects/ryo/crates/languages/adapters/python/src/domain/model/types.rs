@@ -182,9 +182,11 @@ pub(crate) struct KeyClass {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TextBuffer(pub String);
 
-/// Preflight for a single demand with the worker's instruments.
+/// Reserve the worker's class table before a reverse pass.
 #[derive(Debug)]
-pub(crate) struct KeyTablePreparer<'i, I> {
-    /// Provider kit for the current demand.
-    pub(crate) instruments: &'i I,
+pub(crate) struct KeyTablePreparer<I, M> {
+    /// Provider's recording kit.
+    pub(crate) instruments: I,
+    /// Reservation failure policy.
+    pub(crate) model: M,
 }

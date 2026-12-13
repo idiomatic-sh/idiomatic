@@ -38,7 +38,7 @@ fn key_text(
 
 /// `KeyedRows` operations selected for the linked worker.
 #[derive(Clone, Debug)]
-pub(crate) struct KeyedRowsService<V, F, B, N, T, I> {
+pub(crate) struct KeyedRowsService<V, F, B, N, T, D, I> {
     /// Access the provider model independently of lexical policy.
     view: V,
     /// Shared lexical policy.
@@ -49,6 +49,8 @@ pub(crate) struct KeyedRowsService<V, F, B, N, T, I> {
     names: N,
     /// Syntax keys.
     nodes: T,
+    /// Parser diagnostic projection.
+    diagnostics: D,
     /// Measuring kit supplied by the provider.
     instruments: I,
 }
@@ -59,8 +61,9 @@ impl<
     B: BindingFacts,
     N: FindName,
     T: NodeIdentity,
+    D: ryo_language::DiagnosticRows,
     I: ryo_language::Instruments,
-> KeyedRowsService<V, F, B, N, T, I>
+> KeyedRowsService<V, F, B, N, T, D, I>
 {
     /// Bind the worker's readers and recording kit at link time.
     #[must_use = "returns the worker selected for this provider"]
@@ -70,6 +73,7 @@ impl<
         bindings: B,
         names: N,
         nodes: T,
+        diagnostics: D,
         instruments: I,
     ) -> Self {
         Self {
@@ -78,6 +82,7 @@ impl<
             bindings,
             names,
             nodes,
+            diagnostics,
             instruments,
         }
     }
@@ -93,14 +98,16 @@ impl<
         (at < self.lexical.own_count(read)).then_some(at)
     }
 }
+
 impl<
     V: crate::domain::model_view::interface::ReadModel,
     F: LexicalFacts,
     B: BindingFacts,
     N: FindName,
     T: NodeIdentity,
+    D: ryo_language::DiagnosticRows,
     I: ryo_language::Instruments,
-> KeyedRows for KeyedRowsService<V, F, B, N, T, I>
+> KeyedRows for KeyedRowsService<V, F, B, N, T, D, I>
 {
     fn scope_rows_of<K>(
         &self,
@@ -292,9 +299,9 @@ macro_rules! whole_rows {
     };
 }
 
-impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, T, I>
+impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, T, D, I>
     crate::domain::lexical_facts::interface::WriteLexicalFacts
-    for KeyedRowsService<V, F, B, N, T, I>
+    for KeyedRowsService<V, F, B, N, T, D, I>
 {
     fn scope_rows<K>(&self, input: ModelInput<'_, K>, rows: &mut impl Rows<ScopeRow>)
     where
@@ -312,8 +319,8 @@ impl<V: crate::domain::model_view::interface::ReadModel, F: LexicalFacts, B, N, 
     }
 }
 
-impl<V, F, B: BindingFacts, N, T, I> crate::domain::binding_facts::interface::WriteBindingFacts
-    for KeyedRowsService<V, F, B, N, T, I>
+impl<V, F, B: BindingFacts, N, T, D, I> crate::domain::binding_facts::interface::WriteBindingFacts
+    for KeyedRowsService<V, F, B, N, T, D, I>
 {
     whole_rows! {
         bindings;
@@ -323,5 +330,13 @@ impl<V, F, B: BindingFacts, N, T, I> crate::domain::binding_facts::interface::Wr
         binding_shadow_rows => BindingShadowRow;
         lookup_scope_rows => LookupScopeRow;
         binding_resolution_rows => BindingResolutionRow;
+    }
+}
+
+impl<V, F, B, N, T, D: ryo_language::DiagnosticRows, I> super::interface::ReadDiagnostics
+    for KeyedRowsService<V, F, B, N, T, D, I>
+{
+    fn diagnostics(&self) -> &impl ryo_language::DiagnosticRows {
+        &self.diagnostics
     }
 }

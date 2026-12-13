@@ -8,9 +8,9 @@ use crate::domain::literal_expression_parsing::types::LiteralParseWriter;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
 };
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::literal_facts::interface::LiteralFacts;
+
+use crate::domain::node::interface::{NodeWords as _, SemanticNodes as _};
 use crate::domain::node::service::NodeService;
 use crate::domain::raw_format::interface::RawFormat as _;
 use crate::domain::raw_format::service::RawFormatService;
@@ -28,20 +28,23 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
-pub(crate) struct LiteralExpressionReader<'p, L, I> {
+pub(crate) struct LiteralExpressionReader<'p, L, I, T> {
+    /// Selected literal token reader.
+    literals: &'p T,
     /// Whole-file writer for the streamed parse outcomes.
     writer: LiteralParseWriter<'p, I>,
     /// Injected string-annotation parser port.
     port: &'p L,
 }
 
-impl<'p, L, I: ryo_language::Instruments> LiteralExpressionReader<'p, L, I>
+impl<'p, L, T: LiteralFacts, I: ryo_language::Instruments> LiteralExpressionReader<'p, L, I, T>
 where
     L: LiteralExpressionPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(port: &'p L, instruments: &'p I) -> Self {
+    pub(crate) fn new(literals: &'p T, port: &'p L, instruments: &'p I) -> Self {
         Self {
+            literals,
             port,
             writer: LiteralExpressionParsingService.writer(instruments),
         }
@@ -55,7 +58,7 @@ where
         tokens: &mut Vec<ryo_language::Position>,
         carrier: &mut TextBuffer,
     ) -> LiteralParseOutcome {
-        LiteralFactsService.string_tokens(file, node, tokens);
+        self.literals.string_tokens(file, node, tokens);
         if tokens.is_empty()
             || tokens.iter().any(|token| {
                 let spelling = match ryo_language::TreeText::decoded_of(file.table, *token) {

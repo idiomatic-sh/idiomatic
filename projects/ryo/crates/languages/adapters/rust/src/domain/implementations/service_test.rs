@@ -1,7 +1,7 @@
 //! Unit tests for the `implementations` domain service.
 
 use super::interface::{Implementations as _, Index as _};
-use super::service::ImplementationNames;
+
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind;
@@ -82,14 +82,7 @@ fn subject(scenario: Input) -> Value {
                 return "missing name";
             };
             let log = IndexLog::default();
-            let reader = ImplementationNames::new(
-                ElementReadsService,
-                ryo_language::author::concepts::notes::service::NoteAssignmentService::new(
-                    ryo_language::NotesService,
-                    log.clone(),
-                ),
-                log.clone(),
-            );
+            let reader = crate::rust_implementations(log.clone());
             let first = reader.declared_once(&tree, &mut symbols, name);
             let next = reader.declared_once(&tree, &mut symbols, name);
             let expected_notes = if matches!(scenario, Scenario::Unique) {
@@ -131,16 +124,20 @@ fn subject(scenario: Input) -> Value {
                 source: ByteSlice::from(text.as_bytes()),
                 file: FileId::from(0_u32),
             };
-            let found = ElementReadsService
-                .positions(&elements)
-                .find(|at| kind(&tree, *at) == Kind::Node(Node::Impl))
-                .and_then(|at| crate::rust_implementations().implemented(&tree, &mut symbols, at))
-                .is_some_and(|header| {
-                    matches!(
-                        SymbolTableService.text_of(&symbols, tree.source, header.name),
-                        SymbolText::Text(name) if !<&str>::from(name).is_empty()
-                    )
-                });
+            let found =
+                ElementReadsService
+                    .positions(&elements)
+                    .find(|at| kind(&tree, *at) == Kind::Node(Node::Impl))
+                    .and_then(|at| {
+                        crate::rust_implementations(crate::fixtures::contract::QuietKit)
+                            .implemented(&tree, &mut symbols, at)
+                    })
+                    .is_some_and(|header| {
+                        matches!(
+                            SymbolTableService.text_of(&symbols, tree.source, header.name),
+                            SymbolText::Text(name) if !<&str>::from(name).is_empty()
+                        )
+                    });
             if found { "nonempty" } else { "empty" }
         }
     }

@@ -1,7 +1,7 @@
 //! Read Rust declarations and stream their rows in syntax order.
 
 use super::constants::{NAME_LIKE_CONSTANT, VARIABLE};
-use super::interface::Declarations;
+use super::interface::ReadDeclarations as _;
 use super::types::DeclarationParts;
 use crate::domain::bindings::types::PossibleConstant;
 use crate::domain::file_view::interface::ReadFile;
@@ -102,9 +102,13 @@ fn path_of(tree: &Tree<'_>, ty: ryo_language::Position) -> Option<ryo_language::
     }
 }
 
-/// Read declarations with the selected syntax services.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DeclarationsService<E, T, B, R, H> {
+/// Read declarations with the worker selected at the provider root.
+#[derive(Clone, Debug)]
+pub(crate) struct DeclarationsService<V, I, E, T, B, R, H, S, C, F> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
     /// Element traversal.
     elements: E,
     /// Symbol table operations.
@@ -113,32 +117,46 @@ pub(crate) struct DeclarationsService<E, T, B, R, H> {
     bindings: B,
     /// Path and call reader.
     references: R,
-    /// Implementation headers.
+    /// Implementation header and unique type lookup.
     implementations: H,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
+    /// Rust declaration vocabulary.
+    refinements: F,
 }
 impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
     E: ryo_language::ElementReads,
     T: ryo_language::SymbolTable,
-    B: crate::domain::bindings::interface::Bindings,
-    R: crate::domain::references::interface::References,
+    B: crate::domain::bindings::interface::ReadBindings,
+    R: crate::domain::references::interface::ReadReferences,
     H: crate::domain::implementations::interface::Implementations,
-> DeclarationsService<E, T, B, R, H>
+    S: crate::domain::scopes::interface::ReadScopes,
+    C: ryo_language::Cells,
+    F: crate::domain::refinements::interface::Refinements,
+> DeclarationsService<V, I, E, T, B, R, H, S, C, F>
 {
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(
-        elements: E,
-        symbols: T,
-        bindings: B,
-        references: R,
-        implementations: H,
+    /// Bind grammar and instrumentation once for this worker.
+    #[must_use = "retain the selected reader"]
+    pub(crate) fn new(
+        reader: V,
+        instruments: I,
+        parts: DeclarationParts<E, T, B, R, H, S, C, F>,
     ) -> Self {
         Self {
-            elements,
-            symbols,
-            bindings,
-            references,
-            implementations,
+            reader,
+            instruments,
+            elements: parts.elements,
+            symbols: parts.symbols,
+            bindings: parts.bindings,
+            references: parts.references,
+            implementations: parts.implementations,
+            scopes: parts.scopes,
+            cells: parts.cells,
+            refinements: parts.refinements,
         }
     }
     /// The name of a whole number, written out in decimal, with nothing allocated.
@@ -173,12 +191,17 @@ impl<
     }
 }
 impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
     E: ryo_language::ElementReads,
     T: ryo_language::SymbolTable,
-    B: crate::domain::bindings::interface::Bindings,
-    R: crate::domain::references::interface::References,
+    B: crate::domain::bindings::interface::ReadBindings,
+    R: crate::domain::references::interface::ReadReferences,
     H: crate::domain::implementations::interface::Implementations,
-> Declarations for DeclarationsService<E, T, B, R, H>
+    S: crate::domain::scopes::interface::ReadScopes,
+    C: ryo_language::Cells,
+    F: crate::domain::refinements::interface::Refinements,
+> super::interface::ReadDeclarations for DeclarationsService<V, I, E, T, B, R, H, S, C, F>
 {
     fn declaration_kind(&self, declared: Declared) -> ryo_language::DeclarationKind {
         declaration_kind(declared)
@@ -367,72 +390,18 @@ impl<
         })
     }
 }
-
-/// Stream declarations from the selected file reader.
-pub(crate) struct DeclarationWriter<V, I, D, B, R, S, C, F, X> {
-    /// File traversal and cell conversion.
-    reader: V,
-    /// Worker measuring kit.
-    instruments: I,
-    /// Declaration reader.
-    declarations: D,
-    /// Pattern and parameter reader.
-    bindings: B,
-    /// Path and call reader.
-    references: R,
-    /// Lexical ownership.
-    scopes: S,
-    /// Node identities.
-    cells: C,
-    /// Rust declaration vocabulary.
-    refinements: F,
-    /// Unique type declarations.
-    index: X,
-}
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    D: Declarations,
-    B: crate::domain::bindings::interface::Bindings,
-    R: crate::domain::references::interface::References,
-    S: crate::domain::scopes::interface::Scopes,
+    E: ryo_language::ElementReads,
+    T: ryo_language::SymbolTable,
+    B: crate::domain::bindings::interface::ReadBindings,
+    R: crate::domain::references::interface::ReadReferences,
+    H: crate::domain::implementations::interface::Implementations,
+    S: crate::domain::scopes::interface::ReadScopes,
     C: ryo_language::Cells,
     F: crate::domain::refinements::interface::Refinements,
-    X: crate::domain::implementations::interface::Index,
-> DeclarationWriter<V, I, D, B, R, S, C, F, X>
-{
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) fn new(
-        reader: V,
-        instruments: I,
-        parts: DeclarationParts<D, B, R, S, C, F, X>,
-    ) -> Self {
-        Self {
-            reader,
-            instruments,
-            declarations: parts.declarations,
-            bindings: parts.bindings,
-            references: parts.references,
-            scopes: parts.scopes,
-            cells: parts.cells,
-            refinements: parts.refinements,
-            index: parts.index,
-        }
-    }
-}
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    D: Declarations,
-    B: crate::domain::bindings::interface::Bindings,
-    R: crate::domain::references::interface::References,
-    S: crate::domain::scopes::interface::Scopes,
-    C: ryo_language::Cells,
-    F: crate::domain::refinements::interface::Refinements,
-    X: crate::domain::implementations::interface::Index,
-> crate::domain::file_view::interface::WriteDeclarations
-    for DeclarationWriter<V, I, D, B, R, S, C, F, X>
+> super::interface::Declarations for DeclarationsService<V, I, E, T, B, R, H, S, C, F>
 {
     fn defines_rows(
         &self,
@@ -478,7 +447,7 @@ impl<
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            match self.declarations.declaration(&tree, symbols, at) {
+            match self.declaration(&tree, symbols, at) {
                 Some(declared) => {
                     let refinement = interned(
                         &tree,
@@ -487,15 +456,13 @@ impl<
                     );
                     let owner = self.scopes.owner(&tree, at);
                     rows.write(DefinesRow {
-                        id: self
-                            .cells
-                            .node_id(tree.file, self.declarations.identity(&declared, at)),
-                        kind: self.declarations.declaration_kind(declared.declared),
+                        id: self.cells.node_id(tree.file, self.identity(&declared, at)),
+                        kind: self.declaration_kind(declared.declared),
                         refinement: self.reader.cell(refinement, symbols, tree.source, words),
                         name: self.reader.cell(declared.name, symbols, tree.source, words),
                         owner: self.reader.cell(owner, symbols, tree.source, words),
                         file: tree.file,
-                        span: self.declarations.declaration_span(&declared),
+                        span: self.declaration_span(&declared),
                     });
                 }
                 None => {
@@ -538,9 +505,8 @@ impl<
                 if has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
                     continue;
                 }
-                for raw_bound in self.declarations.supertrait_bounds(&tree, at) {
-                    let Some(bound) = self.declarations.supertrait(&tree, symbols, raw_bound)
-                    else {
+                for raw_bound in self.supertrait_bounds(&tree, at) {
+                    let Some(bound) = self.supertrait(&tree, symbols, raw_bound) else {
                         continue;
                     };
                     rows.write(InheritsRow {
@@ -591,7 +557,10 @@ impl<
                 let implemented = Implementation {
                     contract: before,
                     target,
-                    declaration: self.index.declared_once(&tree, symbols, only).unwrap_or(at),
+                    declaration: self
+                        .implementations
+                        .declared_once(&tree, symbols, only)
+                        .unwrap_or(at),
                 };
                 rows.write(InheritsRow {
                     occurrence: self.cells.node_id(tree.file, implemented.contract),

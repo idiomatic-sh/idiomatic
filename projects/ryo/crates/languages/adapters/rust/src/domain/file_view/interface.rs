@@ -2,9 +2,8 @@
 
 use super::types::{FileParts, RustFile, VisitScope};
 use ryo_language::{
-    AnnotatesRow, AssignsRow, ByteSlice, ByteSpan, CallArgumentRow, CatalogMembership,
-    DecoratesRow, DefinesRow, Diagnostic, Dictionary, Elements, FunctionRow, InheritsRow,
-    ParameterRow, Position, ReferenceRow, RelationsItem, Rows, ScopeRow, StaticCallRow, Symbols,
+    ByteSlice, ByteSpan, CatalogMembership, Diagnostic, Dictionary, Elements, Position,
+    RelationsItem, Rows, Symbols,
 };
 
 /// Value convertible into a cell stored in the per-file dictionary.
@@ -93,103 +92,4 @@ pub(crate) trait FileView: ReadFile {
         F: RustFill,
         Self: RustFillRows<F>,
         CatalogMembership: From<[F::Relation; 0]>;
-}
-
-/// Stream scopes in source order, one relation per request.
-pub(crate) trait WriteScopes {
-    /// Edges between a lexical scope and its enclosing scope.
-    fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>);
-    /// Named functions in source order.
-    fn function_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<FunctionRow>,
-    );
-}
-
-/// Stream bindings in source order, one relation per request.
-pub(crate) trait WriteBindings {
-    /// Parameters in binding order, with a receiver first when present.
-    fn parameter_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<ParameterRow>,
-    );
-    /// Written type annotations for bindings and return types.
-    fn annotates_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<AnnotatesRow>,
-    );
-    /// Direct assignments of string literals to names.
-    fn assigns_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<AssignsRow>,
-    );
-}
-
-/// Stream declarations in source order, one relation per request.
-pub(crate) trait WriteDeclarations {
-    /// Declared names with refinements and lexical owners.
-    fn defines_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<DefinesRow>,
-    );
-    /// Supertrait and implementation targets in syntax order.
-    fn inherits_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<InheritsRow>,
-    );
-}
-
-/// Write each relation in syntax order without collecting an intermediate result.
-pub(crate) trait WriteReferences {
-    /// Path references, including the expanded syntax of the file.
-    fn reference_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<ReferenceRow>,
-    );
-    /// Written call targets in unexpanded syntax.
-    fn static_call_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<StaticCallRow>,
-    );
-    /// Arguments in parameter order, including each method receiver.
-    fn call_argument_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<CallArgumentRow>,
-    );
-    /// Attributes of named declarations in declaration order.
-    fn decorates_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<DecoratesRow>,
-    );
-}
-
-/// Stream stored numeric facts after parsing.
-pub(crate) trait WriteNumbers {
-    /// Write stored numbers in syntax order and report unread numbers.
-    fn numeric_literal_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        rows: &mut impl Rows<ryo_language::NumericLiteralRow>,
-    );
 }

@@ -158,7 +158,7 @@ pub(crate) struct FactNotesService<I> {
     instruments: I,
 }
 
-impl<I> FactNotesService<I> {
+impl<I: ryo_language::Instruments> FactNotesService<I> {
     /// Bind the provider kit before project resolution.
     #[must_use = "returns the fact reader"]
     pub(crate) const fn new(instruments: I) -> Self {

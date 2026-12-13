@@ -68,3 +68,17 @@ pub(crate) struct DecimalEnd {
     /// Whether they are an integer's or a float's.
     pub notation: Notation,
 }
+
+/// Stream numeric literals from the selected file reader.
+pub(crate) struct NumberWriter<V, I, L, T, C> {
+    /// File traversal and cell conversion.
+    pub(crate) reader: V,
+    /// Worker measuring kit.
+    pub(crate) instruments: I,
+    /// Property decoder.
+    pub(crate) decoded: L,
+    /// Symbol table operations.
+    pub(crate) symbols: T,
+    /// Node identities.
+    pub(crate) cells: C,
+}

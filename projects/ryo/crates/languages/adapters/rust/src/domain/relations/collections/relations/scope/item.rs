@@ -1,10 +1,10 @@
 //! The `scope` relation of the language: the module of a file, the modules, `impl`s, traits and functions in it, each with the scope that
 //! encloses it; the module of the file encloses itself.
 
-use crate::domain::file_view::interface::WriteScopes;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::scopes::interface::Scopes as ScopesPort;
 use ryo_language::{Dictionary, Rows, Scope, ScopeRow};
 
 /// The reader implementing the `scope` relation's rows.
@@ -45,7 +45,7 @@ impl<
         >,
     >
 where
-    Scopes: WriteScopes,
+    Scopes: ScopesPort,
 {
     ryo_language::fills! {
         method ScopeItem => view;

@@ -9,6 +9,7 @@ use ryo_language::Count;
 pub(crate) struct ModelService;
 
 impl Model for ModelService {
+    type Preparer<I: ryo_language::Instruments> = super::types::KeyTablePreparer<I, Self>;
     fn reserve_pending<Class, Word>(
         &self,
         table: &mut KeyTable<Class, Word>,
@@ -22,15 +23,6 @@ impl Model for ModelService {
         table.state
     }
 
-    type Preparer<'i, I: ryo_language::Instruments + 'i> = super::types::KeyTablePreparer<'i, I>;
-
-    fn preparer<'i, I>(&self, instruments: &'i I) -> Self::Preparer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::KeyTablePreparer { instruments }
-    }
-
     fn refuse_key_table<Class, Word>(&self, table: &mut KeyTable<Class, Word>) {
         self.clear_key_table(table);
         table.state = KeyTableState::Partial;
@@ -42,8 +34,8 @@ impl Model for ModelService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::PrepareKeyTable
-    for super::types::KeyTablePreparer<'_, I>
+impl<I: ryo_language::Instruments, M: Model> super::interface::PrepareKeyTable
+    for super::types::KeyTablePreparer<I, M>
 {
     fn prepare_key_table<Class, Word>(
         &self,
@@ -57,14 +49,14 @@ impl<I: ryo_language::Instruments> super::interface::PrepareKeyTable
                 stringify!(::),
                 stringify!(KeyTablePreparer.prepare_key_table)
             )));
-        ModelService.clear_key_table(table);
+        self.model.clear_key_table(table);
         #[cfg(test)]
         let count = table.reservations.class_count.unwrap_or(count);
         let count = usize::from(count);
         if u32::try_from(count.saturating_sub(1)).is_err()
             || table.classes.try_reserve(count).is_err()
         {
-            ModelService.refuse_key_table(table);
+            self.model.refuse_key_table(table);
         } else {
             table.classes.resize_with(count, || None);
         }

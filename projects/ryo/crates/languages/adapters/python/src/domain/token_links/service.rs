@@ -12,14 +12,7 @@ use ryo_language::NameText;
 pub(crate) struct TokenLinksService;
 
 impl TokenLinks for TokenLinksService {
-    type Scanner<'i, I: ryo_language::Instruments + 'i> = super::types::TokenScanner<'i, I>;
-    fn scanner<'i, I>(&self, instruments: &'i I) -> Self::Scanner<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::TokenScanner { instruments }
-    }
-
+    type Scanner<I: ryo_language::Instruments> = super::types::TokenScanner<I>;
     fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
         match kind {
             LinkKind::Next => NameText::from(constants::NEXT_TOKEN),
@@ -42,9 +35,7 @@ const fn closing(open: Token) -> Option<Token> {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ScanLinks
-    for super::types::TokenScanner<'_, I>
-{
+impl<I: ryo_language::Instruments> super::interface::ScanLinks for super::types::TokenScanner<I> {
     fn scan<F>(
         &self,
         tokens: impl Iterator<Item = TokenAt>,

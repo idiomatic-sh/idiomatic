@@ -22,7 +22,7 @@ pub(crate) trait FieldTree {
 }
 
 /// Operations computing field codes, names, and roles for Rust tree elements.
-pub(crate) trait Fields {
+pub(crate) trait Fields: ClassifyFields {
     /// Numeric field code stored in the file tree for `field`.
     fn field_bits(&self, field: Field) -> FieldCode;
 

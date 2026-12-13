@@ -5,6 +5,9 @@ use ryo_language::Offset;
 
 /// Resets per-file read indexes while retaining buffer capacity.
 pub(crate) trait Model {
+    /// Line indexer bound to the worker recorder.
+    type Lines<I: ryo_language::Instruments>: IndexLines;
+
     /// Empties every index in `indexes` for the next file.
     fn clear(&self, indexes: &mut ReadIndexes);
 

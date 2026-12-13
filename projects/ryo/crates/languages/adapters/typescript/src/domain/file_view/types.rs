@@ -233,7 +233,7 @@ pub(crate) struct TypeScriptFile<'f, I> {
 /// `oxc_semantic` bindings, CFG flow facts, and regex pattern facts only when a surviving rule
 /// actually requests them.
 #[derive(Debug)]
-pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
+pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I, C> {
     /// Finalized engine file tree (syntax-only walk output).
     pub table: &'f FileTree<I>,
     /// Original file bytes handed to `WalkRequest`.
@@ -265,17 +265,12 @@ pub(crate) struct TypeScriptWalkFile<'f, S, P, N, I> {
     pub patterns_ready: PassState,
     /// Reusable syntax-adapter scratch lent for lazy semantic/CFG passes.
     pub syntax_scratch: &'f mut P,
+    /// Regex detection bound to the linked walk.
+    pub carriers: &'f C,
     /// Borrowed syntax adapter used to lazily compute semantics, CFG, and patterns on demand.
     pub syntax: &'f S,
     /// Borrowed per-file notes codec composed once at link time.
     pub notes: &'f N,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }
 
 /// Finalized tree and the number of elements available to the lazy file views.

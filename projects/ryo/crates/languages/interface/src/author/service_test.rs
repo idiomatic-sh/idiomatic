@@ -91,7 +91,7 @@ fn author_service_composes_all_author_concepts() {
         "decoded formats binary64"
     );
     assert_eq!(
-        super::concepts::files::service::FilesService::new(&instrumentation::Off)
+        super::concepts::files::service::FilesService::new(instrumentation::Off)
             .primary_role_from_manifests(
                 SourcePath::from("pkg/manifest.cfg"),
                 [ManifestName::from("manifest.cfg")].into_iter(),

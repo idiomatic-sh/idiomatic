@@ -30,7 +30,7 @@ impl<
     V: ReadFile,
     I: ryo_language::Instruments,
     L: ryo_language::Decoded,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ReadScopes,
     T: ryo_language::SymbolTable,
     C: ryo_language::Cells,
 > StringLiteralsService<V, I, L, S, T, C>
@@ -59,7 +59,7 @@ impl<
     V: ReadFile,
     I: ryo_language::Instruments,
     L: ryo_language::Decoded,
-    S: crate::domain::scopes::interface::Scopes,
+    S: crate::domain::scopes::interface::ReadScopes,
     T: ryo_language::SymbolTable,
     C: ryo_language::Cells,
 > StringLiterals for StringLiteralsService<V, I, L, S, T, C>

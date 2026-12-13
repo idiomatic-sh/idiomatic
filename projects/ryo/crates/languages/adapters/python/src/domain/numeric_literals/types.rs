@@ -10,10 +10,3 @@ pub(crate) struct NumberFacts {
     /// Whether the written digits are the value's: always for an integer.
     pub exact: Flag,
 }
-
-/// Writes one batch with the worker's instruments.
-#[derive(Debug)]
-pub(crate) struct NumericLiteralWriter<'i, I> {
-    /// Kit selected when linking the provider.
-    pub(crate) instruments: &'i I,
-}

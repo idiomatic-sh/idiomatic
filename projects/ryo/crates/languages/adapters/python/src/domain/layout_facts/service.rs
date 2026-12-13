@@ -3,39 +3,48 @@
 use super::interface::LayoutFacts;
 use super::types::{FileLines, IndentationRegion, LinePlace, LinkIndex};
 use crate::domain::model_lexical::constants::NO_NODE;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::SyntaxFile;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
-use crate::domain::token_links::interface::{ScanLinks as _, TokenLinks as _};
-use crate::domain::token_links::service::TokenLinksService;
 use crate::domain::token_links::types::{LinkKind, Opener, Pairing, TokenAt, TokenLink};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Count, Integer, Offset, Position, SyntaxCompleteness, TreeRead as _};
 
-/// What the token `id` is linked to in one column of the index; none where it has no such link, and for an id that is no token
-/// of the file's own tree.
-fn linked(index: &LinkIndex, column: &[Position], id: Position) -> Option<Position> {
-    let place = u32::from(id).checked_sub(u32::from(index.first))?;
-    column
-        .get(usize::from(NodeService.index_of(Position::from(place))))
-        .copied()
-        .filter(|found| *found != NO_NODE)
-}
-
 /// Python token layout and indentation services.
 #[derive(Debug)]
-pub(crate) struct LayoutFactsService<I> {
+pub(crate) struct LayoutFactsService<I, N, T> {
+    /// Physical syntax bounds.
+    nodes: N,
+    /// Token pairing.
+    links: T,
     /// Kit selected by the provider.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> LayoutFactsService<I> {
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodePositions + crate::domain::node::interface::NodeRange,
+    T: crate::domain::token_links::interface::ScanLinks,
+> LayoutFactsService<I, N, T>
+{
     /// Binds the measuring kit at link time.
     #[must_use = "returns an indentation scanner"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: N, links: T, instruments: I) -> Self {
+        Self {
+            nodes,
+            links,
+            instruments,
+        }
+    }
+
+    /// What the token `id` is linked to in one column of the index; none where it has no such link, and for an id that is no token
+    /// of the file's own tree.
+    fn linked(&self, index: &LinkIndex, column: &[Position], id: Position) -> Option<Position> {
+        let place = u32::from(id).checked_sub(u32::from(index.first))?;
+        column
+            .get(usize::from(self.nodes.index_of(Position::from(place))))
+            .copied()
+            .filter(|found| *found != NO_NODE)
     }
 
     /// Collects all indentation regions, stopping on a broken token pair.
@@ -104,17 +113,22 @@ impl<I: ryo_language::Instruments> LayoutFactsService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodePositions + crate::domain::node::interface::NodeRange,
+    T: crate::domain::token_links::interface::ScanLinks,
+> LayoutFacts for LayoutFactsService<I, N, T>
+{
     fn tokens<'f, K>(
         &self,
         file: &SyntaxFile<'f, K>,
-    ) -> impl Iterator<Item = TokenAt> + use<'f, K, I>
+    ) -> impl Iterator<Item = TokenAt> + use<'f, K, I, N, T>
     where
         K: ryo_language::Instruments,
     {
         let table = file.table;
         let from = u32::try_from(usize::from(table.node_count())).unwrap_or(u32::MAX);
-        let to = u32::from(NodeService.own_end(file));
+        let to = u32::from(self.nodes.own_end(file));
         (from..to).filter_map(move |id| {
             let pos = Position::from(id);
             match kind_of(table.kind_of(pos)) {
@@ -133,9 +147,7 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
     where
         F: FnMut(TokenLink),
     {
-        TokenLinksService
-            .scanner(&self.instruments)
-            .scan(self.tokens(file), stack, each)
+        self.links.scan(self.tokens(file), stack, each)
     }
 
     fn link_index(
@@ -145,8 +157,8 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
         index: &mut LinkIndex,
     ) {
         let first = u32::try_from(usize::from(file.table.node_count())).unwrap_or(u32::MAX);
-        let places = usize::from(NodeService.index_of(Position::from(
-            u32::from(NodeService.own_end(file)).saturating_sub(first),
+        let places = usize::from(self.nodes.index_of(Position::from(
+            u32::from(self.nodes.own_end(file)).saturating_sub(first),
         )));
         index.first = Position::from(first);
         for column in [
@@ -160,7 +172,8 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
         }
         let put = |column: &mut Vec<Position>, at: Position, linked_to: Position| {
             if let Some(slot) = column.get_mut(usize::from(
-                NodeService.index_of(Position::from(u32::from(at).saturating_sub(first))),
+                self.nodes
+                    .index_of(Position::from(u32::from(at).saturating_sub(first))),
             )) {
                 *slot = linked_to;
             }
@@ -188,21 +201,24 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
     where
         F: FnMut(TokenLink),
     {
-        if let Some(target) = linked(index, &index.around, id) {
+        if let Some(target) = self.linked(index, &index.around, id) {
             each(TokenLink {
                 source: id,
                 target,
                 kind: LinkKind::Enclosing,
             });
         }
-        if let Some(target) = linked(index, &index.next, id) {
+        if let Some(target) = self.linked(index, &index.next, id) {
             each(TokenLink {
                 source: id,
                 target,
                 kind: LinkKind::Next,
             });
         }
-        if let Some(target) = linked(index, &index.pair, id).filter(|closer| *closer > id) {
+        if let Some(target) = self
+            .linked(index, &index.pair, id)
+            .filter(|closer| *closer > id)
+        {
             each(TokenLink {
                 source: id,
                 target,
@@ -215,23 +231,26 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
     where
         F: FnMut(TokenLink),
     {
-        if let Some(source) = linked(index, &index.previous, id) {
+        if let Some(source) = self.linked(index, &index.previous, id) {
             each(TokenLink {
                 source,
                 target: id,
                 kind: LinkKind::Next,
             });
         }
-        if let Some(source) = linked(index, &index.pair, id).filter(|opener| *opener < id) {
+        if let Some(source) = self
+            .linked(index, &index.pair, id)
+            .filter(|opener| *opener < id)
+        {
             each(TokenLink {
                 source,
                 target: id,
                 kind: LinkKind::Matching,
             });
         }
-        let mut inside = linked(index, &index.next, id);
+        let mut inside = self.linked(index, &index.next, id);
         while let Some(source) = inside {
-            if linked(index, &index.around, source) != Some(id) {
+            if self.linked(index, &index.around, source) != Some(id) {
                 break;
             }
             each(TokenLink {
@@ -239,9 +258,11 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
                 target: id,
                 kind: LinkKind::Enclosing,
             });
-            let closer = linked(index, &index.pair, source).filter(|closer| *closer > source);
+            let closer = self
+                .linked(index, &index.pair, source)
+                .filter(|closer| *closer > source);
             if let Some(closer) = closer
-                && linked(index, &index.around, closer) == Some(id)
+                && self.linked(index, &index.around, closer) == Some(id)
             {
                 each(TokenLink {
                     source: closer,
@@ -249,7 +270,7 @@ impl<I: ryo_language::Instruments> LayoutFacts for LayoutFactsService<I> {
                     kind: LinkKind::Enclosing,
                 });
             }
-            inside = linked(index, &index.next, closer.unwrap_or(source));
+            inside = self.linked(index, &index.next, closer.unwrap_or(source));
         }
     }
 

@@ -4,7 +4,7 @@ use super::types::{Category, Field};
 use crate::domain::syntax::types::Kind;
 
 /// Operations mapping Rust syntax kinds to categories and default field roles.
-pub(crate) trait Labels {
+pub(crate) trait Labels: Vocabulary {
     /// Kebab-case vocabulary name for a field.
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static>;
 

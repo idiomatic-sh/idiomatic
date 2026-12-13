@@ -1,7 +1,7 @@
 //! The `file_view` service: implements `FileView` over a walked file's `FileTree`.
 
 use super::interface::{FileView, OpenFile};
-use super::types::{DiagnosticWriter, FileViews, OpenedTree, TypeScriptFile};
+use super::types::{DiagnosticWriter, OpenedTree, TypeScriptFile};
 use crate::domain::syntax::constants::{
     DIAGNOSTIC_CODE_UNSPECIFIED, DIAGNOSTIC_IMPACT_INCOMPLETE, DIAGNOSTIC_PHASE_PARSE,
 };
@@ -13,21 +13,27 @@ use ryo_language::{
 };
 use ryo_language::{ChildOrdinal, DiagnosticRows, TreeText as _};
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService<C> {
+/// Worker-bound file views and file opening.
+#[derive(Clone, Debug)]
+pub(crate) struct FileViewService<I, C> {
+    /// Kit used to record completion of the file tree.
+    instruments: I,
     /// Node identity encoding.
     cells: C,
 }
 
-impl<C: Cells> FileViewService<C> {
+impl<I: ryo_language::Instruments, C: Cells> FileViewService<I, C> {
     /// Use the selected cell encoding for each file in the walk.
-    pub(crate) const fn new(cells: C) -> Self {
-        Self { cells }
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
     }
 }
 
-impl<C: Cells> FileView for FileViewService<C> {
+impl<I: ryo_language::Instruments, C: Cells> FileView for FileViewService<I, C> {
+    type Kit = I;
+    type Opener = Self;
+    type Diagnostics<D: DiagnosticRows> = DiagnosticWriter<I, C, D>;
+
     fn of_kinds<'f>(
         &self,
         file: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -73,7 +79,7 @@ impl<C: Cells> FileView for FileViewService<C> {
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
+impl<I: ryo_language::Instruments, C: Cells> OpenFile<I> for FileViewService<I, C> {
     fn open<'f>(&self, writer: &'f mut ryo_language::FileTreeWriter<'_, I>) -> OpenedTree<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::TypescriptPoint::WalkFinished,

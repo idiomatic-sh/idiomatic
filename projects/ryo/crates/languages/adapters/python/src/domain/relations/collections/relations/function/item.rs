@@ -1,10 +1,10 @@
 //! The `function` relation of the language: every `def`, async or not, at any depth, methods included; a lambda is no function.
 
 use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
 
 use crate::domain::syntax::types::Kind;
@@ -15,7 +15,11 @@ pub(crate) struct FunctionItem<I>(core::marker::PhantomData<I>);
 
 /// The row of the function definition `node` at `id`; none for any other node and for a definition the parser gave no name.
 fn function_row(
-    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    file: &PythonFile<
+        '_,
+        impl ryo_language::Instruments,
+        impl crate::domain::model_view::interface::BuildModel,
+    >,
     words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
     Numbered { id, node }: Numbered<'_>,
 ) -> Option<ryo_language::FunctionRow> {
@@ -23,13 +27,13 @@ fn function_row(
         return None;
     };
     (!function.name.id.is_empty()).then(|| ryo_language::FunctionRow {
-        id: NodeService.node_cell(file, id),
-        name: NodeService.word(
+        id: file.nodes.node_cell(&file.syntax, id),
+        name: file.nodes.word(
             words,
             ryo_language::NameText::from(function.name.id.as_str()),
         ),
-        file: file.file,
-        span: NodeService.span_at(file, id),
+        file: file.syntax.file,
+        span: file.nodes.span_at(&file.syntax, id),
     })
 }
 
@@ -37,17 +41,17 @@ fn function_row(
 ryo_language::fills! {
     FunctionItem<I> => ryo_language::Function, file('f, PythonFile<'f, I>) |file, words, rows| {
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
-            for numbered in NodeService.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
-                if let Some(row) = function_row(&file.syntax, words, numbered) {
+            for numbered in file.nodes.nodes_of_kind(&file.syntax, Kind::Node(kind)) {
+                if let Some(row) = function_row(file, words, numbered) {
                     rows.write(row);
                 }
             }
         }
     }
     key(ryo_language::Column::Function(ryo_language::FunctionColumn::Id)) |file, words, key, rows| {
-        let found = NodeService.keyed_node(&file.syntax, key)
-            .and_then(|id| NodeService.node_at(&file.syntax, id).map(|node| Numbered { id, node }))
-            .and_then(|numbered| function_row(&file.syntax, words, numbered));
+        let found = file.nodes.keyed_node(&file.syntax, key)
+            .and_then(|id| file.nodes.node_at(&file.syntax, id).map(|node| Numbered { id, node }))
+            .and_then(|numbered| function_row(file, words, numbered));
         if let Some(row) = found {
             rows.write(row);
         }

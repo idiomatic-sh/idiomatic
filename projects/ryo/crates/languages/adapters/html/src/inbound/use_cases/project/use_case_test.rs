@@ -1,7 +1,6 @@
 //! The `project` use case's cases: it names no manifest, preserves observed entries, refuses none,
 //! and answers `NoManifests` for every manifest relation.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -28,7 +27,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 /// Exercises `ProjectContract` on an empty and observed-entry request, and verifies all 8 manifest relations report `NoManifests`.
 fn subject((): Input) -> Result<Value, Failure> {
-    let language = ProjectContract::new(QuietKit);
+    let language = crate::build_project(QuietKit);
     assert_eq!(
         language.primary_role(SourcePath::from("index.html")),
         PrimaryFileRole::Source,
@@ -65,7 +64,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         observed.as_slice(),
         "observed entries must be preserved in order"
     );
-    let linked_project = LinkedProject::new(language, QuietKit);
+    let linked_project = LinkedProject::new(language.clone(), QuietKit);
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

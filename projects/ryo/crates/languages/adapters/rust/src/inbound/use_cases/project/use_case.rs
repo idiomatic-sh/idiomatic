@@ -74,8 +74,10 @@ struct ConsultedRead {
 
 /// Collaborator environment injected into `ProjectContract`.
 pub(crate) trait ProjectPorts: Send + Sync {
-    /// Classify manifests using the caller’s measuring kit.
-    fn manifest_roles(&self) -> impl crate::domain::manifests::interface::Manifests;
+    /// Provider-selected manifest role classifier.
+    type ManifestRoles: crate::domain::manifests::interface::Manifests + Send + Sync;
+    /// Share the same classifier across project requests.
+    fn manifest_roles(&self) -> &Self::ManifestRoles;
     /// Repository path semantics.
     type Paths: crate::domain::paths::interface::Paths + Send + Sync;
     /// Repository path semantics.

@@ -2,13 +2,13 @@
 //! read, kept beside the recovered tree.
 
 use crate::domain::file_view::types::CssFile;
-use ryo_language::{DiagnosticRows as _, DiagnosticRowsService, SyntaxError};
+use ryo_language::{DiagnosticRows, SyntaxError};
 
 /// The item the engine's fill of the relation is registered on.
 pub(crate) struct SyntaxErrorItem<I>(core::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    SyntaxErrorItem<I> => SyntaxError, file('f, CssFile<'f, I>) |file, words, rows, kit| {
-        DiagnosticRowsService::new(kit).write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
+    SyntaxErrorItem<I> => SyntaxError, file('f, CssFile<'f, I>) readers(diagnostics: DiagnosticRows) |file, words, rows| {
+        diagnostics.write_diagnostics(file.syntax.table, file.syntax.file, words, rows);
     }
 }

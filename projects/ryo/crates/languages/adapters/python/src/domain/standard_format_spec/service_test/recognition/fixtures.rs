@@ -1,7 +1,6 @@
 //! The support of the group's tests.
 use super::super::super::{
-    interface::StandardFormatSpec as _, service::StandardFormatSpecService,
-    types::StandardSpecOutcome as Outcome,
+    interface::StandardFormatSpec as _, types::StandardSpecOutcome as Outcome,
 };
 use crate::domain::standard_format_spec::types::StandardFormatTarget;
 use crate::domain::standard_format_spec::types::{FormatSpecText, PresentationCharacter};
@@ -31,7 +30,11 @@ pub(super) fn static_clauses_and_unicode_fill_are_recognized() -> String {
     ] {
         observed.push(format!(
             "{:?}",
-            StandardFormatSpecService.recognize(FormatSpecText(spec), false.into(), target(10))
+            crate::format_spec(crate::fixtures::contract::QuietKit).recognize(
+                FormatSpecText(spec),
+                false.into(),
+                target(10)
+            )
         ));
     }
     observed.join("|")
@@ -51,7 +54,11 @@ pub(super) fn unsupported_type_is_distinct_from_other_structural_error() -> Stri
     ] {
         observed.push(format!(
             "{:?}",
-            StandardFormatSpecService.recognize(FormatSpecText(spec), false.into(), target(10))
+            crate::format_spec(crate::fixtures::contract::QuietKit).recognize(
+                FormatSpecText(spec),
+                false.into(),
+                target(10)
+            )
         ));
     }
     observed.join("|")
@@ -61,11 +68,19 @@ pub(super) fn dynamic_outer_is_deferred_but_nested_specs_can_be_observed_separat
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText(".{width}g"), true.into(), target(10))
+        crate::format_spec(crate::fixtures::contract::QuietKit).recognize(
+            FormatSpecText(".{width}g"),
+            true.into(),
+            target(10)
+        )
     ));
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText("y"), false.into(), target(10))
+        crate::format_spec(crate::fixtures::contract::QuietKit).recognize(
+            FormatSpecText("y"),
+            false.into(),
+            target(10)
+        )
     ));
     observed.join("|")
 }
@@ -74,11 +89,19 @@ pub(super) fn zero_coercion_is_version_bound() -> String {
     let mut observed: Vec<String> = Vec::new();
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText("z.2f"), false.into(), target(10))
+        crate::format_spec(crate::fixtures::contract::QuietKit).recognize(
+            FormatSpecText("z.2f"),
+            false.into(),
+            target(10)
+        )
     ));
     observed.push(format!(
         "{:?}",
-        StandardFormatSpecService.recognize(FormatSpecText("z.2f"), false.into(), target(11))
+        crate::format_spec(crate::fixtures::contract::QuietKit).recognize(
+            FormatSpecText("z.2f"),
+            false.into(),
+            target(11)
+        )
     ));
     observed.join("|")
 }

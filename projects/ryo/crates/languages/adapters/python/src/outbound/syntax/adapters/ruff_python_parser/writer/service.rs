@@ -8,6 +8,7 @@ use super::super::types::{FieldSlotIndex, OpenWalked, ParserRefusal, Said, Strin
 use crate::domain::extras::types::Extra;
 use crate::domain::labels::types::Field;
 use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodePositions as _;
 use crate::domain::node::service::NodeService;
 
 use crate::domain::node::types::{AnnotationSeed, Placed, StringSite};

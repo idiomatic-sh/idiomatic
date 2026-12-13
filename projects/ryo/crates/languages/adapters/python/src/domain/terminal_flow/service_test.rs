@@ -32,7 +32,7 @@ fn subject((left, right): Input) -> Value {
         FIXED_NAMES,
         &[IMPLICIT, RAISE, RETURN_OR_RAISE, CONDITIONAL_RETURN]
     );
-    let flow = TerminalFlowService::new(&crate::fixtures::contract::QuietKit);
+    let flow = TerminalFlowService::new(crate::fixtures::contract::QuietKit);
     let seq = flow.and_then(left, right);
     let br = flow.branch(left, right);
     (seq, br, flow.has_return(seq))

@@ -1,9 +1,9 @@
 //! The `function` relation of the language: every `fn` item with a name, free or associated, nested or not, is a row.
 
-use crate::domain::file_view::interface::WriteScopes;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::scopes::interface::Scopes as ScopesPort;
 use ryo_language::{Dictionary, Function, FunctionRow, Rows};
 
 /// The reader implementing the `function` relation's rows.
@@ -44,7 +44,7 @@ impl<
         >,
     >
 where
-    Scopes: WriteScopes,
+    Scopes: ScopesPort,
 {
     ryo_language::fills! {
         method FunctionItem => view;

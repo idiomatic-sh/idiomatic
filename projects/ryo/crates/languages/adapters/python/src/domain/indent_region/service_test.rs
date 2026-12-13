@@ -119,12 +119,11 @@ fn succeeds() {
 /// Run a complete scan followed by a failed scan through the same buffers.
 fn reused() -> Value {
     use super::interface::IndentRegion as _;
-    use super::service::IndentRegionService;
-    use crate::domain::layout_facts::service::LayoutFactsService;
+
     use ryo_language::SyntaxCompleteness;
     let mut result = None;
     crate::fixtures::syntax_files::with_file("if True:\n    pass\n", &mut |syntax| {
-        let reader = IndentRegionService::new(LayoutFactsService::new(QuietKit), QuietKit);
+        let reader = crate::indent_region(QuietKit);
         let mut regions = Vec::new();
         let mut open = Vec::new();
         let mut words = ryo_language::Dictionaries::layer(

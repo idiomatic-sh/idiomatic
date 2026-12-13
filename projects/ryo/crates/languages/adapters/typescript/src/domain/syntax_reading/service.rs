@@ -7,20 +7,23 @@ use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::RECEIVER;
+use crate::domain::syntax::constants::{FLOAT_NUMBER, LEGACY_OCTAL_PREFIX};
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_VALUE};
-use crate::domain::syntax::service::exactness_of;
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::domain::syntax::types::{Kind, Leaf};
 use ryo_language::{
     ByteSlice, Dictionary, Intern as _, KindBits, Lookup as _, NameText, Offset, ParameterKind,
     Position, PropertyId, PropertyText, Symbol, TextBytes, TextId, TreeRead as _, TreeText as _,
 };
+use ryo_language::{Decoded, Flag, FloatBits};
 
 /// Stateless service implementing `SyntaxReading`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct SyntaxReadingService;
 
 impl SyntaxReading for SyntaxReadingService {
+    type Numbers<I: ryo_language::Instruments, V: FileView, D: Decoded> = NumericWriter<I, V, D>;
+
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,
@@ -273,9 +276,57 @@ impl SyntaxReading for SyntaxReadingService {
     }
 }
 
-impl<I: ryo_language::Instruments, V: FileView> super::interface::WriteNumbers
-    for NumericWriter<I, V>
+/// Stack buffer capacity matching `ryo_language::WRITTEN_DIGITS_BYTES` for formatting written float digits.
+const WRITTEN_DIGITS_CAPACITY: usize = 1026;
+
+impl<I: ryo_language::Instruments, V: FileView, D: Decoded> super::interface::WriteNumbers
+    for NumericWriter<I, V, D>
 {
+    fn exactness_of(&self, kind: NameText<'_>, value: NameText<'_>, raw: NameText<'_>) -> Flag {
+        if <&str>::from(kind) != FLOAT_NUMBER {
+            return Flag::Raised;
+        }
+        let Ok(parsed_value) = <&str>::from(value).parse::<f64>() else {
+            return Flag::Lowered;
+        };
+        let raw = <&str>::from(raw).as_bytes();
+        let (prefix, rest) = match raw {
+            [
+                b'0',
+                prefix @ (b'x' | b'X' | b'o' | b'O' | b'b' | b'B'),
+                rest @ ..,
+            ] => (Some([b'0', prefix.to_ascii_lowercase()]), rest),
+            [b'0', rest @ ..]
+                if !rest.is_empty() && rest.iter().all(|byte| matches!(byte, b'0'..=b'7')) =>
+            {
+                (Some(LEGACY_OCTAL_PREFIX), rest)
+            }
+            decimal => (None, decimal),
+        };
+        let decimal = prefix.is_none();
+        let mut digits = [0_u8; WRITTEN_DIGITS_CAPACITY];
+        let mut length = 0;
+        let significant = rest
+            .iter()
+            .take_while(|byte| !decimal || !matches!(byte, b'e' | b'E'))
+            .filter(|byte| **byte != b'_')
+            .skip_while(|byte| **byte == b'0');
+        for byte in prefix.iter().flatten().chain(significant) {
+            let Some(slot) = digits.get_mut(length) else {
+                return Flag::Lowered;
+            };
+            *slot = *byte;
+            length += 1;
+        }
+        match digits.get(..length).map(std::str::from_utf8) {
+            Some(Ok(text)) => self.decoded.exact_digits(
+                NameText::from(text),
+                FloatBits::from(parsed_value.to_bits()),
+            ),
+            Some(Err(_)) | None => Flag::Lowered,
+        }
+    }
+
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -300,7 +351,7 @@ impl<I: ryo_language::Instruments, V: FileView> super::interface::WriteNumbers
                 id: self.views.node_cell(file, at),
                 kind: self.views.word(words, kind),
                 value: self.views.word(words, value),
-                exact_digits: exactness_of(Some(kind), Some(value), self.views.written(file, at)),
+                exact_digits: self.exactness_of(kind, value, self.views.written(file, at)),
                 file: file.file,
                 span: self.views.span_at(file, at),
             });

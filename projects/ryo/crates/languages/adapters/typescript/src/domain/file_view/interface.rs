@@ -6,6 +6,13 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
 
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileView {
+    /// Recorder used for opening the tree and writing diagnostics.
+    type Kit: ryo_language::Instruments;
+    /// Opens a tree on this worker.
+    type Opener: OpenFile<Self::Kit>;
+    /// Combines the parser's diagnostics with the worker's semantic diagnostics.
+    type Diagnostics<D: ryo_language::DiagnosticRows>: WriteDiagnostics;
+
     /// Iterates elements whose kind is in `kinds`, in tree order per kind.
     fn of_kinds<'f>(
         &self,

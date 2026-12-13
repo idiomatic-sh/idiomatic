@@ -8,19 +8,34 @@ use crate::domain::syntax::types::{Gap, Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::Tree;
 
-/// Read implementations with the selected syntax services.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ImplementationsService<E, N> {
+/// Read implementations with the worker selected at the provider root.
+#[derive(Clone, Debug)]
+pub(crate) struct ImplementationsService<E, N, A, I> {
     /// Element traversal.
     elements: E,
     /// Composite name builder.
     names: N,
+    /// File-local name counts.
+    notes: A,
+    /// Worker measuring kit.
+    instruments: I,
 }
-impl<E: ryo_language::ElementReads, N: ryo_language::Names> ImplementationsService<E, N> {
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(elements: E, names: N) -> Self {
-        Self { elements, names }
+impl<
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    A: ryo_language::Notes,
+    I: ryo_language::Instruments,
+> ImplementationsService<E, N, A, I>
+{
+    /// Bind grammar and instrumentation once for this worker.
+    #[must_use = "retain the selected reader"]
+    pub(crate) const fn new(elements: E, names: N, notes: A, instruments: I) -> Self {
+        Self {
+            elements,
+            names,
+            notes,
+            instruments,
+        }
     }
     /// Pushes the header of the `impl` under `at` onto the name being made, token by token: what is written after the `impl` keyword up to
     /// its body, its attributes, generic parameter lists, generic argument lists and where clause left out, the white space and comments
@@ -59,8 +74,12 @@ impl<E: ryo_language::ElementReads, N: ryo_language::Names> ImplementationsServi
         }
     }
 }
-impl<E: ryo_language::ElementReads, N: ryo_language::Names> super::interface::Implementations
-    for ImplementationsService<E, N>
+impl<
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    A: ryo_language::Notes,
+    I: ryo_language::Instruments,
+> super::interface::Implementations for ImplementationsService<E, N, A, I>
 {
     fn implemented(
         &self,
@@ -84,31 +103,12 @@ impl<E: ryo_language::ElementReads, N: ryo_language::Names> super::interface::Im
         })
     }
 }
-
-/// File-local index of unambiguous implementation targets.
-pub(crate) struct ImplementationNames<E, N, I> {
-    /// Element traversal.
-    elements: E,
-    /// Per-file declaration counts.
-    notes: N,
-    /// Worker measuring kit.
-    instruments: I,
-}
-impl<E: ryo_language::ElementReads, N: ryo_language::Notes, I: ryo_language::Instruments>
-    ImplementationNames<E, N, I>
-{
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(elements: E, notes: N, instruments: I) -> Self {
-        Self {
-            elements,
-            notes,
-            instruments,
-        }
-    }
-}
-impl<E: ryo_language::ElementReads, N: ryo_language::Notes, I: ryo_language::Instruments>
-    super::interface::Index for ImplementationNames<E, N, I>
+impl<
+    E: ryo_language::ElementReads,
+    N: ryo_language::Names,
+    A: ryo_language::Notes,
+    I: ryo_language::Instruments,
+> super::interface::Index for ImplementationsService<E, N, A, I>
 {
     /// What the file declares once by the name `name`, a `struct` or an `enum`: the first time it is asked, the file is read for them
     /// once and the count of each name is noted. A name declared twice is declared by neither.

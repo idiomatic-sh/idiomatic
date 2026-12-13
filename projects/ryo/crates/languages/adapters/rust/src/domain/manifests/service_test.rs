@@ -45,8 +45,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Runs one `manifests` test scenario.
 fn subject(scenario: Scenario) -> &'static str {
     let service = ManifestsService::new(
-        &crate::fixtures::contract::QuietKit,
-        ryo_language::FilesService::new(&crate::fixtures::contract::QuietKit),
+        crate::fixtures::contract::QuietKit,
+        ryo_language::FilesService::new(crate::fixtures::contract::QuietKit),
     );
     match scenario {
         Scenario::Path(path) => match service.primary_role(ryo_language::SourcePath::from(path)) {

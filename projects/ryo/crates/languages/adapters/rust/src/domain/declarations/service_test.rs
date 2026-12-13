@@ -1,7 +1,7 @@
 //! Declaration kinds and the decimal names assigned to positional tuple fields.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::declarations::interface::Declarations as _;
+use crate::domain::declarations::interface::ReadDeclarations as _;
 use crate::domain::refinements::types::Declared;
 
 /// What Rust declares.
@@ -147,7 +147,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(declared: Input) -> Value {
-    crate::rust_declarations().declaration_kind(declared)
+    crate::build_walk(crate::fixtures::contract::QuietKit)
+        .ports
+        .files
+        .writers
+        .declarations
+        .declaration_kind(declared)
 }
 
 #[test]
@@ -181,7 +186,11 @@ fn tuple_field_names() {
         .filter(|at| kind(&tree, *at) == Kind::Node(Node::TupleField));
     let names = fields
         .map(|at| {
-            let field = crate::rust_declarations()
+            let field = crate::build_walk(crate::fixtures::contract::QuietKit)
+                .ports
+                .files
+                .writers
+                .declarations
                 .declaration(&tree, &mut symbols, at)
                 .expect("tuple field");
             let SymbolText::Text(text) =

@@ -108,6 +108,8 @@ const fn field_bits_const(field: Field) -> FieldCode {
 }
 
 impl Fields for FieldsService {
+    type Vocabulary<I: ryo_language::Instruments> = super::types::OrderedFields<I, Self>;
+
     fn field_bits(&self, field: Field) -> FieldCode {
         field_bits_const(field)
     }

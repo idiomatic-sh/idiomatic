@@ -2,8 +2,7 @@
 //! a docstring, a string the language reads as `__doc__`, which is a `string_literal` row and no comment.
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::token_links::types::TokenAt;
@@ -23,12 +22,12 @@ ryo_language::fills! {
                 continue;
             }
             // The comment's text is what follows its `#`.
-            let text = <&str>::from(NodeService.written(&file.syntax, id)).get(1..).unwrap_or_default();
+            let text = <&str>::from(file.nodes.written(&file.syntax, id)).get(1..).unwrap_or_default();
             rows.write(Row {
-                id: NodeService.node_cell(&file.syntax, id),
-                text: NodeService.word(words, ryo_language::NameText::from(text)),
+                id: file.nodes.node_cell(&file.syntax, id),
+                text: file.nodes.word(words, ryo_language::NameText::from(text)),
                 file: file.syntax.file,
-                span: NodeService.span_at(&file.syntax, id),
+                span: file.nodes.span_at(&file.syntax, id),
                 doc: ryo_language::Flag::Lowered,
             });
         }

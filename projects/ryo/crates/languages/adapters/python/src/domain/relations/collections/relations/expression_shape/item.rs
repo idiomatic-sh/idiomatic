@@ -7,8 +7,8 @@ use crate::domain::expression_shapes::interface::{
     ExpressionShapes as _, WriteExpressionShapes as _,
 };
 use crate::domain::expression_shapes::service::ExpressionShapesService;
-use crate::domain::node::interface::{Node as _, NodeIdentity as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeIdentity as _;
+use crate::domain::node::interface::NodePositions as _;
 use crate::domain::relations::types::PythonFile;
 use crate::domain::shape_facts::interface::ShapeFacts as _;
 
@@ -84,9 +84,9 @@ ryo_language::fills! {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;
         }
-        let found = NodeService.keyed_id(file.syntax.file, key).and_then(|id| {
-            let place = NodeService.place_of_id(file.syntax.tree, id)?;
-            let class = file.buffers.shapes.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?;
+        let found = file.nodes.keyed_id(file.syntax.file, key).and_then(|id| {
+            let place = file.nodes.place_of_id(file.syntax.tree, id)?;
+            let class = file.buffers.shapes.classes.get(usize::from(file.nodes.index_of(place))).copied().flatten()?;
             ExpressionShapesService.shape_row(&file.syntax, id, class)
         });
         if let Some(row) = found {

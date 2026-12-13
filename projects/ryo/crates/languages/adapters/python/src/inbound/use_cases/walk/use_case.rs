@@ -3,7 +3,7 @@
 use super::constants::PYTHON_SOURCE_WORD_COLUMNS;
 use crate::domain::extras::types::Extra;
 use crate::domain::indent_region::constants::INDENT_REGION;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::interface::Language as _;
 use crate::domain::lexical_facts::constants::{BUILTIN_ATTRIBUTES, MODULE_GLOBALS};
 use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
@@ -20,6 +20,7 @@ use crate::domain::qualification::constants::{
 };
 use crate::domain::relations::types::PythonWalkFile;
 use crate::domain::standard_library::types::TargetVersion;
+use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::string_annotations::types::{FormImports, FormSource};
 use crate::domain::tokens::types::Token;
@@ -100,30 +101,43 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L, M, D, A> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A> {
     /// Catalog dispatch bound to the worker's recording kit.
     pub(crate) fills: D,
     /// Lazy semantic stages selected by the provider.
     pub(crate) builder: M,
+    /// Lazy syntax indexing.
+    pub(crate) indexer: <PythonSemantics as SemanticProvider<I>>::Indexer,
+    /// Syntax row projections.
+    pub(crate) nodes: <PythonSemantics as SemanticProvider<I>>::Nodes,
+    /// Expression child selection.
+    pub(crate) children: <PythonSemantics as SemanticProvider<I>>::Children,
+    /// Identifier writer.
+    pub(crate) identifiers: <PythonSemantics as SemanticProvider<I>>::Identifiers,
+    /// Format specification projection.
+    pub(crate) format_spec: <PythonSemantics as SemanticProvider<I>>::FormatSpec,
+    /// Numeric literal writer.
+    pub(crate) numbers: <PythonSemantics as SemanticProvider<I>>::Numbers,
+    /// Bound literals reader.
+    pub(crate) literals: <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
     /// File-level evaluations writer.
-    pub(crate) evaluations:
-        crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
+    pub(crate) evaluations: <PythonSemantics as SemanticProvider<I>>::AnnotationEvaluation,
     /// File-level terminals writer.
-    pub(crate) terminals: crate::domain::terminal_facts::service::TerminalFactsService<I>,
+    pub(crate) terminals: <PythonSemantics as SemanticProvider<I>>::TerminalFacts,
     /// Whole-file expression shapes.
-    pub(crate) shapes: crate::domain::shape_facts::service::ShapeFactsService<I>,
+    pub(crate) shapes: <PythonSemantics as SemanticProvider<I>>::ShapeFacts,
     /// Whole-file expression keys.
-    pub(crate) keys: crate::domain::key_facts::service::KeyFactsService<I>,
+    pub(crate) keys: <PythonSemantics as SemanticProvider<I>>::KeyFacts,
     /// Renderer for individual syntax requests.
     pub(crate) renderer: crate::domain::rendering::service::RenderingService<I>,
     /// Whole-file expression types.
-    pub(crate) types: crate::domain::type_facts::service::TypeFactsService<I>,
+    pub(crate) types: <PythonSemantics as SemanticProvider<I>>::TypeFacts,
     /// File-level layout analysis.
-    pub(crate) layout: crate::domain::layout_facts::service::LayoutFactsService<I>,
+    pub(crate) layout: <PythonSemantics as SemanticProvider<I>>::Layout,
     /// The reader for the named indentation relation.
-    pub(crate) indentation: crate::domain::indent_region::service::IndentRegionService<I>,
+    pub(crate) indentation: <PythonSemantics as SemanticProvider<I>>::Indentation,
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: <PythonSemantics as SemanticProvider<I>>::Language,
     /// Classifies type expressions for each batch of string hosts.
     pub(crate) annotations: A,
     /// The settings the files are read under.
@@ -447,6 +461,12 @@ where
                     buffers: &mut scratch.file.buffers,
                     typed: std::cell::OnceCell::new(),
                     builder: &self.ports.builder,
+                    indexer: &self.ports.indexer,
+                    nodes: &self.ports.nodes,
+                    children: &self.ports.children,
+                    identifiers: &self.ports.identifiers,
+                    numbers: &self.ports.numbers,
+                    literals: &self.ports.literals,
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,
                     shapes: &self.ports.shapes,

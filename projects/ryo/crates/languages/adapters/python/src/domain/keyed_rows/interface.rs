@@ -11,6 +11,7 @@ use ryo_language::{
 pub(crate) trait KeyedRows:
     crate::domain::binding_facts::interface::WriteBindingFacts
     + crate::domain::lexical_facts::interface::WriteLexicalFacts
+    + ReadDiagnostics
 {
     /// Writes the row of the scope `key` names: one read of the scope's column.
     fn scope_rows_of<K>(
@@ -75,4 +76,10 @@ pub(crate) trait KeyedRows:
         rows: &mut impl Rows<LookupScopeRow>,
     ) where
         K: ryo_language::Instruments;
+}
+
+/// Borrow diagnostic projection without requesting a semantic model.
+pub(crate) trait ReadDiagnostics {
+    /// Diagnostic rows selected at the provider root.
+    fn diagnostics(&self) -> &impl ryo_language::DiagnosticRows;
 }

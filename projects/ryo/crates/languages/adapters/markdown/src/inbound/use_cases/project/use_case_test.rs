@@ -1,7 +1,6 @@
 //! What the `project` use case promises: no manifest is the language's, so a repository gives no
 //! rows, nothing is refused, and per-file project rows report unsupported.
 
-use super::use_case::ProjectContract;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -53,7 +52,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `ProjectContract` scenario.
 fn subject(scenario: Input) -> Result<Value, Failure> {
-    let contract = ProjectContract::new(QuietKit);
+    let contract = crate::build_project(QuietKit);
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();

@@ -5,17 +5,19 @@ use crate::domain::terminal_flow::types::{Returns, TerminalOutcome};
 
 /// The `terminal_flow` concept's implementation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct TerminalFlowService<'i, I> {
-    /// Borrowed for the complete statement fold.
-    instruments: &'i I,
+pub(crate) struct TerminalFlowService<I> {
+    /// Bound for the complete statement fold.
+    instruments: I,
 }
-impl<'i, I> TerminalFlowService<'i, I> {
+
+impl<I: ryo_language::Instruments> TerminalFlowService<I> {
     /// Use the worker that requested this function's outcome.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: ryo_language::Instruments> TerminalFlow for TerminalFlowService<'_, I> {
+
+impl<I: ryo_language::Instruments> TerminalFlow for TerminalFlowService<I> {
     fn has_return(&self, value: TerminalOutcome) -> Returns {
         Returns(matches!(
             value,

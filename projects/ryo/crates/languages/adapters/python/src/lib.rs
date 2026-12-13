@@ -226,6 +226,126 @@ where
         bindings,
         names,
         domain::node::service::NodeService,
+        ryo_language::DiagnosticRowsService::new(instruments.clone()),
+        instruments,
+    )
+}
+
+/// Bind the keys pass and its preflight to the same provider kit.
+fn keys_pass<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::KeyFacts
+where
+    I: Instruments,
+{
+    domain::key_facts::service::KeyFactsService::new(
+        domain::node::service::NodeService,
+        ryo_language::KeysService,
+        domain::model::service::ModelService,
+        domain::model::types::KeyTablePreparer {
+            model: domain::model::service::ModelService,
+            instruments: instruments.clone(),
+        },
+        domain::constant_numbers::service::ConstantNumbersService::new(instruments.clone()),
+        instruments,
+    )
+}
+
+/// Bind the shapes pass and its preflight to the same provider kit.
+fn shapes_pass<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::ShapeFacts
+where
+    I: Instruments,
+{
+    domain::shape_facts::service::ShapeFactsService::new(
+        domain::node::service::NodeService,
+        ryo_language::KeysService,
+        domain::model::service::ModelService,
+        domain::model::types::KeyTablePreparer {
+            model: domain::model::service::ModelService,
+            instruments: instruments.clone(),
+        },
+        domain::labels::service::LabelsService,
+        domain::expression_shapes::service::ExpressionShapesService,
+        instruments,
+    )
+}
+
+/// Bind numeric decoding and projection to the selected worker.
+fn numeric_literals<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Numbers
+where
+    I: Instruments,
+{
+    domain::numeric_literals::service::NumericLiteralsService::new(
+        domain::node::service::NodeService,
+        ModelNamesService,
+        ryo_language::DecodedService,
+        instruments,
+    )
+}
+
+/// Select physical token traversal and pairing together.
+fn layout_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Layout
+where
+    I: Instruments,
+{
+    domain::layout_facts::service::LayoutFactsService::new(
+        domain::node::service::NodeService,
+        domain::token_links::types::TokenScanner {
+            instruments: instruments.clone(),
+        },
+        instruments,
+    )
+}
+
+/// Select the layout scanner used for named indentation rows.
+fn indent_region<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Indentation
+where
+    I: Instruments,
+{
+    domain::indent_region::service::IndentRegionService::new(
+        layout_facts(instruments.clone()),
+        domain::node::service::NodeService,
+        ryo_language::CellsService,
+        instruments,
+    )
+}
+
+/// Bind payload decoding and projection to the selected worker.
+fn literal_facts<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::LiteralFacts
+where
+    I: Instruments,
+{
+    domain::literal_facts::service::LiteralFactsService::new(
+        domain::node::service::NodeService,
+        ModelNamesService,
+        domain::unresolved_names::service::UnresolvedNamesService,
+        instruments,
+    )
+}
+
+/// Select the grammar projection for brace and interpolated strings.
+fn format_spec<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::FormatSpec
+where
+    I: Instruments,
+{
+    domain::standard_format_spec::service::StandardFormatSpecService::new(
+        domain::node::service::NodeService,
+        domain::spec_facts::service::SpecFactsService::new(
+            domain::node::service::NodeService,
+            instruments.clone(),
+        ),
+        literal_facts(instruments.clone()),
+        ModelNamesService,
+        domain::unresolved_names::service::UnresolvedNamesService,
+        instruments,
+    )
+}
+
+/// Choose the manifest role policy for the project and walk.
+fn language<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Language
+where
+    I: Instruments,
+{
+    domain::language::service::LanguageService::new(
+        ryo_language::FilesService::new(instruments.clone()),
         instruments,
     )
 }
@@ -273,28 +393,48 @@ where
                 instruments.clone(),
                 readers,
             ),
+            nodes: domain::node::service::NodeService,
+            children: domain::node_categories::service::NodeCategoriesService::new(
+                instruments.clone(),
+            ),
+            indexer: domain::node::service::NodeService,
+            identifiers: domain::node::types::IdentifierWriter {
+                nodes: domain::node::service::NodeService,
+                instruments: instruments.clone(),
+            },
+            format_spec: format_spec(instruments.clone()),
+            numbers: numeric_literals(instruments.clone()),
+            literals: literal_facts(instruments.clone()),
             evaluations: domain::annotation_evaluation::service::AnnotationEvaluationService::new(
+                domain::node::service::NodeService,
                 instruments.clone(),
             ),
             terminals: domain::terminal_facts::service::TerminalFactsService::new(
+                domain::node::service::NodeService,
+                ModelNamesService,
+                domain::terminal_flow::service::TerminalFlowService::new(instruments.clone()),
                 instruments.clone(),
             ),
-            shapes: domain::shape_facts::service::ShapeFactsService::new(instruments.clone()),
-            keys: domain::key_facts::service::KeyFactsService::new(instruments.clone()),
+            shapes: shapes_pass(instruments.clone()),
+            keys: keys_pass(instruments.clone()),
             renderer: domain::rendering::service::RenderingService::new(instruments.clone()),
-            types: domain::type_facts::service::TypeFactsService::new(instruments.clone()),
-            layout: domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
-            indentation: domain::indent_region::service::IndentRegionService::new(
-                domain::layout_facts::service::LayoutFactsService::new(instruments.clone()),
+            types: domain::type_facts::service::TypeFactsService::new(
+                domain::node::service::NodeService,
+                literal_facts(instruments.clone()),
+                domain::expression_types::service::ExpressionTypesService,
                 instruments.clone(),
             ),
+            layout: layout_facts(instruments.clone()),
+            indentation: indent_region(instruments.clone()),
             annotations: domain::string_annotations::service::StringAnnotationsService::new(
                 builder.clone(),
                 lexical,
+                ModelLexicalService,
+                domain::semantic_syntax::service::SemanticSyntaxService,
                 instruments.clone(),
             ),
             builder,
-            language: domain::language::service::LanguageService::new(instruments.clone()),
+            language: language(instruments.clone()),
             settings,
             syntax: ruff_python_parser(
                 settings,
@@ -332,7 +472,7 @@ where
             instruments.clone(),
         ),
         merging: domain::merging::service::MergingService::new(instruments.clone()),
-        language: domain::language::service::LanguageService::new(instruments.clone()),
+        language: language(instruments.clone()),
         readers: PythonReaderFactory {
             instruments: instruments.clone(),
         },
@@ -429,6 +569,76 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type AnnotationEvaluation = domain::annotation_evaluation::service::AnnotationEvaluationService<
+        I,
+        domain::node::service::NodeService,
+    >;
+    type ShapeFacts = domain::shape_facts::service::ShapeFactsService<
+        I,
+        domain::node::service::NodeService,
+        ryo_language::KeysService,
+        domain::model::service::ModelService,
+        <domain::model::service::ModelService as domain::model::interface::Model>::Preparer<I>,
+        domain::labels::service::LabelsService,
+        domain::expression_shapes::service::ExpressionShapesService,
+    >;
+    type KeyFacts = domain::key_facts::service::KeyFactsService<
+        I,
+        domain::node::service::NodeService,
+        ryo_language::KeysService,
+        domain::model::service::ModelService,
+        <domain::model::service::ModelService as domain::model::interface::Model>::Preparer<I>,
+        domain::constant_numbers::service::ConstantNumbersService<I>,
+    >;
+    type TypeFacts = domain::type_facts::service::TypeFactsService<
+        I,
+        domain::node::service::NodeService,
+        Self::LiteralFacts,
+        domain::expression_types::service::ExpressionTypesService,
+    >;
+    type TerminalFacts = domain::terminal_facts::service::TerminalFactsService<
+        I,
+        domain::node::service::NodeService,
+        ModelNamesService,
+        domain::terminal_flow::service::TerminalFlowService<I>,
+    >;
+    type Nodes = domain::node::service::NodeService;
+    type Children = domain::node_categories::service::NodeCategoriesService<I>;
+    type Indexer = domain::node::service::NodeService;
+    type Identifiers =
+        <domain::node::service::NodeService as domain::node::interface::Node>::Writer<I>;
+    type Layout = domain::layout_facts::service::LayoutFactsService<
+        I,
+        domain::node::service::NodeService,
+        <domain::token_links::service::TokenLinksService as domain::token_links::interface::TokenLinks>::Scanner<I>,
+    >;
+    type Indentation = domain::indent_region::service::IndentRegionService<
+        I,
+        Self::Layout,
+        domain::node::service::NodeService,
+        ryo_language::CellsService,
+    >;
+    type FormatSpec = domain::standard_format_spec::service::StandardFormatSpecService<
+        I,
+        domain::node::service::NodeService,
+        domain::spec_facts::service::SpecFactsService<I, domain::node::service::NodeService>,
+        Self::LiteralFacts,
+        ModelNamesService,
+        domain::unresolved_names::service::UnresolvedNamesService,
+    >;
+    type Language = domain::language::service::LanguageService<I, ryo_language::FilesService<I>>;
+    type Numbers = domain::numeric_literals::service::NumericLiteralsService<
+        I,
+        domain::node::service::NodeService,
+        ModelNamesService,
+        ryo_language::DecodedService,
+    >;
+    type LiteralFacts = domain::literal_facts::service::LiteralFactsService<
+        I,
+        domain::node::service::NodeService,
+        ModelNamesService,
+        domain::unresolved_names::service::UnresolvedNamesService,
+    >;
     type Builder = ModelViewService<Self::Passes, I>;
     type Passes = ModelPasses<
         <ModelLexicalService as ModelLexical>::Builder<I, ModelLexicalService, ModelNamesService>,

@@ -1,7 +1,7 @@
 //! The `language` service's cases.
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::language::{interface::Language as _, service::LanguageService};
+use crate::domain::language::interface::Language as _;
 
 /// A path.
 type Input = &'static str;
@@ -38,7 +38,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    LanguageService::new(crate::fixtures::contract::QuietKit)
+    crate::language(crate::fixtures::contract::QuietKit)
         .recognizes(ryo_language::SourcePath::from(path))
         == ryo_language::Recognition::Reads
 }
@@ -53,7 +53,7 @@ fn succeeds() {
 }
 
 fn explicit_primary_roles_distinguish_configuration_from_language_source() {
-    let language = LanguageService::new(crate::fixtures::contract::QuietKit);
+    let language = crate::language(crate::fixtures::contract::QuietKit);
     for path in ["pyproject.toml", "pkg/pyproject.toml", "Pipfile"] {
         assert_eq!(
             language.primary_role(

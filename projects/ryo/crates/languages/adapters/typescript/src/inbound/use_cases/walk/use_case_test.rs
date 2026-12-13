@@ -439,7 +439,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
             )?;
             let names = crate::domain::name_facts::service::NameFactsService::new(
                 TokenChildrenOnly,
-                FileViewService::new(ryo_language::CellsService),
+                FileViewService::new(QuietKit, ryo_language::CellsService),
                 ryo_language::TermsService,
                 QuietKit,
             );
@@ -699,6 +699,9 @@ fn probe_lazy_walk<'a>(
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
+            carriers: crate::domain::patterns::types::CarrierReader {
+                trees: ryo_language::TreesService,
+            },
             fields: crate::domain::fields::types::OrderedFields {
                 instruments: QuietKit,
                 fields: crate::domain::fields::service::FieldsService,
@@ -710,9 +713,7 @@ fn probe_lazy_walk<'a>(
             ),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: CountingOpener {
-                inner: crate::domain::file_view::types::FileViews {
-                    instruments: QuietKit,
-                },
+                inner: FileViewService::new(QuietKit, ryo_language::CellsService),
                 calls: AtomicUsize::new(0),
             },
             model: crate::domain::model::service::ModelService,

@@ -53,18 +53,22 @@ fn subject(input: Input) -> usize {
         .push(KeyWord::Literal(LiteralKind::Null, None));
     if matches!(input, Scenario::Oversized) {
         assert_eq!(
-            ModelService
-                .preparer(&crate::fixtures::contract::QuietKit)
-                .prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
+            super::types::KeyTablePreparer {
+                model: ModelService,
+                instruments: crate::fixtures::contract::QuietKit
+            }
+            .prepare_key_table(&mut table, ryo_language::Count::from(usize::MAX)),
             KeyTableState::Partial
         );
         assert_eq!(table.state, KeyTableState::Partial);
         assert_eq!(table.classes.len(), 0);
         assert_eq!(table.pending.len(), 0);
         assert_eq!(
-            ModelService
-                .preparer(&crate::fixtures::contract::QuietKit)
-                .prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
+            super::types::KeyTablePreparer {
+                model: ModelService,
+                instruments: crate::fixtures::contract::QuietKit
+            }
+            .prepare_key_table(&mut table, ryo_language::Count::from(2_usize)),
             KeyTableState::Whole
         );
         assert_eq!(table.classes, [None, None]);

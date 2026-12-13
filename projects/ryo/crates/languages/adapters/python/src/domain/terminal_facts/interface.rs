@@ -7,14 +7,10 @@ use ryo_language::NameText;
 
 /// The `terminal_facts` concept interface.
 pub(crate) trait TerminalFacts {
-    /// The statement fold borrowed from the requested file pass.
-    type Flow<'i>: StatementFlow
-    where
-        Self: 'i;
-
-    /// Bind one outcome algebra to the worker for this function.
-    fn flow(&self) -> Self::Flow<'_>;
-
+    /// Selected statement fold.
+    type Flow: StatementFlow;
+    /// Borrow the selected fold for a function body.
+    fn flow(&self) -> &Self::Flow;
     /// How the body of a function ends, as the relation names it: `implicit` when it falls off its end, `raise`,
     /// `return-or-raise`, or `conditional-return` when one path returns and another falls off.
     #[must_use = "returns a value that should be used by the caller"]

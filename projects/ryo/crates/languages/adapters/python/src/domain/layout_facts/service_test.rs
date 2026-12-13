@@ -1,10 +1,10 @@
 //! The `layout_facts` service's cases: the links between the tokens of a source, its indentation regions and its lines.
 
 use super::interface::LayoutFacts as _;
-use super::service::LayoutFactsService;
+
 use super::types::FileLines;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeWords as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::token_links::interface::TokenLinks as _;
 use crate::domain::token_links::service::TokenLinksService;
@@ -51,7 +51,7 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let pairing = LayoutFactsService::new(crate::fixtures::contract::QuietKit).token_links(
+        let pairing = crate::layout_facts(crate::fixtures::contract::QuietKit).token_links(
             file,
             &mut stack,
             &mut |link| {
@@ -70,7 +70,7 @@ fn subject(source: Input) -> &'static str {
         }
         let mut regions = Vec::new();
         let mut open = Vec::new();
-        if LayoutFactsService::new(crate::fixtures::contract::QuietKit).indent_regions(
+        if crate::layout_facts(crate::fixtures::contract::QuietKit).indent_regions(
             file,
             &mut regions,
             &mut open,
@@ -85,8 +85,8 @@ fn subject(source: Input) -> &'static str {
             }));
         }
         let mut lines = FileLines::default();
-        LayoutFactsService::new(crate::fixtures::contract::QuietKit).line_starts(file, &mut lines);
-        let last = LayoutFactsService::new(crate::fixtures::contract::QuietKit).line_place(
+        crate::layout_facts(crate::fixtures::contract::QuietKit).line_starts(file, &mut lines);
+        let last = crate::layout_facts(crate::fixtures::contract::QuietKit).line_place(
             &lines,
             Offset::from(u32::try_from(source.len()).unwrap_or(u32::MAX)),
         );

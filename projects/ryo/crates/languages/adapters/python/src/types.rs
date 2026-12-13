@@ -35,6 +35,48 @@ impl From<PythonPoint> for PointName {
 
 /// Static type selection for the linked provider's borrowed semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+    /// Bound evaluations pass.
+    type AnnotationEvaluation: crate::domain::annotation_evaluation::interface::AnnotationEvaluation
+        + Send
+        + Sync
+        + 'static;
+    /// Native path recognition and manifest classification.
+    type Language: crate::domain::language::interface::Language + Send + Sync + 'static;
+    /// Bound shapes pass.
+    type ShapeFacts: crate::domain::shape_facts::interface::ShapeFacts + Send + Sync + 'static;
+    /// Bound keys pass.
+    type KeyFacts: crate::domain::key_facts::interface::KeyFacts + Send + Sync + 'static;
+    /// Bound types pass.
+    type TypeFacts: crate::domain::type_facts::interface::TypeFacts + Send + Sync + 'static;
+    /// Bound terminals pass.
+    type TerminalFacts: crate::domain::terminal_facts::interface::TerminalFacts
+        + Send
+        + Sync
+        + 'static;
+    /// Project syntax rows for relation items.
+    type Nodes: crate::domain::node::interface::Node + Send + Sync + 'static;
+    /// Read expression children using the provider's category policy.
+    type Children: crate::domain::node_categories::interface::NodeCategories + Send + Sync + 'static;
+    /// Build the typed index once per file.
+    type Indexer: crate::domain::node::interface::IndexAst + Send + Sync + 'static;
+    /// File identifier projection.
+    type Identifiers: crate::domain::node::interface::WriteNode + Send + Sync + 'static;
+    /// Token layout and pairing.
+    type Layout: crate::domain::layout_facts::interface::LayoutFacts + Send + Sync + 'static;
+    /// Columnar indentation projection.
+    type Indentation: crate::domain::indent_region::interface::IndentRegion + Send + Sync + 'static;
+    /// Format specification projection.
+    type FormatSpec: crate::domain::standard_format_spec::interface::StandardFormatSpec
+        + Send
+        + Sync
+        + 'static;
+    /// Worker for numeric literals.
+    type Numbers: crate::domain::numeric_literals::interface::NumericLiterals
+        + Send
+        + Sync
+        + 'static;
+    /// Bound literals pass.
+    type LiteralFacts: crate::domain::literal_facts::interface::LiteralFacts + Send + Sync + 'static;
     /// Passes selected at the provider root for this recording kit.
     type Passes;
     /// Builder stored on the walk and lent to file views.

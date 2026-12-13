@@ -51,9 +51,9 @@ pub(crate) struct TokenAt {
     pub token: Token,
 }
 
-/// Scanner over one borrowed stream of native tokens.
+/// Scanner over a stream of native tokens.
 #[derive(Debug)]
-pub(crate) struct TokenScanner<'i, I> {
-    /// Kit selected when linking the language.
-    pub(crate) instruments: &'i I,
+pub(crate) struct TokenScanner<I> {
+    /// Provider kit for pairing tokens.
+    pub(crate) instruments: I,
 }

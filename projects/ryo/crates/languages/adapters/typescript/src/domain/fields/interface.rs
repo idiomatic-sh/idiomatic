@@ -4,7 +4,10 @@ use super::types::Field;
 use ryo_language::{FieldCode, NameText};
 
 /// Operations computing field codes and names for TypeScript grammar roles.
-pub(crate) trait Fields {
+pub(crate) trait Fields: Sized {
+    /// Ordered vocabulary of the selected grammar.
+    type Vocabulary<I: ryo_language::Instruments>: OrderedFieldNames;
+
     /// Numeric field code stored in the file tree for `field`.
     fn field_bits(&self, field: Field) -> FieldCode;
 

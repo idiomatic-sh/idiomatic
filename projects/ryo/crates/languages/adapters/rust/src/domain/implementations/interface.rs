@@ -4,7 +4,7 @@ use super::types::Header;
 use ryo_language::Tree;
 
 /// Operations provided by the `implementations` domain concept.
-pub(crate) trait Implementations {
+pub(crate) trait Implementations: Index {
     /// The header of the `impl` at `at`: its name (`Display for Point` of `impl<T: X> Display for Point<T> where T: Y`),
     /// from its `impl` keyword to its body.
     fn implemented(

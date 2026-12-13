@@ -30,20 +30,22 @@ fn reads(path: SourcePath<'_>) -> Recognition {
 
 /// Native file classification measured by the kit bound when linking the provider.
 #[derive(Debug)]
-pub(crate) struct LanguageService<I> {
+pub(crate) struct LanguageService<I, F> {
+    /// Manifest role classifier.
+    files: F,
     /// The provider's measuring kit.
     instruments: I,
 }
 
-impl<I> LanguageService<I> {
+impl<I: ryo_language::Instruments, F> LanguageService<I, F> {
     /// Binds the kit once for all path queries.
     #[must_use = "returns the language service"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(files: F, instruments: I) -> Self {
+        Self { files, instruments }
     }
 }
 
-impl<I: ryo_language::Instruments> Language for LanguageService<I> {
+impl<I: ryo_language::Instruments, F: ryo_language::Files> Language for LanguageService<I, F> {
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
         let start = self
             .instruments
@@ -62,10 +64,7 @@ impl<I: ryo_language::Instruments> Language for LanguageService<I> {
         path: SourcePath<'_>,
         manifests: &[ryo_language::ManifestName],
     ) -> ryo_language::PrimaryFileRole {
-        ryo_language::Files::primary_role_from_manifests(
-            &ryo_language::FilesService::new(&self.instruments),
-            path,
-            manifests.iter().copied(),
-        )
+        self.files
+            .primary_role_from_manifests(path, manifests.iter().copied())
     }
 }

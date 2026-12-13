@@ -4,7 +4,7 @@ use super::types::{Annotated, Binding, BindingSpread, Constness, LetPattern, Pos
 use ryo_language::Tree;
 
 /// Operations provided by the `bindings` domain concept.
-pub(crate) trait Bindings {
+pub(crate) trait ReadBindings {
     /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
     /// destructuring or a wildcard.
     fn bound_name(
@@ -55,4 +55,29 @@ pub(crate) trait Bindings {
         tree: &'a Tree<'a>,
         at: ryo_language::Position,
     ) -> impl Iterator<Item = Annotated> + 'a;
+}
+
+/// Stream bindings in source order, one relation per request.
+pub(crate) trait Bindings: ReadBindings {
+    /// Parameters in binding order, with a receiver first when present.
+    fn parameter_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::ParameterRow>,
+    );
+    /// Written type annotations for bindings and return types.
+    fn annotates_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::AnnotatesRow>,
+    );
+    /// Direct assignments of string literals to names.
+    fn assigns_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
+    );
 }

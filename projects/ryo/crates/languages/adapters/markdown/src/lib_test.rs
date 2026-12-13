@@ -3,7 +3,6 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::contract::QuietKit;
-use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::types::MarkdownPoint;
 use crate::{linked, register};
 use ryo_language::project::interface::ProjectUseCase as _;
@@ -88,7 +87,7 @@ const CASES: &[Case<Scenario, &'static str, FixedNamesError>] = &[
 
 /// Verifies `ProjectContract` empty-request resolution, preserved observed entries, and exact manifest absence reasons.
 fn check_project_behavior() {
-    let contract = ProjectContract::new(QuietKit);
+    let contract = crate::build_project(QuietKit);
     assert!(
         contract.manifests().is_empty(),
         "markdown declares no manifests"

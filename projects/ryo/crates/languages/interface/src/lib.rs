@@ -275,6 +275,7 @@ pub use ryo_tree::tree_read::service::{
     child_ordinal_from_le_bytes, diagnostic_code_literal, field_code_from_le_bytes,
     kind_bits_from_le_bytes, kind_codes, property_id_from_le_bytes,
 };
+pub use ryo_tree::tree_write::interface::TreePublication;
 pub use ryo_tree::tree_write::service::{
     classify_written_fields, finished, structured_writer, writer,
 };

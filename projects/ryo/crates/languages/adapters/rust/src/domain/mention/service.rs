@@ -4,7 +4,7 @@ use super::interface::Mention;
 use crate::domain::file_view::interface::ReadFile;
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes;
+use crate::domain::scopes::interface::ReadScopes;
 use crate::domain::syntax::service::{kind_bits, kind_of};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -39,7 +39,7 @@ impl<I: ryo_language::Instruments, V, E, C, S> MentionService<I, V, E, C, S> {
     }
 }
 
-impl<I: ryo_language::Instruments, V: ReadFile, E: ElementReads, C: Cells, S: Scopes> Mention
+impl<I: ryo_language::Instruments, V: ReadFile, E: ElementReads, C: Cells, S: ReadScopes> Mention
     for MentionService<I, V, E, C, S>
 {
     fn fill(

@@ -4,16 +4,11 @@
 
 use super::interface::{StatementFlow, TerminalFacts};
 use super::types::{AlternativeCoverage, Ending};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::node::types::Numbered;
 use crate::domain::terminal_flow::constants::{
     CONDITIONAL_RETURN, IMPLICIT, RAISE, RETURN_OR_RAISE,
 };
-use crate::domain::terminal_flow::interface::TerminalFlow as _;
-use crate::domain::terminal_flow::service::TerminalFlowService;
+
 use crate::domain::{nodes::types::Node, syntax::types::Kind};
 
 use crate::domain::terminal_flow::types::{Breaks, TerminalOutcome, WildcardPattern};
@@ -48,28 +43,42 @@ fn always_breaks(statements: &[Stmt]) -> Breaks {
 
 /// The `terminal_facts` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct TerminalFactsService<I> {
+pub(crate) struct TerminalFactsService<I, N, W, F> {
+    /// Syntax positions and projections.
+    nodes: N,
+    /// Fixed relation words.
+    names: W,
+    /// Statement outcomes.
+    flow: F,
+
     /// Kit selected by the provider.
     instruments: I,
 }
-impl<I> TerminalFactsService<I> {
+
+impl<I: ryo_language::Instruments, N, W, F> TerminalFactsService<I, N, W, F> {
     /// Bind one writer to the linked provider.
     #[must_use = "returns the bound writer"]
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(crate) const fn new(nodes: N, names: W, flow: F, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            flow,
+            instruments,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments> TerminalFacts for TerminalFactsService<I> {
-    type Flow<'i>
-        = TerminalFlowService<'i, I>
-    where
-        Self: 'i;
-
-    fn flow(&self) -> Self::Flow<'_> {
-        TerminalFlowService::new(&self.instruments)
+impl<
+    I: ryo_language::Instruments,
+    N: crate::domain::node::interface::NodeRows,
+    W: crate::domain::model_names::interface::ModelNames,
+    F: StatementFlow,
+> TerminalFacts for TerminalFactsService<I, N, W, F>
+{
+    type Flow = F;
+    fn flow(&self) -> &F {
+        &self.flow
     }
-
     fn outcome(&self, function: &StmtFunctionDef) -> NameText<'static> {
         NameText::from(match self.flow().run_ending(&function.body).terminal {
             TerminalOutcome::None | TerminalOutcome::Implicit => IMPLICIT,
@@ -94,15 +103,15 @@ impl<I: ryo_language::Instruments> TerminalFacts for TerminalFactsService<I> {
                 stringify!(TerminalFactsService.rows)
             )));
         for kind in [Node::FunctionDef, Node::AsyncFunctionDef] {
-            for Numbered { id, node } in NodeService.nodes_of_kind(file, Kind::Node(kind)) {
+            for Numbered { id, node } in self.nodes.nodes_of_kind(file, Kind::Node(kind)) {
                 let ruff_python_ast::AnyNodeRef::StmtFunctionDef(function) = node else {
                     continue;
                 };
                 rows.write(ryo_language::FunctionTerminalRow {
-                    id: NodeService.node_cell(file, id),
-                    outcome: ModelNamesService.fixed_word(words, memo, self.outcome(function)),
+                    id: self.nodes.node_cell(file, id),
+                    outcome: self.names.fixed_word(words, memo, self.outcome(function)),
                     file: file.file,
-                    span: NodeService.span_at(file, id),
+                    span: self.nodes.span_at(file, id),
                 });
             }
         }
@@ -110,7 +119,7 @@ impl<I: ryo_language::Instruments> TerminalFacts for TerminalFactsService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> StatementFlow for TerminalFlowService<'_, I> {
+impl<T: crate::domain::terminal_flow::interface::TerminalFlow> StatementFlow for T {
     /// How a run of statements ends: the sequence of its statements' outcomes, implicit when none ends it, and whether a `break`
     /// leaves the loop around it before a `return` or a `raise` stands in its way.
     fn run_ending(&self, statements: &[Stmt]) -> Ending {

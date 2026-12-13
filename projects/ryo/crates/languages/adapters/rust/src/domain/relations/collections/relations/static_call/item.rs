@@ -1,9 +1,9 @@
 //! The `static_call` relation of the language: a call whose callee is a path written out, or a method called by name.
 
-use crate::domain::file_view::interface::WriteReferences;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::references::interface::References as ReferencesPort;
 use ryo_language::{Dictionary, Rows, StaticCall, StaticCallRow};
 
 /// The reader implementing the `static_call` relation's rows.
@@ -44,7 +44,7 @@ impl<
         >,
     >
 where
-    References: WriteReferences,
+    References: ReferencesPort,
 {
     ryo_language::fills! {
         method StaticCallItem => view;

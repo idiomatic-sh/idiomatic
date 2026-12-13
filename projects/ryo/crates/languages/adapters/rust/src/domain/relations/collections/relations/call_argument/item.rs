@@ -1,10 +1,10 @@
 //! The `call_argument` relation of the language: each argument of a call whose callee is a path written out, or of a method called by
 //! name, by its place among the arguments.
 
-use crate::domain::file_view::interface::WriteReferences;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::references::interface::References as ReferencesPort;
 use ryo_language::{CallArgument, CallArgumentRow, Dictionary, Rows};
 
 /// The reader implementing the `call_argument` relation's rows.
@@ -45,7 +45,7 @@ impl<
         >,
     >
 where
-    References: WriteReferences,
+    References: ReferencesPort,
 {
     ryo_language::fills! {
         method CallArgumentItem => view;

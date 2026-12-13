@@ -35,7 +35,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classify one node using the same service as the lazy child reader.
 fn subject(node: Input) -> Value {
-    NodeCategoriesService::new(&crate::fixtures::contract::QuietKit).category(node)
+    NodeCategoriesService::new(crate::fixtures::contract::QuietKit).category(node)
 }
 
 #[test]

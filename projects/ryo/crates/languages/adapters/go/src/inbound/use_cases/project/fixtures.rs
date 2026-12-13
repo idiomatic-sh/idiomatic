@@ -7,6 +7,8 @@ use crate::outbound::notes::interface::NotesPort;
 
 /// Test project ports backed by `ManifestReadingFake` and the real postcard notes codec.
 pub(crate) struct FakeProjectPorts<N> {
+    /// Project role classifier.
+    files: ryo_language::FilesService<crate::fixtures::contract::QuietKit>,
     /// Fake manifest reader.
     manifest: ManifestReadingFake,
     /// Real notes codec.
@@ -17,6 +19,10 @@ impl<N> ProjectPorts for FakeProjectPorts<N>
 where
     N: NotesPort,
 {
+    type Files = ryo_language::FilesService<crate::fixtures::contract::QuietKit>;
+    fn files(&self) -> &Self::Files {
+        &self.files
+    }
     type Manifest = ManifestReadingFake;
     type Notes = N;
 
@@ -36,6 +42,7 @@ pub(crate) fn fake_project()
     crate::project_over(
         crate::fixtures::contract::QuietKit,
         FakeProjectPorts {
+            files: ryo_language::FilesService::new(crate::fixtures::contract::QuietKit),
             manifest: ManifestReadingFake,
             notes: postcard(crate::fixtures::contract::QuietKit),
         },

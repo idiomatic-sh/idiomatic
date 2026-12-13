@@ -1,11 +1,11 @@
 //! The `key_facts` service's cases: which expression statements of a source are constants of one value.
 
 use super::interface::KeyFacts as _;
-use super::service::KeyFactsService;
 use super::types::KeyBuild;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{IndexNodes as _, NodeWords as _};
 use crate::domain::node::service::NodeService;
 
 use crate::fixtures::syntax_files::with_file;
@@ -75,7 +75,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 &ryo_language::FrozenDictionary::default(),
             );
             let mut text = TextBuffer::default();
-            KeyFactsService::new(probe.clone()).keyed(
+            crate::keys_pass(probe.clone()).keyed(
                 file,
                 &mut KeyBuild {
                     index: &mut index,
@@ -93,7 +93,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
                 &ryo_language::FrozenDictionary::default(),
             );
             let mut text = TextBuffer::default();
-            KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
+            crate::keys_pass(crate::fixtures::contract::QuietKit).keyed(
                 file,
                 &mut KeyBuild {
                     index: &mut one,
@@ -118,7 +118,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        KeyFactsService::new(crate::fixtures::contract::QuietKit).keyed(
+        crate::keys_pass(crate::fixtures::contract::QuietKit).keyed(
             file,
             &mut KeyBuild {
                 index: &mut index,
@@ -170,7 +170,7 @@ fn preflight() -> Failure {
             &ryo_language::FrozenDictionary::default(),
         );
         let mut text = TextBuffer::default();
-        KeyFactsService::new(probe.clone()).keyed(
+        crate::keys_pass(probe.clone()).keyed(
             file,
             &mut KeyBuild {
                 index: &mut index,

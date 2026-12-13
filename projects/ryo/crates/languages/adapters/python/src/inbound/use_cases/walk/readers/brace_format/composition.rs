@@ -6,11 +6,11 @@ use super::constants::{
     PLACEHOLDER_RECURSION_EXCEEDED, UNKNOWN_CONVERSION, UNKNOWN_INPUT, UNMATCHED_BRACKET,
 };
 use super::types::{FieldCounts, OutcomeLabels};
-use crate::domain::literal_facts::interface::LiteralFacts as _;
-use crate::domain::literal_facts::service::LiteralFactsService;
+use crate::domain::literal_facts::interface::LiteralValues;
+
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _, SemanticNodes as _};
 use crate::domain::node::service::NodeService;
 
 use crate::domain::raw_format::constants::BRACE_INCOMPLETE as INCOMPLETE;
@@ -30,7 +30,9 @@ use crate::domain::{nodes::types::Node, syntax::types::Kind};
 use crate::outbound::brace_format::interface::BraceFormatPort;
 
 /// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatPort`.
-pub(crate) struct BraceFormatReader<'p, B> {
+pub(crate) struct BraceFormatReader<'p, B, T> {
+    /// Selected string decoder.
+    pub(crate) literals: &'p T,
     /// Injected brace-format parser port.
     pub(crate) port: &'p B,
 }
@@ -159,7 +161,7 @@ fn selector_name(selector: &BraceSelector) -> ryo_language::NameText<'_> {
     })
 }
 
-impl<B> BraceFormatReader<'_, B>
+impl<B, T: LiteralValues> BraceFormatReader<'_, B, T>
 where
     B: BraceFormatPort,
 {
@@ -175,9 +177,9 @@ where
         for kind in [Node::Constant, Node::JoinedStr] {
             for Numbered { id, node } in NodeService.semantic_nodes_of_kind(file, Kind::Node(kind))
             {
-                let value = match LiteralFactsService.format_spec_value(node, joined) {
+                let value = match self.literals.format_spec_value(node, joined) {
                     Some(spec) => Some(spec),
-                    None => LiteralFactsService.string_value(node, joined),
+                    None => self.literals.string_value(node, joined),
                 };
                 match value {
                     Some(StringValue::Known(text)) => {

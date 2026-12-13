@@ -71,7 +71,7 @@ pub(crate) fn module_identity_only_preserves_inputs_without_projecting_or_valida
             QuietKit,
         ),
         merging: crate::domain::merging::service::MergingService::new(QuietKit),
-        language: crate::domain::language::service::LanguageService::new(QuietKit),
+        language: crate::language(QuietKit),
         readers: NoProjectionFactory {
             reads: Arc::clone(&reads),
         },

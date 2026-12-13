@@ -1,14 +1,14 @@
 //! The `literal_facts` service's cases: what the literals of a source are and hold.
 
 use super::interface::LiteralFacts as _;
+use super::interface::{LiteralValues as _, PrimitiveProperties as _};
 use super::service::LiteralFactsService;
 use super::types::StringValue;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::TextBuffer;
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
-use crate::domain::numeric_literals::interface::{NumericLiterals as _, WriteNumericLiterals as _};
-use crate::domain::numeric_literals::service::NumericLiteralsService;
+use crate::domain::numeric_literals::interface::WriteNumericLiterals as _;
 
 use crate::domain::node::types::Numbered;
 use crate::fixtures::syntax_files::with_file;
@@ -42,9 +42,15 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
+    let literals = LiteralFactsService::new(
+        NodeService,
+        crate::domain::model_names::service::ModelNamesService,
+        crate::domain::unresolved_names::service::UnresolvedNamesService,
+        crate::fixtures::contract::QuietKit,
+    );
     with_file(source, &mut |file| {
         let (mut buffer, mut pieces) = (TextBuffer::default(), Vec::new());
-        let numbers = NumericLiteralsService.writer(&crate::fixtures::contract::QuietKit);
+        let numbers = crate::numeric_literals(crate::fixtures::contract::QuietKit);
         for Numbered { id, node } in NodeService.typed_nodes(file) {
             if let Some(found) = numbers.number(file, id, &mut buffer) {
                 let exact = found.exact == Flag::Raised;
@@ -53,25 +59,25 @@ fn subject(source: Input) -> &'static str {
                     <&str>::from(found.kind),
                     buffer.0
                 ));
-            } else if let Some(found) = LiteralFactsService.properties(node) {
+            } else if let Some(found) = literals.properties(node) {
                 let zero = found.zero == Flag::Raised;
                 shown.push(format!("{} zero={zero}", <&str>::from(found.kind)));
             } else {
                 // A node that is no number and no primitive literal may still be an f-string.
             }
-            match LiteralFactsService.string_value(node, &mut buffer) {
+            match literals.string_value(node, &mut buffer) {
                 Some(StringValue::Known(text)) => {
-                    let loads = LiteralFactsService.specifier(file, id) == Flag::Raised;
+                    let loads = literals.specifier(file, id) == Flag::Raised;
                     shown.push(format!("holds {:?} loads={loads}", <&str>::from(text)));
                 }
                 Some(StringValue::Interpolated) => shown.push("interpolates".to_owned()),
                 None => {}
             }
-            if LiteralFactsService.bytes_hex(node, &mut buffer).is_some() {
+            if literals.bytes_hex(node, &mut buffer).is_some() {
                 shown.push(format!("hex {}", buffer.0));
             }
             pieces.clear();
-            LiteralFactsService.fragments(node, |piece| pieces.push(piece));
+            literals.fragments(node, |piece| pieces.push(piece));
             shown.extend(
                 pieces
                     .iter()

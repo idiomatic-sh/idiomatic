@@ -1,9 +1,9 @@
 //! The `reference` relation of the language: a path used where it is not declared, by the name it writes.
 
-use crate::domain::file_view::interface::WriteReferences;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::references::interface::References as ReferencesPort;
 use ryo_language::{Dictionary, Reference, ReferenceRow, Rows};
 
 /// The reader implementing the `reference` relation's rows.
@@ -44,7 +44,7 @@ impl<
         >,
     >
 where
-    References: WriteReferences,
+    References: ReferencesPort,
 {
     ryo_language::fills! {
         method ReferenceItem => view;

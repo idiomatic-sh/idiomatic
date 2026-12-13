@@ -1,10 +1,10 @@
 //! The `numeric_literal` relation of the language: the kind and value of each numeric literal, never its spelling; one in the
 //! arguments of a standard macro whose arguments are expressions is read there too. A sign is not part of the literal.
 
-use crate::domain::file_view::interface::WriteNumbers;
 use crate::domain::file_view::interface::{ReadFile, RustFill, RustFillRows};
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::RustFile;
+use crate::domain::numeric_literals::interface::WriteNumbers as NumbersPort;
 use ryo_language::{Dictionary, NumericLiteral, NumericLiteralRow, Rows};
 
 /// The reader implementing the `numeric_literal` relation's rows.
@@ -45,7 +45,7 @@ impl<
         >,
     >
 where
-    Numbers: WriteNumbers,
+    Numbers: NumbersPort,
 {
     ryo_language::fills! {
         method NumericLiteralItem => view;

@@ -155,34 +155,22 @@ pub(crate) fn impact_name(impact: TreeImpact) -> NameText<'static> {
     })
 }
 
-/// Writes diagnostic batches with the observing kit bound by the relation filler.
+/// Writes diagnostic batches with the observing kit selected by the worker's root.
 #[derive(Clone, Debug)]
-pub struct DiagnosticRowsService<'i, I: Instruments> {
+pub struct DiagnosticRowsService<I> {
     /// Observes this worker's nonempty batches.
-    instruments: std::borrow::Cow<'i, I>,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> DiagnosticRowsService<'i, I> {
-    /// Bind the source worker's kit for this relation request.
+impl<I: Instruments> DiagnosticRowsService<I> {
+    /// Retain the worker recorder across file visits.
     #[must_use = "use the bound service to write diagnostic rows"]
-    pub fn new(instruments: &'i I) -> Self {
-        Self {
-            instruments: std::borrow::Cow::Borrowed(instruments),
-        }
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
 
-impl<I: Instruments> DiagnosticRowsService<'static, I> {
-    /// Reuse one recorder across file visits from the linked language worker.
-    #[must_use = "use the bound service to write diagnostic rows"]
-    pub fn owned(instruments: I) -> Self {
-        Self {
-            instruments: std::borrow::Cow::Owned(instruments),
-        }
-    }
-}
-
-impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<'_, I> {
+impl<I: Instruments> DiagnosticRows for DiagnosticRowsService<I> {
     fn write_diagnostics(
         &self,
         tree: &FileTree<impl Instruments>,

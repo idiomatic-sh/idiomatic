@@ -60,7 +60,7 @@ fn refinement_name(declared: Declared) -> ryo_language::NameText<'static> {
 }
 
 /// Resolve each declaration through its writer's worker.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct RefinementsService<I> {
     /// The worker selected at the composition root.
     instruments: I,

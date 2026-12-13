@@ -76,7 +76,9 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, D, W> {
+pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, D, W, C> {
+    /// Select lazy regex passes from the syntax tree.
+    pub(crate) carriers: C,
     /// Ordered vocabulary from the selected grammar.
     pub(crate) fields: W,
     /// Dispatch for the relation items of this worker.
@@ -175,12 +177,12 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I, L, V, F, M, D, W> WalkUseCase
-    for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D, W>>
+impl<S, E, N, I, L, V, F, M, D, W, C> WalkUseCase
+    for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D, W, C>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
-            File<'f> = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I>,
+            File<'f> = TypeScriptWalkFile<'f, S, S::Scratch, WalkNotes<N, F>, I, C>,
         >,
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
@@ -401,6 +403,7 @@ where
                 patterns_ready: PassState::Unloaded,
                 syntax_scratch: &mut scratch.syntax,
                 syntax: &self.ports.syntax,
+                carriers: &self.ports.carriers,
                 notes: &self.ports.notes,
             };
             visit.visit(ParsedFile {

@@ -15,34 +15,18 @@ use ryo_language::{
 };
 
 /// The `node` concept interface.
-pub(crate) trait Node: NodeIdentity {
-    /// A lazy reader of expression children bound to the requesting worker.
-    type Children<'i, I: ryo_language::Instruments + 'i>: ExpressionChildren;
-
-    /// Share one classifier across a relation's child reads.
-    fn children<'i, I>(&self, instruments: &'i I) -> Self::Children<'i, I>
-    where
-        I: ryo_language::Instruments;
-
-    /// Batch writer bound to the requesting worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteNode;
-
-    /// Borrow the kit once for a complete file request.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
-    /// Converts a 32-bit element position into a slice index without narrowing or casting.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn index_of(&self, position: Position) -> Count;
-
-    /// The field code the node table holds for a field: the number of the field in the language's vocabulary, zero for none.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn field_code(&self, field: Field) -> FieldCode;
-
-    /// The id the walk gave a typed node; none for a node the walk did not open.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
+pub(crate) trait Node:
+    NodeIdentity
+    + NodePositions
+    + IndexNodes
+    + NodeRows
+    + NodeWords
+    + SemanticNodes
+    + NodeRange
+    + IndexAst
+{
+    /// Worker bound at provider construction.
+    type Writer<I: ryo_language::Instruments>: WriteNode;
 
     /// The syntax node of the file's own tree a key cell names: none for a cell that is no node of this file's own tree.
     #[must_use = "returns a value that should be used by the caller"]
@@ -51,10 +35,6 @@ pub(crate) trait Node: NodeIdentity {
         file: &SyntaxFile<'_, impl ryo_language::Instruments>,
         key: CellWord,
     ) -> Option<Position>;
-
-    /// The id after the last element of the file's own tree: its nodes, then its tokens. The embedded segments follow.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position;
 
     /// The typed node of a syntax node id; none for a token and for an id the file does not have.
     #[must_use = "returns a value that should be used by the caller"]
@@ -72,72 +52,6 @@ pub(crate) trait Node: NodeIdentity {
     ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
     where
         K: ryo_language::Instruments;
-
-    /// The syntax nodes of one kind of the language, in id order.
-    fn nodes_of_kind<'f, K>(
-        &self,
-        file: &SyntaxFile<'f, K>,
-        kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
-    where
-        K: ryo_language::Instruments;
-
-    /// A semantic fact uses the public ID even when its typed node lives after a
-    /// physical token segment in the table.
-    fn semantic_node<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> Option<AnyNodeRef<'f>>;
-
-    /// Iterates every semantic node of `kind` across the file's own tree and embedded segments.
-    fn semantic_nodes_of_kind<'f, K>(
-        &self,
-        file: &SyntaxFile<'f, K>,
-        kind: Kind,
-    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
-    where
-        K: ryo_language::Instruments;
-
-    /// Where an element is, as a row's span.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn span_at(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> ByteSpan;
-
-    /// An element as a row's node cell.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn node_cell(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> NodeId;
-
-    /// The text between two offsets of the file, as it is written; empty where the offsets are no text of the file.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn text_between<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        start: Offset,
-        end: Offset,
-    ) -> NameText<'f>;
-
-    /// The text an element spans, as it is written.
-    #[must_use = "returns a value that should be used by the caller"]
-    fn written<'f>(
-        &self,
-        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> NameText<'f>;
-
-    /// A text as a row's text cell: a word of the file.
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol;
 
     /// The field a token fills under the node that holds it: a name's identifier, an operation's operator, a constant's literal, an
     /// interpolation's conversion, the dots of a relative import and the `async` of a comprehension. Every other token fills none.
@@ -164,7 +78,10 @@ pub(crate) trait Node: NodeIdentity {
 
     /// Appends every pre-order typed node of `exprs` to `nodes` using the same traversal as `Walker`.
     fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>);
+}
 
+/// Build the typed index on the first syntax request.
+pub(crate) trait IndexAst {
     /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
     #[must_use = "returns the materialized typed node index"]
     fn index_ast<'t>(&self, ast: &'t WalkedAst<'_>) -> TypedIndex<'t>;
@@ -179,17 +96,6 @@ pub(crate) trait WriteNode {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         rows: &mut impl ryo_language::Rows<ryo_language::IdentifierRow>,
     );
-}
-
-/// Select children lazily with the relation's category reader.
-pub(crate) trait ExpressionChildren {
-    /// The expressions that are children of the node `id`, in the order the table lists them: the first is what `nth(.., 0)` named
-    /// in the element table.
-    fn expressions_of(
-        &self,
-        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
-        id: Position,
-    ) -> impl Iterator<Item = Position>;
 }
 
 /// Translate between syntax positions, table identifiers and keyed relation cells.
@@ -214,4 +120,104 @@ pub(crate) trait NodeIdentity {
     #[must_use = "returns a value that should be used by the caller"]
     fn keyed_place(&self, file: FileId, tree: TypedTree<'_, '_>, key: CellWord)
     -> Option<Position>;
+}
+
+/// Convert table offsets and field labels.
+pub(crate) trait NodePositions {
+    /// Converts a 32-bit element position into a slice index without narrowing or casting.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn index_of(&self, position: Position) -> Count;
+
+    /// The field code the node table holds for a field: the number of the field in the language's vocabulary, zero for none.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn field_code(&self, field: Field) -> FieldCode;
+}
+
+/// Look up a parser node in walk order.
+pub(crate) trait IndexNodes {
+    /// The id the walk gave a typed node; none for a node the walk did not open.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn id_of<'t>(&self, node: impl Into<AnyNodeRef<'t>>) -> Option<Position>;
+}
+
+/// Read occurrences in source order and project their row cells.
+pub(crate) trait NodeRows {
+    /// The syntax nodes of one kind of the language, in id order.
+    fn nodes_of_kind<'f, K>(
+        &self,
+        file: &SyntaxFile<'f, K>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
+    where
+        K: ryo_language::Instruments;
+
+    /// Where an element is, as a row's span.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn span_at(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> ByteSpan;
+
+    /// An element as a row's node cell.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn node_cell(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NodeId;
+}
+
+/// Read and intern source spellings.
+pub(crate) trait NodeWords {
+    /// The text between two offsets of the file, as it is written; empty where the offsets are no text of the file.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn text_between<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        start: Offset,
+        end: Offset,
+    ) -> NameText<'f>;
+
+    /// The text an element spans, as it is written.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn written<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> NameText<'f>;
+
+    /// A text as a row's text cell: a word of the file.
+    fn word(
+        &self,
+        words: &mut Dictionary<impl ryo_language::Instruments>,
+        text: NameText<'_>,
+    ) -> Symbol;
+}
+
+/// Read typed occurrences across embedded segments.
+pub(crate) trait SemanticNodes {
+    /// A semantic fact uses the public ID even when its typed node lives after a
+    /// physical token segment in the table.
+    fn semantic_node<'f>(
+        &self,
+        file: &SyntaxFile<'f, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> Option<AnyNodeRef<'f>>;
+
+    /// Iterates every semantic node of `kind` across the file's own tree and embedded segments.
+    fn semantic_nodes_of_kind<'f, K>(
+        &self,
+        file: &SyntaxFile<'f, K>,
+        kind: Kind,
+    ) -> impl Iterator<Item = Numbered<'f>> + use<'f, K, Self>
+    where
+        K: ryo_language::Instruments;
+}
+
+/// Locate the end of the physical token range.
+pub(crate) trait NodeRange {
+    /// The id after the last element of the file's own tree: its nodes, then its tokens. The embedded segments follow.
+    #[must_use = "returns a value that should be used by the caller"]
+    fn own_end(&self, file: &SyntaxFile<'_, impl ryo_language::Instruments>) -> Position;
 }

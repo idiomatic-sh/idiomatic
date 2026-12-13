@@ -30,8 +30,8 @@ impl<
     V: ReadFile,
     I: ryo_language::Instruments,
     E: ryo_language::ElementReads,
-    R: crate::domain::references::interface::References,
-    D: crate::domain::declarations::interface::Declarations,
+    R: crate::domain::references::interface::ReadReferences,
+    D: crate::domain::declarations::interface::ReadDeclarations,
     C: ryo_language::Cells,
 > ResolutionsService<V, I, E, R, D, C>
 {
@@ -108,8 +108,8 @@ impl<
     V: ReadFile,
     I: ryo_language::Instruments,
     E: ryo_language::ElementReads,
-    R: crate::domain::references::interface::References,
-    D: crate::domain::declarations::interface::Declarations,
+    R: crate::domain::references::interface::ReadReferences,
+    D: crate::domain::declarations::interface::ReadDeclarations,
     C: ryo_language::Cells,
 > super::interface::Resolutions for ResolutionsService<V, I, E, R, D, C>
 {

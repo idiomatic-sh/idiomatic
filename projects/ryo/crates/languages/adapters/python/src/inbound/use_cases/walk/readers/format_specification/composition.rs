@@ -2,12 +2,11 @@
 use super::constants::PARTIAL_CAUSE;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
 use crate::domain::node::service::NodeService;
-use crate::domain::standard_format_spec::interface::StandardFormatSpec as _;
-use crate::domain::standard_format_spec::interface::WriteFString as _;
-use crate::domain::standard_format_spec::service::StandardFormatSpecService;
-use crate::domain::standard_format_spec::types::{FStringInput, FStringWriter};
+use crate::domain::standard_format_spec::interface::StandardFormatSpec;
+
+use crate::domain::standard_format_spec::types::FStringInput;
 
 use crate::domain::raw_format::types::BraceFieldContext;
 use crate::domain::relations::types::PythonFile;
@@ -28,12 +27,12 @@ use ryo_language::TreeRead as _;
 /// Reads the standard format specifications of whole string carriers through an injected brace port.
 pub(crate) struct FormatSpecificationReader<'p, B, I> {
     /// File-level interpolation analysis linked to this worker.
-    pub(crate) writer: FStringWriter<'p, I>,
+    pub(crate) writer: &'p I,
     /// Injected brace-format parser port.
     pub(crate) port: &'p B,
 }
 
-impl<B, I: ryo_language::Instruments> FormatSpecificationReader<'_, B, I>
+impl<B, I: StandardFormatSpec> FormatSpecificationReader<'_, B, I>
 where
     B: BraceFormatPort,
 {
@@ -52,7 +51,10 @@ where
         let syntax = file.syntax;
         let target = StandardFormatTarget::from(file.target);
         let whole = ryo_language::SyntaxCompleteness::Complete;
-        let brace = BraceFormatReader { port: self.port };
+        let brace = BraceFormatReader {
+            port: self.port,
+            literals: file.literals,
+        };
         brace.parsed_strings(&syntax, &mut file.buffers.text, &mut |id, parsed, _unknown| {
             if kind_of((syntax.table).kind_of(id)) != Kind::Node(Node::Constant) {
                 return;
@@ -67,7 +69,7 @@ where
                 let nested = parsed.fields.iter().any(|each| {
                     matches!(each.context, BraceFieldContext::FormatSpec { parent_ordinal } if parent_ordinal == field.ordinal)
                 });
-                let outcome = StandardFormatSpecService.recognize(FormatSpecText(&spec.0), nested.into(), target);
+                let outcome = self.writer.recognize(FormatSpecText(&spec.0), nested.into(), target);
                 rows.write(ryo_language::FormatSpecificationRow {
                     id: NodeService.node_cell(&syntax, id),
                     ordinal: ryo_language::Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
@@ -75,10 +77,10 @@ where
                     origin: NodeService.node_cell(&syntax, id),
                     source_kind: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(BRACE_STRING)),
                     value: NodeService.word(words, ryo_language::NameText::from(spec.0.as_ref())),
-                    outcome: ModelNamesService.fixed_word(words, memo, StandardFormatSpecService.label(outcome)),
-                    invalid_type: StandardFormatSpecService.invalid_type_word(words, outcome),
+                    outcome: ModelNamesService.fixed_word(words, memo, self.writer.label(outcome)),
+                    invalid_type: self.writer.invalid_type_word(words, outcome),
                     selector: NodeService.word(words, ryo_language::NameText::from(field.selector_text.0.as_ref())),
-                    conversion: StandardFormatSpecService.conversion_word(words, field.conversion),
+                    conversion: self.writer.conversion_word(words, field.conversion),
                     file: syntax.file,
                     span: NodeService.span_at(&syntax, id),
                 });

@@ -9,6 +9,9 @@ use crate::domain::syntax::types::Kind;
 
 /// Placement and sibling-marker helpers over `ChildFamily`.
 pub(crate) trait FieldPlacing {
+    /// Operator lookup on the numbered writer’s worker.
+    type Finder<I: ryo_language::Instruments>: FindOperators;
+
     /// Whether `child` is held aside (`Aside`) or ordered among siblings (`Placed`).
     fn setting(&self, child: Kind) -> Setting;
     /// Ordinal and lastness of `at` among placed node children.

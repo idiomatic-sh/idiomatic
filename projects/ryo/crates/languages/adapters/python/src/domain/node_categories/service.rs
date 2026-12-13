@@ -1,6 +1,10 @@
 //! Classify a node by the ASDL type it constructs.
 use super::interface::NodeCategories;
+use crate::domain::node::types::SyntaxFile;
 use crate::domain::nodes::types::{Category, Node};
+use crate::domain::syntax::{service::kind_of, types::Kind};
+use ryo_language::Position;
+use ryo_language::TreeRead as _;
 
 /// Classifies module, statement, and expression `Node` kinds.
 const fn primary_category(node: Node) -> Option<Category> {
@@ -126,17 +130,17 @@ impl From<Node> for Category {
 
 /// The classifier shared by all child reads of one relation.
 #[derive(Debug)]
-pub(crate) struct NodeCategoriesService<'i, I> {
+pub(crate) struct NodeCategoriesService<I> {
     /// The requesting worker.
-    instruments: &'i I,
+    instruments: I,
 }
-impl<'i, I> NodeCategoriesService<'i, I> {
+impl<I: ryo_language::Instruments> NodeCategoriesService<I> {
     /// Bind the worker before reading any children.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    pub(crate) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: ryo_language::Instruments> NodeCategories for NodeCategoriesService<'_, I> {
+impl<I: ryo_language::Instruments> NodeCategories for NodeCategoriesService<I> {
     fn category(&self, node: Node) -> Category {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
@@ -146,5 +150,15 @@ impl<I: ryo_language::Instruments> NodeCategories for NodeCategoriesService<'_, 
             )),
             || category(node),
         )
+    }
+    fn expressions_of(
+        &self,
+        file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        id: Position,
+    ) -> impl Iterator<Item = Position> {
+        let table = file.table;
+        table.children_of(id).iter().copied().filter(move |&child| {
+            matches!(kind_of(table.kind_of(child)), Kind::Node(node) if self.category(node) == Category::Expression)
+        })
     }
 }

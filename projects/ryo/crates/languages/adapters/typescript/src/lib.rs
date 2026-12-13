@@ -24,9 +24,13 @@ use crate::domain::catalogs::{
     types::{CatalogResolver, RequirementReader},
 };
 use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::field_placing::{interface::FieldPlacing, service::FieldPlacingService};
+use crate::domain::fields::{interface::Fields, service::FieldsService};
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
+use crate::domain::model::{interface::Model, service::ModelService};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::domain::packages::{interface::Packages, service::PackagesService};
@@ -190,14 +194,18 @@ fn numbered_fields<I>(instruments: I) -> impl domain::numbered_fields::interface
 where
     I: Instruments,
 {
-    let placing = domain::field_placing::service::FieldPlacingService;
+    let placing = FieldPlacingService;
     let holding =
         domain::field_holding::service::FieldHoldingService::new(instruments.clone(), placing);
+    let finder: <FieldPlacingService as FieldPlacing>::Finder<I> =
+        domain::field_placing::types::OperatorFinder {
+            instruments: instruments.clone(),
+        };
     domain::numbered_fields::service::NumberedFieldsService::new(
-        instruments.clone(),
+        instruments,
         placing,
         holding,
-        domain::field_placing::types::OperatorFinder { instruments },
+        finder,
     )
 }
 
@@ -208,7 +216,7 @@ where
 {
     domain::name_facts::service::NameFactsService::new(
         SyntaxReadingService,
-        FileViewService::new(ryo_language::CellsService),
+        FileViewService::new(instruments.clone(), ryo_language::CellsService),
         ryo_language::TermsService,
         instruments,
     )
@@ -221,11 +229,11 @@ where
     N: domain::name_facts::interface::NameFacts + Clone + Send + Sync,
     S: SyntaxReading + Clone + Send + Sync,
 {
-    let views = FileViewService::new(ryo_language::CellsService);
+    let views = FileViewService::new(instruments.clone(), ryo_language::CellsService);
     let readers = domain::file_view::types::SyntaxReaders {
         names: names.clone(),
         syntax: syntax.clone(),
-        views,
+        views: views.clone(),
     };
     let scopes = domain::scopes::service::ScopesService::new(instruments.clone(), readers.clone());
     let bindings = domain::bindings::service::BindingsService::new(
@@ -234,6 +242,21 @@ where
         syntax.clone(),
         scopes.clone(),
     );
+    let numbers: <SyntaxReadingService as SyntaxReading>::Numbers<I, _, _> =
+        domain::syntax_reading::types::NumericWriter {
+            instruments: instruments.clone(),
+            views: views.clone(),
+            decoded: ryo_language::DecodedService,
+        };
+    let diagnostics: <FileViewService<I, ryo_language::CellsService> as FileView>::Diagnostics<_> =
+        domain::file_view::types::DiagnosticWriter {
+            instruments: instruments.clone(),
+            cells: ryo_language::CellsService,
+            diagnostics: ryo_language::DiagnosticRowsService::new(instruments.clone()),
+        };
+    let lines: <ModelService as Model>::Lines<I> = domain::model::types::LineIndexer {
+        instruments: instruments.clone(),
+    };
     domain::relations::interface::RelationParts {
         decorations: domain::decorations::service::DecorationsService::new(
             instruments.clone(),
@@ -247,7 +270,7 @@ where
         patterns: domain::patterns::service::PatternsService::new(
             instruments.clone(),
             syntax.clone(),
-            views,
+            views.clone(),
         ),
         prologues: domain::prologues::service::ProloguesService::new(
             instruments.clone(),
@@ -269,24 +292,17 @@ where
         shapes: domain::expression_shapes::service::ExpressionShapesService::new(
             instruments.clone(),
             readers,
-            domain::model::service::ModelService,
+            ModelService,
             ryo_language::KeyBatchService::new(ryo_language::KeysService, instruments.clone()),
         ),
-        numbers: domain::syntax_reading::types::NumericWriter {
-            instruments: instruments.clone(),
-            views,
-        },
-        diagnostics: domain::file_view::types::DiagnosticWriter {
-            instruments: instruments.clone(),
-            cells: ryo_language::CellsService,
-            diagnostics: ryo_language::DiagnosticRowsService::owned(instruments.clone()),
-        },
+        numbers,
+        diagnostics,
         flow: ryo_language::author::concepts::flow::service::FlowWordsService::new(
             ryo_language::FlowService,
-            instruments.clone(),
+            instruments,
         ),
-        model: domain::model::service::ModelService,
-        lines: domain::model::types::LineIndexer { instruments },
+        model: ModelService,
+        lines,
         scopes,
         bindings,
         names,
@@ -307,9 +323,10 @@ fn build_walk<I>(
         impl domain::language::interface::Language,
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::FactNotes,
-        impl domain::model::interface::Model,
+        impl Model,
         ryo_language::FillService<I, ryo_language::CatalogService, impl RelationReaders>,
         impl domain::fields::interface::OrderedFieldNames,
+        impl domain::patterns::interface::DetectCarriers,
     >,
 >
 where
@@ -319,25 +336,35 @@ where
     let eager_source = ryo_language::SourceTextService::owned(instruments.clone());
     let lazy_source = ryo_language::SourceTextService::owned(instruments.clone());
     let names = name_facts(instruments.clone());
+    let carriers: <domain::patterns::service::PatternsService<
+        I,
+        SyntaxReadingService,
+        FileViewService<I, ryo_language::CellsService>,
+    > as domain::patterns::interface::Patterns>::Carriers<_> =
+        domain::patterns::types::CarrierReader {
+            trees: ryo_language::TreesService,
+        };
+    let fields: <FieldsService as Fields>::Vocabulary<I> = domain::fields::types::OrderedFields {
+        instruments: instruments.clone(),
+        fields: FieldsService,
+    };
+    let views: <FileViewService<I, ryo_language::CellsService> as FileView>::Opener =
+        FileViewService::new(instruments.clone(), ryo_language::CellsService);
     TypeScriptWalk {
         ports: WalkPorts {
-            fields: domain::fields::types::OrderedFields {
-                instruments: instruments.clone(),
-                fields: domain::fields::service::FieldsService,
-            },
+            carriers,
+            views,
+            fields,
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
                 relation_readers(instruments.clone(), names.clone(), SyntaxReadingService),
             ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            views: domain::file_view::types::FileViews {
-                instruments: instruments.clone(),
-            },
-            model: domain::model::service::ModelService,
+            model: ModelService,
             syntax: oxc_parser(
                 instruments.clone(),
-                domain::fields::service::FieldsService,
+                FieldsService,
                 numbered_fields(instruments.clone()),
                 ryo_language::DecodedService,
                 lazy_source,
@@ -369,6 +396,7 @@ fn build_project<I>(
         impl domain::catalogs::interface::ResolveCatalogs,
         impl domain::links::interface::ResolveLinks,
         impl ryo_language::ProjectContext,
+        impl ryo_language::Files,
     >,
 >
 where
@@ -394,6 +422,7 @@ where
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
+            files: ryo_language::FilesService::new(instruments.clone()),
             manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
             packages,
             catalogs,

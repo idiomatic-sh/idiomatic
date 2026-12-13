@@ -2,7 +2,7 @@
 
 use super::constants::NONE;
 use super::constants::SELF_VALUE;
-use super::interface::Bindings;
+use super::interface::ReadBindings as _;
 use super::types::{
     Annotated, Binding, BindingSpread, Constness, LetPattern, Patternness, PossibleConstant,
     Preludeness,
@@ -171,20 +171,48 @@ fn binding_of(tree: &Tree<'_>, parameter: ryo_language::Position) -> Binding {
     }
 }
 
-/// Read bindings with the selected syntax services.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct BindingsService<E> {
+/// Read bindings with the worker selected at the provider root.
+#[derive(Clone, Debug)]
+pub(crate) struct BindingsService<V, I, E, S, C> {
+    /// File traversal and cell conversion.
+    reader: V,
+    /// Worker measuring kit.
+    instruments: I,
     /// Element traversal.
     elements: E,
+    /// Lexical ownership.
+    scopes: S,
+    /// Node identities.
+    cells: C,
 }
-impl<E: ryo_language::ElementReads> BindingsService<E> {
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(elements: E) -> Self {
-        Self { elements }
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    E: ryo_language::ElementReads,
+    S: crate::domain::scopes::interface::ReadScopes,
+    C: ryo_language::Cells,
+> BindingsService<V, I, E, S, C>
+{
+    /// Bind grammar and instrumentation once for this worker.
+    #[must_use = "retain the selected reader"]
+    pub(crate) const fn new(reader: V, instruments: I, elements: E, scopes: S, cells: C) -> Self {
+        Self {
+            reader,
+            instruments,
+            elements,
+            scopes,
+            cells,
+        }
     }
 }
-impl<E: ryo_language::ElementReads> Bindings for BindingsService<E> {
+impl<
+    V: ReadFile,
+    I: ryo_language::Instruments,
+    E: ryo_language::ElementReads,
+    S: crate::domain::scopes::interface::ReadScopes,
+    C: ryo_language::Cells,
+> super::interface::ReadBindings for BindingsService<V, I, E, S, C>
+{
     fn bound_name(
         &self,
         tree: &Tree<'_>,
@@ -289,47 +317,13 @@ impl<E: ryo_language::ElementReads> Bindings for BindingsService<E> {
         parameters.chain(returned).chain(declared).chain(item)
     }
 }
-
-/// Stream bindings from the selected file reader.
-pub(crate) struct BindingWriter<V, I, B, S, C> {
-    /// File traversal and cell conversion.
-    reader: V,
-    /// Worker measuring kit.
-    instruments: I,
-    /// Pattern and parameter reader.
-    bindings: B,
-    /// Lexical ownership.
-    scopes: S,
-    /// Node identities.
-    cells: C,
-}
 impl<
     V: ReadFile,
     I: ryo_language::Instruments,
-    B: Bindings,
-    S: crate::domain::scopes::interface::Scopes,
+    E: ryo_language::ElementReads,
+    S: crate::domain::scopes::interface::ReadScopes,
     C: ryo_language::Cells,
-> BindingWriter<V, I, B, S, C>
-{
-    /// Bind the readers selected for this worker.
-    #[must_use = "keep the selected worker"]
-    pub(crate) const fn new(reader: V, instruments: I, bindings: B, scopes: S, cells: C) -> Self {
-        Self {
-            reader,
-            instruments,
-            bindings,
-            scopes,
-            cells,
-        }
-    }
-}
-impl<
-    V: ReadFile,
-    I: ryo_language::Instruments,
-    B: Bindings,
-    S: crate::domain::scopes::interface::Scopes,
-    C: ryo_language::Cells,
-> crate::domain::file_view::interface::WriteBindings for BindingWriter<V, I, B, S, C>
+> super::interface::Bindings for BindingsService<V, I, E, S, C>
 {
     fn parameter_rows(
         &self,
@@ -359,7 +353,7 @@ impl<
             let Some(list) = child(&tree, at, Kind::Node(Node::ParamList)) else {
                 continue;
             };
-            for (index, parameter) in self.bindings.parameters_of(&tree, list).enumerate() {
+            for (index, parameter) in self.parameters_of(&tree, list).enumerate() {
                 let ordinal = Integer::from(i64::from(u32::try_from(index).unwrap_or(u32::MAX)));
                 if kind(&tree, parameter) == Kind::Node(Node::SelfParam) {
                     let (param_kind, refinement_name) = RECEIVER;
@@ -379,9 +373,8 @@ impl<
                         },
                     });
                 } else {
-                    let bound = self.bindings.binding_of(&tree, parameter);
-                    let (param_kind, refinement_name) = match self.bindings.spread(&tree, parameter)
-                    {
+                    let bound = self.binding_of(&tree, parameter);
+                    let (param_kind, refinement_name) = match self.spread(&tree, parameter) {
                         BindingSpread::Rest => VARIADIC,
                         BindingSpread::One => POSITIONAL,
                     };
@@ -429,7 +422,7 @@ impl<
             if !wanted.contains(&self.reader.element_kind(tree.elements, at)) {
                 continue;
             }
-            for annotated in self.bindings.annotations(&tree, at) {
+            for annotated in self.annotations(&tree, at) {
                 let text = written(
                     &tree,
                     symbols,
@@ -469,10 +462,10 @@ impl<
             if self.reader.element_kind(tree.elements, at) != let_kind {
                 continue;
             }
-            let Some(name) = self.bindings.bound_name(&tree, at) else {
+            let Some(name) = self.bound_name(&tree, at) else {
                 continue;
             };
-            let Some(literal) = self.bindings.assigned_string(&tree, at) else {
+            let Some(literal) = self.assigned_string(&tree, at) else {
                 continue;
             };
             rows.write(AssignsRow {

@@ -66,6 +66,8 @@ fn marker_tokens<'a>(
 }
 
 impl FieldPlacing for FieldPlacingService {
+    type Finder<I: ryo_language::Instruments> = super::types::OperatorFinder<I>;
+
     fn setting(&self, child: Kind) -> Setting {
         if matches!(
             child,

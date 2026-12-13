@@ -4,7 +4,7 @@ use super::types::{Called, Singleness, Usage};
 use ryo_language::Tree;
 
 /// Operations provided by the `references` domain concept.
-pub(crate) trait References {
+pub(crate) trait ReadReferences {
     /// Gives `each` the text of every segment of the path at `path`, in source order: the qualifier's
     /// first. A segment that is no name (`<T as Trait>`) has none.
     fn segments(
@@ -73,4 +73,36 @@ pub(crate) trait References {
     /// The name the argument at `argument` hands on: the one name it writes, behind a reference, a dereference or parentheses; the
     /// unknown value when it is anything else (a call, a field, a literal, a path of several names).
     fn passed(&self, tree: &Tree<'_>, argument: ryo_language::Position) -> ryo_language::Symbol;
+}
+
+/// Write each relation in syntax order without collecting an intermediate result.
+pub(crate) trait References: ReadReferences {
+    /// Path references, including the expanded syntax of the file.
+    fn reference_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::ReferenceRow>,
+    );
+    /// Written call targets in unexpanded syntax.
+    fn static_call_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::StaticCallRow>,
+    );
+    /// Arguments in parameter order, including each method receiver.
+    fn call_argument_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::CallArgumentRow>,
+    );
+    /// Attributes of named declarations in declaration order.
+    fn decorates_rows(
+        &self,
+        file: crate::domain::file_view::types::FileParts<'_>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        rows: &mut impl ryo_language::Rows<ryo_language::DecoratesRow>,
+    );
 }

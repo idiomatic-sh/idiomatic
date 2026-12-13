@@ -8,7 +8,10 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTreeWriter, Position, TreeRead as _, field_code_from_le_bytes};
+use ryo_language::{
+    FieldCode, FileTreeWriter, Position, TreePublication as _, TreeRead as _,
+    field_code_from_le_bytes,
+};
 
 /// Assign field roles using the selected grammar labels.
 #[derive(Debug)]
@@ -569,7 +572,7 @@ impl<I: ryo_language::Instruments, L: Labels> ClassifyFields for FieldsService<I
                 stringify!(::),
                 stringify!(FieldClassifier.classify)
             )));
-        ryo_language::classify_written_fields(tree, |table, at| {
+        tree.classify_written_fields(|table, at| {
             self.field_bits(self.field_of(
                 &WrittenFieldTree {
                     tree: table,

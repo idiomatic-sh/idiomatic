@@ -381,6 +381,7 @@ impl ReadFile for TracedReader<'_> {
 }
 
 /// Verify that the declaration writer resolves vocabulary through its selected reader.
+#[derive(Clone)]
 struct TracedRefinements<'a>(&'a AtomicUsize);
 
 impl crate::domain::refinements::interface::Refinements for TracedRefinements<'_> {

@@ -10,6 +10,7 @@ use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_view::types::QualifiedPath;
 use crate::domain::model_view::types::{Built, SemanticModel};
 use crate::domain::node::interface::Node as _;
+use crate::domain::node::interface::NodeWords as _;
 use crate::domain::node::service::NodeService;
 use crate::fixtures::contract::QuietKit;
 
@@ -77,8 +78,13 @@ impl QualifyName for UnknownForms {
 }
 
 fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
-    let annotations =
-        StringAnnotationsService::new(crate::model_builder(QuietKit), facts, QuietKit);
+    let annotations = StringAnnotationsService::new(
+        crate::model_builder(QuietKit),
+        facts,
+        crate::domain::model_lexical::service::ModelLexicalService,
+        crate::domain::semantic_syntax::service::SemanticSyntaxService,
+        QuietKit,
+    );
     let mut shown: Vec<String> = Vec::new();
     with_file(asked.0, &mut |file| {
         let aliases: Vec<Position> = NodeService

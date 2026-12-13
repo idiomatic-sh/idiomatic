@@ -4,15 +4,14 @@ use crate::domain::key_facts::constants::STORAGE_REFUSED;
 use crate::domain::key_facts::interface::KeyFacts as _;
 use crate::domain::model::types::KeyClass;
 use crate::domain::model::types::KeyTableState;
-use crate::domain::node::interface::{Node as _, NodeIdentity as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::NodeIdentity as _;
+use crate::domain::node::interface::{NodePositions as _, NodeRows as _};
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::key_facts::types::KeyBuild;
 use crate::domain::model_view::types::PartState;
 
 use crate::domain::key_facts::constants::INCOMPLETE;
-use crate::domain::node::types::SyntaxFile;
 
 /// Reads one source's supported constant-expression keys.
 pub(crate) struct ConstantKeyItem<I>(core::marker::PhantomData<I>);
@@ -36,19 +35,24 @@ fn told_incomplete(
 
 /// The row of the constant `id`, whose value's class is `class`.
 fn key_row(
-    file: &SyntaxFile<'_, impl ryo_language::Instruments>,
+    file: &PythonFile<
+        '_,
+        impl ryo_language::Instruments,
+        impl crate::domain::model_view::interface::BuildModel,
+    >,
     id: ryo_language::Position,
     class: KeyClass,
 ) -> ryo_language::ConstantKeyRow {
     let (id, key) = (
-        NodeService.table_id(file.tree.segments, id),
-        NodeService.table_id(file.tree.segments, class.representative),
+        file.nodes.table_id(file.syntax.tree.segments, id),
+        file.nodes
+            .table_id(file.syntax.tree.segments, class.representative),
     );
     ryo_language::ConstantKeyRow {
-        id: NodeService.node_cell(file, id),
-        key: NodeService.node_cell(file, key),
-        file: file.file,
-        span: NodeService.span_at(file, id),
+        id: file.nodes.node_cell(&file.syntax, id),
+        key: file.nodes.node_cell(&file.syntax, key),
+        file: file.syntax.file,
+        span: file.nodes.span_at(&file.syntax, id),
     }
 }
 
@@ -89,7 +93,7 @@ ryo_language::fills! {
         for (place, class) in classes.enumerate() {
             if let Some(class) = class {
                 let place = ryo_language::Position::from(u32::try_from(place).unwrap_or(u32::MAX));
-                rows.write(key_row(&file.syntax, place, *class));
+                rows.write(key_row(file, place, *class));
             }
         }
         told_incomplete(file, rows);
@@ -100,10 +104,10 @@ ryo_language::fills! {
             rows.partial(ryo_language::ReportText::from(STORAGE_REFUSED), ryo_language::Missing::Any);
             return;
         }
-        let found = NodeService.keyed_place(file.syntax.file, file.syntax.tree, key)
-            .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(NodeService.index_of(place))).copied().flatten()?)));
+        let found = file.nodes.keyed_place(file.syntax.file, file.syntax.tree, key)
+            .and_then(|place| Some((place, file.buffers.keys.classes.get(usize::from(file.nodes.index_of(place))).copied().flatten()?)));
         if let Some((place, class)) = found {
-            rows.write(key_row(&file.syntax, place, class));
+            rows.write(key_row(file, place, class));
         }
         told_incomplete(file, rows);
     }
