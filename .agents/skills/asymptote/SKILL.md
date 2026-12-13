@@ -12,10 +12,11 @@ Use the pinned CLI and the tool IDs in the project manifest. Repeat `--tool` to 
 ```sh
 asymptote check --root projects/ryo --tool cargo-fmt --tool cargo-clippy
 asymptote check --root projects/ryo --tool tastemaker
+git fetch origin "$PR_BASE"
 asymptote check --root projects/ryo --groups pr --diff "origin/$PR_BASE" --format github
 ```
 
-Set `PR_BASE` to the PR's base branch. Add `--plan` to inspect selection. A focused pass only covers the selected tools.
+Set `PR_BASE` to the PR's base branch before running these commands. Add `--plan` to inspect selection. A focused pass only covers the selected tools.
 
 ## How checks pass or fail
 

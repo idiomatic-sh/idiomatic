@@ -1,4 +1,4 @@
-"""The repository's workflows are a thin edge over Asymptote 0.2.4: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
+"""The repository's workflows are a thin edge over the pinned Asymptote CLI: each starts only on its allowed triggers, checks through one `asymptote check` call, and delegates all non-check logic to hexagonal `ci/` jobs."""
 
 from __future__ import annotations
 
@@ -854,3 +854,13 @@ def test_a_linux_job_that_builds_rust_without_mold_is_refused() -> None:
     linked = {"jobs": {"check": {"runs-on": "ubuntu-26.04", "steps": [{"uses": MOLD + "x"}, {"run": "rustup toolchain install"}]}}}
     assert unlinked_problems(bare) == ["check: builds Rust before setting up mold"]
     assert unlinked_problems(linked) == []
+
+
+def test_documented_ryo_checks_are_selectable() -> None:
+    """Focused development checks must still name tools from the Ryo manifest."""
+    skill = (ROOT / ".agents/skills/asymptote/SKILL.md").read_text()
+    commands = [line for line in skill.splitlines() if line.startswith("asymptote check --root projects/ryo ")]
+    selected = set(re.findall(r"--tool ([\w/-]+)", "\n".join(commands)))
+    declared = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())["tools"]
+    assert selected
+    assert selected <= {tool["id"] for tool in declared}
