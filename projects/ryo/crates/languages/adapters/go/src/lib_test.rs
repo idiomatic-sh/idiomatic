@@ -229,5 +229,5 @@ fn vocabulary_field_codes_agree_with_the_selected_relation_readers() {
         .map(|field| roles.field_name(field))
         .collect::<Vec<_>>();
     assert_eq!(names.fields.0, expected);
-    assert!(names.fixed.0.is_empty());
+    assert_eq!(names.fixed.0.len(), 0, "Go declares no fixed names");
 }

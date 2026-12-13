@@ -621,13 +621,14 @@ fn check_vocabulary() -> Result<(), String> {
     let before = log.snapshot()?.len();
     let _names = linked.walk().vocabulary();
     assert_eq!(
-        &log.snapshot()?[before..],
-        &[
+        log.snapshot()?.into_iter().skip(before).collect::<Vec<_>>(),
+        [
             Event::Enter(VOCABULARY),
             Event::Enter(KINDS),
             Event::Leave(KINDS, 0),
             Event::Leave(VOCABULARY, 0),
-        ]
+        ],
+        "the full vocabulary encloses exactly one ordered grammar read"
     );
     Ok(())
 }
