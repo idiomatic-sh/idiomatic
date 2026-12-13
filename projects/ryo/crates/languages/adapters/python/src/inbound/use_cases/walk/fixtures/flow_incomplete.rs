@@ -92,6 +92,7 @@ pub(in super::super) fn check_flow_incomplete_partial() -> String {
         }
 
         let expected = FactAnswer::Partial(PartialRows {
+            scope: ryo_language::ReportScope::Project,
             cause: "binding analysis requires complete supported syntax"
                 .to_owned()
                 .into(),

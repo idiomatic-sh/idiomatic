@@ -3,7 +3,6 @@
 use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
 use super::interface::LanguagePort as _;
-use super::service::LanguagePortService;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
@@ -217,7 +216,7 @@ compact_methods! {
         body(&req)
     }
     fn run_project_with_counts(connections: Vec<LanguageConnection<Recorder>>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
-        let port = LanguagePortService::new(Languages(connections), Recorder::default());
+        let port = crate::language_port(Languages(connections), Recorder::default());
         with_req(files, notes, |req| {
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
             let result = port.project(req, &mut symbols, &mut writer);
@@ -246,7 +245,7 @@ compact_methods! {
         let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));
         let second = make_conn(("beta", "2.0.0"), REASONS_B, &[], &["a.cfg"], NoteLog::default(), ok_mode(Vec::new(), Vec::new(), true));
         let kit = Recorder::default();
-        let port = LanguagePortService::new(Languages(vec![first, second]), kit.clone());
+        let port = crate::language_port(Languages(vec![first, second]), kit.clone());
         assert_eq!(port.connections().len(), 2_usize, "preserves link count");
         let linked_vals = port.linked();
         let names: Vec<_> = linked_vals.0.iter().map(AsRef::as_ref).collect();
@@ -357,7 +356,7 @@ fn unlisted_manifests_agree_regardless_of_order_and_consulted_dedups_non_adjacen
 #[test]
 fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
     let failing = conn("alpha", ReplyMode::FailManifest("must not run"));
-    let port = LanguagePortService::new(Languages(vec![failing]), Recorder::default());
+    let port = crate::language_port(Languages(vec![failing]), Recorder::default());
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let inventory = GivenProjectInventory::default();
@@ -397,7 +396,7 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         NoteLog::default(),
         ok_mode(Vec::new(), Vec::new(), true),
     );
-    let port = LanguagePortService::new(Languages(vec![connection]), Recorder::default());
+    let port = crate::language_port(Languages(vec![connection]), Recorder::default());
     with_req(&[], &[], |requested| {
         let empty = ProjectToRead {
             wanted: &[],
@@ -418,5 +417,60 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
             .project(requested, &mut symbols, &mut sink)
             .expect("requested");
         assert_eq!(sink.workspace_rows, 1);
+    });
+}
+
+struct SelectedInventory;
+
+impl crate::author::concepts::project_context::interface::CandidateInventory for SelectedInventory {
+    fn normalize(&self, entries: &mut ProjectEntries) {
+        assert_eq!(entries.0, [file_path("requested.cfg")]);
+        entries.0 = vec![file_path("selected.cfg")];
+    }
+}
+
+struct MarkedDelivery;
+
+impl crate::connection::concepts::project_rows::interface::ProjectDelivery for MarkedDelivery {
+    fn deliver(&self, mut rows: ProjectFileRows, out: &mut (impl RowWriter + ?Sized)) {
+        use crate::connection::concepts::project_rows::interface::ProjectRows as _;
+        Rows::<WorkspaceMemberRow>::partial(
+            &mut rows,
+            ReportText::from("selected delivery"),
+            Missing::Any,
+        );
+        rows.drain_into(out);
+    }
+}
+
+#[test]
+fn configured_port_uses_its_inventory_and_delivery_for_the_registered_project() {
+    use crate::connection::concepts::languages::service::LanguagesService;
+    use crate::connection::concepts::vocabulary::service::VocabularyService;
+    let connection = make_conn(
+        ("alpha", "1.0.0"),
+        &[],
+        &[],
+        &["requested.cfg"],
+        NoteLog::default(),
+        ok_mode(Vec::new(), Vec::new(), true),
+    );
+    let kit = Recorder::default();
+    let port = super::service::LanguagePortService::new(
+        Languages(vec![connection]),
+        crate::author::concepts::project_context::service::ProjectContextService,
+        SelectedInventory,
+        MarkedDelivery,
+        LanguagesService::new(VocabularyService::new(kit.clone()), kit.clone()),
+        kit,
+    );
+    with_req(&[], &[], |request| {
+        assert_eq!(port.project_entries(request).0, [file_path("selected.cfg")]);
+        let mut writer = CountingWriter::default();
+        let _answer = port
+            .project(request, &mut Symbols::default(), &mut writer)
+            .expect("valid receipt");
+        assert_eq!(writer.workspace_rows, 1_usize);
+        assert_eq!(writer.partials, 1_usize);
     });
 }

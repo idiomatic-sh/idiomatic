@@ -1,5 +1,6 @@
 //! Concrete per-file project row buffer drained into a `RowWriter`.
 
+pub mod interface;
 pub mod service;
 #[cfg(test)]
 mod service_test;

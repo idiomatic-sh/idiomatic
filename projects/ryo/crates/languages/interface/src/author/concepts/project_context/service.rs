@@ -1,6 +1,6 @@
 //! Candidate inventory normalization and exact lookup over immutable entry observations.
 
-use super::interface::ProjectContext;
+use super::interface::{CandidateInventory, ProjectContext};
 use crate::author::types::ProjectEntries;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -41,19 +41,21 @@ impl ProjectContext for ProjectContextService {
 }
 
 /// Canonicalizes a batch of requested paths before the host observes their states.
-pub(crate) struct CandidateInventory<'i, I: Instruments> {
+#[derive(Clone, Debug)]
+pub struct CandidateInventoryService<I> {
     /// Worker kit of the requesting port.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> CandidateInventory<'i, I> {
+impl<I: Instruments> CandidateInventoryService<I> {
     /// Binds the requesting worker.
-    pub(crate) fn new(instruments: &'i I) -> Self {
+    #[must_use = "use the inventory to normalize candidate paths"]
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-
-    /// Sorts requested paths in place and removes repeats, keeping observation receipts untouched.
-    pub(crate) fn normalize(&self, entries: &mut ProjectEntries) {
+}
+impl<I: Instruments> CandidateInventory for CandidateInventoryService<I> {
+    fn normalize(&self, entries: &mut ProjectEntries) {
         if entries.0.len() < 2 {
             return;
         }

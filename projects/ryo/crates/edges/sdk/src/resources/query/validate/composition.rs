@@ -6,7 +6,7 @@ use crate::domain::language::types::LanguageRegistrations;
 use crate::domain::wiring::types::{SdkSyntaxEnv, SharedSyntax};
 use core::marker::PhantomData;
 use instrumentation::{Instruments, Off as InstrumentsOff};
-use ryo_language::{LanguagePortService, Languages};
+use ryo_language::Languages;
 use ryo_operators::{
     CompareService, OperatorCatalog as _, OperatorCatalogService, OperatorName, OperatorWord,
 };
@@ -172,7 +172,7 @@ where
         check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
         judge: ryo_validate::outbound::judge::factory::plan(lower, kit.clone()),
         language: ValidationLanguagesService::new(
-            LanguagePortService::new(Languages(languages.connections), kit.clone()),
+            ryo_language::language_port(Languages(languages.connections), kit.clone()),
             kit.clone(),
         ),
         kit: kit.clone(),

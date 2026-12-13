@@ -145,7 +145,7 @@ where
             PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
                 scan: ReplayScan::default(),
                 cross_file: ReplayCrossFile(state.kit.clone()),
-                language: ryo_language::LanguagePortService::new(
+                language: ryo_language::language_port(
                     ryo_language::Languages::default(),
                     state.kit.clone(),
                 ),
@@ -352,7 +352,7 @@ impl<I: Instruments> ReplayCrossFile<I> {
         let kernels = KernelsService::new(&operators, compare, select, kit.clone());
         let stops = StopsService::new(functions, kit.clone());
         CrossFileService::new(CrossFileParts::<CfEnv<I>> {
-            language: ryo_language::LanguagePortService::new(
+            language: ryo_language::language_port(
                 ryo_language::Languages::default(),
                 self.0.clone(),
             ),
@@ -705,10 +705,7 @@ where
         PipelineService::<ReplayPipelineEnv<_, _, _, _, _, _, _, _>>::new(PipelineParts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(kit.clone()),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                kit.clone(),
-            ),
+            language: ryo_language::language_port(ryo_language::Languages::default(), kit.clone()),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: memory_corpus(
                 memory_corpus_files(fixture),

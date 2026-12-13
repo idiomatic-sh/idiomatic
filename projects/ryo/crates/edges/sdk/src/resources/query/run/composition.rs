@@ -35,6 +35,7 @@ use ryo_engine::{
     ScreenScratch, ScreenService, ScreenTarget, ScreeningPassEnv, ScreeningPassService, Screens,
     UnboundedBudget, Verdict, WitnessRunService,
 };
+use ryo_language::LanguageSelection as _;
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, Intern, LanguageConnection, LanguageError,
     LanguagePort, LanguagePortService, Languages, LinkedNames, ManifestReading, ProjectAnswer,
@@ -1258,7 +1259,10 @@ impl<K: Instruments> RunComposer<K> {
         let scheduler = pool.bind(self.kit.clone());
         let stores = worker_stores(self.kit.clone());
         let kernels = self.build_kernel_services();
-        let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
+        let language = SharedLanguage(Arc::new(ryo_language::language_port(
+            linked,
+            self.kit.clone(),
+        )));
         let SharedRunPorts {
             load,
             refusal,
@@ -1342,7 +1346,10 @@ impl<K: Instruments> RunComposer<K> {
         let kernels = self.build_kernel_services();
         let headings = collect_named_declarations(&linked.0)
             .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
-        let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
+        let language = SharedLanguage(Arc::new(ryo_language::language_port(
+            linked,
+            self.kit.clone(),
+        )));
         let SharedRunPorts {
             load,
             refusal,

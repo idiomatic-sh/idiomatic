@@ -1,5 +1,6 @@
 //! `Rows<R>` implementations and ordered draining for `ProjectFileRows`.
 
+use super::interface::{ProjectDelivery, ProjectRows};
 use super::types::{ProjectEntry, ProjectFileRows, ProjectRow};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::FillerSentence;
@@ -84,21 +85,22 @@ macro_rules! project_rows_impls {
 ryo_relations::each_relation!(project_rows_impls);
 
 /// Destination for a project batch after the linked languages agree on its receipt.
-pub(crate) struct ProjectDelivery<'a, W: RowWriter + ?Sized, I: Instruments> {
-    /// Request's row destination.
-    out: &'a mut W,
-    /// Worker kit borrowed from the project port.
-    instruments: &'a I,
+#[derive(Clone, Debug)]
+pub struct ProjectRowsService<I> {
+    /// Worker kit selected at the language port boundary.
+    instruments: I,
 }
 
-impl<'a, W: RowWriter + ?Sized, I: Instruments> ProjectDelivery<'a, W, I> {
-    /// Binds a project destination and its observing worker.
-    pub(crate) fn new(out: &'a mut W, instruments: &'a I) -> Self {
-        Self { out, instruments }
+impl<I: Instruments> ProjectRowsService<I> {
+    /// Bind the observer once across all project requests.
+    #[must_use = "retain the delivery service for validated project batches"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
-    /// Forwards one validated batch, counting both typed rows and partial reports.
-    pub(crate) fn deliver(self, mut rows: ProjectFileRows) {
+impl<I: Instruments> ProjectDelivery for ProjectRowsService<I> {
+    fn deliver(&self, mut rows: ProjectFileRows, out: &mut (impl RowWriter + ?Sized)) {
         if rows.entries.is_empty() {
             return;
         }
@@ -106,7 +108,7 @@ impl<'a, W: RowWriter + ?Sized, I: Instruments> ProjectDelivery<'a, W, I> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::ProjectDelivery));
-        rows.drain_into_writer(self.out);
+        rows.drain_into(out);
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -125,14 +127,10 @@ impl ProjectFileRows {
             entries: Vec::new(),
         }
     }
+}
 
-    /// Forwards all buffered typed rows and partial reports to `out` in emission order.
-    pub fn drain_into(&mut self, out: &mut impl RowWriter) {
-        self.drain_into_writer(out);
-    }
-
-    /// Forwards all buffered typed rows and partial reports to any `RowWriter` (including unsized).
-    pub(crate) fn drain_into_writer(&mut self, out: &mut (impl RowWriter + ?Sized)) {
+impl ProjectRows for ProjectFileRows {
+    fn drain_into(&mut self, out: &mut (impl RowWriter + ?Sized)) {
         for entry in self.entries.drain(..) {
             dispatch_entry(entry, out);
         }
@@ -142,6 +140,6 @@ impl ProjectFileRows {
 impl ryo_relations::form::interface::TypedBatch for ProjectFileRows {
     #[inline]
     fn drain(&mut self, out: &mut impl RowWriter) {
-        self.drain_into_writer(out);
+        self.drain_into(out);
     }
 }

@@ -6,21 +6,25 @@ use super::interface::LanguagePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
-use crate::author::concepts::project_context::interface::ProjectContext as _;
+use crate::author::concepts::project_context::interface::{CandidateInventory, ProjectContext};
 use crate::author::concepts::project_context::service::{
-    CandidateInventory, ProjectContextService,
+    CandidateInventoryService, ProjectContextService,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     ByteSlice, FilePath, ProjectDependency, ProjectDependencyState, ProjectEntries, ToolMessage,
 };
+use crate::connection::concepts::language_connection::interface::Connected as _;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
-use crate::connection::concepts::languages::service::LinkedVocabularies;
+use crate::connection::concepts::languages::interface::LinkedVocabularies;
+use crate::connection::concepts::languages::service::LanguagesService;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::ProjectRequest;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use crate::connection::concepts::project_rows::service::ProjectDelivery;
+use crate::connection::concepts::project_rows::interface::ProjectDelivery;
+use crate::connection::concepts::project_rows::service::ProjectRowsService;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::vocabulary::service::VocabularyService;
 use crate::connection::concepts::vocabulary::types::{LinkedName, LinkedNames, UnknownReasons};
 use crate::connection::types::Coverage;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -40,24 +44,125 @@ impl LanguageNumber {
 
 /// Concrete `LanguagePort` service over linked languages and an instruments kit.
 #[derive(Debug)]
-pub struct LanguagePortService<I> {
+pub struct LanguagePortService<
+    I,
+    C = ProjectContextService,
+    A = CandidateInventoryService<I>,
+    D = ProjectRowsService<I>,
+    V = LanguagesService<I, VocabularyService<I>>,
+> {
     /// Ordered linked languages.
     languages: Languages<I>,
+    /// Resolve observation receipts and validate their order.
+    context: C,
+    /// Collect the distinct paths requested across providers.
+    candidates: A,
+    /// Publish rows once all receipts agree.
+    delivery: D,
+    /// Export ordered grammar vocabularies.
+    vocabularies: V,
     /// Measuring adapter injected by the edge.
     instruments: I,
 }
 
-impl<I> LanguagePortService<I>
+impl<I, C, A, D, V> LanguagePortService<I, C, A, D, V>
 where
     I: Instruments,
+    C: ProjectContext + Send + Sync,
+    A: CandidateInventory,
+    D: ProjectDelivery,
+    V: LinkedVocabularies<I>,
 {
     /// Builds the `LanguagePort` service over the linked languages and measuring kit.
     #[must_use = "discarding the service drops the configured language port"]
-    pub const fn new(languages: Languages<I>, instruments: I) -> Self {
+    pub const fn new(
+        languages: Languages<I>,
+        context: C,
+        candidates: A,
+        delivery: D,
+        vocabularies: V,
+        instruments: I,
+    ) -> Self {
         Self {
             languages,
+            context,
+            candidates,
+            delivery,
+            vocabularies,
             instruments,
         }
+    }
+    /// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
+    fn run_project(
+        &self,
+        project: &ProjectToRead<'_>,
+        symbols: &mut Symbols,
+        rows: &mut (impl RowWriter + ?Sized),
+    ) -> Result<ProjectAnswer, LanguageError> {
+        let mut buffered = ProjectFileRows::new();
+        let mut refused = Vec::new();
+        let mut unlisted: Vec<FilePath> = Vec::new();
+        let mut consulted: Vec<ProjectDependency> = Vec::new();
+        let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
+
+        for (index, language) in self.languages.0.iter().enumerate() {
+            if language_wants_project(language, project.wanted) == ProjectDemand::Skipped {
+                continue;
+            }
+            let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
+            fill_language_notes(project.notes, number, &mut notes_buf);
+            let request = borrowed_project_request(project, &notes_buf);
+            let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    return Err(LanguageError::Manifest {
+                        reason: ToolMessage::from(error.to_string()),
+                    });
+                }
+            };
+            if resolved.observed_entries.as_slice()
+                != self.context.entries(request.observed_entries)
+            {
+                return Err(LanguageError::Manifest {
+                    reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
+                });
+            }
+            consulted.extend(resolved.consulted);
+            if !resolved.unlisted.is_empty() {
+                resolved.unlisted.sort();
+                resolved.unlisted.dedup();
+                if !unlisted.is_empty() && unlisted != resolved.unlisted {
+                    return Err(LanguageError::Manifest {
+                        reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
+                    });
+                }
+                unlisted = resolved.unlisted;
+            }
+            refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
+                language: language.name().clone(),
+                path: entry.path,
+                reason: entry.reason,
+            }));
+        }
+
+        consulted.sort_by(|left, right| {
+            let state_key = |state: ProjectDependencyState| match state {
+                ProjectDependencyState::Missing => (0_u8, 0_u128),
+                ProjectDependencyState::Present(fingerprint) => (1_u8, u128::from(fingerprint)),
+            };
+            left.path
+                .cmp(&right.path)
+                .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
+        });
+        consulted.dedup();
+        self.delivery.deliver(buffered, rows);
+
+        Ok(ProjectAnswer {
+            refused,
+            unlisted,
+            consulted,
+            observed_entries: self.context.receipt(project.observed_entries),
+        })
     }
 }
 
@@ -123,82 +228,13 @@ fn language_wants_project(
     }
 }
 
-/// Runs the per-language project loop and validates receipts and unlisted manifests before draining rows.
-fn run_project(
-    languages: &Languages<impl Instruments>,
-    project: &ProjectToRead<'_>,
-    symbols: &mut Symbols,
-    delivery: ProjectDelivery<'_, impl RowWriter + ?Sized, impl Instruments>,
-) -> Result<ProjectAnswer, LanguageError> {
-    let mut buffered = ProjectFileRows::new();
-    let mut refused = Vec::new();
-    let mut unlisted: Vec<FilePath> = Vec::new();
-    let mut consulted: Vec<ProjectDependency> = Vec::new();
-    let mut notes_buf: Vec<ByteSlice<'_>> = Vec::new();
-
-    for (index, language) in languages.0.iter().enumerate() {
-        if language_wants_project(language, project.wanted) == ProjectDemand::Skipped {
-            continue;
-        }
-        let number = LanguageNumber::from(u32::try_from(index).unwrap_or(u32::MAX));
-        fill_language_notes(project.notes, number, &mut notes_buf);
-        let request = borrowed_project_request(project, &notes_buf);
-        let mut resolved = match language.project().project(&request, symbols, &mut buffered) {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                return Err(LanguageError::Manifest {
-                    reason: ToolMessage::from(error.to_string()),
-                });
-            }
-        };
-        if resolved.observed_entries.as_slice()
-            != ProjectContextService.entries(request.observed_entries)
-        {
-            return Err(LanguageError::Manifest {
-                reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
-            });
-        }
-        consulted.extend(resolved.consulted);
-        if !resolved.unlisted.is_empty() {
-            resolved.unlisted.sort();
-            resolved.unlisted.dedup();
-            if !unlisted.is_empty() && unlisted != resolved.unlisted {
-                return Err(LanguageError::Manifest {
-                    reason: ToolMessage::from(TWO_LANGUAGES_UNLISTED.to_owned()),
-                });
-            }
-            unlisted = resolved.unlisted;
-        }
-        refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
-            language: language.name().clone(),
-            path: entry.path,
-            reason: entry.reason,
-        }));
-    }
-
-    consulted.sort_by(|left, right| {
-        let state_key = |state: ProjectDependencyState| match state {
-            ProjectDependencyState::Missing => (0_u8, 0_u128),
-            ProjectDependencyState::Present(fingerprint) => (1_u8, u128::from(fingerprint)),
-        };
-        left.path
-            .cmp(&right.path)
-            .then_with(|| state_key(left.state).cmp(&state_key(right.state)))
-    });
-    consulted.dedup();
-    delivery.deliver(buffered);
-
-    Ok(ProjectAnswer {
-        refused,
-        unlisted,
-        consulted,
-        observed_entries: ProjectContextService.receipt(project.observed_entries),
-    })
-}
-
-impl<I> LanguagePort for LanguagePortService<I>
+impl<I, C, A, D, V> LanguagePort for LanguagePortService<I, C, A, D, V>
 where
     I: Instruments,
+    C: ProjectContext + Send + Sync,
+    A: CandidateInventory,
+    D: ProjectDelivery,
+    V: LinkedVocabularies<I>,
 {
     type Instruments = I;
     fn connections(&self) -> &[LanguageConnection<Self::Instruments>] {
@@ -206,7 +242,7 @@ where
     }
 
     fn kind_vocabularies(&self) -> KindVocabularies {
-        LinkedVocabularies::new(&self.instruments).collect(&self.languages)
+        self.vocabularies.collect(&self.languages)
     }
 
     fn linked(&self) -> LinkedNames {
@@ -235,8 +271,7 @@ where
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::Project));
-        let delivery = ProjectDelivery::new(rows, &self.instruments);
-        let outcome = run_project(&self.languages, project, symbols, delivery);
+        let outcome = self.run_project(project, symbols, rows);
         let consulted_count = match &outcome {
             Ok(answer) => u64::try_from(answer.consulted.len()).unwrap_or(u64::MAX),
             Err(_) => 0_u64,
@@ -266,7 +301,7 @@ where
             let request = borrowed_project_request(project, &notes_buf);
             language.project().project_entries(&request, &mut collected);
         }
-        CandidateInventory::new(&self.instruments).normalize(&mut collected);
+        self.candidates.normalize(&mut collected);
         let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
         self.instruments.leave(
             start,

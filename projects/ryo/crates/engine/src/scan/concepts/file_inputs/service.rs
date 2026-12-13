@@ -15,7 +15,7 @@ use crate::scan::concepts::file_relations::service::validate_and_bind_catalog_fi
 use crate::scan::concepts::file_relations::types::{CatalogFillMeta, FillWordState};
 use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::constants::EMPTY_BYTES;
-use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
 use crate::scan::types::FileLanguage;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
@@ -182,6 +182,7 @@ fn validate_and_store_slot<S, F, I>(
     req: &CatalogFillRequest<'_, '_, S, F, I>,
     rel_name: RelationName,
     filler: S::Filler,
+    partial: Option<ryo_language::PartialRows>,
     slot_cell: &OnceCell<RelationSlot<S::Table>>,
     buffers: &mut FileBuffers<S>,
     run_words: &mut Dictionary<I>,
@@ -198,6 +199,27 @@ where
         let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
         Err(refusal)
     };
+    if let Some(report) = partial {
+        // A file fill may only report rows for the visited file. Downstream partial
+        // reads inherit that file from the cache and its enclosing scan outcome.
+        if let ryo_language::ReportScope::File(file) = report.scope
+            && file != req.provider.bounds.home
+        {
+            return fail(FileRefusal::Provider {
+                language: req.provider.language.clone(),
+                relation: rel_name,
+                fault: ProviderFault::FileNotVisited,
+            });
+        }
+        req.facts.record_partial(
+            req.relation,
+            PartialRead::catalog(
+                req.relation,
+                PartialCause::from(report.cause.as_ref().to_owned()),
+                report.missing,
+            ),
+        );
+    }
     let validated = match buffers.filled(filler) {
         Ok(slot) => slot,
         Err(error) => {
@@ -282,30 +304,21 @@ where
         .catalog
         .name(req.relation)
         .unwrap_or_else(|| RelationName::from(String::new()));
-    match answer {
+    let partial = match answer {
         FactAnswer::Refused(cause) => {
             if cause == AbsenceCause::NotYetRead {
                 req.facts.record_unavailable(req.relation);
             }
             drop(filler);
             store_absent_slot(buffers, &prepared, slot_cell);
-            Ok(())
+            return Ok(());
         }
-        FactAnswer::Partial(partial_rows) => {
-            req.facts.record_partial(
-                req.relation,
-                PartialRead::catalog(
-                    req.relation,
-                    PartialCause::from(partial_rows.cause.as_ref().to_owned()),
-                    partial_rows.missing,
-                ),
-            );
-            validate_and_store_slot(req, rel_name, filler, slot_cell, buffers, run_words)
-        }
-        FactAnswer::Answered(FillExtent::Whole | FillExtent::Asked) => {
-            validate_and_store_slot(req, rel_name, filler, slot_cell, buffers, run_words)
-        }
-    }
+        FactAnswer::Partial(report) => Some(report),
+        FactAnswer::Answered(FillExtent::Whole | FillExtent::Asked) => None,
+    };
+    validate_and_store_slot(
+        req, rel_name, filler, partial, slot_cell, buffers, run_words,
+    )
 }
 
 /// Stashes the first typed [`FileRefusal`] in `out` and wraps its text as `OperatorFault::Fill`.

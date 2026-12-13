@@ -123,12 +123,17 @@ impl FactSource for ModeFacts {
         match self.mode {
             0 => FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
             1 => FactAnswer::Refused(AbsenceCause::NotYetRead),
-            2 => {
+            2 | 4 | 5 => {
                 for _ in CatalogService.kinds(relation) {
                     let empty = out.take();
                     out.column(empty);
                 }
                 FactAnswer::Partial(PartialRows {
+                    scope: match self.mode {
+                        4 => ryo_language::ReportScope::File(FileId::from(0_u32)),
+                        5 => ryo_language::ReportScope::File(FileId::from(9_u32)),
+                        _ => ryo_language::ReportScope::Project,
+                    },
                     cause: FillerSentence::from("partial".to_owned()),
                     missing: Missing::Any,
                 })
@@ -346,6 +351,16 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     clippy::too_many_lines,
     reason = "Single test exercises all four FactAnswer modes (Refused, Partial, NotYetRead, malformed Fill) over one fixture."
 )]
+fn assert_wrong_file(outcome: Result<(), FileRefusal>) {
+    assert!(matches!(
+        outcome,
+        Err(FileRefusal::Provider {
+            fault: crate::scan::errors::ProviderFault::FileNotVisited,
+            ..
+        })
+    ));
+}
+
 #[test]
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
     let factory = Store::default();
@@ -371,7 +386,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
     let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
     let hosted = BTreeMap::new();
 
-    for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
+    for mode in [0_u8, 1_u8, 2_u8, 3_u8, 4_u8, 5_u8] {
         let mut facts = ModeFacts { mode };
         let mut cache = FileFactCache::new(Count::from(CatalogService.all().len()));
         let facts_cell = RefCell::new(&mut facts);
@@ -445,7 +460,16 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
                     FactRows::Refused(err) => panic!("expected empty table, got {err:?}"),
                 }
             }
-            1 | 2 => {
+            5 => {
+                assert_wrong_file(outcome);
+                assert_eq!(cache.lazy_state(), LazyFillState::Failed);
+                assert_eq!(usize::from(cache.partials_len()), 0_usize);
+                assert!(matches!(
+                    PlanInputs::facts(&inputs, 0_u32.into()),
+                    FactRows::Refused(_)
+                ));
+            }
+            1 | 2 | 4 => {
                 let () = outcome.expect("lazy fill must succeed");
                 assert_eq!(cache.lazy_state(), LazyFillState::Clean);
                 assert_eq!(usize::from(cache.partials_len()), 1_usize);

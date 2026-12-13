@@ -111,10 +111,7 @@ where
         QueryPorts {
             scan,
             cross_file: ReplayCrossFile(kit.clone()),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                kit.clone(),
-            ),
+            language: ryo_language::language_port(ryo_language::Languages::default(), kit.clone()),
             load: programs_load(ReplayProgramsLoad, kit.clone()),
             corpus: ignore_corpus(
                 RootPath::from(root_str),
@@ -394,10 +391,7 @@ pub(crate) fn query_growth(bencher: divan::Bencher<'_, '_>, size: u16) -> Result
         QueryPorts {
             scan: ReplayScan::default(),
             cross_file: ReplayCrossFile(InnerOff),
-            language: ryo_language::LanguagePortService::new(
-                ryo_language::Languages::default(),
-                InnerOff,
-            ),
+            language: ryo_language::language_port(ryo_language::Languages::default(), InnerOff),
             load: programs_load(ReplayProgramsLoad, InnerOff),
             corpus: memory_corpus(Vec::new(), GivenProjectInventory::default(), InnerOff),
             path_globs: globset_globs(InnerOff),

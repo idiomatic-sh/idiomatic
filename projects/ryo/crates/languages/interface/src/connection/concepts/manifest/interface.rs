@@ -67,3 +67,10 @@ pub trait ProjectEngine: Send + Sync {
     /// Appends candidate entries needed for the whole project read.
     fn project_entries(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries);
 }
+
+/// Select only requests with at least one supported manifest relation.
+pub trait ManifestDemand: Send + Sync {
+    /// Stop at the first relation answered by this project.
+    #[must_use = "use the demand verdict before resolving the project"]
+    fn select(&self, requested: impl Iterator<Item = Coverage>) -> super::types::WantedMatch;
+}

@@ -146,6 +146,8 @@ pub enum Fill {
 /// Partial-fill evidence recorded when a filler could not read part of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartialRows {
+    /// Qualification supplied by the writer. Unqualified reports inherit the fill's scope.
+    pub scope: ryo_relations::row_writer::types::ReportScope,
     /// First reported explanation sentence.
     pub cause: FillerSentence,
     /// Scope of rows that may be missing.

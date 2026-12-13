@@ -240,6 +240,7 @@ fn check_class_refusal(relation: Relation, reason: &str) {
             assert_eq!(
                 answer,
                 FactAnswer::Partial(PartialRows {
+                    scope: ryo_language::ReportScope::Project,
                     cause: reason.to_owned().into(),
                     missing: Missing::Any
                 })

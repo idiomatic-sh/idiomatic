@@ -1,5 +1,7 @@
 //! Unit tests for `Languages::reads` and `Languages::skipped`.
 
+use super::interface::{LanguageSelection as _, LinkedVocabularies as _};
+use super::service::LanguagesService;
 use super::types::Languages;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -8,12 +10,12 @@ use crate::author::types::{
 use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::language_port::interface::LanguagePort as _;
-use crate::connection::concepts::language_port::service::LanguagePortService;
 use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::vocabulary::interface::VocabularyExport;
 use crate::connection::concepts::vocabulary::types::{
     LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
@@ -29,6 +31,23 @@ use ryo_relations::{
 };
 use ryo_table::Count;
 use ryo_tree::{FileTree, KindBits};
+
+struct RenamedKinds;
+
+impl VocabularyExport for RenamedKinds {
+    fn project(
+        &self,
+        language: &LanguageName,
+        _names: WalkVocabulary,
+    ) -> ryo_relations::KindVocabulary {
+        ryo_relations::KindVocabulary {
+            language: language.clone(),
+            kinds: vec![ryo_relations::KindWord::from("selected".to_owned())],
+            fields: vec![],
+            fixed: vec![],
+        }
+    }
+}
 
 struct ExtWalk {
     extension: &'static str,
@@ -221,7 +240,19 @@ fn reads_and_skipped_over_linked_languages() {
         "shared skipped directory lists both languages in link order"
     );
 
-    let port = LanguagePortService::new(languages, Off);
+    let projected = LanguagesService::new(RenamedKinds, Off).collect(&languages);
+    let [projected_first, projected_second] = projected.0.as_slice() else {
+        panic!("expected two projected grammars")
+    };
+    assert_eq!(projected_first.language, name_first);
+    assert_eq!(projected_second.language, name_second);
+    assert_eq!(
+        projected_first.kinds,
+        [ryo_relations::KindWord::from("selected".to_owned())]
+    );
+    assert_eq!(projected_first.kinds, projected_second.kinds);
+
+    let port = crate::language_port(languages, Off);
     let actual = port.kind_vocabularies();
     let [foo, bar] = actual.0.as_slice() else {
         panic!("expected two linked grammars")

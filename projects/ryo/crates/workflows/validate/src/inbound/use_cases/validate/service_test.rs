@@ -6,6 +6,7 @@ use super::service::ValidationLanguagesService;
 use super::types::AttributedOrigin;
 use crate::domain::validation_languages::interface::ValidationLanguages as _;
 use crate::outbound::check::fixtures::fake::NoopInstruments;
+use ryo_language::Languages;
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, Expansions, FileColumn, FileId, FileRelation, FileTree,
     KindBits, LanguageBuild, LanguageConnection, ManifestName, NameRef, NumberedFile,
@@ -14,7 +15,6 @@ use ryo_language::{
     ProjectUse, Recognition, Relation, Resolved, SkippedDirectory, SourcePath, SourceWords,
     Symbols, TextCarriage, UnknownName, VisitRequest, WalkEngine, WalkError, WalkVocabulary,
 };
-use ryo_language::{LanguagePortService, Languages};
 use ryo_relations::{LanguageName, RelationName, RowWriter};
 use ryo_ryoql::{
     Attribution, ByteOffset, CheckError, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace,
@@ -214,7 +214,7 @@ fn merge_named_declarations_preserves_order_kinds_and_first_match() {
         connection_declaring("beta", &*BETA_DECLS),
     ]);
     let resolver = ValidationLanguagesService::new(
-        LanguagePortService::new(languages, NoopInstruments),
+        ryo_language::language_port(languages, NoopInstruments),
         NoopInstruments,
     );
     let merged = resolver.declarations(vec![explicit_shared.clone(), explicit_only.clone()]);

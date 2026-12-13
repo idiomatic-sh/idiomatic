@@ -1,5 +1,6 @@
 //! Unit tests for `SkippedDirectory::literal` and `ParseConfigurationIdentity::literal`.
 
+use super::interface::VocabularyExport as _;
 use super::types::{ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory};
 
 #[test]
@@ -57,7 +58,7 @@ fn projection_keeps_repeat_and_empty_slots_at_their_original_codes() {
         fixed: FixedNames(vec![NameText::from("keyword")]),
     };
     let exported =
-        super::service::VocabularyExport::new(&instrumentation::Off).project(&language, names);
+        super::service::VocabularyService::new(instrumentation::Off).project(&language, names);
     assert_eq!(
         exported,
         KindVocabulary {

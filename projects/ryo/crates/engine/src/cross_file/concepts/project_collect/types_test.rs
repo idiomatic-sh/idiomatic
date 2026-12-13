@@ -1,6 +1,7 @@
 //! Unit tests for `ProjectRowCollector` staging rows and partials.
 
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
+use ryo_language::ProjectRows as _;
 use ryo_relations::{
     FileId, Missing, Relation, ReportText, Rows as _, filesystem_file::FilesystemFileRow,
 };

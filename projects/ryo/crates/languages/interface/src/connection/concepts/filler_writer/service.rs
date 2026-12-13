@@ -1,39 +1,36 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
+use super::interface::{ColumnFill, FillRunner};
 use super::types::{FillResult, FillerWriter};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use ryo_relations::row_writer::types::ReportScope;
 use ryo_relations::{CatalogMembership, FileId, Missing, RelationsItem, ReportText, Rows};
 use ryo_table::{CellWord, TableFill};
 
-/// Statically monomorphized fill callback avoiding `dyn Rows` indirect calls per row.
-pub(crate) trait FillRunner<R: RelationsItem>
-where
-    CatalogMembership: From<[R; 0]>,
-{
-    /// Drives the fill directly against a concrete `Rows<R::Row>` sink.
-    fn call(self, rows: &mut impl Rows<R::Row>) -> Fill;
-}
-
-/// Service owning a borrowed `TableFill` sink to drive monomorphized column-buffered relation fills.
-pub(crate) struct ColumnFill<'o, F: TableFill + ?Sized, I: Instruments> {
+/// Column-buffered relation fills on the worker bound at registration.
+#[derive(Debug, Clone)]
+pub struct FillerWriterService<I> {
     /// Worker kit shared with the enclosing file source.
-    instruments: &'o I,
-    /// Target column-oriented table sink receiving spares and submitted columns.
-    out: &'o mut F,
+    instruments: I,
 }
 
-impl<'o, F: TableFill + ?Sized, I: Instruments> ColumnFill<'o, F, I> {
-    /// Constructs a column-buffered fill driver bound to `out`.
-    pub(crate) fn new(out: &'o mut F, instruments: &'o I) -> Self {
-        Self { instruments, out }
+impl<I: Instruments> FillerWriterService<I> {
+    /// Keep the recorder on the worker across file visits and table sinks.
+    #[must_use = "use the column writer for catalog relation fills"]
+    pub const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
-    /// Runs a relation fill with a monomorphized `FillerWriter` (zero indirect calls per row),
-    /// taking spares lazily on first row write and submitting every column on `Fill::Written`.
-    pub(crate) fn run<R, const WIDTH: usize>(&mut self, run: impl FillRunner<R>) -> FillResult
+impl<I: Instruments> ColumnFill for FillerWriterService<I> {
+    fn run<R, const WIDTH: usize>(
+        &self,
+        out: &mut (impl TableFill + ?Sized),
+        run: impl FillRunner<R>,
+    ) -> FillResult
     where
         R: RelationsItem,
         CatalogMembership: From<[R; 0]>,
@@ -44,7 +41,6 @@ impl<'o, F: TableFill + ?Sized, I: Instruments> ColumnFill<'o, F, I> {
                 "ColumnFill::run WIDTH must equal the catalog relation's column count",
             );
         }
-        let out = &mut *self.out;
         let mut taken = None;
         let mut partial = None;
         let outcome = {
@@ -140,15 +136,17 @@ where
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
         if self.partial.is_none() {
             *self.partial = Some(PartialRows {
+                scope: ReportScope::Project,
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });
         }
     }
 
-    fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
         if self.partial.is_none() {
             *self.partial = Some(PartialRows {
+                scope: ReportScope::File(file),
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });

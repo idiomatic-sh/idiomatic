@@ -1,5 +1,6 @@
 //! Crate-internal constructors and accessors for `Support`.
 
+use super::interface::ManifestDemand;
 use super::types::{Support, SupportAnswer, WantedMatch};
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
@@ -15,31 +16,36 @@ impl<T> Support<T> {
 
     /// Constructs an absent verdict inside the crate.
     #[inline]
-    pub(crate) const fn absent(cause: AbsenceCause) -> Self {
+    #[must_use = "return the absence verdict to the manifest dispatcher"]
+    pub const fn absent(cause: AbsenceCause) -> Self {
         Self(SupportAnswer::NotInThisLanguage(cause))
     }
+}
 
-    /// Borrows the internal verdict inside the crate.
+impl<T> AsRef<SupportAnswer<T>> for Support<T> {
     #[inline]
-    pub(crate) const fn as_answer(&self) -> &SupportAnswer<T> {
+    fn as_ref(&self) -> &SupportAnswer<T> {
         &self.0
     }
 }
 
 /// Decide whether a project needs to resolve any requested manifest relations.
-pub(crate) struct ManifestDemand<'i, I: Instruments> {
+#[derive(Clone, Debug)]
+pub struct ManifestDemandService<I> {
     /// The worker already bound to the linked project.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> ManifestDemand<'i, I> {
+impl<I: Instruments> ManifestDemandService<I> {
     /// Bind the selector to this project's instruments.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    #[must_use = "bind demand selection to a linked project"]
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Stop at the first relation answered by this project.
-    pub(crate) fn select(&self, mut requested: impl Iterator<Item = Coverage>) -> WantedMatch {
+impl<I: Instruments> ManifestDemand for ManifestDemandService<I> {
+    fn select(&self, mut requested: impl Iterator<Item = Coverage>) -> WantedMatch {
         self.instruments
             .measure_leaf(PointName::from(LanguagePoint::ManifestDemand), || {
                 if requested.any(|coverage| coverage == Coverage::Answers) {

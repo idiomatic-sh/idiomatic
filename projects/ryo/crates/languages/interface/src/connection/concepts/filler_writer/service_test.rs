@@ -1,6 +1,7 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 
-use super::service::{ColumnFill, FillRunner};
+use super::interface::{ColumnFill as _, FillRunner};
+use super::service::FillerWriterService;
 use crate::connection::service_test::test_tables::open_worker;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName, point_literal};
@@ -177,8 +178,8 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished =
-        ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::TwoRowsPartialFirst);
+    let finished = FillerWriterService::new(probe.clone())
+        .run::<SyntaxError, 7>(&mut sink, FillCase::TwoRowsPartialFirst);
 
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
     assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
@@ -209,6 +210,7 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(
         finished.answer,
         FactAnswer::Partial(PartialRows {
+            scope: ryo_relations::row_writer::types::ReportScope::Project,
             cause: FillerSentence::from("first cause".to_owned()),
             missing: Missing::Any,
         }),
@@ -216,8 +218,8 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse =
-        ColumnFill::new(&mut reverse_sink, &probe).run::<SyntaxError, 7>(FillCase::PartialAtFirst);
+    let reverse = FillerWriterService::new(probe.clone())
+        .run::<SyntaxError, 7>(&mut reverse_sink, FillCase::PartialAtFirst);
     assert_eq!(
         probe.submissions.load(Ordering::SeqCst),
         2,
@@ -227,6 +229,7 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(
         reverse.answer,
         FactAnswer::Partial(PartialRows {
+            scope: ryo_relations::row_writer::types::ReportScope::File(FileId::from(5_u32)),
             cause: FillerSentence::from("at-first".to_owned()),
             missing: Missing::Kind(RowKind::from("block")),
         }),
@@ -241,7 +244,8 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::Absent);
+    let result =
+        FillerWriterService::new(probe.clone()).run::<SyntaxError, 7>(&mut sink, FillCase::Absent);
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -263,12 +267,13 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result =
-        ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::RepeatedPartials);
+    let result = FillerWriterService::new(probe.clone())
+        .run::<SyntaxError, 7>(&mut sink, FillCase::RepeatedPartials);
 
     assert_eq!(
         result.answer,
         FactAnswer::Partial(PartialRows {
+            scope: ryo_relations::row_writer::types::ReportScope::Project,
             cause: FillerSentence::from("initial partial".to_owned()),
             missing: Missing::Any,
         }),

@@ -87,6 +87,7 @@ fn substituted_recorder_fails() {
 #[test]
 fn partial_answer_fails() {
     let answer = ryo_language::FactAnswer::Partial(ryo_language::PartialRows {
+        scope: ryo_language::ReportScope::Project,
         cause: "incomplete".to_owned().into(),
         missing: ryo_language::Missing::Any,
     });

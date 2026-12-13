@@ -1,6 +1,7 @@
 //! Grammar export and literal constructors for a language vocabulary.
 
 use super::constants::{COLON_SEPARATOR, DOT_SEPARATOR, EMPTY_STR};
+use super::interface::VocabularyExport;
 use super::types::{
     ParseConfigurationIdentity, SegmentSeparator, SkippedDirectory, WalkVocabulary,
 };
@@ -61,19 +62,22 @@ impl ParseConfigurationIdentity<'static> {
 }
 
 /// Copy one walk's indexed spellings into its language description.
-pub(crate) struct VocabularyExport<'i, I: Instruments> {
+#[derive(Clone, Debug)]
+pub struct VocabularyService<I> {
     /// The worker of the requesting language port.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> VocabularyExport<'i, I> {
+impl<I: Instruments> VocabularyService<I> {
     /// Bind the export to the worker collecting the linked grammars.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    #[must_use = "bind vocabulary export to the language collection"]
+    pub const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Keep the absence slot, repeated spellings and language identity intact.
-    pub(crate) fn project(&self, language: &LanguageName, names: WalkVocabulary) -> KindVocabulary {
+impl<I: Instruments> VocabularyExport for VocabularyService<I> {
+    fn project(&self, language: &LanguageName, names: WalkVocabulary) -> KindVocabulary {
         self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),

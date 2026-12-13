@@ -3,7 +3,6 @@
 
 use core::marker::PhantomData;
 use instrumentation::Instruments;
-use ryo_language::LanguagePortService;
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
 use ryo_plan::lower::service::{LowerEnv, LowerParts};
@@ -153,7 +152,7 @@ where
         partition: PartitionService::new(kit.clone()),
         instruments: kit.clone(),
     });
-    let language = LanguagePortService::new(edge.registered.languages.clone(), kit.clone());
+    let language = ryo_language::language_port(edge.registered.languages.clone(), kit.clone());
     let validator = ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::<
         ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<_, _, _, I>,
     >::new(

@@ -1,5 +1,6 @@
 //! Unit tests for `ProjectContextService` sorted lookup, duplicates, and missing states.
 
+use super::interface::CandidateInventory as _;
 use super::interface::ProjectContext as _;
 use super::service::ProjectContextService;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
@@ -74,7 +75,7 @@ fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_p
         path("a/X"),
     ]);
     let before = candidates.0.as_ptr();
-    super::service::CandidateInventory::new(&instrumentation::Off).normalize(&mut candidates);
+    super::service::CandidateInventoryService::new(instrumentation::Off).normalize(&mut candidates);
     assert_eq!(candidates.0, [path("a/X"), path("a/x"), path("b/x")]);
     assert_eq!(before, candidates.0.as_ptr());
 }

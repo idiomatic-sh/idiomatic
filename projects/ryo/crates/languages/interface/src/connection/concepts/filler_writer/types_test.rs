@@ -31,6 +31,7 @@ fn filler_writer_storage_forwards_words_and_records_partial() {
         );
         (writer.push)(&[CellWord::from(1_u64), CellWord::from(2_u64)]);
         *writer.partial = Some(PartialRows {
+            scope: ryo_relations::row_writer::types::ReportScope::Project,
             cause: FillerSentence::from("first".to_owned()),
             missing: Missing::Any,
         });
@@ -43,6 +44,7 @@ fn filler_writer_storage_forwards_words_and_records_partial() {
     assert_eq!(
         partial,
         Some(PartialRows {
+            scope: ryo_relations::row_writer::types::ReportScope::Project,
             cause: FillerSentence::from("first".to_owned()),
             missing: Missing::Any,
         }),

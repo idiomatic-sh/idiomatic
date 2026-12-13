@@ -728,7 +728,7 @@ fn declaration_span_follows_the_resolver_recorder() {
             PlainCheck(point_checker()),
             PlainJudge(Mutex::new(VecDeque::new())),
             ValidationLanguagesService::new(
-                ryo_language::LanguagePortService::new(
+                ryo_language::language_port(
                     ryo_language::Languages::default(),
                     resolver_kit.clone(),
                 ),

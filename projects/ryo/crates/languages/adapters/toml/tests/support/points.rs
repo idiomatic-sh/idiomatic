@@ -1,6 +1,7 @@
 //! Instrumentation points integration test: verifies `ryo_toml::linked(log)` enters and leaves
 //! every TOML measuring point (`toml.walk.syntax`, `toml.walk.finished`) in balanced LIFO pairs.
 
+use ryo_language::Connected as _;
 use ryo_language::{
     ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
     OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
@@ -158,21 +159,21 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn partial(cause: &str) -> ryo_language::FactAnswer {
+    use ryo_language::{FactAnswer, FillerSentence, Missing, PartialRows};
+    FactAnswer::Partial(PartialRows {
+        scope: ryo_language::ReportScope::Project,
+        cause: FillerSentence::from(cause.to_owned()),
+        missing: Missing::Any,
+    })
+}
+
 /// A string-only demand bypasses the document model. All later entry and
 /// sequence rounds reuse one model, even when a value could only be read in part.
 fn check_value_writers() -> Result<(), String> {
     use super::{contract::all_columns, tables_fake::ColumnSink};
-    use ryo_language::{
-        Catalog as _, CatalogService, FactAnswer, FillExtent, FillerSentence, Missing, PartialRows,
-        Relation,
-    };
+    use ryo_language::{Catalog as _, CatalogService, FactAnswer, FillExtent, Relation};
     let complete = FactAnswer::Answered(FillExtent::Asked);
-    let partial = |cause: &str| {
-        FactAnswer::Partial(PartialRows {
-            cause: FillerSentence::from(cause.to_owned()),
-            missing: Missing::Any,
-        })
-    };
     let unreadable = partial(
         "the key has no value TOML reads: it is missing, or the library reads it only as a string it refuses",
     );

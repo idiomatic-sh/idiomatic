@@ -7,13 +7,13 @@ use ryo_relations::AbsenceCause;
 fn support_constructs_reads_and_absent() {
     let reads = Support::reads(7_u32);
     assert_eq!(
-        reads.as_answer(),
+        reads.as_ref(),
         &SupportAnswer::Reads(7_u32),
         "Support::reads stores Reads"
     );
     let absent = Support::<u32>::absent(AbsenceCause::NoManifests);
     assert_eq!(
-        absent.as_answer(),
+        absent.as_ref(),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
         "Support::absent stores AbsenceCause"
     );
@@ -21,10 +21,11 @@ fn support_constructs_reads_and_absent() {
 
 #[test]
 fn demand_rejects_unsupported_relations_and_stops_at_the_first_answer() {
-    use super::service::ManifestDemand;
+    use super::interface::ManifestDemand as _;
+    use super::service::ManifestDemandService;
     use super::types::WantedMatch;
     use crate::connection::types::Coverage;
-    let demand = ManifestDemand::new(&instrumentation::Off);
+    let demand = ManifestDemandService::new(instrumentation::Off);
     let absent = Coverage::Absent(AbsenceCause::NoManifests);
     assert_eq!(
         demand.select(core::iter::empty()),

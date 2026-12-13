@@ -1,7 +1,8 @@
 //! Static vocabulary and language identity types.
 
 pub mod constants;
-pub(crate) mod service;
+pub mod interface;
+pub mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;
