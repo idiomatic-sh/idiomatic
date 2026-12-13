@@ -1,6 +1,6 @@
 ---
 name: enforce-with-tools
-description: Turn missed conventions, manual checks, or review findings into permanent automated enforcement.
+description: Write or revise Tastemaker specs, templates and rules. Automate missed conventions, manual checks and review findings.
 ---
 
 # Enforce with tools
@@ -9,15 +9,22 @@ description: Turn missed conventions, manual checks, or review findings into per
 
 1. Run `tm explain <path>` from the product root to find the governing spec and role. Follow the existing architecture for every instance.
 2. Run `tm scaffold <entry> --at <directory>` with the needed `--set name=value` arguments. Scaffold optional children explicitly. For existing files, render in a disposable workspace and compare. Fill in behavior, tests and composition-root wiring. Keep generated structure intact.
-3. When a pattern repeats or a scaffold is missing or wrong, fix the shared assets first. The spec discovers instances, the template prints the structure and the rule rejects drift. Avoid per-instance registrations and exceptions.
-4. Run `tm validate`, scaffold a fresh instance, check the generated code with `tm check` and compile and test the filled implementation. Prove that the shared rule rejects a representative violation. Run the same Asymptote checks as CI.
+3. Run `tm check`, compile and test the filled instance. Use the same Asymptote checks locally and in CI.
+4. If a pattern is missing, [fix and prove the assets](#writing-tastemaker-specs-templates-and-rules) and inventory violations before migrating instances.
 
-For example, after generating the parent in `projects/ryo`, place an optional workflow use case or SDK entry with the matching command.
+## Writing Tastemaker specs, templates and rules
 
-```sh
-tm scaffold idiomatic.arch/use-case --at crates/workflows/query/src/inbound/use_cases/run
-tm scaffold idiomatic.arch/entry --at crates/edges/sdk/src/resources/queries/run
-```
+Generalize by default. Write each asset for every instance of the design, even when one crate exposed the gap. Tailor an asset to a particular project, crate or domain concept only when the user explicitly requests it.
+
+- **Spec** — Own one design. Register its instance once and discover nested roles from the tree. Attach the obligations directly. Keep relationships between specs in their composition. For example, the same Rust CLI spec must serve any product without branching on its identity.
+- **Template** — Give each file one owner and one canonical shape. Scaffold in isolation with no dependencies. Leave named blanks for required behavior, types, tests and wiring. Never invent a sibling crate, choose a store or kit, or supply a stub to make it compile. Use a named `compile_error!` for a required Rust blank. Avoid `todo!()` and `unimplemented!()` because they compile.
+- **Rule** — Check every discovered instance by placement, declaration and implemented contract. Report each missing input at its source with a specific remedy. Reject bypasses such as deleting a required slot, hiding an implementation behind an alias or using a dummy body. Avoid per-instance lists and exceptions.
+
+Prove the lifecycle with `tm validate` scenarios and a fresh scaffold in a disposable workspace.
+
+1. **Unfilled** — Generate without a consumer or stand-ins. Require a specific `tm check` finding for each blank. Verify Rust rejects unfinished code for those blanks.
+2. **Filled** — Wire real dependencies at the composition root. Require `tm check`, compilation and tests to pass. Reopen one required blank at a time and verify both TM and Rust reject it for the intended reason.
+3. **Repeated** — Add a differently named sibling without editing the manifest. Verify the same enforcement and confirm scaffolding again preserves completed work.
 
 ## Choose the enforcement layer
 
