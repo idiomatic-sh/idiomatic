@@ -71,6 +71,14 @@ where
 }
 
 impl dyn Render + '_ {
+    /// Let the selected format decide whether it needs a payload before encoding it.
+    fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
+        match self.answer_writer() {
+            Some(writer) => writer.write_answer(answer),
+            None => Ok(()),
+        }
+    }
+
     /// Prints `answer` through `render` and ends the command as `outcome`, or as
     /// [`Outcome::Error`] when stdout refuses it: the answer never reached its reader. A
     /// reader that closed the pipe (`| head`) took what it wanted, so the outcome stands.

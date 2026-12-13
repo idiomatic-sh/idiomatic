@@ -117,7 +117,11 @@ where
         run.slot.assert_no_bar();
 
         let answer = Answer::default();
-        subject.answer(&answer).expect("render answer");
+        let writer = subject.answer_writer();
+        assert_eq!(writer.is_none(), format == Format::Quiet);
+        if let Some(writer) = writer {
+            writer.write_answer(&answer).expect("render answer");
+        }
         assert_eq!(answer.displayed.get(), text);
         assert_eq!(answer.encoded.get(), encoded);
         assert_eq!(run.output.take(), bytes.as_bytes());
@@ -135,7 +139,9 @@ where
         assert!(called, "even quiet must execute the streaming body");
         assert_eq!(run.output.take(), stream.as_bytes());
 
-        let result = subject.answer(&Refused);
+        let result = subject
+            .answer_writer()
+            .map_or(Ok(()), |sink| sink.write_answer(&Refused));
         if format == Format::Json {
             let error = result.expect_err("JSON refusal must reach the caller");
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);

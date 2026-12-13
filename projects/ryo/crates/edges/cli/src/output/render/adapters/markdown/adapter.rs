@@ -1,7 +1,7 @@
 //! Markdown render adapter: plain text with ANSI styles stripped.
 
 use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::interface::{AnswerWriter, Encoded, Render};
 use crate::output::render::types::{Destination, Document};
 use crate::output::render::types::{RenderPoint, RenderSession};
 
@@ -23,22 +23,23 @@ impl<I> MarkdownRender<I> {
             destination,
         }
     }
+}
 
-    /// Strips any ANSI style escapes from `answer`'s display text.
-    #[must_use = "write the stripped markdown text to stdout"]
-    pub(crate) fn strip(answer: &dyn std::fmt::Display) -> String {
-        anstream::adapter::strip_str(&answer.to_string()).to_string()
+impl<I: instrumentation::Instruments> AnswerWriter for MarkdownRender<I> {
+    fn write_answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
+        self.context.kit.measure(RenderPoint::Markdown.into(), || {
+            self.destination.write(|stdout| {
+                let text = answer.to_string();
+                write!(stdout, "{}", anstream::adapter::strip_str(&text))?;
+                stdout.flush()
+            })
+        })
     }
 }
 
 impl<I: instrumentation::Instruments> Render for MarkdownRender<I> {
-    fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
-        self.context.kit.measure(RenderPoint::Markdown.into(), || {
-            self.destination.write(|stdout| {
-                stdout.write_all(Self::strip(answer).as_bytes())?;
-                stdout.flush()
-            })
-        })
+    fn answer_writer(&self) -> Option<&dyn AnswerWriter> {
+        Some(self)
     }
 
     fn write_with(

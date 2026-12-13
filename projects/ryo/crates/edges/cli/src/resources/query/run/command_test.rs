@@ -851,11 +851,8 @@ struct CountingRender {
 }
 
 impl crate::output::render::interface::Render for CountingRender {
-    fn answer(
-        &self,
-        _answer: &dyn crate::output::render::interface::Encoded,
-    ) -> std::io::Result<()> {
-        Ok(())
+    fn answer_writer(&self) -> Option<&dyn crate::output::render::interface::AnswerWriter> {
+        panic!("query rows must use the streaming output path")
     }
 
     fn write_with(

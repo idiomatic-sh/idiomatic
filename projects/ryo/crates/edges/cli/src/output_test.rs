@@ -1,7 +1,6 @@
 //! Proves how a command's answer is printed in each format, and each error with its next step.
 
 use super::progress::ProgressSlot;
-use super::render::adapters::markdown::adapter::MarkdownRender;
 use super::render::factory::render;
 use super::render::interface::Encoded;
 use super::render::types::Format;
@@ -86,11 +85,29 @@ fn print_succeeds_quietly() {
 /// Markdown is the answer's text with its styles dropped.
 #[test]
 fn markdown_succeeds_without_styles() {
-    assert_eq!(
-        MarkdownRender::<instrumentation::Off>::strip(&"\u{1b}[1mbold\u{1b}[0m text"),
-        "bold text",
-        "ANSI escapes are stripped in markdown mode"
+    use super::render::types::Destination;
+    let output = super::Held::default();
+    let markdown = render(
+        Format::Markdown,
+        ProgressSlot::default(),
+        Destination::Captured(output.clone()),
+        instrumentation::Off,
     );
+    markdown
+        .answer(&Line("\x1b[1mbold\x1b[0m text"))
+        .expect("markdown");
+    assert_eq!(output.take(), b"bold text");
+
+    // The capture stream strips styles too. A zero-capacity raw sink rejects
+    // even one escape byte if the adapter passes styles through.
+    let full = render(
+        Format::Markdown,
+        ProgressSlot::default(),
+        Destination::Full,
+        instrumentation::Off,
+    );
+    full.answer(&Line("\x1b[1m\x1b[0m"))
+        .expect("no style bytes");
 }
 
 /// An answer stdout refused ends the command as an error.

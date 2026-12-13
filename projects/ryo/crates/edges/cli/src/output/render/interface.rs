@@ -14,16 +14,21 @@ pub(crate) trait Encoded: std::fmt::Display {
     fn json(&self, to: &mut dyn std::io::Write) -> std::io::Result<()>;
 }
 
-/// How a command prints; one adapter per format (terminal, JSON, Markdown, quiet), picked once at
-/// composition so no other code matches on the format.
-pub(crate) trait Render: Send + Sync {
-    /// Prints one answer as the format prints it: its text, its JSON (`Encoded::json`), or
-    /// nothing.
+/// A format that encodes a completed answer for its destination.
+pub(crate) trait AnswerWriter {
+    /// Write the answer using the selected encoding.
     ///
     /// # Errors
     ///
     /// Returns an I/O error if writing or paging the output fails.
-    fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()>;
+    fn write_answer(&self, answer: &dyn Encoded) -> std::io::Result<()>;
+}
+
+/// How a command prints; one adapter per format (terminal, JSON, Markdown, quiet), picked once at
+/// composition so no other code matches on the format.
+pub(crate) trait Render: Send + Sync {
+    /// Select the writer for one answer. Quiet mode records suppression and requests no payload.
+    fn answer_writer(&self) -> Option<&dyn AnswerWriter>;
 
     /// Opens the output stream, runs `body`, closes the stream, and waits for any pager to exit.
     ///

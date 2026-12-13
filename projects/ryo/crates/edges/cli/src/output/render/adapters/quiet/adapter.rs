@@ -1,7 +1,7 @@
 //! Quiet render adapter: writes no answer and suppresses progress output.
 
 use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::interface::{AnswerWriter, Render};
 use crate::output::render::types::Document;
 use crate::output::render::types::{RenderPoint, RenderSession};
 
@@ -23,10 +23,8 @@ impl<I> QuietRender<I> {
 }
 
 impl<I: instrumentation::Instruments> Render for QuietRender<I> {
-    fn answer(&self, _answer: &dyn Encoded) -> std::io::Result<()> {
-        self.context
-            .kit
-            .measure(RenderPoint::Quiet.into(), || Ok(()))
+    fn answer_writer(&self) -> Option<&dyn AnswerWriter> {
+        self.context.kit.measure(RenderPoint::Quiet.into(), || None)
     }
 
     fn write_with(

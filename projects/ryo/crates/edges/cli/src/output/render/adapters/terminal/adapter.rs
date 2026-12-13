@@ -2,7 +2,7 @@
 
 use crate::output::pager::{PagerCommand, page_display, page_with};
 use crate::output::progress::{ProgressShown, ProgressSlot};
-use crate::output::render::interface::{Encoded, Render};
+use crate::output::render::interface::{AnswerWriter, Encoded, Render};
 use crate::output::render::types::{Destination, Document};
 use crate::output::render::types::{RenderPoint, RenderSession};
 
@@ -34,11 +34,17 @@ impl<I> TerminalRender<I> {
     }
 }
 
-impl<I: instrumentation::Instruments> Render for TerminalRender<I> {
-    fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
+impl<I: instrumentation::Instruments> AnswerWriter for TerminalRender<I> {
+    fn write_answer(&self, answer: &dyn Encoded) -> std::io::Result<()> {
         self.context.kit.measure(RenderPoint::Terminal.into(), || {
             page_display(self.pager.as_ref(), &self.destination, answer)
         })
+    }
+}
+
+impl<I: instrumentation::Instruments> Render for TerminalRender<I> {
+    fn answer_writer(&self) -> Option<&dyn AnswerWriter> {
+        Some(self)
     }
 
     fn write_with(
