@@ -7,23 +7,19 @@ use super::types::{
 use ryo_language::{FileId, FilePackageRow, FilePath, Symbol, Symbols, WorkspaceMemberRow};
 
 /// Pure operations over TypeScript package manifests and repository files.
-pub(crate) trait Packages {
-    /// Project operation bound to the provider's measuring kit.
-    type PackageAssembler<I: ryo_language::Instruments>: AssemblePackages;
-
-    /// Bind the project operation once when linking the provider.
-    fn assembler<I>(&self, instruments: I) -> Self::PackageAssembler<I>
+pub(crate) trait Packages: PackageLocations {
+    /// The project operation bound to its root-selected collaborators.
+    type Assembler<I: ryo_language::Instruments, P: Packages>: AssemblePackages;
+    /// Bind the worker kit and collaborators once for the project.
+    fn assembler<I, P>(instruments: I, declarations: P) -> Self::Assembler<I, P>
     where
-        I: ryo_language::Instruments;
+        I: ryo_language::Instruments,
+        P: Packages;
 
-    /// Directory containing `path` (empty at repository root).
-    fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a>;
     /// Resolves `path` relative to `base`, normalizing `.` and `..`.
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath;
     /// Whether `path` names a `package.json` or a configuration file.
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind;
-    /// Whether `path` lies inside `directory`.
-    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment;
     /// Nearest enclosing package manifest for `path`.
     fn owner<'a>(&self, packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package>;
     /// File id of `path` in `files`, if present.
@@ -52,4 +48,12 @@ pub(crate) trait Packages {
 pub(crate) trait AssemblePackages {
     /// Assembles per-adapter facts into deduplicated `Package` entries.
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package>;
+}
+
+/// Locate a manifest relative to package directories.
+pub(crate) trait PackageLocations {
+    /// Directory containing `path` (empty at repository root).
+    fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a>;
+    /// Whether `path` lies inside `directory`.
+    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment;
 }

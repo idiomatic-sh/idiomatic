@@ -5,9 +5,9 @@ use super::constants::{
     GIT_SUFFIX, LINK_PREFIX, PATH_STARTS, SEMVER_PREFIX, URL_PREFIXES, WORKSPACE_PREFIX,
 };
 use super::interface::{Catalogs, ReadRequirements, ResolveCatalogs};
-use super::types::CatalogResolver;
+use super::types::{CatalogResolver, RequirementReader};
 use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
-use crate::domain::packages::interface::Packages;
+use crate::domain::packages::interface::{PackageLocations, Packages};
 use crate::domain::packages::types::{
     Binding, Catalog, CatalogName, CatalogTable, Containment, Directory, ManifestPath, PackageName,
     PackageSet, RepositoryPath, Requirement, Spec, Version,
@@ -81,13 +81,16 @@ fn spec_of<'a>(
 }
 
 impl Catalogs for CatalogsService {
-    type Resolver<I: ryo_language::Instruments, P: Packages> = CatalogResolver<I, P>;
-    fn resolver<I, P>(&self, instruments: I, packages: P) -> Self::Resolver<I, P>
+    type Resolver<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> =
+        CatalogResolver<I, P, R>;
+    fn resolver<I, P, R>(instruments: I, packages: P, requirements: R) -> Self::Resolver<I, P, R>
     where
         I: ryo_language::Instruments,
-        P: Packages,
+        P: PackageLocations,
+        R: ReadRequirements,
     {
         CatalogResolver {
+            requirements,
             instruments,
             packages,
         }
@@ -160,7 +163,7 @@ impl Catalogs for CatalogsService {
     }
 }
 
-impl<I, P: Packages> ReadRequirements for CatalogResolver<I, P> {
+impl<P: Packages> ReadRequirements for RequirementReader<P> {
     fn requirement(
         &self,
         base: Directory<'_>,
@@ -212,7 +215,9 @@ impl<I, P: Packages> ReadRequirements for CatalogResolver<I, P> {
         }
     }
 }
-impl<I: ryo_language::Instruments, P: Packages> ResolveCatalogs for CatalogResolver<I, P> {
+impl<I: ryo_language::Instruments, P: PackageLocations, R: ReadRequirements> ResolveCatalogs
+    for CatalogResolver<I, P, R>
+{
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
         let start = self
             .instruments
@@ -248,7 +253,7 @@ impl<I: ryo_language::Instruments, P: Packages> ResolveCatalogs for CatalogResol
                 });
                 if let Some((root, version)) = version {
                     let written = requirement.written_catalog.clone();
-                    *requirement = self.requirement(
+                    *requirement = self.requirements.requirement(
                         self.packages.directory(RepositoryPath(&root.0)),
                         Binding(&requirement.binding.0),
                         Spec(&version.0),

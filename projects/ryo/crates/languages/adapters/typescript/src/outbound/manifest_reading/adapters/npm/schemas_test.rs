@@ -55,7 +55,9 @@ fn subject((path, text): Input) -> Result<Value, Failure> {
         crate::fixtures::contract::QuietKit,
         crate::domain::packages::service::PackagesService,
         crate::domain::catalogs::service::CatalogsService,
-        crate::catalog_resolver(crate::fixtures::contract::QuietKit),
+        crate::domain::catalogs::types::RequirementReader {
+            packages: crate::domain::packages::service::PackagesService,
+        },
     )
     .read(
         &ManifestFile {

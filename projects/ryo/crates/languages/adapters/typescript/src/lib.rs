@@ -236,16 +236,6 @@ where
     }
 }
 
-/// Resolve dependency specifications against the linked package path rules.
-fn catalog_resolver<I>(
-    instruments: I,
-) -> impl domain::catalogs::interface::ReadRequirements + domain::catalogs::interface::ResolveCatalogs
-where
-    I: Instruments,
-{
-    CatalogsService.resolver(instruments, PackagesService)
-}
-
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
 fn build_project<I>(
     instruments: I,
@@ -264,20 +254,23 @@ fn build_project<I>(
 where
     I: Instruments,
 {
+    let requirements = domain::catalogs::types::RequirementReader {
+        packages: PackagesService,
+    };
     ProjectContract::new(
         instruments.clone(),
         ProjectPorts {
             manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
-            packages: PackagesService.assembler(instruments.clone()),
-            catalogs: catalog_resolver(instruments.clone()),
-            links: LinksService.resolver(instruments.clone(), PackagesService),
+            packages: PackagesService::assembler(instruments.clone(), PackagesService),
+            catalogs: CatalogsService::resolver(instruments.clone(), PackagesService, requirements),
+            links: LinksService::resolver(instruments.clone(), LinksService, PackagesService),
             context: ryo_language::ProjectContextService,
             readers: TypeScriptManifestReaders {
                 npm: npm(
                     instruments.clone(),
                     PackagesService,
                     CatalogsService,
-                    catalog_resolver(instruments.clone()),
+                    requirements,
                 ),
                 pnpm: pnpm(instruments.clone(), PackagesService, CatalogsService),
                 bun: bun(instruments.clone(), CatalogsService),

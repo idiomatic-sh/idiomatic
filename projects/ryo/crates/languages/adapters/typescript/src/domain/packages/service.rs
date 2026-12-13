@@ -1,7 +1,7 @@
 //! Implementation of `Packages`: pure repository package edges and nearest-package file ownership.
 
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
-use super::interface::{AssemblePackages, Packages};
+use super::interface::{AssemblePackages, PackageLocations, Packages};
 use super::types::PackageAssembler;
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
@@ -36,25 +36,40 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
         .unwrap_or_else(|| Version(Box::default()))
 }
 
-impl Packages for PackagesService {
-    type PackageAssembler<I: ryo_language::Instruments> = PackageAssembler<I, Self>;
-
-    fn assembler<I>(&self, instruments: I) -> Self::PackageAssembler<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        PackageAssembler {
-            declarations: *self,
-            instruments,
-        }
-    }
-
+impl PackageLocations for PackagesService {
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
         Directory(
             path.0
                 .rsplit_once(SEPARATOR)
                 .map_or(EMPTY, |(directory, _)| directory),
         )
+    }
+
+    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
+        if directory.0.is_empty()
+            || path
+                .0
+                .strip_prefix(directory.0)
+                .is_some_and(|rest| rest.starts_with(SEPARATOR))
+        {
+            Containment::Inside
+        } else {
+            Containment::Outside
+        }
+    }
+}
+
+impl Packages for PackagesService {
+    type Assembler<I: ryo_language::Instruments, P: Packages> = PackageAssembler<I, P>;
+    fn assembler<I, P>(instruments: I, declarations: P) -> Self::Assembler<I, P>
+    where
+        I: ryo_language::Instruments,
+        P: Packages,
+    {
+        PackageAssembler {
+            declarations,
+            instruments,
+        }
     }
 
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
@@ -87,19 +102,6 @@ impl Packages for PackagesService {
             ManifestKind::Package
         } else {
             ManifestKind::Configuration
-        }
-    }
-
-    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
-        if directory.0.is_empty()
-            || path
-                .0
-                .strip_prefix(directory.0)
-                .is_some_and(|rest| rest.starts_with(SEPARATOR))
-        {
-            Containment::Inside
-        } else {
-            Containment::Outside
         }
     }
 

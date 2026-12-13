@@ -72,15 +72,17 @@ fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str 
         .map(|(name, version)| {
             format!(
                 "{:?}",
-                crate::catalog_resolver(crate::fixtures::contract::QuietKit)
-                    .requirement(
-                        Directory(""),
-                        Binding(&name.0),
-                        Spec(&version.0),
-                        DependencyKind::Normal,
-                        Optionality::Required,
-                    )
-                    .origin
+                crate::domain::catalogs::types::RequirementReader {
+                    packages: crate::domain::packages::service::PackagesService
+                }
+                .requirement(
+                    Directory(""),
+                    Binding(&name.0),
+                    Spec(&version.0),
+                    DependencyKind::Normal,
+                    Optionality::Required,
+                )
+                .origin
             )
         })
         .collect::<Vec<_>>()

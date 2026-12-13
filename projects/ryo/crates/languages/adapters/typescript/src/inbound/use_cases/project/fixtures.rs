@@ -1,5 +1,6 @@
 //! Test fixtures for the `project` use case.
 
+use crate::domain::catalogs::{interface::Catalogs as _, service::CatalogsService};
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::{Fact, ManifestPath};
 use crate::domain::packages::{interface::Packages as _, service::PackagesService};
@@ -73,9 +74,22 @@ pub(crate) fn fake_project(
             manifests: crate::domain::manifests::service::ManifestsService::new(
                 crate::fixtures::contract::QuietKit,
             ),
-            packages: PackagesService.assembler(crate::fixtures::contract::QuietKit),
-            catalogs: crate::catalog_resolver(crate::fixtures::contract::QuietKit),
-            links: LinksService.resolver(crate::fixtures::contract::QuietKit, PackagesService),
+            packages: PackagesService::assembler(
+                crate::fixtures::contract::QuietKit,
+                PackagesService,
+            ),
+            catalogs: CatalogsService::resolver(
+                crate::fixtures::contract::QuietKit,
+                PackagesService,
+                crate::domain::catalogs::types::RequirementReader {
+                    packages: PackagesService,
+                },
+            ),
+            links: LinksService::resolver(
+                crate::fixtures::contract::QuietKit,
+                LinksService,
+                PackagesService,
+            ),
             context: ryo_language::ProjectContextService,
             readers: FakeManifestReaders { reader },
             notes: NotesFake,

@@ -2,7 +2,7 @@
 
 use super::super::interface::ManifestReadingPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::interface::Packages as _;
+use crate::domain::packages::interface::PackageLocations as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{Catalog, CatalogTable, Declared, RepositoryPath};
 use ryo_language::{FilePath, ManifestFile, ManifestText};

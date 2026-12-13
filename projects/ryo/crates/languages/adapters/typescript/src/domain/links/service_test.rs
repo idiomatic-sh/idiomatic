@@ -7,9 +7,21 @@ use super::types::ImportOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::types::{
-    AliasPattern, Declared, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
+    AliasPattern, Containment, Declared, Directory, ManifestPath, Package, PackageSet, PathAlias,
+    RepositoryPath,
 };
 use ryo_language::{FileId, FilePath};
+
+/// A virtual manifest moves relative imports into the shared library.
+struct LibraryRoot;
+impl crate::domain::packages::interface::PackageLocations for LibraryRoot {
+    fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
+        Directory("lib")
+    }
+    fn within(&self, _directory: Directory<'_>, _path: RepositoryPath<'_>) -> Containment {
+        Containment::Inside
+    }
+}
 
 /// The files of the repository the cases import in, in the order of their paths.
 const FILES: &[&str] = &[
@@ -166,17 +178,17 @@ fn subject((path, specifier): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    match LinksService
-        .resolver(
-            crate::fixtures::contract::QuietKit,
-            crate::domain::packages::service::PackagesService,
-        )
-        .outcome(
-            &files,
-            &packages(),
-            RepositoryPath(path),
-            &Specifier(specifier.into()),
-        ) {
+    match LinksService::resolver(
+        crate::fixtures::contract::QuietKit,
+        LinksService,
+        crate::domain::packages::service::PackagesService,
+    )
+    .outcome(
+        &files,
+        &packages(),
+        RepositoryPath(path),
+        &Specifier(specifier.into()),
+    ) {
         ImportOutcome::File(file) => {
             ExpectedOutcome::File(u32::from(FileId::from(u32::from(file))))
         }
@@ -189,13 +201,29 @@ fn subject((path, specifier): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
+    let relocated = LinksService::resolver(
+        crate::fixtures::contract::QuietKit,
+        LinksService,
+        LibraryRoot,
+    );
+    assert_eq!(
+        relocated.outcome(
+            &[FilePath::from("lib/b.ts".to_owned())],
+            &PackageSet::default(),
+            RepositoryPath("src/a.ts"),
+            &Specifier("./b".into()),
+        ),
+        ImportOutcome::File(FileId::from(0_u32))
+    );
+
     // Only the file with a decoded note counts as analyzed, even when it has no imports.
     let files = [
         FilePath::from("missing.ts".to_owned()),
         FilePath::from("empty.ts".to_owned()),
     ];
-    let resolver = LinksService.resolver(
+    let resolver = LinksService::resolver(
         crate::fixtures::contract::QuietKit,
+        LinksService,
         crate::domain::packages::service::PackagesService,
     );
     let found = resolver.linked(

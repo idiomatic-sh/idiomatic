@@ -4,20 +4,20 @@ use super::types::{
     Candidate, Cause, FilePlace, ImportOutcome, Linked, TypeScriptImportLink, Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
-use crate::domain::packages::interface::Packages;
+use crate::domain::packages::interface::PackageLocations;
 use crate::domain::packages::types::{Directory, PackageSet, RepositoryPath};
 use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 
 /// Operations resolving module specifiers to repository files and building `Linked` models.
 pub(crate) trait Links {
-    /// Resolver constructed at provider link time.
-    type Resolver<I: ryo_language::Instruments, P: Packages>: ResolveLinks;
-
-    /// Bind the kit once for all project requests.
-    fn resolver<I, P>(&self, instruments: I, packages: P) -> Self::Resolver<I, P>
+    /// The project operation bound to its root-selected collaborators.
+    type Resolver<I: ryo_language::Instruments, L: Links, P: PackageLocations>: ResolveLinks;
+    /// Bind the worker kit and collaborators once for the project.
+    fn resolver<I, L, P>(instruments: I, links: L, packages: P) -> Self::Resolver<I, L, P>
     where
         I: ryo_language::Instruments,
-        P: Packages;
+        L: Links,
+        P: PackageLocations;
 
     /// Converts `place` to its `FileId`.
     fn file_id(&self, place: FilePlace) -> FileId;
@@ -33,14 +33,6 @@ pub(crate) trait Links {
     fn normalized(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate>;
     /// Probes TypeScript/JavaScript extensions and `index.*` for `path` in `files`.
     fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId>;
-    /// Resolves a bare specifier using paths and baseUrl.
-    fn bare(
-        &self,
-        files: &[FilePath],
-        packages: &PackageSet,
-        path: RepositoryPath<'_>,
-        specifier: &Specifier,
-    ) -> ImportOutcome;
 }
 
 /// One whole-project operation over notes and manifest data.
