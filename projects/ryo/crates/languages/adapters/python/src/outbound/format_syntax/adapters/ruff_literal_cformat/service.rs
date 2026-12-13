@@ -1,8 +1,7 @@
 //! The cformat grammar: reading conversion specifications from a decoded string.
 
 use super::types::{Character, Cursor, Failure, ParsedField};
-use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
+use crate::domain::format_syntax::interface::ReadFlags;
 
 use crate::domain::format_syntax::types::{
     FlagRecognition, FormatArgument, FormatCharacter, FormatErrorKind, FormatFieldOrdinal,
@@ -118,80 +117,83 @@ fn quantity(cursor: &mut Cursor<'_>) -> Result<FormatQuantityMode, Failure> {
     }
 }
 
-/// Consume one complete conversion specification after the percent sign.
-fn parse_field(
-    cursor: &mut Cursor<'_>,
-    ordinal: FormatFieldOrdinal,
-) -> Result<ParsedField, Failure> {
-    let key = mapping_key(cursor)?;
+impl<I, F: ReadFlags> super::types::PercentGrammar<'_, I, F> {
+    /// Consume one complete conversion specification after the percent sign.
+    fn parse_field(
+        &self,
+        cursor: &mut Cursor<'_>,
+        ordinal: FormatFieldOrdinal,
+    ) -> Result<ParsedField, Failure> {
+        let key = mapping_key(cursor)?;
 
-    let mut flags = FormatFlags::default();
-    while peek(cursor).is_some_and(|character| {
-        FormatSyntaxService.insert_flag(&mut flags, character.value) == FlagRecognition::Consumed
-    }) {
-        let _flag = advance(cursor);
-    }
-
-    let width = quantity(cursor)?;
-    let precision = if peek(cursor).is_some_and(|character| character.value.0 == '.') {
-        let _dot = advance(cursor);
-        match quantity(cursor)? {
-            FormatQuantityMode::None => FormatQuantityMode::Dot,
-            mode @ (FormatQuantityMode::Fixed
-            | FormatQuantityMode::Star
-            | FormatQuantityMode::Dot) => mode,
+        let mut flags = FormatFlags::default();
+        while peek(cursor).is_some_and(|character| {
+            self.flags.insert_flag(&mut flags, character.value) == FlagRecognition::Consumed
+        }) {
+            let _flag = advance(cursor);
         }
-    } else {
-        FormatQuantityMode::None
-    };
 
-    if peek(cursor).is_some_and(|character| matches!(character.value.0, 'h' | 'l' | 'L')) {
-        let _length = advance(cursor);
+        let width = quantity(cursor)?;
+        let precision = if peek(cursor).is_some_and(|character| character.value.0 == '.') {
+            let _dot = advance(cursor);
+            match quantity(cursor)? {
+                FormatQuantityMode::None => FormatQuantityMode::Dot,
+                mode @ (FormatQuantityMode::Fixed
+                | FormatQuantityMode::Star
+                | FormatQuantityMode::Dot) => mode,
+            }
+        } else {
+            FormatQuantityMode::None
+        };
+
+        if peek(cursor).is_some_and(|character| matches!(character.value.0, 'h' | 'l' | 'L')) {
+            let _length = advance(cursor);
+        }
+
+        let Some(conversion) = advance(cursor) else {
+            let index = peek(cursor).map_or(FormatScalarIndex(0), |character| character.index);
+            return Err(Failure::Malformed(error(
+                FormatErrorKind::IncompleteFormat,
+                index,
+                None,
+            )));
+        };
+        if !matches!(
+            conversion.value.0,
+            'd' | 'i'
+                | 'u'
+                | 'o'
+                | 'x'
+                | 'X'
+                | 'e'
+                | 'E'
+                | 'f'
+                | 'F'
+                | 'g'
+                | 'G'
+                | 'c'
+                | 'r'
+                | 's'
+                | 'a'
+        ) {
+            return Err(Failure::Malformed(error(
+                FormatErrorKind::UnsupportedFormatCharacter,
+                conversion.index,
+                Some(conversion.value),
+            )));
+        }
+
+        Ok(ParsedField {
+            field: FormatFieldValue {
+                ordinal,
+                argument: key.map_or(FormatArgument::Positional, FormatArgument::Mapping),
+                conversion: conversion.value,
+                width,
+                precision,
+                flags,
+            },
+        })
     }
-
-    let Some(conversion) = advance(cursor) else {
-        let index = peek(cursor).map_or(FormatScalarIndex(0), |character| character.index);
-        return Err(Failure::Malformed(error(
-            FormatErrorKind::IncompleteFormat,
-            index,
-            None,
-        )));
-    };
-    if !matches!(
-        conversion.value.0,
-        'd' | 'i'
-            | 'u'
-            | 'o'
-            | 'x'
-            | 'X'
-            | 'e'
-            | 'E'
-            | 'f'
-            | 'F'
-            | 'g'
-            | 'G'
-            | 'c'
-            | 'r'
-            | 's'
-            | 'a'
-    ) {
-        return Err(Failure::Malformed(error(
-            FormatErrorKind::UnsupportedFormatCharacter,
-            conversion.index,
-            Some(conversion.value),
-        )));
-    }
-
-    Ok(ParsedField {
-        field: FormatFieldValue {
-            ordinal,
-            argument: key.map_or(FormatArgument::Positional, FormatArgument::Mapping),
-            conversion: conversion.value,
-            width,
-            precision,
-            flags,
-        },
-    })
 }
 
 /// Parse decoded percent strings before translating the grammar's failures.
@@ -200,7 +202,9 @@ pub(super) trait ParsePercent {
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure>;
 }
 
-impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar<'_, I> {
+impl<I: ryo_language::Instruments, F: ReadFlags> ParsePercent
+    for super::types::PercentGrammar<'_, I, F>
+{
     fn parse_percent_string(&self, input: FormatInput<'_>) -> Result<ParsedFormat, Failure> {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
@@ -227,7 +231,7 @@ impl<I: ryo_language::Instruments> ParsePercent for super::types::PercentGrammar
                         let _escaped = advance(&mut cursor);
                         continue;
                     }
-                    let parsed = parse_field(&mut cursor, FormatFieldOrdinal(fields.len()))?;
+                    let parsed = self.parse_field(&mut cursor, FormatFieldOrdinal(fields.len()))?;
                     if matches!(parsed.field.argument, FormatArgument::Mapping(_)) {
                         summary.mapping_present = FormatProperty::Present;
                     } else {

@@ -7,7 +7,6 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::node::interface::NodeWords as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::token_links::interface::TokenLinks as _;
-use crate::domain::token_links::service::TokenLinksService;
 
 use crate::domain::token_links::types::Pairing;
 use crate::fixtures::syntax_files::with_file;
@@ -51,31 +50,23 @@ fn subject(source: Input) -> &'static str {
     let mut shown: Vec<String> = Vec::new();
     with_file(source, &mut |file| {
         let mut stack = Vec::new();
-        let pairing = crate::layout_facts(crate::fixtures::contract::QuietKit).token_links(
-            file,
-            &mut stack,
-            &mut |link| {
-                let (from, to) = (
-                    <&str>::from(NodeService.written(file, link.source)),
-                    <&str>::from(NodeService.written(file, link.target)),
-                );
-                shown.push(format!(
-                    "{} {from:?}>{to:?}",
-                    <&str>::from(TokenLinksService.link_kind(link.kind))
-                ));
-            },
-        );
+        let layout = crate::layout_facts(crate::fixtures::contract::QuietKit);
+        let pairing = layout.token_links(file, &mut stack, &mut |link| {
+            let (from, to) = (
+                <&str>::from(NodeService.written(file, link.source)),
+                <&str>::from(NodeService.written(file, link.target)),
+            );
+            shown.push(format!(
+                "{} {from:?}>{to:?}",
+                <&str>::from(layout.links().link_kind(link.kind))
+            ));
+        });
         if pairing == Pairing::Lost {
             shown.push("pairing lost".to_owned());
         }
         let mut regions = Vec::new();
         let mut open = Vec::new();
-        if crate::layout_facts(crate::fixtures::contract::QuietKit).indent_regions(
-            file,
-            &mut regions,
-            &mut open,
-        ) == SyntaxCompleteness::Complete
-        {
+        if layout.indent_regions(file, &mut regions, &mut open) == SyntaxCompleteness::Complete {
             shown.extend(regions.iter().map(|region| {
                 format!(
                     "region {}..{}",

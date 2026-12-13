@@ -25,6 +25,7 @@ pub(crate) fn walk() -> crate::ProviderWalk<
         PythonParserSettings::default(),
         QuietKit,
         crate::domain::model_names::service::ModelNamesService,
+        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit),
     )
 }
 

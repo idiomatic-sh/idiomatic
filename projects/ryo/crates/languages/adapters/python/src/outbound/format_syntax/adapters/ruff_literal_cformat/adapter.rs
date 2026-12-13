@@ -13,12 +13,18 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 
 /// The parser used by the Python language composition.
 #[derive(Debug)]
-pub(crate) struct FormatSyntaxRuffLiteralCformatAdapter<I> {
+pub(crate) struct FormatSyntaxRuffLiteralCformatAdapter<I, F> {
+    /// Conversion flag recognition.
+    pub(crate) flags: F,
     /// Worker selected at provider construction.
     pub(crate) instruments: I,
 }
 
-impl<I: ryo_language::Instruments> FormatSyntaxPort for FormatSyntaxRuffLiteralCformatAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    F: crate::domain::format_syntax::interface::ReadFlags + Send + Sync + 'static,
+> FormatSyntaxPort for FormatSyntaxRuffLiteralCformatAdapter<I, F>
+{
     fn parse(&self, input: FormatInput<'_>, dialect: FormatDialect) -> FormatParseResult {
         self.instruments.measure_leaf(
             ryo_language::PointName::from(concat!(
@@ -28,6 +34,7 @@ impl<I: ryo_language::Instruments> FormatSyntaxPort for FormatSyntaxRuffLiteralC
             )),
             || match dialect {
                 FormatDialect::PercentString => match (PercentGrammar {
+                    flags: &self.flags,
                     instruments: &self.instruments,
                 })
                 .parse_percent_string(input)

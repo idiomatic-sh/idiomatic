@@ -117,6 +117,7 @@ fn check_selected_builtin() {
         crate::settings::parser_settings::value::PythonParserSettings::default(),
         QuietKit,
         names.clone(),
+        ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
     );
     with_parsed(&walk, "pass\n", |file| {
         let before = file.built;
@@ -165,6 +166,7 @@ fn check_selected_names() {
         crate::settings::parser_settings::value::PythonParserSettings::default(),
         QuietKit,
         names.clone(),
+        ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
     );
     let mut keys = Vec::new();
     with_parsed(&walk, "x = 1\ny = x\n", |file| {
@@ -237,6 +239,7 @@ fn subject(source: Input) -> usize {
             crate::model_builder(QuietKit),
             crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
             ModelNamesService,
+            ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
             QuietKit,
         )
         .scope_rows_of((&mut *view).into(), key, &mut sink);
@@ -247,6 +250,7 @@ fn subject(source: Input) -> usize {
 
 #[test]
 fn succeeds() {
+    check_selected_diagnostics();
     check_selected_names();
     check_selected_builtin();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -266,6 +270,7 @@ fn succeeds() {
                 crate::model_builder(QuietKit),
                 crate::lexical_facts(crate::model_builder(QuietKit), ModelNamesService, QuietKit),
                 ModelNamesService,
+                ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
                 QuietKit,
             );
             for (text, expected) in [(invalid, 0), (CellWord::from(u64::MAX), 0), (valid, 1)] {
@@ -275,4 +280,55 @@ fn succeeds() {
             }
         },
     );
+}
+
+/// Observe the parser diagnostics through the injected projection.
+struct ObservedDiagnostics<D> {
+    /// Number of dispatches from the real syntax-error filler.
+    calls: Arc<AtomicUsize>,
+    /// Real diagnostic projection with the fixture recorder.
+    inner: D,
+}
+
+impl<D: ryo_language::DiagnosticRows> ryo_language::DiagnosticRows for ObservedDiagnostics<D> {
+    fn write_diagnostics(
+        &self,
+        tree: &ryo_language::FileTree<impl Instruments>,
+        file: FileId,
+        words: &mut Dictionary<impl Instruments>,
+        rows: &mut impl Rows<ryo_language::SyntaxErrorRow>,
+    ) {
+        let _before = self.calls.fetch_add(1, Ordering::Relaxed);
+        self.inner.write_diagnostics(tree, file, words, rows);
+    }
+}
+
+/// A malformed module reaches the selected writer without requesting the semantic model.
+fn check_selected_diagnostics() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let walk = crate::build_walk(
+        crate::settings::parser_settings::value::PythonParserSettings::default(),
+        QuietKit,
+        ModelNamesService,
+        ObservedDiagnostics {
+            calls: Arc::clone(&calls),
+            inner: ryo_language::DiagnosticRowsService::new(CellsService, QuietKit),
+        },
+    );
+    with_parsed(&walk, "x =\n", |file| {
+        let before = file.built;
+        let mut words = crate::fixtures::walking::walk_words(&walk).expect("fixed vocabulary");
+        let mut sink = ColumnSink::default();
+        let relation = Relation::SyntaxError;
+        let answer = WalkFiles::new(&walk, &QuietKit).file_source(file).fill(
+            relation,
+            &whole_demand(relation),
+            &mut words,
+            &mut sink,
+        );
+        assert_eq!(answer, FactAnswer::Answered(FillExtent::Asked));
+        assert!(sink.columns.first().is_some_and(|ids| !ids.is_empty()));
+        assert_eq!(file.built, before);
+    });
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
 }

@@ -78,6 +78,7 @@ impl<N, I: Instruments, M> PythonWalkFile<'_, N, I, M> {
             identifiers: self.identifiers,
             numbers: self.numbers,
             literals: self.literals,
+            embedded: self.embedded,
             evaluations: self.evaluations,
             terminals: self.terminals,
             shapes: self.shapes,
@@ -387,10 +388,15 @@ fn vocabulary_of(
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P>
-    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E>
+    ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
 where
+    C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
+    E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
+        + Send
+        + Sync
+        + 'static,
     P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
@@ -417,8 +423,14 @@ where
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E> Fillers
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
 where
+    C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
+    E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
+        + Send
+        + Sync
+        + 'static,
     P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
@@ -497,7 +509,7 @@ where
             &self.ports.nodes,
             &self.ports.literals,
             &self.ports.format_syntax,
-            &self.ports.instruments,
+            &self.ports.percent,
         );
         file.with_python_file(|target| {
             reader.fill_parse(target, words, rows);
@@ -516,7 +528,7 @@ where
             &self.ports.nodes,
             &self.ports.literals,
             &self.ports.format_syntax,
-            &self.ports.instruments,
+            &self.ports.percent,
         );
         file.with_python_file(|target| {
             reader.fill_field(target, words, rows);
@@ -552,7 +564,8 @@ where
             &self.ports.nodes,
             &self.ports.literals,
             &self.ports.literal_expression,
-            &self.ports.instruments,
+            &self.ports.literal_writer,
+            &self.ports.raw_format,
         );
         file.with_python_file(|target| {
             reader.fill_parse(target, words, rows);
@@ -590,7 +603,6 @@ where
         let reader = RawFieldReader {
             policy: &self.ports.raw_format,
             port: &self.ports.format_syntax,
-            instruments: &self.ports.instruments,
         };
         file.with_python_file(|target| {
             reader.fill_field(target, words, rows);

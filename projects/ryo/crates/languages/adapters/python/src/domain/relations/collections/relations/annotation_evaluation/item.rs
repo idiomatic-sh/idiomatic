@@ -6,10 +6,7 @@ use crate::domain::model_names::interface::ModelNames as _;
 
 use crate::domain::relations::types::PythonFile;
 
-use crate::domain::relations::collections::relations::compiler_feature::item::feature_flag;
-use crate::domain::syntax::constants::MODULE_FUTURE_ANNOTATIONS;
-use ryo_language::{Position, TreeText as _};
-
+use crate::domain::node::interface::NodeRows as _;
 /// Reads when each element of an annotation is evaluated.
 pub(crate) struct AnnotationEvaluationItem<I>(core::marker::PhantomData<I>);
 
@@ -21,7 +18,7 @@ ryo_language::fills! {
         if file.syntax.completeness.syntax != ryo_language::SyntaxCompleteness::Complete {
             rows_out.partial(ryo_language::ReportText::from(INCOMPLETE), ryo_language::Missing::Any);
         } else if file.evaluations.has_annotation(file.syntax.table) == ryo_language::Flag::Raised {
-            let future = feature_flag(file.syntax.table.property_of(Position::from(0), MODULE_FUTURE_ANNOTATIONS));
+            let future = file.evaluations.future_annotations(file.syntax.table);
             let target = file.evaluations.target(future, file.target);
             let memo = &mut file.model.words.get_mut().fixed;
             let number = file.syntax.file;
@@ -32,8 +29,8 @@ ryo_language::fills! {
                 &mut file.buffers.annotations,
                 &mut |answer| {
                 rows_out.write(Out {
-                    id: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.id),
-                    root: ryo_language::Cells::node_id(&ryo_language::CellsService, number, answer.root),
+                    id: file.nodes.node_cell(&file.syntax, answer.id),
+                    root: file.nodes.node_cell(&file.syntax, answer.root),
                     evaluation: file.names.fixed_word(words, memo, answer.evaluation),
                     mode: file.names.fixed_word(words, memo, answer.mode),
                     file: number,

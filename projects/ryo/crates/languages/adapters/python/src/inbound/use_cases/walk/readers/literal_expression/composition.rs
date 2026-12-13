@@ -1,18 +1,14 @@
 //! Bind syntactic literal validity independently of embedded AST publication.
 
 use crate::domain::literal_expression_parsing::constants::CARRIER_OPEN;
-use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsing as _;
-use crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing as _;
-use crate::domain::literal_expression_parsing::service::LiteralExpressionParsingService;
-use crate::domain::literal_expression_parsing::types::LiteralParseWriter;
+use crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing;
 use crate::domain::literal_expression_parsing::types::{
     CarrierInput, LiteralAnswer, LiteralDialect, LiteralParseOutcome,
 };
 use crate::domain::literal_facts::interface::LiteralFacts;
 
 use crate::domain::node::interface::{NodeWords, SemanticNodes};
-use crate::domain::raw_format::interface::RawFormat as _;
-use crate::domain::raw_format::service::RawFormatService;
+use crate::domain::raw_format::interface::RawFormat;
 use crate::domain::relations::types::PythonFile;
 
 use crate::domain::model::types::TextBuffer;
@@ -27,29 +23,44 @@ use ruff_python_ast::AnyNodeRef;
 use ruff_text_size::Ranged as _;
 
 /// Fills `literal-expression-parse` rows through an injected `LiteralExpressionPort`.
-pub(crate) struct LiteralExpressionReader<'p, L, I, T, R> {
+pub(crate) struct LiteralExpressionReader<'p, L, W, T, R, P> {
     /// Syntax projections for the provider.
     nodes: &'p R,
     /// Selected literal token reader.
     literals: &'p T,
     /// Whole-file writer for the streamed parse outcomes.
-    writer: LiteralParseWriter<'p, I>,
+    writer: &'p W,
+    /// Shared string-token grammar.
+    policy: &'p P,
     /// Injected string-annotation parser port.
     port: &'p L,
 }
 
-impl<'p, R: SemanticNodes + NodeWords, L, T: LiteralFacts, I: ryo_language::Instruments>
-    LiteralExpressionReader<'p, L, I, T, R>
+impl<
+    'p,
+    R: SemanticNodes + NodeWords,
+    L,
+    T: LiteralFacts,
+    W: WriteLiteralExpressionParsing,
+    P: RawFormat,
+> LiteralExpressionReader<'p, L, W, T, R, P>
 where
     L: LiteralExpressionPort,
 {
     /// Bind the injected grammar and worker for one requested relation.
-    pub(crate) fn new(nodes: &'p R, literals: &'p T, port: &'p L, instruments: &'p I) -> Self {
+    pub(crate) fn new(
+        nodes: &'p R,
+        literals: &'p T,
+        port: &'p L,
+        writer: &'p W,
+        policy: &'p P,
+    ) -> Self {
         Self {
             nodes,
             literals,
+            writer,
+            policy,
             port,
-            writer: LiteralExpressionParsingService.writer(instruments),
         }
     }
 
@@ -68,7 +79,7 @@ where
                     ryo_language::TokenText::Decoded(text) => text,
                     ryo_language::TokenText::AsWritten => self.nodes.written(file, *token),
                 };
-                RawFormatService
+                self.policy
                     .body(RawFormatToken(<&str>::from(spelling)))
                     .is_none()
             })

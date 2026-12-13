@@ -227,11 +227,29 @@ fn linked_fills_record_child_points_on_the_selected_recorder() {
             Relation::RawFormatField,
             "ryo_python::domain::raw_format::service::RawFieldWriter.field_rows",
         ),
+        (
+            Relation::FormatParse,
+            "ryo_python::domain::format_syntax::service::PercentWriter.parse_rows",
+        ),
+        (
+            Relation::FormatField,
+            "ryo_python::domain::format_syntax::service::PercentWriter.field_rows",
+        ),
+        (
+            Relation::LiteralExpressionParse,
+            "ryo_python::domain::literal_expression_parsing::service::LiteralParseWriter.parse_rows",
+        ),
+        (
+            Relation::EmbeddedExpression,
+            "ryo_python::domain::semantic_syntax::service::EmbeddedExpressionWriter.embedded_rows",
+        ),
         (Relation::SyntaxError, "language.diagnostics.rows"),
     ] {
         let source = if relation == Relation::SyntaxError {
             "x =\n"
-        } else if relation == Relation::RawFormatField {
+        } else if relation == Relation::EmbeddedExpression {
+            "x: 'Widget'\n"
+        } else if matches!(relation, Relation::RawFormatField | Relation::FormatField) {
             "name = '%s' % value\n"
         } else {
             "x: int = 42\nname = 'abc'\nprint(x)\n"

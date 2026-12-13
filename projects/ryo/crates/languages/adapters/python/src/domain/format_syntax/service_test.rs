@@ -1,7 +1,8 @@
 //! The `format_syntax` service's cases: flag characters fed in order until one is no flag, and the spelling of the flags kept.
 
 use super::interface::FormatSyntax as _;
-use super::service::FormatSyntaxService;
+use super::interface::ReadFlags as _;
+
 use super::types::{FlagRecognition, FormatCharacter, FormatFlags};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -42,17 +43,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Feeds the input's characters to the flag grammar until one is no flag, then spells the flags kept.
 fn subject(input: Input) -> (usize, &'static str) {
+    let grammar = crate::format_syntax(crate::fixtures::contract::QuietKit);
     let mut flags = FormatFlags::default();
     let mut consumed = 0;
     for character in input.chars() {
-        if FormatSyntaxService.insert_flag(&mut flags, FormatCharacter(character))
-            == FlagRecognition::Other
-        {
+        if grammar.insert_flag(&mut flags, FormatCharacter(character)) == FlagRecognition::Other {
             break;
         }
         consumed += 1;
     }
-    (consumed, FormatSyntaxService.flag_text(flags).0)
+    (consumed, grammar.flag_text(flags).0)
 }
 
 #[test]

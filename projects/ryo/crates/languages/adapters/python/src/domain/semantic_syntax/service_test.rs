@@ -1,7 +1,7 @@
 //! Unit tests for the `semantic_syntax` service.
 
 use super::interface::SemanticSyntax as _;
-use super::service::SemanticSyntaxService;
+
 use super::types::TypingForm;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::NameText;
@@ -40,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Classifies `path` via `SemanticSyntaxService::typing_form`.
 fn subject(path: Input) -> Value {
-    SemanticSyntaxService.typing_form(NameText::from(path))
+    crate::semantic_syntax(crate::fixtures::contract::QuietKit).typing_form(NameText::from(path))
 }
 
 #[test]

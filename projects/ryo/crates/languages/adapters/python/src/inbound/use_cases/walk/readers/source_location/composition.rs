@@ -4,7 +4,6 @@
 
 use crate::domain::layout_facts::interface::LayoutFacts as _;
 use crate::domain::node::interface::NodeRows as _;
-use crate::domain::node::service::NodeService;
 use crate::domain::relations::types::PythonFile;
 
 use ryo_language::{Integer, Position, TreeRead as _};
@@ -22,12 +21,12 @@ ryo_language::fills! {
         // Elements come in tree order, so each starts at or after the line the last one did.
         let mut near = 1;
         for id in (0..count).map(Position::from) {
-            let span = NodeService.span_at(&file.syntax, id);
+            let span = file.nodes.span_at(&file.syntax, id);
             let start = file.layout.line_place_near(lines, span.start, ryo_language::Count::from(near));
             near = usize::try_from(i64::from(start.line)).unwrap_or(1);
             let end = file.layout.line_place_near(lines, span.end, ryo_language::Count::from(near));
             rows.write(Row {
-                id: NodeService.node_cell(&file.syntax, id),
+                id: file.nodes.node_cell(&file.syntax, id),
                 file: file.syntax.file,
                 span,
                 start_line: start.line,

@@ -50,10 +50,3 @@ pub(crate) struct TokenAt {
     /// Its kind.
     pub token: Token,
 }
-
-/// Scanner over a stream of native tokens.
-#[derive(Debug)]
-pub(crate) struct TokenScanner<I> {
-    /// Provider kit for pairing tokens.
-    pub(crate) instruments: I,
-}

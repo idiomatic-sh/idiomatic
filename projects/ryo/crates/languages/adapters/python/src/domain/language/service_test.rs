@@ -45,6 +45,7 @@ fn subject(path: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check_selected_files();
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     run(CHECKS, Word::Succeeds, |check| {
         check();
@@ -91,3 +92,30 @@ const CHECKS: &[Case<fn(), (), ()>] = &[Case {
     input: || explicit_primary_roles_distinguish_configuration_from_language_source,
     expect: Expect::Value(()),
 }];
+
+/// Select a source-shaped manifest under a test-only classification policy.
+struct ProjectFiles;
+
+impl ryo_language::Files for ProjectFiles {
+    fn primary_role_from_manifests(
+        &self,
+        path: ryo_language::SourcePath<'_>,
+        names: impl Iterator<Item = ryo_language::ManifestName>,
+    ) -> ryo_language::PrimaryFileRole {
+        assert_eq!(<&str>::from(path), "project.py");
+        assert!(names.eq([ryo_language::ManifestName::literal(b"Pipfile")]));
+        ryo_language::PrimaryFileRole::Configuration
+    }
+}
+
+fn check_selected_files() {
+    let language =
+        super::service::LanguageService::new(ProjectFiles, crate::fixtures::contract::QuietKit);
+    assert_eq!(
+        language.primary_role(
+            ryo_language::SourcePath::from("project.py"),
+            &[ryo_language::ManifestName::literal(b"Pipfile")]
+        ),
+        ryo_language::PrimaryFileRole::Configuration
+    );
+}

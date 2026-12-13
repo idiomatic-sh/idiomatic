@@ -5,10 +5,8 @@ use super::constants::{
 use super::constants::{DEFERRED_CONTEXT, EXACT_MAPPING, HOST_MAPPING};
 use super::interface::SemanticSyntax;
 use super::types::{TypeContext, TypingForm};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeIdentity as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::model_names::interface::ModelNames;
+use crate::domain::node::interface::{NodeIdentity, NodeRows};
 use ryo_language::TreeRead as _;
 
 use crate::domain::model_names::types::FixedWords;
@@ -168,20 +166,30 @@ fn generic_subscription_operands(path: ryo_language::NameText<'_>) -> TypeContex
 }
 
 /// The `semantic_syntax` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct SemanticSyntaxService;
+#[derive(Clone, Debug)]
+pub(crate) struct SemanticSyntaxService<I, N, W> {
+    /// File-local node identities and spans.
+    nodes: N,
+    /// Interned vocabulary for this worker.
+    names: W,
+    /// Recording kit selected at provider construction.
+    instruments: I,
+}
 
-impl SemanticSyntax for SemanticSyntaxService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> =
-        super::types::EmbeddedExpressionWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::EmbeddedExpressionWriter { instruments }
+impl<I: ryo_language::Instruments, N, W> SemanticSyntaxService<I, N, W> {
+    /// Bind row projection and instrumentation once for all files.
+    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            instruments,
+        }
     }
+}
 
+impl<I: ryo_language::Instruments, N: NodeRows + NodeIdentity, W: ModelNames> SemanticSyntax
+    for SemanticSyntaxService<I, N, W>
+{
     fn typing_form(&self, path: ryo_language::NameText<'_>) -> TypingForm {
         if generic_subscription_operands(path) == TypeContext::Type {
             return TypingForm::Generic;
@@ -228,8 +236,8 @@ impl SemanticSyntax for SemanticSyntaxService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteSemanticSyntax
-    for super::types::EmbeddedExpressionWriter<'_, I>
+impl<I: ryo_language::Instruments, N: NodeRows + NodeIdentity, W: ModelNames>
+    super::interface::WriteSemanticSyntax for SemanticSyntaxService<I, N, W>
 {
     fn embedded_rows(
         &self,
@@ -251,22 +259,16 @@ impl<I: ryo_language::Instruments> super::interface::WriteSemanticSyntax
         for segment in segments {
             let span = (syntax.table).span_of(segment.root);
             rows.write(Row {
-                root: ryo_language::Cells::node_id(
-                    &ryo_language::CellsService,
-                    syntax.file,
-                    segment.root,
-                ),
-                host: ryo_language::Cells::node_id(
-                    &ryo_language::CellsService,
-                    syntax.file,
-                    NodeService.table_id(segments, segment.host),
-                ),
-                context: ModelNamesService.fixed_word(
+                root: self.nodes.node_cell(syntax, segment.root),
+                host: self
+                    .nodes
+                    .node_cell(syntax, self.nodes.table_id(segments, segment.host)),
+                context: self.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(DEFERRED_CONTEXT),
                 ),
-                mapping: ModelNamesService.fixed_word(
+                mapping: self.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(match segment.mapping {

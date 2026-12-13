@@ -1,7 +1,6 @@
 //! Regression cases for ruff literal cformat bindings.
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::format_syntax::factory::ruff_literal_cformat;
 use crate::outbound::format_syntax::fixtures::contract::check;
@@ -13,7 +12,7 @@ use crate::domain::format_syntax::types::{
 use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
 
 fn parsed(source: &str) -> ParsedFormat {
-    match ruff_literal_cformat(QuietKit).parse(
+    match ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
         crate::domain::format_syntax::types::FormatInput(source),
         FormatDialect::PercentString,
     ) {
@@ -61,7 +60,7 @@ fn repeated_mapping_keys_and_mixed_positional_fields_are_preserved() {
 
 fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
     assert_eq!(
-        ruff_literal_cformat(QuietKit).parse(
+        ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("é%"),
             FormatDialect::PercentString
         ),
@@ -72,7 +71,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
         }),
     );
     assert_eq!(
-        ruff_literal_cformat(QuietKit).parse(
+        ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("é%n"),
             FormatDialect::PercentString
         ),
@@ -86,7 +85,7 @@ fn malformed_percent_and_unicode_error_indices_use_scalar_offsets() {
 
 fn unmatched_mapping_and_overflow_are_diagnostics() {
     assert!(matches!(
-        ruff_literal_cformat(QuietKit).parse(
+        ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%(name"),
             FormatDialect::PercentString
         ),
@@ -96,7 +95,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert!(matches!(
-        ruff_literal_cformat(QuietKit).parse(
+        ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%999999999999999999999s"),
             FormatDialect::PercentString
         ),
@@ -106,7 +105,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         })
     ));
     assert_eq!(
-        ruff_literal_cformat(QuietKit).parse(
+        ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%*"),
             FormatDialect::PercentString
         ),
@@ -117,7 +116,7 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
         }),
     );
     assert!(matches!(
-        ruff_literal_cformat(QuietKit).parse(
+        ruff_literal_cformat(crate::format_syntax(QuietKit), QuietKit).parse(
             crate::domain::format_syntax::types::FormatInput("%b"),
             FormatDialect::PercentString
         ),
@@ -131,10 +130,17 @@ fn unmatched_mapping_and_overflow_are_diagnostics() {
 
 fn flags_are_preserved_without_reordering_the_grammar_or_applying_precedence() {
     let plain = parsed("%s");
-    assert_eq!(FormatSyntaxService.flag_text(plain.fields[0].flags).0, "");
+    assert_eq!(
+        crate::format_syntax(QuietKit)
+            .flag_text(plain.fields[0].flags)
+            .0,
+        ""
+    );
     let combined = parsed("%0- +#10r");
     assert_eq!(
-        FormatSyntaxService.flag_text(combined.fields[0].flags).0,
+        crate::format_syntax(QuietKit)
+            .flag_text(combined.fields[0].flags)
+            .0,
         " #+-0"
     );
     assert_eq!(combined.fields[0].width, FormatQuantityMode::Fixed);
@@ -143,7 +149,12 @@ fn flags_are_preserved_without_reordering_the_grammar_or_applying_precedence() {
     assert_eq!(repeated.fields[0].flags, combined.fields[0].flags);
     assert_eq!(repeated.fields[0].width, FormatQuantityMode::None);
     let zero = parsed("%0s");
-    assert_eq!(FormatSyntaxService.flag_text(zero.fields[0].flags).0, "0");
+    assert_eq!(
+        crate::format_syntax(QuietKit)
+            .flag_text(zero.fields[0].flags)
+            .0,
+        "0"
+    );
     assert_eq!(zero.fields[0].width, FormatQuantityMode::None);
     assert_eq!(parsed("%%").fields.len(), 0_usize);
 }
@@ -231,9 +242,49 @@ fn body(given: Body) {
 
 #[test]
 fn succeeds() {
-    check(&ruff_literal_cformat(QuietKit));
+    check_selected_flags();
+    check(&ruff_literal_cformat(
+        crate::format_syntax(QuietKit),
+        QuietKit,
+    ));
     run(CASES, Word::Succeeds, |given| {
         body(given);
         Ok(())
     });
+}
+
+/// Accept an alternate spelling for the space-sign flag.
+struct AlternateFlags;
+
+impl crate::domain::format_syntax::interface::ReadFlags for AlternateFlags {
+    fn insert_flag(
+        &self,
+        flags: &mut crate::domain::format_syntax::types::FormatFlags,
+        character: crate::domain::format_syntax::types::FormatCharacter,
+    ) -> crate::domain::format_syntax::types::FlagRecognition {
+        use crate::domain::format_syntax::types::{FlagRecognition, FormatProperty};
+        if character.0 == '!' {
+            flags.space_sign = FormatProperty::Present;
+            FlagRecognition::Consumed
+        } else {
+            FlagRecognition::Other
+        }
+    }
+}
+
+fn check_selected_flags() {
+    let parser = ruff_literal_cformat(AlternateFlags, QuietKit);
+    let FormatParseResult::Parsed(answer) = parser.parse(
+        crate::domain::format_syntax::types::FormatInput("%!d"),
+        FormatDialect::PercentString,
+    ) else {
+        panic!("selected flag grammar was bypassed");
+    };
+    assert_eq!(answer.fields.len(), 1);
+    assert_eq!(
+        crate::format_syntax(QuietKit)
+            .flag_text(answer.fields[0].flags)
+            .0,
+        " "
+    );
 }

@@ -82,7 +82,7 @@ fn subject(asked: Input, facts: impl QualifyName) -> &'static str {
         crate::model_builder(QuietKit),
         facts,
         crate::domain::model_lexical::service::ModelLexicalService,
-        crate::domain::semantic_syntax::service::SemanticSyntaxService,
+        crate::semantic_syntax(QuietKit),
         QuietKit,
     );
     let mut shown: Vec<String> = Vec::new();

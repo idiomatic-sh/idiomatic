@@ -101,7 +101,7 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P> {
+pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P, C, E> {
     /// Catalog dispatch bound to the worker's recording kit.
     pub(crate) fills: D,
     /// Lazy semantic stages selected by the provider.
@@ -164,6 +164,12 @@ pub(crate) struct WalkPorts<S, N, I: Instruments, B, F, L, M, D, A, P> {
     pub(crate) instruments: I,
     /// The brace-format parser adapter.
     pub(crate) brace_format: B,
+    /// Writer of decoded percent-format relations.
+    pub(crate) percent: C,
+    /// Writer of parsed string annotation carriers.
+    pub(crate) literal_writer: E,
+    /// Embedded annotation projection.
+    pub(crate) embedded: <PythonSemantics as SemanticProvider<I>>::Embedded,
     /// Grammar shared by the raw segment and field readers.
     pub(crate) raw_format: P,
     /// The percent-format parser adapter.
@@ -288,9 +294,14 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L, M, D, A, P> WalkUseCase
-    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E> WalkUseCase
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
 where
+    C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
+    E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
+        + Send
+        + Sync
+        + 'static,
     P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
@@ -492,6 +503,7 @@ where
                     identifiers: &self.ports.identifiers,
                     numbers: &self.ports.numbers,
                     literals: &self.ports.literals,
+                    embedded: &self.ports.embedded,
                     evaluations: &self.ports.evaluations,
                     terminals: &self.ports.terminals,
                     shapes: &self.ports.shapes,
@@ -580,8 +592,13 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L, M, D, A, P> PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P>>
+impl<S, N, I, B, F, L, M, D, A, P, C, E> PythonWalk<WalkPorts<S, N, I, B, F, L, M, D, A, P, C, E>>
 where
+    C: crate::domain::format_syntax::interface::WriteFormats + Send + Sync + 'static,
+    E: crate::domain::literal_expression_parsing::interface::WriteLiteralExpressionParsing
+        + Send
+        + Sync
+        + 'static,
     P: crate::domain::raw_format::interface::RawFormat + Send + Sync + 'static,
     A: crate::domain::string_annotations::interface::StringAnnotations,
     S: SyntaxPort<I>,

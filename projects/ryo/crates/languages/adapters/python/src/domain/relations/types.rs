@@ -40,6 +40,8 @@ pub(crate) struct PythonFile<
     pub(crate) numbers: &'f <PythonSemantics as SemanticProvider<I>>::Numbers,
     /// Bound literals reader.
     pub(crate) literals: &'f <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
+    /// Embedded annotation projection.
+    pub(crate) embedded: &'f <PythonSemantics as SemanticProvider<I>>::Embedded,
     /// File-level evaluations writer.
     pub(crate) evaluations: &'f <PythonSemantics as SemanticProvider<I>>::AnnotationEvaluation,
     /// File-level terminals writer.
@@ -99,6 +101,8 @@ pub(crate) struct PythonWalkFile<'f, N, I: ryo_language::Instruments, M> {
     pub(crate) numbers: &'f <PythonSemantics as SemanticProvider<I>>::Numbers,
     /// Bound literals reader.
     pub(crate) literals: &'f <PythonSemantics as SemanticProvider<I>>::LiteralFacts,
+    /// Embedded annotation projection.
+    pub(crate) embedded: &'f <PythonSemantics as SemanticProvider<I>>::Embedded,
     /// File-level evaluations writer.
     pub(crate) evaluations: &'f <PythonSemantics as SemanticProvider<I>>::AnnotationEvaluation,
     /// File-level terminals writer.

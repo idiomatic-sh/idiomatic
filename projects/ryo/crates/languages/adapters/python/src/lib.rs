@@ -218,6 +218,7 @@ fn semantic_rows<I>(
     view: impl domain::model_view::interface::ReadModel + Clone + Send + Sync,
     lexical: impl LexicalFacts + Clone + Send + Sync,
     names: impl ModelNames + Clone + Send + Sync,
+    diagnostics: impl ryo_language::DiagnosticRows + Send + Sync,
     instruments: I,
 ) -> impl KeyedRows + Send + Sync
 where
@@ -237,7 +238,7 @@ where
         bindings,
         names,
         NodeService,
-        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone()),
+        diagnostics,
         instruments,
     )
 }
@@ -299,9 +300,11 @@ where
 {
     LayoutFactsService::new(
         NodeService,
-        domain::token_links::types::TokenScanner {
-            instruments: instruments.clone(),
-        },
+        domain::token_links::service::TokenLinksService::new(
+            NodeService,
+            ModelNamesService,
+            instruments.clone(),
+        ),
         instruments,
     )
 }
@@ -390,6 +393,72 @@ where
     StandardLibraryService::new(NodeService, name_facts(instruments.clone()), instruments)
 }
 
+/// Bind the `format_syntax` projection to the provider recording kit.
+fn format_syntax<I>(
+    instruments: I,
+) -> domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>
+where
+    I: Instruments,
+{
+    domain::format_syntax::service::FormatSyntaxService::new(
+        NodeService,
+        ModelNamesService,
+        instruments,
+    )
+}
+
+/// Bind the `literal_expression_parsing` projection to the provider recording kit.
+fn literal_expression_parsing<I>(
+    instruments: I,
+) -> domain::literal_expression_parsing::service::LiteralExpressionParsingService<
+    I,
+    NodeService,
+    ModelNamesService,
+>
+where
+    I: Instruments,
+{
+    domain::literal_expression_parsing::service::LiteralExpressionParsingService::new(
+        NodeService,
+        ModelNamesService,
+        instruments,
+    )
+}
+
+/// Bind the `semantic_syntax` projection to the provider recording kit.
+fn semantic_syntax<I>(
+    instruments: I,
+) -> domain::semantic_syntax::service::SemanticSyntaxService<I, NodeService, ModelNamesService>
+where
+    I: Instruments,
+{
+    domain::semantic_syntax::service::SemanticSyntaxService::new(
+        NodeService,
+        ModelNamesService,
+        instruments,
+    )
+}
+
+/// Bind the `raw_format` projection to the provider recording kit.
+fn raw_format<I>(
+    instruments: I,
+) -> domain::raw_format::service::RawFormatService<
+    I,
+    NodeService,
+    ModelNamesService,
+    domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>,
+>
+where
+    I: Instruments,
+{
+    domain::raw_format::service::RawFormatService::new(
+        NodeService,
+        ModelNamesService,
+        format_syntax(instruments.clone()),
+        instruments,
+    )
+}
+
 /// Concrete worker graph selected for Python at the provider root.
 type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
     WalkPorts<
@@ -402,7 +471,18 @@ type ProviderWalk<I, S, N, B, F, L, R, A> = PythonWalk<
         <PythonSemantics as SemanticProvider<I>>::Builder,
         ryo_language::FillService<I, ryo_language::CatalogService, R>,
         A,
-        domain::raw_format::service::RawFormatService,
+        domain::raw_format::service::RawFormatService<
+            I,
+            NodeService,
+            ModelNamesService,
+            domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>,
+        >,
+        domain::format_syntax::service::FormatSyntaxService<I, NodeService, ModelNamesService>,
+        domain::literal_expression_parsing::service::LiteralExpressionParsingService<
+            I,
+            NodeService,
+            ModelNamesService,
+        >,
     >,
 >;
 
@@ -411,6 +491,7 @@ fn build_walk<I>(
     settings: PythonParserSettings,
     instruments: I,
     names: impl ModelNames + Clone + Send + Sync + 'static,
+    diagnostics: impl ryo_language::DiagnosticRows + Send + Sync + 'static,
 ) -> ProviderWalk<
     I,
     impl outbound::syntax::interface::SyntaxPort<I>,
@@ -426,7 +507,13 @@ where
 {
     let builder = model_builder(instruments.clone());
     let lexical = lexical_facts(builder.clone(), names.clone(), instruments.clone());
-    let readers = semantic_rows(builder.clone(), lexical.clone(), names, instruments.clone());
+    let readers = semantic_rows(
+        builder.clone(),
+        lexical.clone(),
+        names,
+        diagnostics,
+        instruments.clone(),
+    );
     PythonWalk {
         ports: WalkPorts {
             fills: ryo_language::FillService::with_readers(
@@ -475,7 +562,7 @@ where
                 builder.clone(),
                 lexical,
                 ModelLexicalService,
-                domain::semantic_syntax::service::SemanticSyntaxService,
+                semantic_syntax(instruments.clone()),
                 instruments.clone(),
             ),
             builder,
@@ -492,8 +579,14 @@ where
             },
             instruments: instruments.clone(),
             brace_format: ruff_literal_braceformat(instruments.clone()),
-            raw_format: domain::raw_format::service::RawFormatService,
-            format_syntax: ruff_literal_cformat(instruments.clone()),
+            raw_format: raw_format(instruments.clone()),
+            percent: format_syntax(instruments.clone()),
+            literal_writer: literal_expression_parsing(instruments.clone()),
+            embedded: semantic_syntax(instruments.clone()),
+            format_syntax: ruff_literal_cformat(
+                format_syntax(instruments.clone()),
+                instruments.clone(),
+            ),
             literal_expression: ruff_string_annotation(instruments),
         },
     }
@@ -552,7 +645,12 @@ pub fn linked_with_settings<I>(
 where
     I: Instruments,
 {
-    let walk = build_walk(settings, instruments.clone(), ModelNamesService);
+    let walk = build_walk(
+        settings,
+        instruments.clone(),
+        ModelNamesService,
+        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone()),
+    );
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -601,7 +699,12 @@ where
     I: Instruments,
     R: LanguageRegistration<I>,
 {
-    let walk = build_walk(settings, instruments.clone(), ModelNamesService);
+    let walk = build_walk(
+        settings,
+        instruments.clone(),
+        ModelNamesService,
+        ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, instruments.clone()),
+    );
     let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
@@ -615,6 +718,8 @@ where
 }
 
 impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
+    type Embedded =
+        domain::semantic_syntax::service::SemanticSyntaxService<I, NodeService, ModelNamesService>;
     type AnnotationEvaluation = AnnotationEvaluationService<I, NodeService>;
     type ShapeFacts = domain::shape_facts::service::ShapeFactsService<
         I,
@@ -654,7 +759,7 @@ impl<I: Instruments> SemanticProvider<I> for PythonSemantics {
     type Layout = LayoutFactsService<
         I,
         NodeService,
-        <domain::token_links::service::TokenLinksService as domain::token_links::interface::TokenLinks>::Scanner<I>,
+        domain::token_links::service::TokenLinksService<I, NodeService, ModelNamesService>,
     >;
     type Indentation = domain::indent_region::service::IndentRegionService<
         I,

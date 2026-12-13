@@ -230,10 +230,3 @@ pub(crate) struct PercentOutcome {
     /// Grammar answer, unavailable when interpolation determines the input.
     pub(crate) parsed: Option<FormatParseResult>,
 }
-
-/// Projection of the percent-format grammar into a single requested relation.
-#[derive(Debug)]
-pub(crate) struct PercentWriter<'i, I> {
-    /// Measuring kit borrowed from the linked worker.
-    pub(crate) instruments: &'i I,
-}

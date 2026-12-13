@@ -1,7 +1,7 @@
 //! The `literal_expression_parsing` service's cases: the name of each outcome.
 
 use super::interface::LiteralExpressionParsing as _;
-use super::service::LiteralExpressionParsingService;
+
 use super::types::LiteralParseOutcome;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -27,7 +27,12 @@ fn subject((): Input) -> &'static str {
         LiteralParseOutcome::Unavailable,
     ]
     .into_iter()
-    .map(|each| <&str>::from(LiteralExpressionParsingService.outcome_name(each)))
+    .map(|each| {
+        <&str>::from(
+            crate::literal_expression_parsing(crate::fixtures::contract::QuietKit)
+                .outcome_name(each),
+        )
+    })
     .collect();
     Box::leak(names.join("|").into_boxed_str())
 }

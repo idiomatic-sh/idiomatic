@@ -1,41 +1,19 @@
 //! Project the frontend-owned module flag; no linter visitation or source-order snapshots.
+use crate::domain::annotation_evaluation::interface::AnnotationEvaluation as _;
 use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::relations::types::PythonFile;
-
-use crate::domain::syntax::constants::{
-    MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
-    MODULE_FUTURE_ANNOTATIONS_ENABLED,
-};
-use ryo_language::{PropertyText, TreeText as _};
 /// Read one explicit Python future-annotations flag, independent of native deferred annotations.
 pub(crate) struct CompilerFeatureItem<I>(core::marker::PhantomData<I>);
-/// Decode only the centralized syntax property vocabulary; missing/invalid remains unknown.
-pub(crate) fn feature_flag(mode: PropertyText<'_>) -> Option<ryo_language::Flag> {
-    match mode {
-        PropertyText::Recorded(text) => match <&str>::from(text) {
-            MODULE_FUTURE_ANNOTATIONS_ENABLED => Some(ryo_language::Flag::Raised),
-            MODULE_FUTURE_ANNOTATIONS_DISABLED => Some(ryo_language::Flag::Lowered),
-            _ => None,
-        },
-        PropertyText::Unrecorded => None,
-    }
-}
-
 // The engine fills `compiler-feature` from the walked file: every row of the file, once.
 ryo_language::fills! {
     CompilerFeatureItem<I> => ryo_language::CompilerFeature, file('f, PythonFile<'f, I>) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::CompilerFeature as ryo_language::RelationsItem>::Row;
         let memo = &mut file.model.words.get_mut().fixed;
-        let mode = file.syntax.table.property_of(
-            ryo_language::Position::from(0),
-            MODULE_FUTURE_ANNOTATIONS,
-        );
-        match feature_flag(mode) {
+        match file.evaluations.future_annotations(file.syntax.table) {
             Some(enabled) => rows.write(Row {
                 file: file.syntax.file,
-                feature: ModelNamesService.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
+                feature: file.names.fixed_word(words, memo, ryo_language::NameText::from(super::constants::FUTURE_ANNOTATIONS)),
                 enabled,
             }),
             None => rows.partial(

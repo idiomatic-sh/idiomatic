@@ -10,13 +10,6 @@ use crate::domain::node::types::SyntaxFile;
 
 /// The `format_syntax` concept interface.
 pub(crate) trait FormatSyntax {
-    /// Writer for one request, borrowing the same worker kit as the reader.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: WriteFormats;
-    /// Bind a writer for the requested projection.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Returns the parse summary and its stable outcome label.
     fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized;
 
@@ -34,9 +27,6 @@ pub(crate) trait FormatSyntax {
 
     /// Returns the mapping key a field selects, or none.
     fn mapping_key<'a>(&self, argument: &'a FormatArgument) -> ryo_language::NameText<'a>;
-
-    /// Retain one recognized grammar flag; false leaves the cursor at the next grammar component.
-    fn insert_flag(&self, flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition;
 
     /// Unique flag characters in ASCII order, with no allocation or semantic simplification.
     fn flag_text(&self, flags: FormatFlags) -> FlagSpelling;
@@ -62,4 +52,10 @@ pub(crate) trait WriteFormats {
         memo: &mut FixedWords,
         rows: &mut impl ryo_language::Rows<ryo_language::FormatFieldRow>,
     );
+}
+
+/// Recognize grammar flags while reading a conversion.
+pub(crate) trait ReadFlags {
+    /// Retain one recognized grammar flag; false leaves the cursor at the next grammar component.
+    fn insert_flag(&self, flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition;
 }

@@ -35,6 +35,11 @@ impl From<PythonPoint> for PointName {
 
 /// Static type selection for the linked provider's borrowed semantic stages.
 pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
+    /// Embedded annotation projection.
+    type Embedded: crate::domain::semantic_syntax::interface::WriteSemanticSyntax
+        + Send
+        + Sync
+        + 'static;
     /// Bound evaluations pass.
     type AnnotationEvaluation: crate::domain::annotation_evaluation::interface::AnnotationEvaluation
         + Send

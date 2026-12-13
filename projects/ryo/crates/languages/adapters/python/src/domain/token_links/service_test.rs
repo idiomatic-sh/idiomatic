@@ -1,9 +1,9 @@
 //! The `token_links` service's cases: the name each kind of link is stated by.
 
 use super::interface::TokenLinks as _;
-use super::service::TokenLinksService;
 use super::types::LinkKind;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::layout_facts::interface::LayoutFacts as _;
 
 /// Every kind, in order.
 type Input = ();
@@ -23,7 +23,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject((): Input) -> &'static str {
     let names: Vec<&str> = [LinkKind::Next, LinkKind::Matching, LinkKind::Enclosing]
         .into_iter()
-        .map(|kind| <&str>::from(TokenLinksService.link_kind(kind)))
+        .map(|kind| {
+            <&str>::from(
+                crate::layout_facts(crate::fixtures::contract::QuietKit)
+                    .links()
+                    .link_kind(kind),
+            )
+        })
         .collect();
     Box::leak(names.join("|").into_boxed_str())
 }

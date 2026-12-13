@@ -10,9 +10,11 @@ use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 /// The `raw_format` concept interface.
 pub(crate) trait RawFormat: Sized {
     /// Field writer selected by this grammar for the lifetime of a literal stream.
-    type Writer<'i, I: ryo_language::Instruments + 'i, S: SegmentStream>: WriteRawFields<'i, I, S, Self>
+    type Writer<'i, S: SegmentStream>: WriteRawFields<'i, S, Self>
     where
         Self: 'i;
+    /// Percent-format vocabulary shared with the raw field writer.
+    fn format(&self) -> &impl crate::domain::format_syntax::interface::FormatSyntax;
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness;
     /// Whether the file was read whole by its parser and lexer.
@@ -32,9 +34,9 @@ pub(crate) trait SegmentStream {
 }
 
 /// Write a complete raw field request.
-pub(crate) trait WriteRawFields<'i, I: ryo_language::Instruments, S: SegmentStream, P> {
+pub(crate) trait WriteRawFields<'i, S: SegmentStream, P> {
     /// Bind the selected worker and lending stream for this file.
-    fn new(policy: &'i P, instruments: &'i I, strings: S) -> Self;
+    fn new(policy: &'i P, strings: S) -> Self;
     /// Group fields by literal and preserve segment order and ordinal.
     fn field_rows(
         &mut self,

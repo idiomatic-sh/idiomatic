@@ -1,7 +1,6 @@
 //! The `raw_format` service's cases: the body of a raw token.
 
 use super::interface::RawFormat as _;
-use super::service::RawFormatService;
 use super::types::RawFormatToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -32,7 +31,7 @@ fn subject(token: Input) -> &'static str {
     Box::leak(
         format!(
             "{:?}",
-            RawFormatService
+            crate::raw_format(crate::fixtures::contract::QuietKit)
                 .body(RawFormatToken(token))
                 .map(|each| each.0)
         )

@@ -2,10 +2,8 @@
 use super::constants;
 use super::interface::LiteralExpressionParsing;
 use super::types::{LiteralAnswer, LiteralParseOutcome};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
-use crate::domain::node::interface::NodeRows as _;
-use crate::domain::node::service::NodeService;
+use crate::domain::model_names::interface::ModelNames;
+use crate::domain::node::interface::NodeRows;
 
 use crate::domain::model_names::types::FixedWords;
 use crate::domain::node::types::SyntaxFile;
@@ -15,19 +13,30 @@ use ryo_language::NameText;
 pub(crate) const INCOMPLETE: &str = constants::INCOMPLETE;
 
 /// The `literal_expression_parsing` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LiteralExpressionParsingService;
+#[derive(Clone, Debug)]
+pub(crate) struct LiteralExpressionParsingService<I, N, W> {
+    /// File-local node identities and spans.
+    nodes: N,
+    /// Interned vocabulary for this worker.
+    names: W,
+    /// Recording kit selected at provider construction.
+    instruments: I,
+}
 
-impl LiteralExpressionParsing for LiteralExpressionParsingService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::LiteralParseWriter<'i, I>;
-
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::LiteralParseWriter { instruments }
+impl<I: ryo_language::Instruments, N, W> LiteralExpressionParsingService<I, N, W> {
+    /// Bind row projection and instrumentation once for all files.
+    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            instruments,
+        }
     }
+}
 
+impl<I: ryo_language::Instruments, N: NodeRows, W: ModelNames> LiteralExpressionParsing
+    for LiteralExpressionParsingService<I, N, W>
+{
     fn outcome_name(&self, outcome: LiteralParseOutcome) -> NameText<'static> {
         match outcome {
             LiteralParseOutcome::Parsed => NameText::from(constants::PARSED),
@@ -37,8 +46,8 @@ impl LiteralExpressionParsing for LiteralExpressionParsingService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteLiteralExpressionParsing
-    for super::types::LiteralParseWriter<'_, I>
+impl<I: ryo_language::Instruments, N: NodeRows, W: ModelNames>
+    super::interface::WriteLiteralExpressionParsing for LiteralExpressionParsingService<I, N, W>
 {
     fn parse_rows(
         &self,
@@ -66,19 +75,17 @@ impl<I: ryo_language::Instruments> super::interface::WriteLiteralExpressionParsi
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }
             rows.write(ryo_language::LiteralExpressionParseRow {
-                id: NodeService.node_cell(syntax, id),
-                dialect: ModelNamesService.fixed_word(
+                id: self.nodes.node_cell(syntax, id),
+                dialect: self.names.fixed_word(
                     words,
                     memo,
                     NameText::from(constants::PYTHON_STRING_ANNOTATION),
                 ),
-                outcome: ModelNamesService.fixed_word(
-                    words,
-                    memo,
-                    LiteralExpressionParsingService.outcome_name(outcome),
-                ),
+                outcome: self
+                    .names
+                    .fixed_word(words, memo, self.outcome_name(outcome)),
                 file: syntax.file,
-                span: NodeService.span_at(syntax, id),
+                span: self.nodes.span_at(syntax, id),
             });
         }
         if whole == ryo_language::SyntaxCompleteness::Incomplete {

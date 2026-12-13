@@ -8,6 +8,9 @@ use ryo_language::{Count, Offset, Position, SyntaxCompleteness};
 
 /// The `layout_facts` concept interface.
 pub(crate) trait LayoutFacts {
+    /// Row projection bound to the same token traversal for whole and indexed requests.
+    fn links(&self) -> &impl crate::domain::token_links::interface::TokenLinks;
+
     /// The tokens of the file's own tree, in the order of the file: the ids after its nodes. The white space between tokens is no
     /// token of the language's.
     fn tokens<'f, K>(

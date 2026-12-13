@@ -1,7 +1,6 @@
 //! Static raw-token reader binding; ordinary decoded format demand remains independent.
 
 use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
 use crate::domain::literal_facts::interface::LiteralFacts;
 
 use crate::domain::model_names::interface::ModelNames;
@@ -104,9 +103,11 @@ where
         }
         self.raw_segments(syntax, node, read.tokens, read.parses);
         for (ordinal, (token, parsed)) in read.tokens.iter().zip(read.parses.iter()).enumerate() {
-            let summary =
-                FormatSyntaxService.summary_of(parsed.as_ref(), DynamicInput::NotObserved);
-            let errors = FormatSyntaxService.error_parts(parsed.as_ref());
+            let summary = self
+                .policy
+                .format()
+                .summary_of(parsed.as_ref(), DynamicInput::NotObserved);
+            let errors = self.policy.format().error_parts(parsed.as_ref());
             let mut buffer = [0_u8; 4];
             let character = match errors.character {
                 Some(character) => &*character.0.encode_utf8(&mut buffer),
@@ -132,9 +133,17 @@ where
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: FormatSyntaxService.property_flag(summary.summary.mapping_present),
-                dynamic_width: FormatSyntaxService.property_flag(summary.summary.dynamic_width),
-                dynamic_precision: FormatSyntaxService
+                mapping_present: self
+                    .policy
+                    .format()
+                    .property_flag(summary.summary.mapping_present),
+                dynamic_width: self
+                    .policy
+                    .format()
+                    .property_flag(summary.summary.dynamic_width),
+                dynamic_precision: self
+                    .policy
+                    .format()
                     .property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
                 span: self.nodes.span_at(syntax, *token),
@@ -259,19 +268,16 @@ where
 }
 
 /// Link the grammar and field projection to the worker that requested raw fields.
-pub(crate) struct RawFieldReader<'p, F, I, P> {
+pub(crate) struct RawFieldReader<'p, F, P> {
     /// Grammar selected by the walk.
     pub(crate) policy: &'p P,
     /// Injected percent-format grammar.
     pub(crate) port: &'p F,
-    /// Project the entire source with one worker kit.
-    pub(crate) instruments: &'p I,
 }
 
-impl<F, I, P: RawFormat> RawFieldReader<'_, F, I, P>
+impl<F, P: RawFormat> RawFieldReader<'_, F, P>
 where
     F: FormatSyntaxPort,
-    I: ryo_language::Instruments,
 {
     /// Reuse the file's scratch buffers without staging the parsed file.
     pub(crate) fn fill_field(
@@ -302,7 +308,7 @@ where
             tokens: &mut file.buffers.positions,
             parses: &mut file.buffers.format_parses,
         };
-        P::Writer::new(self.policy, self.instruments, strings).field_rows(
+        P::Writer::new(self.policy, strings).field_rows(
             &syntax,
             words,
             &mut file.model.words.get_mut().fixed,

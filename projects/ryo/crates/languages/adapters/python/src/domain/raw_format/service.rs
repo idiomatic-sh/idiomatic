@@ -3,25 +3,51 @@ use super::constants::INCOMPLETE;
 use super::interface::{RawFormat, SegmentStream, WriteRawFields};
 use super::types::RawSegments;
 use super::types::{RawFormatBody, RawFormatToken};
-use crate::domain::format_syntax::interface::FormatSyntax as _;
-use crate::domain::format_syntax::service::FormatSyntaxService;
+use crate::domain::format_syntax::interface::FormatSyntax;
 use crate::domain::format_syntax::types::FormatParseResult;
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeRows, NodeWords};
 use crate::domain::node::types::SyntaxFile;
 use ryo_language::{Dictionary, RawFormatFieldRow, Rows, SyntaxCompleteness};
 use ryo_language::{Missing, ReportText};
 
 /// The `raw_format` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RawFormatService;
+#[derive(Debug)]
+pub(crate) struct RawFormatService<I, N, W, F> {
+    /// File-local node identities and spans.
+    nodes: N,
+    /// Interned vocabulary for this worker.
+    names: W,
+    /// Percent-format projection shared by segment and field readers.
+    format: F,
+    /// Measuring kit selected at provider construction.
+    instruments: I,
+}
 
-impl RawFormat for RawFormatService {
-    type Writer<'i, I: ryo_language::Instruments + 'i, S: SegmentStream> =
-        super::types::RawFieldWriter<'i, I, S, Self>;
+impl<I: ryo_language::Instruments, N, W, F> RawFormatService<I, N, W, F> {
+    /// Bind all projections to the worker.
+    pub(crate) const fn new(nodes: N, names: W, format: F, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            format,
+            instruments,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames, F: FormatSyntax>
+    RawFormat for RawFormatService<I, N, W, F>
+{
+    type Writer<'i, S: SegmentStream>
+        = super::types::RawFieldWriter<'i, S, Self>
+    where
+        Self: 'i;
+
+    fn format(&self) -> &impl FormatSyntax {
+        &self.format
+    }
 
     /// Whether every token of a string was parsed.
     fn segments_whole(&self, parses: &[Option<FormatParseResult>]) -> SyntaxCompleteness {
@@ -79,18 +105,18 @@ impl RawFormat for RawFormatService {
     }
 }
 
-impl<'i, I, S, P> WriteRawFields<'i, I, S, P> for super::types::RawFieldWriter<'i, I, S, P>
-where
-    P: RawFormat,
+impl<
+    'i,
     I: ryo_language::Instruments,
+    N: NodeRows + NodeWords,
+    W: ModelNames,
+    F: FormatSyntax,
     S: SegmentStream,
+> WriteRawFields<'i, S, RawFormatService<I, N, W, F>>
+    for super::types::RawFieldWriter<'i, S, RawFormatService<I, N, W, F>>
 {
-    fn new(policy: &'i P, instruments: &'i I, strings: S) -> Self {
-        Self {
-            policy,
-            instruments,
-            strings,
-        }
+    fn new(policy: &'i RawFormatService<I, N, W, F>, strings: S) -> Self {
+        Self { policy, strings }
     }
 
     fn field_rows(
@@ -101,6 +127,7 @@ where
         rows: &mut impl Rows<RawFormatFieldRow>,
     ) {
         let mark = self
+            .policy
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
@@ -129,8 +156,8 @@ where
                     let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                     let among = first_field.saturating_add(field.ordinal.0);
                     rows.write(RawFormatFieldRow {
-                        id: NodeService.node_cell(syntax, id),
-                        segment: NodeService.node_cell(syntax, *token),
+                        id: self.policy.nodes.node_cell(syntax, id),
+                        segment: self.policy.nodes.node_cell(syntax, *token),
                         segment_ordinal: ryo_language::Integer::from(
                             i64::try_from(segment_index).unwrap_or(i64::MAX),
                         ),
@@ -140,32 +167,36 @@ where
                         segment_field_ordinal: ryo_language::Integer::from(
                             i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                         ),
-                        argument_kind: ModelNamesService.fixed_word(
+                        argument_kind: self.policy.names.fixed_word(
                             words,
                             memo,
-                            FormatSyntaxService.argument_kind(&field.argument),
+                            self.policy.format.argument_kind(&field.argument),
                         ),
-                        mapping_key: NodeService
-                            .word(words, FormatSyntaxService.mapping_key(&field.argument)),
-                        conversion: NodeService
+                        mapping_key: self
+                            .policy
+                            .nodes
+                            .word(words, self.policy.format.mapping_key(&field.argument)),
+                        conversion: self
+                            .policy
+                            .nodes
                             .word(words, ryo_language::NameText::from(conversion)),
-                        width_mode: ModelNamesService.fixed_word(
+                        width_mode: self.policy.names.fixed_word(
                             words,
                             memo,
-                            FormatSyntaxService.quantity_mode(field.width),
+                            self.policy.format.quantity_mode(field.width),
                         ),
-                        precision_mode: ModelNamesService.fixed_word(
+                        precision_mode: self.policy.names.fixed_word(
                             words,
                             memo,
-                            FormatSyntaxService.quantity_mode(field.precision),
+                            self.policy.format.quantity_mode(field.precision),
                         ),
                         file: syntax.file,
-                        span: NodeService.span_at(syntax, *token),
-                        flags: ModelNamesService.fixed_word(
+                        span: self.policy.nodes.span_at(syntax, *token),
+                        flags: self.policy.names.fixed_word(
                             words,
                             memo,
                             ryo_language::NameText::from(
-                                FormatSyntaxService.flag_text(field.flags).0,
+                                self.policy.format.flag_text(field.flags).0,
                             ),
                         ),
                     });
@@ -176,6 +207,6 @@ where
         if whole == SyntaxCompleteness::Incomplete {
             rows.partial(ReportText::from(INCOMPLETE), Missing::Any);
         }
-        self.instruments.leave(mark, &[]);
+        self.policy.instruments.leave(mark, &[]);
     }
 }

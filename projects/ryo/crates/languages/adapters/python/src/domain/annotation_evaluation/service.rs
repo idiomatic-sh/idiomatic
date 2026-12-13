@@ -414,6 +414,24 @@ impl<I: ryo_language::Instruments, N> AnnotationEvaluationService<I, N> {
 impl<I: ryo_language::Instruments, N: crate::domain::node::interface::NodePositions>
     AnnotationEvaluation for AnnotationEvaluationService<I, N>
 {
+    fn future_annotations(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Option<Flag> {
+        use crate::domain::syntax::constants::{
+            MODULE_FUTURE_ANNOTATIONS, MODULE_FUTURE_ANNOTATIONS_DISABLED,
+            MODULE_FUTURE_ANNOTATIONS_ENABLED,
+        };
+        use ryo_language::{PropertyText, TreeText as _};
+        let PropertyText::Recorded(mode) =
+            tree.property_of(Position::from(0), MODULE_FUTURE_ANNOTATIONS)
+        else {
+            return None;
+        };
+        match <&str>::from(mode) {
+            MODULE_FUTURE_ANNOTATIONS_ENABLED => Some(Flag::Raised),
+            MODULE_FUTURE_ANNOTATIONS_DISABLED => Some(Flag::Lowered),
+            _ => None,
+        }
+    }
+
     fn has_annotation(&self, tree: &FileTree<impl ryo_language::Instruments>) -> Flag {
         let ann_code: FieldCode = self.nodes.field_code(Field::Annotation);
         let ret_code: FieldCode = self.nodes.field_code(Field::Returns);

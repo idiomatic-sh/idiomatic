@@ -7,12 +7,55 @@ use ryo_language::Position;
 
 use ryo_language::NameText;
 
-/// The `token_links` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct TokenLinksService;
+use crate::domain::model_names::interface::ModelNames;
+use crate::domain::model_names::types::FixedWords;
+use crate::domain::node::interface::NodeRows;
+use crate::domain::node::types::SyntaxFile;
 
-impl TokenLinks for TokenLinksService {
-    type Scanner<I: ryo_language::Instruments> = super::types::TokenScanner<I>;
+/// Scan tokens and project links using the worker's row policies.
+#[derive(Debug)]
+pub(crate) struct TokenLinksService<I, N, W> {
+    /// Native token positions and spans.
+    nodes: N,
+    /// Stable link labels.
+    names: W,
+    /// Measuring kit for this provider.
+    instruments: I,
+}
+
+impl<I: ryo_language::Instruments, N, W> TokenLinksService<I, N, W> {
+    /// Bind the worker and row projections for both demand modes.
+    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            instruments,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, N: NodeRows, W: ModelNames> TokenLinks
+    for TokenLinksService<I, N, W>
+{
+    /// One row of the relation: a link between two tokens, its kind written by its handle.
+    fn link_row(
+        &self,
+        syntax: &SyntaxFile<'_, impl ryo_language::Instruments>,
+        words: &mut ryo_language::Dictionary<impl ryo_language::Instruments>,
+        memo: &mut FixedWords,
+        link: TokenLink,
+    ) -> ryo_language::TokenLinkRow {
+        ryo_language::TokenLinkRow {
+            source: self.nodes.node_cell(syntax, link.source),
+            target: self.nodes.node_cell(syntax, link.target),
+            link_kind: self
+                .names
+                .fixed_word(words, memo, self.link_kind(link.kind)),
+            file: syntax.file,
+            span: self.nodes.span_at(syntax, link.source),
+        }
+    }
+
     fn link_kind(&self, kind: LinkKind) -> NameText<'static> {
         match kind {
             LinkKind::Next => NameText::from(constants::NEXT_TOKEN),
@@ -35,7 +78,9 @@ const fn closing(open: Token) -> Option<Token> {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::ScanLinks for super::types::TokenScanner<I> {
+impl<I: ryo_language::Instruments, N, W> super::interface::ScanLinks
+    for TokenLinksService<I, N, W>
+{
     fn scan<F>(
         &self,
         tokens: impl Iterator<Item = TokenAt>,

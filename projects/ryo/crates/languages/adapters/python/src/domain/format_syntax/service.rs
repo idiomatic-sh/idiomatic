@@ -13,26 +13,36 @@ use super::types::{
 };
 use super::types::{FlagRecognition, FlagSpelling, FormatCharacter, FormatFlags, FormatProperty};
 use super::types::{FormatErrorKind, FormatSummary};
-use crate::domain::model_names::interface::ModelNames as _;
-use crate::domain::model_names::service::ModelNamesService;
+use crate::domain::model_names::interface::ModelNames;
 use crate::domain::model_names::types::FixedWords;
-use crate::domain::node::interface::{NodeRows as _, NodeWords as _};
-use crate::domain::node::service::NodeService;
+use crate::domain::node::interface::{NodeRows, NodeWords};
 use crate::domain::node::types::SyntaxFile;
 
 /// The `format_syntax` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FormatSyntaxService;
+#[derive(Clone, Debug)]
+pub(crate) struct FormatSyntaxService<I, N, W> {
+    /// File-local node identities and spans.
+    nodes: N,
+    /// Interned vocabulary for this worker.
+    names: W,
+    /// Recording kit selected at provider construction.
+    instruments: I,
+}
 
-impl FormatSyntax for FormatSyntaxService {
-    type Writer<'i, I: ryo_language::Instruments + 'i> = super::types::PercentWriter<'i, I>;
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::PercentWriter { instruments }
+impl<I: ryo_language::Instruments, N, W> FormatSyntaxService<I, N, W> {
+    /// Bind row projection and instrumentation once for all files.
+    pub(crate) const fn new(nodes: N, names: W, instruments: I) -> Self {
+        Self {
+            nodes,
+            names,
+            instruments,
+        }
     }
+}
 
+impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames> FormatSyntax
+    for FormatSyntaxService<I, N, W>
+{
     fn summary_of(&self, result: Option<&FormatParseResult>, unknown: DynamicInput) -> Summarized {
         let summarized = |summary, outcome| Summarized {
             summary,
@@ -104,18 +114,6 @@ impl FormatSyntax for FormatSyntaxService {
         })
     }
 
-    fn insert_flag(&self, flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition {
-        match character.0 {
-            ' ' => flags.space_sign = FormatProperty::Present,
-            '#' => flags.alternate_form = FormatProperty::Present,
-            '+' => flags.sign = FormatProperty::Present,
-            '-' => flags.left_adjust = FormatProperty::Present,
-            '0' => flags.zero_pad = FormatProperty::Present,
-            _ => return FlagRecognition::Other,
-        }
-        FlagRecognition::Consumed
-    }
-
     fn flag_text(&self, flags: FormatFlags) -> FlagSpelling {
         let index = usize::from(flags.space_sign)
             | (usize::from(flags.alternate_form) << 1_i32)
@@ -148,8 +146,8 @@ fn read_whole(
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteFormats
-    for super::types::PercentWriter<'_, I>
+impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
+    super::interface::WriteFormats for FormatSyntaxService<I, N, W>
 {
     fn parse_rows(
         &self,
@@ -169,9 +167,8 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
         let mut whole = read_whole(syntax);
         for PercentOutcome { id, parsed } in outcomes {
             let parsed = parsed.as_ref();
-            let summary =
-                FormatSyntaxService.summary_of(parsed, DynamicInput::from(parsed.is_none()));
-            let error = FormatSyntaxService.error_parts(parsed);
+            let summary = self.summary_of(parsed, DynamicInput::from(parsed.is_none()));
+            let error = self.error_parts(parsed);
             let mut buffer = [0_u8; 4];
             let character = match error.character {
                 Some(character) => &*character.0.encode_utf8(&mut buffer),
@@ -181,30 +178,31 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                 whole = ryo_language::SyntaxCompleteness::Incomplete;
             }
             rows.write(ryo_language::FormatParseRow {
-                id: NodeService.node_cell(syntax, id),
-                dialect: ModelNamesService.fixed_word(
+                id: self.nodes.node_cell(syntax, id),
+                dialect: self.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(PERCENT_STRING),
                 ),
-                representation: ModelNamesService.fixed_word(
+                representation: self.names.fixed_word(
                     words,
                     memo,
                     ryo_language::NameText::from(DECODED_PERCENT_STRING),
                 ),
-                outcome: ModelNamesService.fixed_word(words, memo, summary.outcome),
-                error_category: ModelNamesService.fixed_word(words, memo, error.category),
-                error_character: NodeService.word(words, ryo_language::NameText::from(character)),
+                outcome: self.names.fixed_word(words, memo, summary.outcome),
+                error_category: self.names.fixed_word(words, memo, error.category),
+                error_character: self
+                    .nodes
+                    .word(words, ryo_language::NameText::from(character)),
                 error_index: error.index,
                 positional_consumption: ryo_language::Integer::from(
                     i64::try_from(summary.summary.positional_consumption.0).unwrap_or(i64::MAX),
                 ),
-                mapping_present: FormatSyntaxService.property_flag(summary.summary.mapping_present),
-                dynamic_width: FormatSyntaxService.property_flag(summary.summary.dynamic_width),
-                dynamic_precision: FormatSyntaxService
-                    .property_flag(summary.summary.dynamic_precision),
+                mapping_present: self.property_flag(summary.summary.mapping_present),
+                dynamic_width: self.property_flag(summary.summary.dynamic_width),
+                dynamic_precision: self.property_flag(summary.summary.dynamic_precision),
                 file: syntax.file,
-                span: NodeService.span_at(syntax, id),
+                span: self.nodes.span_at(syntax, id),
             });
         }
         if whole == ryo_language::SyntaxCompleteness::Incomplete {
@@ -243,30 +241,29 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
                 let mut buffer = [0_u8; 4];
                 let conversion = &*field.conversion.0.encode_utf8(&mut buffer);
                 rows.write(ryo_language::FormatFieldRow {
-                    id: NodeService.node_cell(syntax, id),
+                    id: self.nodes.node_cell(syntax, id),
                     ordinal: ryo_language::Integer::from(
                         i64::try_from(field.ordinal.0).unwrap_or(i64::MAX),
                     ),
-                    argument_kind: ModelNamesService.fixed_word(
+                    argument_kind: self.names.fixed_word(
                         words,
                         memo,
-                        FormatSyntaxService.argument_kind(&field.argument),
+                        self.argument_kind(&field.argument),
                     ),
-                    mapping_key: NodeService
-                        .word(words, FormatSyntaxService.mapping_key(&field.argument)),
-                    conversion: NodeService.word(words, ryo_language::NameText::from(conversion)),
-                    width_mode: ModelNamesService.fixed_word(
+                    mapping_key: self.nodes.word(words, self.mapping_key(&field.argument)),
+                    conversion: self
+                        .nodes
+                        .word(words, ryo_language::NameText::from(conversion)),
+                    width_mode: self
+                        .names
+                        .fixed_word(words, memo, self.quantity_mode(field.width)),
+                    precision_mode: self.names.fixed_word(
                         words,
                         memo,
-                        FormatSyntaxService.quantity_mode(field.width),
-                    ),
-                    precision_mode: ModelNamesService.fixed_word(
-                        words,
-                        memo,
-                        FormatSyntaxService.quantity_mode(field.precision),
+                        self.quantity_mode(field.precision),
                     ),
                     file: syntax.file,
-                    span: NodeService.span_at(syntax, id),
+                    span: self.nodes.span_at(syntax, id),
                 });
             }
         }
@@ -277,5 +274,21 @@ impl<I: ryo_language::Instruments> super::interface::WriteFormats
             );
         }
         self.instruments.leave(mark, &[]);
+    }
+}
+
+impl<I: ryo_language::Instruments, N: NodeRows + NodeWords, W: ModelNames>
+    super::interface::ReadFlags for FormatSyntaxService<I, N, W>
+{
+    fn insert_flag(&self, flags: &mut FormatFlags, character: FormatCharacter) -> FlagRecognition {
+        match character.0 {
+            ' ' => flags.space_sign = FormatProperty::Present,
+            '#' => flags.alternate_form = FormatProperty::Present,
+            '+' => flags.sign = FormatProperty::Present,
+            '-' => flags.left_adjust = FormatProperty::Present,
+            '0' => flags.zero_pad = FormatProperty::Present,
+            _ => return FlagRecognition::Other,
+        }
+        FlagRecognition::Consumed
     }
 }

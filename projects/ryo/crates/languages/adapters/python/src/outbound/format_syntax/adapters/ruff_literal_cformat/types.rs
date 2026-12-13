@@ -36,7 +36,9 @@ pub(super) enum Failure {
 }
 
 /// The grammar pass borrows its adapter's worker.
-pub(super) struct PercentGrammar<'i, I> {
+pub(super) struct PercentGrammar<'i, I, F> {
+    /// Flag recognition selected for this parser.
+    pub(super) flags: &'i F,
     /// Same instruments as the caller.
     pub(super) instruments: &'i I,
 }
