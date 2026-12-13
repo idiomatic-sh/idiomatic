@@ -345,3 +345,13 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Change | CLI and SDK run and validate roots select the document reader and grammar stages. The four root tests observe the selected recorders through eight named points. A dedicated fragment replay compares the output column names, order and types to the captured reference. |
 | Verified locally | At `4063ba6df`, the full scan fell from 4,925 to 4,868. RyoQL fell from 159 to 102 with 52 trait-operation findings and five concrete-implementation findings removed, zero new findings. Strict all-target Clippy and formatting passed in the seven affected packages, with 542 library tests, 15 behavior scenarios, contract, allocation and point checks, and 109 replay checks across four packages. Opus passed. |
 | Outstanding | Remote CI starts on publication. Timing and architecture failures remain open on earlier PRs. The integration branch includes additional work beyond this PR. |
+
+### Retained scan readers · 2026-12-13
+
+| Evidence | Result |
+|---|---|
+| Parent | [#797](https://github.com/idiomatic-sh/idiomatic/pull/797) at `916ebac73`. |
+| Ownership | The CLI and SDK choose reader factories. The engine retains a reader for each active language on the worker and owns delivery. The opener no longer takes the scan service. Downstream implementations must replace the old worker callback with a typed reader. |
+| Local verification | Full TM at `61166d3b6` removed five findings from #797 with no additions, leaving 4,863. The production change passed 2,480 workspace library tests, 62 contracts, 14 workflow scenarios, query and SDK point tests, seven command-line tests, and all three CLI install and packaging checks. The final revision passed formatting, strict workspace Clippy, 52 CLI library tests and Claude Opus review. |
+| Lifecycle | A one-worker CLI query returns exactly the two included Rust files and records one open, one dictionary setup and two walks. The engine contract separately verifies the same counts before and after scanning. The existing fresh-reader-per-file replay keeps its captured operation counts and is now explicitly named. All 440 engine, SDK, language and query replay captures passed with wrong-answer controls. |
+| Outstanding | Remote checks start on publication. Record remote results separately from the worker integration branch. Architecture cleanup remains a prerequisite to profiling. |
