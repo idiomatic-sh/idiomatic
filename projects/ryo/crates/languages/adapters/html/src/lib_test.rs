@@ -3,7 +3,7 @@
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::{
-    interface::{FileView, OpenFile},
+    interface::FileView,
     types::{HtmlFile, HtmlScratch},
 };
 use crate::domain::syntax::types::{Kind, Property};
@@ -224,6 +224,8 @@ struct RecordingView<V> {
 }
 
 impl<V: FileView> FileView for RecordingView<V> {
+    type Instruments = V::Instruments;
+
     fn kind(&self, tree: &FileTree<impl Instruments>, at: Position) -> Kind {
         self.inner.kind(tree, at)
     }
@@ -275,15 +277,13 @@ impl<V: FileView> FileView for RecordingView<V> {
             .push(<&str>::from(text).to_owned());
         self.inner.word(words, text)
     }
-}
 
-impl<I: Instruments, V: OpenFile<I>> OpenFile<I> for RecordingView<V> {
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Instruments>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f, I> {
+    ) -> HtmlFile<'f, Self::Instruments> {
         self.inner.open(writer, request, scratch)
     }
 }
@@ -296,19 +296,22 @@ fn selected_view_reaches_direct_and_nested_relation_reads() {
         seen: std::sync::Arc::clone(&seen),
     };
     let walk = crate::walk_with(QuietKit, crate::build_syntax(QuietKit), view);
-    for relation in [Relation::Comment, Relation::Reference] {
+    for (relation, expected_rows) in [(Relation::Comment, 1_usize), (Relation::Reference, 2_usize)]
+    {
         let summary = FillProbe::new(&walk, QuietKit)
             .fill(
                 SourcePath::from("docs/index.html"),
-                SyntaxSource(br#"<!--note--><a href="guide.html#start">Guide</a>"#),
+                SyntaxSource(
+                    br#"<!--note--><base href="manual/"><a href="guide.html#start">Guide</a>"#,
+                ),
                 relation,
                 all_columns(Count::from(5_usize)),
             )
             .expect("walk and fill selected HTML relation");
-        assert_eq!(summary.rows, Count::from(1_usize));
+        assert_eq!(summary.rows, Count::from(expected_rows));
     }
     assert_eq!(
         seen.lock().expect("recorded words").as_slice(),
-        ["note", "docs/guide.html#start"]
+        ["note", "docs/manual", "docs/manual/guide.html#start"]
     );
 }

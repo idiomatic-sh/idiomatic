@@ -3,7 +3,7 @@
 //! caller's `ParsedVisit`.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{HtmlScratch, HtmlWalk};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::language::interface::Language;
@@ -55,7 +55,8 @@ impl WalkScratch for HtmlScratch {
     }
 }
 
-impl<S, L: Language, O: OpenFile<I>, I, D> WalkUseCase for HtmlWalk<WalkPorts<S, L, O>, I, D>
+impl<S, L: Language, O: FileView<Instruments = I>, I, D> WalkUseCase
+    for HtmlWalk<WalkPorts<S, L, O>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

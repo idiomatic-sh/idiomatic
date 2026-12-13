@@ -44,6 +44,6 @@ pub(crate) struct UrlBuffer(pub String);
 pub(crate) enum RelativePathShape {
     /// No leading `/`, `#`, `\`, `.`, `..`, or empty segments: resolving against a root file returns verbatim.
     Normalized,
-    /// Requires path resolution via `TargetsService`.
+    /// Requires path resolution against the document or its selected base.
     NeedsResolve,
 }

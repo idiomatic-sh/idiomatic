@@ -98,7 +98,7 @@ fn walk_with<S, I, V>(instruments: I, syntax: S, view: V) -> ProviderWalk<S, I, 
 where
     S: SyntaxPort,
     I: Instruments,
-    V: FileView + domain::file_view::interface::OpenFile<I> + Clone,
+    V: FileView<Instruments = I> + Clone,
 {
     let readers = FileReaders {
         view: view.clone(),

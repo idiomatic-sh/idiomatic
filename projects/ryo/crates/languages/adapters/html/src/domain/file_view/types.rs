@@ -9,7 +9,7 @@ pub(crate) struct HtmlWalk<P, I, D> {
     pub fills: D,
     /// The ports the walk calls.
     pub ports: P,
-    /// Measures relation dispatch with the linked kit.
+    /// Measures syntax reads, vocabulary construction, and relation dispatch.
     pub instruments: I,
 }
 

@@ -162,3 +162,37 @@ fn subject(((base, written, whose), expected): (Input, &'static str)) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+#[test]
+fn only_the_document_base_uses_the_measured_resolver() {
+    use crate::inbound::use_cases::walk::fixtures::CountingKit;
+    use ryo_language::author::concepts::targets::service::TargetResolutionService;
+    use std::sync::atomic::Ordering;
+
+    let kit = CountingKit {
+        selected: Some("ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target".into()),
+        ..CountingKit::default()
+    };
+    let bases = BasesService::new(
+        TargetResolutionService::owned(kit.clone()),
+        ryo_language::TargetsService,
+        kit.clone(),
+    );
+    let at = bases.based(
+        SourcePath::from("docs/a.html"),
+        Some(WrittenTarget(NameText::from("manual/index.html"))),
+    );
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+
+    let mut scratch = UrlBuffer::default();
+    let link = bases.resolved(
+        &at,
+        WrittenTarget(NameText::from("guide.html")),
+        Whose::Other,
+        &mut scratch,
+    );
+    assert_eq!(<&str>::from(link), "docs/manual/guide.html");
+    assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
+    assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
+}

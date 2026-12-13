@@ -1,6 +1,6 @@
 //! The `file_view` service: implementation of `FileView` over a finished HTML `FileTree`.
 
-use super::interface::{FileView, OpenFile};
+use super::interface::FileView;
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::service::{kind_of, property_id};
@@ -27,6 +27,8 @@ impl<C: Cells, I: ryo_language::Instruments> FileViewService<C, I> {
 }
 
 impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> {
+    type Instruments = I;
+
     fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind {
         kind_of(tree.kind_of(at))
     }
@@ -93,9 +95,7 @@ impl<C: Cells, I: ryo_language::Instruments> FileView for FileViewService<C, I> 
         let id = words.intern(TextBytes::from(<&str>::from(text).as_bytes()));
         Symbol::from(u32::from(id))
     }
-}
 
-impl<C: Cells, I: ryo_language::Instruments> OpenFile<I> for FileViewService<C, I> {
     fn open<'f>(
         &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,

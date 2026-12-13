@@ -6,6 +6,9 @@ use ryo_language::{ByteSpan, Dictionary, FileId, FileTree, NameText, NodeId, Pos
 
 /// Operations reading a walked HTML `FileTree` and converting cells for relation fills.
 pub(crate) trait FileView {
+    /// The kit used by this file worker.
+    type Instruments: ryo_language::Instruments;
+
     /// The kind of the element `at`.
     fn kind(&self, tree: &FileTree<impl ryo_language::Instruments>, at: Position) -> Kind;
 
@@ -54,15 +57,12 @@ pub(crate) trait FileView {
         words: &mut Dictionary<impl ryo_language::Instruments>,
         text: NameText<'_>,
     ) -> Symbol;
-}
 
-/// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile<I: ryo_language::Instruments> {
     /// Commit the syntax tree and bind the file's reusable side tables.
     fn open<'f>(
         &self,
-        writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
+        writer: &'f mut ryo_language::FileTreeWriter<'_, Self::Instruments>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut HtmlScratch,
-    ) -> HtmlFile<'f, I>;
+    ) -> HtmlFile<'f, Self::Instruments>;
 }
