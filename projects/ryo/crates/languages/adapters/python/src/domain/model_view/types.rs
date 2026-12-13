@@ -180,28 +180,26 @@ pub(crate) struct FillBuffers {
     pub(crate) format_parses: Vec<Option<crate::domain::format_syntax::types::FormatParseResult>>,
 }
 
-/// File-wide semantic stages bound at the composition root.
+/// Materializes the file's requested stages once with the provider's bound passes.
 #[derive(Clone, Debug)]
-pub(crate) struct SemanticPasses<I> {
-    /// Whole-file lexical pass.
-    pub(crate) lexical: crate::domain::model_lexical::types::LexicalBuilder<I>,
-    /// Whole-file declarations pass.
-    pub(crate) declarations: crate::domain::model_declarations::types::DeclarationsBuilder<I>,
-    /// Whole-file definitions pass.
-    pub(crate) definitions: crate::domain::model_definitions::types::DefinitionsBuilder<I>,
-    /// Whole-file resolution pass.
-    pub(crate) resolution: crate::domain::model_resolution::types::ResolutionBuilder<I>,
-    /// Whole-file flow pass.
-    pub(crate) flow: crate::domain::model_flow::types::FlowBuilder<I>,
-    /// Whole-file schedule pass.
-    pub(crate) schedule: crate::domain::model_schedule::service::ModelScheduleService<I>,
-}
+pub(crate) struct ModelBuilder<I, L, C, D, R, S, F, N, A> {
+    /// Lexical operations.
+    pub(crate) lexical: L,
+    /// Declarations operations.
+    pub(crate) declarations: C,
+    /// Definitions operations.
+    pub(crate) definitions: D,
+    /// Resolution operations.
+    pub(crate) resolution: R,
+    /// Schedule operations.
+    pub(crate) schedule: S,
+    /// Flow operations.
+    pub(crate) flow: F,
+    /// Names operations.
+    pub(crate) names: N,
+    /// Routing operations.
+    pub(crate) routing: A,
 
-/// Builds requested stages once per file.
-#[derive(Clone, Debug)]
-pub(crate) struct ModelBuilder<I> {
-    /// Linked file passes.
-    pub(crate) passes: SemanticPasses<I>,
-    /// Kit selected by the provider.
+    /// Provider kit.
     pub(crate) instruments: I,
 }

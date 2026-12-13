@@ -11,8 +11,7 @@ use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::model_lexical::interface::ModelLexical as _;
 use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_view::interface::BuildModel as _;
-use crate::domain::model_view::types::ModelBuilder;
+use crate::domain::model_view::interface::BuildModel;
 use crate::domain::semantic_syntax::interface::SemanticSyntax as _;
 use crate::domain::semantic_syntax::service::SemanticSyntaxService;
 
@@ -185,17 +184,17 @@ fn callee(tree: TypedTree<'_, '_>, arguments: Position) -> Option<Position> {
 
 /// The `string_annotations` concept's implementation.
 #[derive(Debug)]
-pub(crate) struct StringAnnotationsService<I> {
+pub(crate) struct StringAnnotationsService<I, M> {
     /// Bound resolver used only for potential typing forms.
-    builder: ModelBuilder<I>,
+    builder: M,
     /// Measuring kit supplied by the composition root.
     instruments: I,
 }
 
-impl<I: ryo_language::Instruments> StringAnnotationsService<I> {
+impl<I: ryo_language::Instruments, M: BuildModel> StringAnnotationsService<I, M> {
     /// Bind the provider's kit to whole-batch string classification.
     #[must_use = "returns the bound annotation reader"]
-    pub(crate) const fn new(builder: ModelBuilder<I>, instruments: I) -> Self {
+    pub(crate) const fn new(builder: M, instruments: I) -> Self {
         Self {
             builder,
             instruments,
@@ -229,7 +228,9 @@ impl<I: ryo_language::Instruments> StringAnnotationsService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> StringAnnotations for StringAnnotationsService<I> {
+impl<I: ryo_language::Instruments, M: BuildModel> StringAnnotations
+    for StringAnnotationsService<I, M>
+{
     fn form_imports(
         &self,
         tree: TypedTree<'_, '_>,

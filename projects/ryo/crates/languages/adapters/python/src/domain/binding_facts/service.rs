@@ -26,7 +26,7 @@ use crate::domain::model_lexical::types::{NamespaceKey, NodeClass};
 
 use crate::domain::model_names::types::FactWords;
 use crate::domain::model_reaching::types::FlowReadState;
-use crate::domain::model_view::interface::SemanticsAccess;
+use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::{ModelPart, ModelRead};
 use crate::domain::qualification::constants::NOT_APPLICABLE;
 use ryo_language::{
@@ -254,7 +254,7 @@ impl BindingFacts for BindingFactsService {
         file: &'v mut V,
         part: ModelPart,
         rows: &mut impl Rows<Row>,
-    ) -> Option<ModelRead<'v, V::Instruments>>
+    ) -> Option<ModelRead<'v, <V::Builder as BuildModel>::Instruments>>
     where
         V: SemanticsAccess,
     {

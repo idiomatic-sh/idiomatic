@@ -1,23 +1,19 @@
-//! The `flow` service of the model: free functions named by verb, with no IO and no ports. The schedule is interpreted once:
+//! The `flow` service of the model: bound to the provider's semantic operations. The schedule is interpreted once:
 //! each step that is about a name becomes an event, a read with the definitions that can reach it, or a binding with what it
 //! shadows. It states what the language does; it selects nothing.
 
 use super::interface::ModelFlow;
 use super::types::{
-    FlowContext, FlowEvent, FlowEventKind, FlowEvents, FlowModel, FlowRead, FlowShadow, FlowState,
-    FlowUse, KeyPlace, ShadowForm, UseForm,
+    FlowContext, FlowEvent, FlowEventKind, FlowModel, FlowRead, FlowShadow, FlowState, FlowUse,
+    KeyPlace, ShadowForm, UseForm,
 };
-use crate::domain::model_declarations::interface::ModelDeclarations as _;
-use crate::domain::model_declarations::service::ModelDeclarationsService;
-use crate::domain::model_definitions::interface::ModelDefinitions as _;
-use crate::domain::model_definitions::service::ModelDefinitionsService;
-use crate::domain::model_frames::interface::{FrameEvents, InterpretFrames as _, ModelFrames as _};
-use crate::domain::model_frames::service::ModelFramesService;
-use crate::domain::model_frames::types::FrameState;
-use crate::domain::model_lexical::interface::ModelLexical as _;
-use crate::domain::model_lexical::service::ModelLexicalService;
-use crate::domain::model_reaching::interface::{ListMutations as _, ModelReaching as _};
-use crate::domain::model_reaching::service::ModelReachingService;
+use crate::domain::model_declarations::interface::ModelDeclarations;
+use crate::domain::model_definitions::interface::ModelDefinitions;
+use crate::domain::model_frames::interface::{FrameTraversal as _, ModelFrames};
+use crate::domain::model_frames::types::FrameAction;
+use crate::domain::model_lexical::interface::ModelLexical;
+use crate::domain::model_names::types::NameCode;
+use crate::domain::model_reaching::interface::ModelReaching;
 
 use crate::domain::model_frames::types::{FrameCode, NameAbsence};
 use crate::domain::model_lexical::constants::MODULE;
@@ -30,312 +26,360 @@ use crate::domain::model_names::constants::{NO_NAME, UNKNOWN_NAME};
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
 use ryo_language::{Count, Integer, Position};
 
-/// What the read at `at` is for: a type when it is inside an annotation of its phase.
-fn read_context(
-    source: FlowSource<'_, '_, '_>,
-    at: Position,
-    phase: Position,
-    fallback: FlowContext,
-) -> FlowContext {
-    if fallback != FlowContext::Value {
-        return fallback;
-    }
-    let mut above = at;
-    loop {
-        if ModelLexicalService.entry(&source.lexical.annotation, above) != AnnotationMark::Plain {
-            return FlowContext::Type;
-        }
-        if above == phase || above == MODULE {
-            return fallback;
-        }
-        above = ModelLexicalService.parent_of(source.tree, above);
-    }
+/// Bound flow pass for a whole file.
+#[derive(Clone, Debug)]
+pub(crate) struct ModelFlowService<I, L, D, C, F, R> {
+    /// Lexical operations.
+    lexical: L,
+    /// Definition lookup.
+    definitions: D,
+    /// Scope redirects.
+    declarations: C,
+    /// Control frames shared with reaching definitions.
+    frames: F,
+    /// Candidates that can reach a read.
+    reaching: R,
+    /// Kit selected by the provider.
+    instruments: I,
 }
-
-/// A read can use each initialized binding that reaches its lexical slot along a modeled execution path.
-fn read(
-    model: &mut FlowModel,
-    source: FlowSource<'_, '_, '_>,
-    frame: FrameCode,
-    step: BindingStep,
-    fallback: FlowContext,
-) {
-    let name = ModelLexicalService.name_of(source.lexical, step.occurrence);
-    if name == NO_NAME {
-        return;
-    }
-    let context = read_context(source, step.occurrence, step.phase, fallback);
-    let reached = ModelReachingService.reach(
-        &mut model.reach,
-        &model.control.frames,
-        source,
-        frame,
-        step,
-        name,
-    );
-    let state = ModelReachingService.refine(
-        &mut model.reach,
-        source,
-        step.occurrence,
-        step.phase,
-        name,
-        reached,
-    );
-    let form = if state == FlowReadState::Unique {
-        UseForm::Unique
-    } else {
-        UseForm::Alternative
-    };
-    model.reads.push(FlowRead {
-        at: step.occurrence,
-        name,
-        scope: ModelLexicalService.scope_at(source.lexical, step.occurrence),
-        phase: step.phase,
-        context,
-        state,
-    });
-    for candidate in &model.reach.candidates {
-        model.uses.push(FlowUse {
-            at: step.occurrence,
-            binding: candidate.binding,
-            scope: candidate.scope,
-            phase: step.phase,
-            context,
-            form,
-        });
-    }
-}
-
-/// Assigning a name replaces each reaching value in its namespace and can shadow a name in an outer scope.
-fn bind(
-    model: &mut FlowModel,
-    source: FlowSource<'_, '_, '_>,
-    frame: FrameCode,
-    step: BindingStep,
-) {
-    let Some(definition) = ModelDefinitionsService
-        .definition_of(source.definitions, step.occurrence)
-        .copied()
-    else {
-        return;
-    };
-    let key = NamespaceKey {
-        scope: definition.owner,
-        name: definition.name,
-    };
-    let prior = ModelFramesService.lookup(&model.control.frames, frame, key);
-    if let Some(found) = prior {
-        for place in usize::from(found.start)..usize::from(found.end) {
-            if let Some(previous) = model.control.frames.arena.get(place).copied()
-                && previous != step.occurrence
-            {
-                model.shadows.push(FlowShadow {
-                    binding: step.occurrence,
-                    previous,
-                    scope: definition.owner,
-                    previous_scope: definition.owner,
-                    phase: step.phase,
-                    form: ShadowForm::Replacement,
-                });
-            }
-        }
-    }
-    let _: FlowReadState = ModelReachingService.reach(
-        &mut model.reach,
-        &model.control.frames,
-        source,
-        frame,
-        step,
-        definition.name,
-    );
-    for candidate in &model.reach.candidates {
-        if candidate.scope != definition.owner {
-            model.shadows.push(FlowShadow {
-                binding: step.occurrence,
-                previous: candidate.binding,
-                scope: definition.owner,
-                previous_scope: candidate.scope,
-                phase: step.phase,
-                form: ShadowForm::Lexical,
-            });
-        }
-    }
-    if step.action == BindingAction::Bind {
-        ModelFramesService.assign(
-            &mut model.control.frames,
-            frame,
-            key,
-            step.occurrence,
-            NameAbsence::Present,
-        );
-    } else if step.action == BindingAction::Annotation && prior.is_none() {
-        // A stub's declaration declares the name; a module's gives it no value.
-        let absence = match source.tree.declarations {
-            AnnotatedDeclarations::Declared => NameAbsence::Present,
-            AnnotatedDeclarations::Unbound => NameAbsence::Absent,
-        };
-        ModelFramesService.assign(
-            &mut model.control.frames,
-            frame,
-            key,
-            step.occurrence,
-            absence,
-        );
-    } else {
-        // An annotation of a name the namespace already holds changes nothing.
-    }
-}
-
-/// Records the events of a `global` or `nonlocal` statement: one per name it declares.
-fn declare(
-    model: &mut FlowModel,
-    source: FlowSource<'_, '_, '_>,
-    step: BindingStep,
-    ordinal: Integer,
-    kind: FlowEventKind,
-) {
-    let tree = source.tree;
-    let end = ModelLexicalService.subtree_end_of(tree, step.occurrence);
-    let mut child = Position::from(u32::from(step.occurrence).saturating_add(1));
-    while child < end {
-        if ModelLexicalService.entry(&source.lexical.class, child) == NodeClass::Identifier {
-            let name = ModelLexicalService.name_of(source.lexical, child);
-            model.events.push(FlowEvent {
-                at: child,
-                name,
-                scope: ModelDeclarationsService.binding_scope(source.lexical, tree, child, name),
-                phase: step.phase,
-                ordinal,
-                kind,
-                lexical: ModelDeclarationsService.lexical_scope(source.lexical, tree, child),
-            });
-        }
-        child = ModelLexicalService.subtree_end_of(tree, child);
-    }
-}
-
-/// Interprets one step that is about a name: records its event, then what it reads or changes.
-fn observe(
-    model: &mut FlowModel,
-    source: FlowSource<'_, '_, '_>,
-    frame: FrameCode,
-    step: BindingStep,
-    ordinal: Integer,
-    reading: FlowContext,
-) {
-    let tree = source.tree;
-    let definition = ModelDefinitionsService
-        .definition_of(source.definitions, step.occurrence)
-        .copied();
-    let kind = match step.action {
-        BindingAction::Read => FlowEventKind::Read,
-        BindingAction::Bind if definition.is_some_and(|found| found.name == UNKNOWN_NAME) => {
-            FlowEventKind::Wildcard
-        }
-        BindingAction::Bind => FlowEventKind::Bind,
-        BindingAction::Annotation => FlowEventKind::Annotation,
-        BindingAction::Delete => FlowEventKind::Delete,
-        BindingAction::Cleanup => FlowEventKind::Cleanup,
-        BindingAction::Global => {
-            return declare(model, source, step, ordinal, FlowEventKind::Global);
-        }
-        BindingAction::Nonlocal => {
-            return declare(model, source, step, ordinal, FlowEventKind::Nonlocal);
-        }
-        BindingAction::BeginPhase
-        | BindingAction::EndPhase
-        | BindingAction::BeginAlternatives
-        | BindingAction::NextAlternative
-        | BindingAction::EndAlternatives => return,
-    };
-    let name = definition.map_or_else(
-        || ModelLexicalService.name_of(source.lexical, step.occurrence),
-        |found| found.name,
-    );
-    if name == NO_NAME {
-        return;
-    }
-    let scope = if kind == FlowEventKind::Read {
-        ModelLexicalService.scope_at(source.lexical, step.occurrence)
-    } else {
-        definition.map_or_else(
-            || ModelDeclarationsService.binding_scope(source.lexical, tree, step.occurrence, name),
-            |found| found.owner,
-        )
-    };
-    let written_in_scope = kind == FlowEventKind::Read
-        || matches!(
-            ModelLexicalService.entry(&source.lexical.class, step.occurrence),
-            NodeClass::Parameter
-                | NodeClass::TypeVar
-                | NodeClass::TypeVarTuple
-                | NodeClass::ParamSpec
-        );
-    let lexical = if written_in_scope {
-        scope
-    } else {
-        ModelDeclarationsService.lexical_scope(source.lexical, tree, step.occurrence)
-    };
-    model.events.push(FlowEvent {
-        at: step.occurrence,
-        name,
-        scope,
-        phase: step.phase,
-        ordinal,
-        kind,
-        lexical,
-    });
-    let key = NamespaceKey { scope, name };
-    match kind {
-        FlowEventKind::Wildcard => {
-            ModelFramesService.wildcard(&mut model.control.frames, frame, scope);
-        }
-        FlowEventKind::Read => read(model, source, frame, step, reading),
-        FlowEventKind::Bind | FlowEventKind::Annotation => bind(model, source, frame, step),
-        FlowEventKind::Delete => {
-            read(model, source, frame, step, FlowContext::Deletion);
-            ModelFramesService.delete(&mut model.control.frames, frame, key);
-        }
-        FlowEventKind::Cleanup => ModelFramesService.delete(&mut model.control.frames, frame, key),
-        FlowEventKind::Global | FlowEventKind::Nonlocal => {}
-    }
-}
-
-/// Forgets the file, keeping the buffers.
-fn clear(model: &mut FlowModel) {
-    model.events.clear();
-    model.reads.clear();
-    model.uses.clear();
-    model.shadows.clear();
-    model.state = FlowState::Complete;
-    ModelFramesService.clear(&mut model.control.frames);
-    ModelReachingService.clear(&mut model.reach);
-    model.control.phase_frames.clear();
-    model.control.branches.clear();
-    model.control.arms.clear();
-}
-
-/// The `model_flow` concept's implementation.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ModelFlowService;
-
-impl ModelFlow for ModelFlowService {
-    type Builder<I: ryo_language::Instruments> = super::types::FlowBuilder<I>;
-
-    fn builder<I>(
-        &self,
+impl<
+    I: ryo_language::Instruments,
+    L: ModelLexical,
+    D: ModelDefinitions,
+    C: ModelDeclarations,
+    F: ModelFrames,
+    R: ModelReaching,
+> ModelFlowService<I, L, D, C, F, R>
+{
+    /// Bind the provider's semantic operations and measuring kit.
+    #[must_use = "returns the bound flow pass"]
+    pub(crate) const fn new(
+        lexical: L,
+        definitions: D,
+        declarations: C,
+        frames: F,
+        reaching: R,
         instruments: I,
-        mutations: crate::domain::model_reaching::types::MutationBuilder<I>,
-    ) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::FlowBuilder {
-            mutations,
+    ) -> Self {
+        Self {
+            lexical,
+            definitions,
+            declarations,
+            frames,
+            reaching,
             instruments,
         }
     }
 
+    /// What the read at `at` is for: a type when it is inside an annotation of its phase.
+    fn read_context(
+        &self,
+        source: FlowSource<'_, '_, '_>,
+        at: Position,
+        phase: Position,
+        fallback: FlowContext,
+    ) -> FlowContext {
+        if fallback != FlowContext::Value {
+            return fallback;
+        }
+        let mut above = at;
+        loop {
+            if self.lexical.entry(&source.lexical.annotation, above) != AnnotationMark::Plain {
+                return FlowContext::Type;
+            }
+            if above == phase || above == MODULE {
+                return fallback;
+            }
+            above = self.lexical.parent_of(source.tree, above);
+        }
+    }
+
+    /// A read can use each initialized binding that reaches its lexical slot along a modeled execution path.
+    fn read(
+        &self,
+        model: &mut FlowModel,
+        source: FlowSource<'_, '_, '_>,
+        frame: FrameCode,
+        step: BindingStep,
+        fallback: FlowContext,
+    ) {
+        let name = self.lexical.name_of(source.lexical, step.occurrence);
+        if name == NO_NAME {
+            return;
+        }
+        let context = self.read_context(source, step.occurrence, step.phase, fallback);
+        let reached = self.reaching.reach(
+            &mut model.reach,
+            &model.control.frames,
+            source,
+            frame,
+            step,
+            name,
+        );
+        let state = self.reaching.refine(
+            &mut model.reach,
+            source,
+            step.occurrence,
+            step.phase,
+            name,
+            reached,
+        );
+        let form = if state == FlowReadState::Unique {
+            UseForm::Unique
+        } else {
+            UseForm::Alternative
+        };
+        model.reads.push(FlowRead {
+            at: step.occurrence,
+            name,
+            scope: self.lexical.scope_at(source.lexical, step.occurrence),
+            phase: step.phase,
+            context,
+            state,
+        });
+        for candidate in &model.reach.candidates {
+            model.uses.push(FlowUse {
+                at: step.occurrence,
+                binding: candidate.binding,
+                scope: candidate.scope,
+                phase: step.phase,
+                context,
+                form,
+            });
+        }
+    }
+
+    /// Assigning a name replaces each reaching value in its namespace and can shadow a name in an outer scope.
+    fn bind(
+        &self,
+        model: &mut FlowModel,
+        source: FlowSource<'_, '_, '_>,
+        frame: FrameCode,
+        step: BindingStep,
+    ) {
+        let Some(definition) = self
+            .definitions
+            .definition_of(source.definitions, step.occurrence)
+            .copied()
+        else {
+            return;
+        };
+        let key = NamespaceKey {
+            scope: definition.owner,
+            name: definition.name,
+        };
+        let prior = self.frames.lookup(&model.control.frames, frame, key);
+        if let Some(found) = prior {
+            for place in usize::from(found.start)..usize::from(found.end) {
+                if let Some(previous) = model.control.frames.arena.get(place).copied()
+                    && previous != step.occurrence
+                {
+                    model.shadows.push(FlowShadow {
+                        binding: step.occurrence,
+                        previous,
+                        scope: definition.owner,
+                        previous_scope: definition.owner,
+                        phase: step.phase,
+                        form: ShadowForm::Replacement,
+                    });
+                }
+            }
+        }
+        let _: FlowReadState = self.reaching.reach(
+            &mut model.reach,
+            &model.control.frames,
+            source,
+            frame,
+            step,
+            definition.name,
+        );
+        for candidate in &model.reach.candidates {
+            if candidate.scope != definition.owner {
+                model.shadows.push(FlowShadow {
+                    binding: step.occurrence,
+                    previous: candidate.binding,
+                    scope: definition.owner,
+                    previous_scope: candidate.scope,
+                    phase: step.phase,
+                    form: ShadowForm::Lexical,
+                });
+            }
+        }
+        if step.action == BindingAction::Bind {
+            self.frames.assign(
+                &mut model.control.frames,
+                frame,
+                key,
+                step.occurrence,
+                NameAbsence::Present,
+            );
+        } else if step.action == BindingAction::Annotation && prior.is_none() {
+            // A stub's declaration declares the name; a module's gives it no value.
+            let absence = match source.tree.declarations {
+                AnnotatedDeclarations::Declared => NameAbsence::Present,
+                AnnotatedDeclarations::Unbound => NameAbsence::Absent,
+            };
+            self.frames.assign(
+                &mut model.control.frames,
+                frame,
+                key,
+                step.occurrence,
+                absence,
+            );
+        } else {
+            // An annotation of a name the namespace already holds changes nothing.
+        }
+    }
+
+    /// Records the events of a `global` or `nonlocal` statement: one per name it declares.
+    fn declare(
+        &self,
+        model: &mut FlowModel,
+        source: FlowSource<'_, '_, '_>,
+        step: BindingStep,
+        ordinal: Integer,
+        kind: FlowEventKind,
+    ) {
+        let tree = source.tree;
+        let end = self.lexical.subtree_end_of(tree, step.occurrence);
+        let mut child = Position::from(u32::from(step.occurrence).saturating_add(1));
+        while child < end {
+            if self.lexical.entry(&source.lexical.class, child) == NodeClass::Identifier {
+                let name = self.lexical.name_of(source.lexical, child);
+                model.events.push(FlowEvent {
+                    at: child,
+                    name,
+                    scope: self
+                        .declarations
+                        .binding_scope(source.lexical, tree, child, name),
+                    phase: step.phase,
+                    ordinal,
+                    kind,
+                    lexical: self.declarations.lexical_scope(source.lexical, tree, child),
+                });
+            }
+            child = self.lexical.subtree_end_of(tree, child);
+        }
+    }
+
+    /// Interprets one step that is about a name: records its event, then what it reads or changes.
+    fn observe(
+        &self,
+        model: &mut FlowModel,
+        source: FlowSource<'_, '_, '_>,
+        frame: FrameCode,
+        step: BindingStep,
+        ordinal: Integer,
+        reading: FlowContext,
+    ) {
+        let tree = source.tree;
+        let definition = self
+            .definitions
+            .definition_of(source.definitions, step.occurrence)
+            .copied();
+        let kind = match step.action {
+            BindingAction::Read => FlowEventKind::Read,
+            BindingAction::Bind if definition.is_some_and(|found| found.name == UNKNOWN_NAME) => {
+                FlowEventKind::Wildcard
+            }
+            BindingAction::Bind => FlowEventKind::Bind,
+            BindingAction::Annotation => FlowEventKind::Annotation,
+            BindingAction::Delete => FlowEventKind::Delete,
+            BindingAction::Cleanup => FlowEventKind::Cleanup,
+            BindingAction::Global => {
+                return self.declare(model, source, step, ordinal, FlowEventKind::Global);
+            }
+            BindingAction::Nonlocal => {
+                return self.declare(model, source, step, ordinal, FlowEventKind::Nonlocal);
+            }
+            BindingAction::BeginPhase
+            | BindingAction::EndPhase
+            | BindingAction::BeginAlternatives
+            | BindingAction::NextAlternative
+            | BindingAction::EndAlternatives => return,
+        };
+        let name = definition.map_or_else(
+            || self.lexical.name_of(source.lexical, step.occurrence),
+            |found| found.name,
+        );
+        if name == NO_NAME {
+            return;
+        }
+        let scope = if kind == FlowEventKind::Read {
+            self.lexical.scope_at(source.lexical, step.occurrence)
+        } else {
+            definition.map_or_else(
+                || {
+                    self.declarations
+                        .binding_scope(source.lexical, tree, step.occurrence, name)
+                },
+                |found| found.owner,
+            )
+        };
+        let written_in_scope = kind == FlowEventKind::Read
+            || matches!(
+                self.lexical.entry(&source.lexical.class, step.occurrence),
+                NodeClass::Parameter
+                    | NodeClass::TypeVar
+                    | NodeClass::TypeVarTuple
+                    | NodeClass::ParamSpec
+            );
+        let lexical = if written_in_scope {
+            scope
+        } else {
+            self.declarations
+                .lexical_scope(source.lexical, tree, step.occurrence)
+        };
+        model.events.push(FlowEvent {
+            at: step.occurrence,
+            name,
+            scope,
+            phase: step.phase,
+            ordinal,
+            kind,
+            lexical,
+        });
+        let key = NamespaceKey { scope, name };
+        match kind {
+            FlowEventKind::Wildcard => {
+                self.frames
+                    .wildcard(&mut model.control.frames, frame, scope);
+            }
+            FlowEventKind::Read => self.read(model, source, frame, step, reading),
+            FlowEventKind::Bind | FlowEventKind::Annotation => {
+                self.bind(model, source, frame, step);
+            }
+            FlowEventKind::Delete => {
+                self.read(model, source, frame, step, FlowContext::Deletion);
+                self.frames.delete(&mut model.control.frames, frame, key);
+            }
+            FlowEventKind::Cleanup => self.frames.delete(&mut model.control.frames, frame, key),
+            FlowEventKind::Global | FlowEventKind::Nonlocal => {}
+        }
+    }
+    /// Forgets the file, keeping the buffers.
+    fn clear(&self, model: &mut FlowModel) {
+        model.events.clear();
+        model.reads.clear();
+        model.uses.clear();
+        model.shadows.clear();
+        model.state = FlowState::Complete;
+        self.frames.clear(&mut model.control.frames);
+        self.reaching.clear(&mut model.reach);
+        model.control.phase_frames.clear();
+        model.control.branches.clear();
+        model.control.arms.clear();
+    }
+}
+impl<
+    I: ryo_language::Instruments,
+    L: ModelLexical,
+    D: ModelDefinitions,
+    C: ModelDeclarations,
+    F: ModelFrames,
+    R: ModelReaching,
+> ModelFlow for ModelFlowService<I, L, D, C, F, R>
+{
     fn list_reads(&self, model: &mut FlowModel) {
         model.reads_by_name.clear();
         model
@@ -374,60 +418,78 @@ impl ModelFlow for ModelFlowService {
             }));
         model.reads_by_node.sort_unstable();
     }
-
-    fn listed<'a, K>(&self, list: &'a [KeyPlace<K>], key: K) -> impl Iterator<Item = Count> + 'a
-    where
-        K: Copy + Ord,
-    {
-        let from = list.partition_point(|each| each.key < key);
-        list.get(from..)
-            .unwrap_or_default()
-            .iter()
-            .take_while(move |each| each.key == key)
-            .map(|each| each.at)
-    }
 }
 
-impl<I: ryo_language::Instruments> super::interface::BuildFlow for super::types::FlowBuilder<I> {
+impl<
+    I: ryo_language::Instruments,
+    L: ModelLexical,
+    D: ModelDefinitions,
+    C: ModelDeclarations,
+    F: ModelFrames,
+    R: ModelReaching,
+> super::interface::BuildFlow for ModelFlowService<I, L, D, C, F, R>
+{
     fn build(&self, model: &mut FlowModel, source: FlowSource<'_, '_, '_>) {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
+                // Preserve the published replay identity of the previously separate pass.
                 stringify!(FlowBuilder.build)
             )));
-        clear(model);
-        self.mutations.list_mutations(&mut model.reach, source);
+        self.clear(model);
+        self.reaching.list_mutations(&mut model.reach, source);
         model.state = FlowState::Incomplete;
-        let events = FlowEvents {
-            model,
-            source,
-            reading: FlowContext::Value,
-        };
-        if ModelFramesService
-            .interpreter(&self.instruments, events)
-            .interpret(source.schedule)
-            .is_some()
         {
-            model.state = FlowState::Complete;
+            let mut traversal = self.frames.interpret(source.schedule);
+            while let Some(action) = traversal.advance(&mut model.control) {
+                match action {
+                    FrameAction::Complete => {
+                        model.state = FlowState::Complete;
+                        break;
+                    }
+                    FrameAction::Name {
+                        frame,
+                        step,
+                        ordinal,
+                        phase,
+                    } => {
+                        let reading = if phase == Some(BindingPhaseKind::Type) {
+                            FlowContext::Type
+                        } else {
+                            FlowContext::Value
+                        };
+                        self.observe(model, source, frame, step, ordinal, reading);
+                    }
+                }
+            }
         }
         self.instruments.leave(mark, &[]);
     }
 }
 
-impl FrameEvents for FlowEvents<'_, '_, '_, '_> {
-    fn control(&mut self) -> &mut FrameState {
-        &mut self.model.control
+/// Places of a particular key in one of the sorted flow indexes.
+fn listed<K>(list: &[KeyPlace<K>], key: K) -> impl Iterator<Item = Count>
+where
+    K: Copy + Ord,
+{
+    let from = list.partition_point(|each| each.key < key);
+    list.get(from..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(move |each| each.key == key)
+        .map(|each| each.at)
+}
+
+impl super::interface::FlowIndex for FlowModel {
+    fn reads_of(&self, name: NameCode) -> impl Iterator<Item = Count> {
+        listed(&self.reads_by_name, name)
     }
-    fn begin_phase(&mut self, kind: BindingPhaseKind) {
-        self.reading = if kind == BindingPhaseKind::Type {
-            FlowContext::Type
-        } else {
-            FlowContext::Value
-        };
+    fn shadows_of(&self, binding: Position) -> impl Iterator<Item = Count> {
+        listed(&self.shadows_by_binding, binding)
     }
-    fn observe(&mut self, frame: FrameCode, step: BindingStep, ordinal: Integer) {
-        observe(self.model, self.source, frame, step, ordinal, self.reading);
+    fn references_of(&self, reference: Position) -> impl Iterator<Item = Count> {
+        listed(&self.reads_by_node, reference)
     }
 }

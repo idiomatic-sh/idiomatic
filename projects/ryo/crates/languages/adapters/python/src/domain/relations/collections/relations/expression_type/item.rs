@@ -16,7 +16,11 @@ pub(crate) struct ExpressionTypeItem<I>(core::marker::PhantomData<I>);
 
 /// Says the relation is read only in part when the parser did not read the whole file: a type may be missing.
 fn told_incomplete(
-    file: &PythonFile<'_, impl ryo_language::Instruments>,
+    file: &PythonFile<
+        '_,
+        impl ryo_language::Instruments,
+        impl crate::domain::model_view::interface::BuildModel,
+    >,
     rows: &mut impl ryo_language::Rows<ryo_language::ExpressionTypeRow>,
 ) {
     if file.syntax.completeness.syntax == ryo_language::SyntaxCompleteness::Incomplete {
@@ -29,7 +33,13 @@ fn told_incomplete(
 
 /// Finds the basic type of the file's nodes, when no fill of the file has yet: an operation's type is read from its operands',
 /// so the types are found whole, once, by the first fill that asks, whole or by key.
-fn typed(file: &mut PythonFile<'_, impl ryo_language::Instruments>) {
+fn typed(
+    file: &mut PythonFile<
+        '_,
+        impl ryo_language::Instruments,
+        impl crate::domain::model_view::interface::BuildModel,
+    >,
+) {
     if file.analysed.types == PartState::Pending {
         file.types
             .resolutions(&file.syntax, &mut file.buffers.types);

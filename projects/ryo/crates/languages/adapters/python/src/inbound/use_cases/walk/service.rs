@@ -7,7 +7,7 @@ use crate::domain::indent_region::interface::IndentRegion as _;
 use crate::domain::labels::interface::{Labels as _, OrderedFieldNames as _};
 use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::interface::{BuildModel as _, SemanticsAccess};
+use crate::domain::model_view::interface::{BuildModel, SemanticsAccess};
 use crate::domain::model_view::types::{ModelPart, ModelRead, PythonWalk};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
@@ -34,6 +34,7 @@ use crate::outbound::format_syntax::interface::FormatSyntaxPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::outbound::syntax::interface::SyntaxPort;
+use crate::types::{PythonSemantics, SemanticProvider};
 use ryo_language::{
     AbsenceCause, Connection as _, ConnectionService, Coverage, Demand, Dictionary,
     FileCompleteness, Fill, FillCompleteness, FillExtent, Fillers, Instruments, KindBits, Relation,
@@ -41,11 +42,11 @@ use ryo_language::{
     WalkVocabulary,
 };
 
-impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
-    type Instruments = I;
-    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, Self::Instruments> {
+impl<I: Instruments, M: BuildModel<Instruments = I>> SemanticsAccess for PythonFile<'_, I, M> {
+    type Builder = M;
+    fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, I> {
         let tree = self.syntax.tree;
-        self.builder.built(self.model, &mut self.built, part, tree);
+        Self::Builder::built(self.builder, self.model, &mut self.built, part, tree);
         ModelRead {
             model: self.model,
             table: self.syntax.table,
@@ -57,18 +58,18 @@ impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
 }
 
 /// Passes a `PythonFile` directly into `run` (for `PythonWalk<I>`).
-fn with_direct<I, R>(
-    file: &mut PythonFile<'_, I>,
-    run: impl FnOnce(&mut PythonFile<'_, I>) -> R,
+fn with_direct<I, M, R>(
+    file: &mut PythonFile<'_, I, M>,
+    run: impl FnOnce(&mut PythonFile<'_, I, M>) -> R,
 ) -> R {
     run(file)
 }
 
 /// Materializes the lazy `TypedIndex` (once per file) and borrows a `PythonFile` view for `run`,
 /// preserving `built` and `analysed` state transitions across filler calls.
-fn with_python_file<N, B, F, L, I, R>(
-    walk_file: &mut PythonWalkFile<'_, N, B, F, L, I>,
-    run: impl FnOnce(&mut PythonFile<'_, I>) -> R,
+fn with_python_file<N, B, F, L, I, M, R>(
+    walk_file: &mut PythonWalkFile<'_, N, B, F, L, I, M>,
+    run: impl FnOnce(&mut PythonFile<'_, I, M>) -> R,
 ) -> R {
     let index = walk_file
         .typed
@@ -460,7 +461,7 @@ impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut PythonFile<'_, I>,
+        file: &mut PythonFile<'_, I, <PythonSemantics as SemanticProvider<I>>::Builder>,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
@@ -468,10 +469,12 @@ impl<I: Instruments> ryo_language::SyntaxRenderer<PythonWalk<I>> for PythonWalk<
     }
 }
 
+// The shared fills! expansion fixes the portless walk to PythonWalk<I>.
+// Registered walks carry M explicitly and must lend exactly the same file type.
 impl<I: Instruments> Fillers for PythonWalk<I> {
     type Instruments = I;
     type File<'f>
-        = PythonFile<'f, I>
+        = PythonFile<'f, I, <PythonSemantics as SemanticProvider<I>>::Builder>
     where
         Self: 'f;
 
@@ -545,8 +548,8 @@ impl<I: Instruments> Fillers for PythonWalk<I> {
     }
 }
 
-impl<S, N, I, B, F, L> ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L>>>
-    for PythonWalk<WalkPorts<S, N, I, B, F, L>>
+impl<S, N, I, B, F, L, M> ryo_language::SyntaxRenderer<PythonWalk<WalkPorts<S, N, I, B, F, L, M>>>
+    for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
 where
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
@@ -554,11 +557,14 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
+    M: BuildModel<Instruments = I> + Send + Sync + 'static,
+    // Rendering consumes the associated file of this Fillers implementation.
+    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     const SUPPORT: ryo_language::RenderSupport = ryo_language::RenderSupport::Supported;
 
     fn render(
-        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, B, F, L, I>,
+        file: &mut PythonWalkFile<'_, WalkNotes<N, I>, B, F, L, I, M>,
         request: RenderRequest<'_>,
         words: &mut Dictionary<I>,
     ) -> Result<RenderOutcome, WalkError> {
@@ -568,7 +574,7 @@ where
     }
 }
 
-impl<S, N, I, B, F, L> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L>>
+impl<S, N, I, B, F, L, M> Fillers for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
 where
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
@@ -576,10 +582,12 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
+    M: BuildModel<Instruments = I> + Send + Sync + 'static,
+    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Instruments = I;
     type File<'f>
-        = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L, I>
+        = PythonWalkFile<'f, WalkNotes<N, I>, B, F, L, I, M>
     where
         Self: 'f;
 

@@ -1,7 +1,6 @@
 //! The `schedule` service's cases: the steps of a parsed source, in the language's evaluation order.
 
 use super::interface::ModelSchedule as _;
-use super::service::ModelScheduleService;
 use super::types::ScheduleSource;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BindingAction, BindingAnnotationTiming, BindingSchedule};
@@ -131,15 +130,17 @@ fn subject((source, timing): Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Lexical).model;
-            ModelScheduleService::new(crate::fixtures::contract::QuietKit).build(
-                &mut schedule,
-                ScheduleSource {
-                    lexical: &model.lexical,
-                    definitions: &model.definitions,
-                    tree,
-                    timing,
-                },
-            );
+            crate::model_builder(crate::fixtures::contract::QuietKit)
+                .schedule
+                .build(
+                    &mut schedule,
+                    ScheduleSource {
+                        lexical: &model.lexical,
+                        definitions: &model.definitions,
+                        tree,
+                        timing,
+                    },
+                );
         },
     );
     Box::leak(schedule.steps.iter().map(|step| step.action).collect())

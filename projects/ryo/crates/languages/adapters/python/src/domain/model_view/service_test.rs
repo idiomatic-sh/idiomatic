@@ -4,10 +4,25 @@ use super::interface::BuildModel as _;
 use super::types::{Built, ModelPart, PartState, SemanticModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::model_view::{ModelFixture, viewed};
-use ryo_language::FileId;
+use ryo_language::{FileId, Instruments, MeasurementCount, OutcomeName, PointName};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 
 /// The parts asked for, in order.
-type Input = &'static [ModelPart];
+type Input = Request;
+
+/// Requested passes and the provider used to satisfy them.
+#[derive(Clone, Copy, Debug)]
+enum Request {
+    /// Use the linked walk's ordinary schedule.
+    Standard(&'static [ModelPart]),
+    /// Substitute an empty schedule and demand flow twice.
+    EmptySchedule,
+    /// Supply an unmatched alternative to the frame interpreter.
+    BrokenSchedule,
+}
 /// What is built after the asks, and how many steps the schedule has.
 type Value = (Built, usize);
 type Failure = ();
@@ -27,13 +42,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("asking_for_nothing_builds_nothing"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Nothing],
+        input: || Request::Standard(&[ModelPart::Nothing]),
         expect: Expect::Value((PENDING, 0)),
     },
     Case {
         name: CaseName("the_lexical_part_is_built_without_the_flow"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Lexical],
+        input: || Request::Standard(&[ModelPart::Lexical]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -45,7 +60,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_resolution_is_built_only_when_asked_for"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Resolution],
+        input: || Request::Standard(&[ModelPart::Resolution]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -58,7 +73,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_flow_part_builds_the_lexical_part_first"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Flow, ModelPart::Lexical],
+        input: || Request::Standard(&[ModelPart::Flow, ModelPart::Lexical]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -71,7 +86,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_reads_are_listed_by_name_only_when_one_name_is_asked_for"),
         word: Word::Succeeds,
-        input: || &[ModelPart::ReadsByName],
+        input: || Request::Standard(&[ModelPart::ReadsByName]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -85,7 +100,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("the_shadows_are_listed_by_binding_only_when_one_binding_is_asked_for"),
         word: Word::Succeeds,
-        input: || &[ModelPart::Flow, ModelPart::ShadowsByBinding],
+        input: || Request::Standard(&[ModelPart::Flow, ModelPart::ShadowsByBinding]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -101,7 +116,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "the_reads_are_listed_by_name_expression_only_when_the_path_of_one_read_is_asked_for",
         ),
         word: Word::Succeeds,
-        input: || &[ModelPart::ReadsByNode],
+        input: || Request::Standard(&[ModelPart::ReadsByNode]),
         expect: Expect::Value((
             Built {
                 lexical: PartState::Ready,
@@ -112,9 +127,46 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             4,
         )),
     },
+    Case {
+        name: CaseName("the_selected_schedule_controls_flow_and_runs_only_once_per_file"),
+        word: Word::Succeeds,
+        input: || Request::EmptySchedule,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                flow: PartState::Ready,
+                reads_by_name: PartState::Ready,
+                ..PENDING
+            },
+            0,
+        )),
+    },
+    Case {
+        name: CaseName("an_unmatched_end_alternative_leaves_flow_incomplete"),
+        word: Word::Succeeds,
+        input: || Request::BrokenSchedule,
+        expect: Expect::Value((
+            Built {
+                lexical: PartState::Ready,
+                flow: PartState::Ready,
+                reads_by_name: PartState::Ready,
+                ..PENDING
+            },
+            2,
+        )),
+    },
 ];
 
-fn subject(parts: Input) -> Value {
+fn subject(input: Input) -> Value {
+    use crate::domain::model::types::BindingAction;
+    use crate::domain::model_flow::types::FlowState;
+    let parts = match input {
+        Request::Standard(parts) => parts,
+        Request::EmptySchedule => return with_schedule(None, FlowState::Complete),
+        Request::BrokenSchedule => {
+            return with_schedule(Some(BindingAction::EndAlternatives), FlowState::Incomplete);
+        }
+    };
     let mut model = SemanticModel::default();
     let mut state = Built::default();
     viewed(
@@ -136,4 +188,136 @@ fn subject(parts: Input) -> Value {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+}
+
+/// A linked provider that deliberately omits the file's name actions.
+struct SelectedSchedule<'a> {
+    /// Calls for one file across repeated demands.
+    calls: &'a std::cell::Cell<usize>,
+    /// Optional control action to emit instead of name actions.
+    action: Option<crate::domain::model::types::BindingAction>,
+}
+
+impl crate::domain::model_schedule::interface::ModelSchedule for SelectedSchedule<'_> {
+    fn build(
+        &self,
+        model: &mut crate::domain::model::types::BindingSchedule,
+        source: crate::domain::model_schedule::types::ScheduleSource<'_, '_, '_>,
+    ) {
+        self.calls.set(self.calls.get().saturating_add(1));
+        model.annotations = source.timing;
+        model.steps.clear();
+        if let Some(action) = self.action {
+            let root = crate::domain::model_lexical::constants::MODULE;
+            model.steps.push(crate::domain::model::types::BindingStep {
+                occurrence: root,
+                phase: root,
+                action: crate::domain::model::types::BindingAction::BeginPhase,
+            });
+            model.steps.push(crate::domain::model::types::BindingStep {
+                occurrence: root,
+                phase: root,
+                action,
+            });
+        }
+    }
+}
+
+/// Only the selected flow pass and its nested stages contribute to this counter.
+#[derive(Clone, Debug, Default)]
+struct FlowProbe(Arc<AtomicUsize>);
+
+impl Instruments for FlowProbe {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.check(point, true);
+        point
+    }
+    fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
+        self.check(start, false);
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+}
+
+impl FlowProbe {
+    /// Assert proper nesting on both successful traversal and an incomplete schedule.
+    fn check(&self, point: PointName, entering: bool) {
+        let flow = PointName::from("ryo_python::domain::model_flow::service::FlowBuilder.build");
+        let mutations = PointName::from(
+            "ryo_python::domain::model_reaching::service::MutationBuilder.list_mutations",
+        );
+        let frames = PointName::from(
+            "ryo_python::domain::model_frames::service::FrameInterpreter.interpret",
+        );
+        if [flow, mutations, frames].contains(&point) {
+            let events = [
+                (flow, true),
+                (mutations, true),
+                (mutations, false),
+                (frames, true),
+                (frames, false),
+                (flow, false),
+            ];
+            assert_eq!(
+                events.get(self.0.fetch_add(1, Ordering::SeqCst)),
+                Some(&(point, entering))
+            );
+        }
+    }
+}
+
+fn with_schedule(
+    action: Option<crate::domain::model::types::BindingAction>,
+    expected: crate::domain::model_flow::types::FlowState,
+) -> Value {
+    use super::types::ModelBuilder;
+    use crate::fixtures::contract::QuietKit;
+
+    let mut model = SemanticModel::default();
+    let mut state = Built::default();
+    let calls = std::cell::Cell::new(0);
+    let probe = FlowProbe::default();
+    let bound = crate::model_builder(probe.clone());
+    let custom = ModelBuilder {
+        lexical: bound.lexical,
+        declarations: bound.declarations,
+        definitions: bound.definitions,
+        resolution: bound.resolution,
+        schedule: SelectedSchedule {
+            calls: &calls,
+            action,
+        },
+        flow: bound.flow,
+        names: bound.names,
+        routing: bound.routing,
+        instruments: probe.clone(),
+    };
+    viewed(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        "x = y\n",
+        FileId::from(0),
+        &mut |view| {
+            let mut standard = SemanticModel::default();
+            let mut original = Built::default();
+            crate::model_builder(QuietKit).built(
+                &mut standard,
+                &mut original,
+                ModelPart::Flow,
+                view.tree,
+            );
+            assert_eq!(standard.flow.reads.len(), 1);
+            custom.built(&mut model, &mut state, ModelPart::Lexical, view.tree);
+            assert_eq!(calls.get(), 0);
+            custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(model.flow.state, expected);
+            assert_eq!(probe.0.load(Ordering::SeqCst), 6);
+            custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
+            custom.built(&mut model, &mut state, ModelPart::ReadsByName, view.tree);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(model.flow.reads.len(), 0);
+            assert_eq!(state.reads_by_name, PartState::Ready);
+        },
+    );
+    (state, model.schedule.steps.len())
 }

@@ -9,6 +9,7 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
+use crate::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -102,7 +103,7 @@ pub(crate) struct WalkNotes<N, I> {
 }
 
 /// The ports the walk calls, which the edge injects.
-pub(crate) struct WalkPorts<S, N, I, B, F, L> {
+pub(crate) struct WalkPorts<S, N, I, B, F, L, M> {
     /// Binding writer for unkeyed demands.
     pub(crate) bindings: crate::domain::binding_facts::types::BindingWriter<I>,
     /// Lexical writer for unkeyed demands.
@@ -110,7 +111,7 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// Keyed semantic rows bound to the walk.
     pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<I>,
     /// Lazy semantic stages selected by the provider.
-    pub(crate) builder: crate::domain::model_view::types::ModelBuilder<I>,
+    pub(crate) builder: M,
     /// File-level evaluations writer.
     pub(crate) evaluations:
         crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
@@ -131,7 +132,7 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Classifies type expressions for each batch of string hosts.
-    pub(crate) annotations: StringAnnotationsService<I>,
+    pub(crate) annotations: StringAnnotationsService<I, M>,
     /// The settings the files are read under.
     pub(crate) settings: PythonParserSettings,
     /// The parser adapter.
@@ -264,7 +265,7 @@ impl WalkScratch for PythonWalkScratch {
     }
 }
 
-impl<S, N, I, B, F, L> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L>>
+impl<S, N, I, B, F, L, M> WalkUseCase for PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
 where
     S: SyntaxPort<I> + 'static,
     N: NotesPort + 'static,
@@ -272,6 +273,9 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
+    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
+    // WalkUseCase extends Fillers and hands the same associated file to FileVisit.
+    PythonSemantics: SemanticProvider<I, Builder = M>,
 {
     type Scratch = PythonWalkScratch;
 
@@ -543,7 +547,7 @@ pub(crate) fn fixed_names() -> FixedNames {
     )
 }
 
-impl<S, N, I, B, F, L> PythonWalk<WalkPorts<S, N, I, B, F, L>>
+impl<S, N, I, B, F, L, M> PythonWalk<WalkPorts<S, N, I, B, F, L, M>>
 where
     S: SyntaxPort<I>,
     N: NotesPort,
@@ -551,6 +555,7 @@ where
     B: BraceFormatPort,
     F: FormatSyntaxPort,
     L: LiteralExpressionPort,
+    M: crate::domain::model_view::interface::BuildModel<Instruments = I> + Send + Sync + 'static,
 {
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
     fn type_hosts(

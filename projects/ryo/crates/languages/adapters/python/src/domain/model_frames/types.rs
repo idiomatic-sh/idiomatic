@@ -116,10 +116,38 @@ pub(crate) struct FrameState {
     pub arms: Vec<FrameCode>,
 }
 
-/// Interpreter bound to the file worker and the output for name actions.
-pub(crate) struct FrameInterpreter<'i, I, E> {
-    /// One pass uses the worker's measuring kit.
-    pub(crate) instruments: &'i I,
-    /// Records actions in the frame selected by the schedule.
-    pub(crate) events: E,
+/// Result of interpreting control steps up to a name action.
+pub(crate) enum FrameAction {
+    /// A name to observe in its current phase.
+    Name {
+        /// Active branch or module.
+        frame: FrameCode,
+        /// The action in source order.
+        step: crate::domain::model::types::BindingStep,
+        /// Position in the schedule.
+        ordinal: ryo_language::Integer,
+        /// Kind of deferred phase, absent in the module.
+        phase: Option<crate::domain::model::types::BindingPhaseKind>,
+    },
+    /// All control steps have been consumed.
+    Complete,
+}
+
+/// A measured traversal borrowing the linked frame operations for one schedule.
+pub(crate) struct FrameCursor<'s, F, I: ryo_language::Instruments> {
+    /// Linked control operations.
+    pub(crate) frames: &'s F,
+    /// Provider kit closing the traversal point.
+    pub(crate) instruments: &'s I,
+    /// Open traversal measurement.
+    pub(crate) mark: Option<I::Start>,
+    /// Remaining control and name steps with their original ordinals.
+    pub(crate) steps:
+        std::iter::Enumerate<std::slice::Iter<'s, crate::domain::model::types::BindingStep>>,
+    /// Deferred phases consumed in the order they begin.
+    pub(crate) phases: std::slice::Iter<'s, crate::domain::model::types::BindingPhase>,
+    /// Current frame.
+    pub(crate) frame: Option<FrameCode>,
+    /// Current deferred phase, if any.
+    pub(crate) phase: Option<crate::domain::model::types::BindingPhaseKind>,
 }

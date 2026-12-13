@@ -1,6 +1,6 @@
 //! The `frames` service's cases, on values alone: what a frame holds of a name after bindings, a deletion and a join.
 
-use super::interface::ModelFrames as _;
+use super::interface::{FrameLookup as _, ModelFrames as _};
 use super::service::ModelFramesService;
 use super::types::{FrameModel, NameAbsence};
 use crate::cases::{Case, CaseName, Expect, Word, run};
@@ -56,13 +56,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject((first, second): Input) -> Value {
+    let frames = ModelFramesService::new(crate::fixtures::contract::QuietKit);
     let key = NamespaceKey {
         scope: Position::from(0),
         name: NameCode(0),
     };
     let mut model = FrameModel::default();
-    let root = ModelFramesService.open(&mut model, None);
-    ModelFramesService.assign(
+    let root = frames.open(&mut model, None);
+    frames.assign(
         &mut model,
         root,
         key,
@@ -71,18 +72,18 @@ fn subject((first, second): Input) -> Value {
     );
     let mut arms = Vec::new();
     for (arm, definition) in [(first, Position::from(2)), (second, Position::from(3))] {
-        let frame = ModelFramesService.open(&mut model, Some(root));
+        let frame = frames.open(&mut model, Some(root));
         match arm {
             Arm::Nothing => {}
             Arm::Binds => {
-                ModelFramesService.assign(&mut model, frame, key, definition, NameAbsence::Present);
+                frames.assign(&mut model, frame, key, definition, NameAbsence::Present);
             }
-            Arm::Deletes => ModelFramesService.delete(&mut model, frame, key),
+            Arm::Deletes => frames.delete(&mut model, frame, key),
         }
         arms.push(frame);
     }
-    ModelFramesService.join(&mut model, root, &arms);
-    ModelFramesService.lookup(&model, root, key).map(|found| {
+    frames.join(&mut model, root, &arms);
+    frames.lookup(&model, root, key).map(|found| {
         (
             usize::from(found.end).saturating_sub(usize::from(found.start)),
             found.absence,
