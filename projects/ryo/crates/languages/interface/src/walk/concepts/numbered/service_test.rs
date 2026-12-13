@@ -460,6 +460,60 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
     }
 }
 
+fn assert_selected_fact_routes(
+    walk: &GatedWalk,
+    file: &mut crate::NumberedFile<'_, Recorder>,
+    carries: bool,
+) {
+    use crate::{FactSource as _, FileSources as _};
+    let schema = FileRelation {
+        name: ryo_relations::catalog::service::name_ref_literal(b"probe"),
+        columns: &[],
+    };
+    let result = file.facts.named(
+        crate::NamedRequest {
+            relations: &[&schema],
+            words: file.named_words,
+        },
+        &mut [],
+    );
+    let direct_kit = Recorder::default();
+    let direct = crate::WalkFiles::new(walk, &direct_kit);
+    let mut state = ();
+    let mut source = direct.file_source(&mut state);
+    let mut notes = crate::Bytes::default();
+    source.notes(file.tree, ByteSlice::from(&b"x"[..]), &mut notes);
+    assert_eq!(&notes, file.notes);
+    assert_eq!(source.completeness(), file.completeness);
+    assert_eq!(source.fills_are_complete(), file.facts.fills_are_complete());
+    assert_eq!(
+        source.named(
+            crate::NamedRequest {
+                relations: &[&schema],
+                words: file.named_words
+            },
+            &mut []
+        ),
+        result
+    );
+    assert_eq!(
+        result,
+        if carries {
+            vec![Ok(crate::FileRows::Complete)]
+        } else {
+            vec![Err(WalkError::Unsupported)]
+        }
+    );
+    assert_eq!(
+        file.facts.fills_are_complete(),
+        if carries {
+            FillCompleteness::Complete
+        } else {
+            FillCompleteness::Incomplete
+        }
+    );
+}
+
 #[test]
 fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |reads_words| {
@@ -507,71 +561,30 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         let mut tree = FileTreeFactory::new(Recorder::default()).empty();
         let mut visited = false;
         reader
-            .visit(visit, &mut tree, &mut Symbols::default(), &mut |file, _| {
-                visited = true;
-                assert_eq!(
-                    file.completeness.syntax == SyntaxCompleteness::Complete,
-                    carries
-                );
-                assert_eq!(
-                    <&[u8]>::from(file.notes.as_slice()),
-                    if carries { &[1_u8][..] } else { &[][..] }
-                );
-                let schema = FileRelation {
-                    name: ryo_relations::catalog::service::name_ref_literal(b"probe"),
-                    columns: &[],
-                };
-                let result = file.facts.named(
-                    crate::NamedRequest {
-                        relations: &[&schema],
-                        words: file.named_words,
-                    },
-                    &mut [],
-                );
-                use crate::{FactSource as _, FileSources as _};
-                let direct_kit = Recorder::default();
-                let direct = crate::WalkFiles::new(&walk.walk, &direct_kit);
-                let mut state = ();
-                let mut source = direct.file_source(&mut state);
-                let mut notes = crate::Bytes::default();
-                source.notes(file.tree, ByteSlice::from(&b"x"[..]), &mut notes);
-                assert_eq!(&notes, file.notes);
-                assert_eq!(source.completeness(), file.completeness);
-                assert_eq!(source.fills_are_complete(), file.facts.fills_are_complete());
-                assert_eq!(
-                    source.named(
-                        crate::NamedRequest {
-                            relations: &[&schema],
-                            words: file.named_words
-                        },
-                        &mut []
-                    ),
-                    result
-                );
-                assert_eq!(
-                    result,
-                    if carries {
-                        vec![Ok(crate::FileRows::Complete)]
-                    } else {
-                        vec![Err(WalkError::Unsupported)]
-                    }
-                );
-                assert_eq!(
-                    file.facts.fills_are_complete(),
-                    if carries {
-                        FillCompleteness::Complete
-                    } else {
-                        FillCompleteness::Incomplete
-                    }
-                );
-                assert_eq!(file.words.len(), 1);
-                assert_eq!(file.words.first() != Some(&crate::NO_SYMBOL), carries);
-                let fixed = file.fact_words.intern(TextBytes::from(expected.as_slice()));
-                assert_eq!(
-                    fixed,
-                    ConnectionService.fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
-                );
-            })
+            .visit(
+                visit,
+                &mut tree,
+                &mut Symbols::default(),
+                &mut |mut file, _| {
+                    visited = true;
+                    assert_eq!(
+                        file.completeness.syntax == SyntaxCompleteness::Complete,
+                        carries
+                    );
+                    assert_eq!(
+                        <&[u8]>::from(file.notes.as_slice()),
+                        if carries { &[1_u8][..] } else { &[][..] }
+                    );
+                    assert_selected_fact_routes(&walk.walk, &mut file, carries);
+                    assert_eq!(file.words.len(), 1);
+                    assert_eq!(file.words.first() != Some(&crate::NO_SYMBOL), carries);
+                    let fixed = file.fact_words.intern(TextBytes::from(expected.as_slice()));
+                    assert_eq!(
+                        fixed,
+                        ConnectionService.fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
+                    );
+                },
+            )
             .expect("visit configured walk");
         assert!(visited);
         let log = walk.instruments.snapshot().expect("visit closed");
