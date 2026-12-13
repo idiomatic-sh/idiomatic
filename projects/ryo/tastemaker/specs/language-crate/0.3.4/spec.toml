@@ -367,8 +367,8 @@ scenario = 'A new language directory automatically receives the shared compositi
 given.files.'adapters/demo/src/lib.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-fn linked() { let walk = build_walk(); let project = build_project(); }
-fn register() { let project = build_project(); }
+fn linked() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 then.only = ["idiomatic.ryo/provider-composition"]
 then.findings = [{ rule = "idiomatic.ryo/provider-composition", path = "adapters/demo/src/lib.rs", line = 1 }]

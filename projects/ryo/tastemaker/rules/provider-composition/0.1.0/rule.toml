@@ -25,7 +25,35 @@ let bound = select d.owner as owner, d.target as target, n.name as name from dir
 let walk-bound = select b.owner as owner from bound as b join walk as w on b.owner = w.owner where b.name = "walk" and b.target = "build_walk";
 let project-bound = select b.owner as owner from bound as b join project as p on b.owner = p.owner where b.name = "project" and b.target = "build_project";
 let both = select w.owner as owner from walk-bound as w join project-bound as p on w.owner = p.owner;
-let roots = select f.file as file, f.name as name from functions as f join both as b on f.id = b.owner;
+let entries = select id from functions where glob_any(name, "{linked,register,linked_with_settings,register_with_settings}");
+let entry-lets = axis(from=entries, relation="syntax-child", direction=descendant, domain=lets);
+let by-owner = select e.id as owner, e.related as stmt, n.name as name from entry-lets as e join names as n on e.related = n.stmt;
+let uses = group-count(from=by-owner, keys=["owner","name"], count="total", distinct="stmt");
+let shadow = select owner from uses where (name = "walk" or name = "project") and total > 1;
+let unique = antijoin(left=both, right=shadow, left-on=["owner"], right-on=["owner"]);
+let macros = select id from tree where kind = "macro-call";
+let in-entry = axis(from=entries, relation="syntax-child", direction=descendant, domain=macros);
+let macro-children = select m.id as site, e.child as node from macros as m join edges as e on m.id = e.parent;
+let paths = select m.site as site, m.node as id from macro-children as m join tree as t on m.node = t.id where t.kind = "path";
+let path-names = axis(from=paths, relation="syntax-child", direction=descendant, domain=ids);
+let link-paths = select p.id as id from path-names as p join ids as i on p.related = i.id where i.text = "link";
+let links = select p.site as site from paths as p join link-paths as l on p.id = l.id;
+let groups = select m.site as site, m.node as node from macro-children as m join tree as t on m.node = t.id where t.kind = "token-tree";
+let arguments = select g.site as site, g.node as node from groups as g join links as l on g.site = l.site;
+let tokens = select a.site as site, e.ordinal as pos, e.child as child from arguments as a join "syntax-child" as e on a.node = e.parent;
+let words = select t.site as site, t.pos as pos, w.text as text from tokens as t join tree as w on t.child = w.id where w.kind != "whitespace" and w.kind != "comment";
+let earlier = select a.site as site, a.pos as first, a.text as lhs, b.pos as last, b.text as rhs from words as a join words as b on a.site = b.site where a.pos < b.pos;
+let separated = select a.site as site, a.first as first, a.last as last from earlier as a join words as b on a.site = b.site where a.first < b.pos and b.pos < a.last;
+let adjacent = antijoin(left=earlier, right=separated, left-on=["site","first","last"], right-on=["site","first","last"]);
+let labels = select site, first, last, lhs from adjacent where (lhs = "walk" or lhs = "project") and rhs = ":";
+let passed = select l.site as site, l.lhs as role, a.last as value from labels as l join adjacent as a on l.site = a.site and l.last = a.first and l.lhs = a.rhs;
+let supplied = select p.site as site, p.role as role from passed as p join adjacent as a on p.site = a.site and p.value = a.first where a.rhs = ",";
+let walks = select site from supplied where role = "walk";
+let projects = select site from supplied where role = "project";
+let paired = select w.site as site from walks as w join projects as p on w.site = p.site;
+let delivered = select e.id as owner from in-entry as e join paired as p on e.related = p.site;
+let wired = select u.owner as owner from unique as u join delivered as d on u.owner = d.owner;
+let roots = select f.file as file, f.name as name from functions as f join wired as b on f.id = b.owner;
 let delegates = select f.file as file, f.name as name, s.target as target from functions as f join sites as s on f.id = s.owner where (f.name = "linked" and s.target = "linked_with_settings") or (f.name = "register" and s.target = "register_with_settings");
 let configured = select d.file as file, d.name as name from delegates as d join roots as r on d.file = r.file and d.target = r.name;
 let valid = union(left=roots, right=configured);
@@ -53,8 +81,8 @@ scenario = 'Two entry points share one constructor per use case.'
 given.files.'demo/src/lib.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-fn linked() { let walk = build_walk(); let project = build_project(); }
-fn register() { let walk = build_walk(); let project = build_project(); }
+fn linked() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 
 [[scenarios]]
@@ -65,8 +93,8 @@ fn build_walk() {}
 fn build_project() {}
 fn linked() { linked_with_settings(); }
 fn register() { register_with_settings(); }
-fn linked_with_settings() { let walk = build_walk(); let project = build_project(); }
-fn register_with_settings() { let walk = build_walk(); let project = build_project(); }
+fn linked_with_settings() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register_with_settings() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 
 [[scenarios]]
@@ -76,7 +104,7 @@ given.files.'demo/src/lib.rs' = '''
 fn build_walk() {}
 fn build_project() {}
 fn linked() { let walk = build_walk(); ProjectContract::new(); }
-fn register() { let walk = build_walk(); let project = build_project(); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
 
@@ -86,9 +114,9 @@ scenario = 'A settings delegate that omits the walk builder is reported.'
 given.files.'demo/src/lib.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-fn linked() { let walk = build_walk(); let project = build_project(); }
+fn linked() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 fn register() { register_with_settings(); }
-fn register_with_settings() { let project = build_project(); }
+fn register_with_settings() { let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
 
@@ -98,8 +126,8 @@ scenario = 'Calling a builder twice is a separate violation from a missing build
 given.files.'demo/src/lib.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-fn linked() { let walk = build_walk(); let walk = build_walk(); let project = build_project(); }
-fn register() { let walk = build_walk(); let project = build_project(); }
+fn linked() { let walk = build_walk(); let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
 
@@ -109,7 +137,29 @@ scenario = 'A discarded call cannot cover for assembling the real walk elsewhere
 given.files.'demo/src/lib.rs' = '''
 fn build_walk() {}
 fn build_project() {}
-fn linked() { build_walk(); let walk = Other::new(); let project = build_project(); }
-fn register() { let walk = build_walk(); let project = build_project(); }
+fn linked() { build_walk(); let walk = Other::new(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'discarded-result'
+scenario = 'The macro must receive the actual walk chosen by the root.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: Other::new(), project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'shadowed-result'
+scenario = 'A second binding cannot replace a selected project before linking.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
+fn register() { let walk = build_walk(); let project = build_project(); let project = Other::new(); ryo_language::link!(NAME, walk: walk, project: project, instruments: kit); }
 '''
 then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
