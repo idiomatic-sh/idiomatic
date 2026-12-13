@@ -11,8 +11,7 @@ use super::types::{
     Unresolved,
 };
 use crate::domain::fact_notes::types::{Note, Specifier};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::PackageLocations;
 use crate::domain::packages::types::{
     AliasPattern, Directory, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
 };
@@ -22,11 +21,13 @@ use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct LinksService;
 
-/// Binary-searches `files` for `path`.
-fn listed(files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-    match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
-        Ok(place) => Some(LinksService.file_id(FilePlace(place))),
-        Err(_) => None,
+impl LinksService {
+    /// Binary-searches `files` for `path`.
+    fn listed(self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+        match files.binary_search_by(|each| each.as_ref().cmp(path.0)) {
+            Ok(place) => Some(self.file_id(FilePlace(place))),
+            Err(_) => None,
+        }
     }
 }
 
@@ -96,57 +97,8 @@ fn matched<'a>(pattern: &AliasPattern, specifier: &'a Specifier) -> Option<Match
     }
 }
 
-/// Resolves a bare specifier through `paths` aliases then `baseUrl`.
-fn bare(
-    files: &[FilePath],
-    packages: &PackageSet,
-    path: RepositoryPath<'_>,
-    specifier: &Specifier,
-) -> ImportOutcome {
-    let Some(configuration) = configuration_of(packages, path) else {
-        return ImportOutcome::Outside;
-    };
-    let options = options_of(packages, configuration);
-    let best = options
-        .aliases
-        .iter()
-        .filter_map(|alias| matched(&alias.pattern, specifier).map(|text| (alias, text)))
-        .max_by_key(|(alias, _)| {
-            alias
-                .pattern
-                .0
-                .split_once(WILDCARD)
-                .map_or(alias.pattern.0.len(), |(prefix, _)| prefix.len())
-        });
-    if let Some((alias, text)) = best {
-        return alias
-            .targets
-            .iter()
-            .filter_map(|target| {
-                LinksService.normalized(
-                    Directory(ROOT),
-                    RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
-                )
-            })
-            .find_map(|target| LinksService.probed(files, RepositoryPath(&target.0)))
-            .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
-    }
-    options
-        .base
-        .and_then(|base| LinksService.normalized(Directory(&base.0), RepositoryPath(&specifier.0)))
-        .and_then(|target| LinksService.probed(files, RepositoryPath(&target.0)))
-        .map_or(ImportOutcome::Outside, ImportOutcome::File)
-}
-
 impl Links for LinksService {
-    type Resolver<I: ryo_language::Instruments> = LinkResolver<I>;
-
-    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        LinkResolver { instruments }
-    }
+    type Resolver<I: ryo_language::Instruments, P: PackageLocations> = LinkResolver<I, Self, P>;
 
     fn file_id(&self, place: FilePlace) -> FileId {
         FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
@@ -190,13 +142,14 @@ impl Links for LinksService {
     }
 
     fn probed(&self, files: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
-        if let Some(file) = listed(files, path) {
+        if let Some(file) = self.listed(files, path) {
             return Some(file);
         }
         for (ending, endings) in REWRITES {
             if let Some(stem) = path.0.strip_suffix(ending) {
                 for each in endings {
-                    if let Some(file) = listed(files, RepositoryPath(&format!("{stem}{each}"))) {
+                    if let Some(file) = self.listed(files, RepositoryPath(&format!("{stem}{each}")))
+                    {
                         return Some(file);
                     }
                 }
@@ -209,14 +162,18 @@ impl Links for LinksService {
         };
         EXTENSIONS
             .iter()
-            .find_map(|each| listed(files, RepositoryPath(&format!("{}{each}", path.0))))
+            .find_map(|each| self.listed(files, RepositoryPath(&format!("{}{each}", path.0))))
             .or_else(|| {
                 EXTENSIONS
                     .iter()
-                    .find_map(|each| listed(files, RepositoryPath(&format!("{index}{each}"))))
+                    .find_map(|each| self.listed(files, RepositoryPath(&format!("{index}{each}"))))
             })
     }
+}
 
+impl<I: ryo_language::Instruments, L: Links, P: PackageLocations> ResolveLinks
+    for LinkResolver<I, L, P>
+{
     fn outcome(
         &self,
         files: &[FilePath],
@@ -231,8 +188,9 @@ impl Links for LinksService {
             || written.starts_with(&format!("{PARENT}{SEPARATOR}"));
         if relative {
             return self
-                .normalized(PackagesService.directory(path), RepositoryPath(written))
-                .and_then(|target| self.probed(files, RepositoryPath(&target.0)))
+                .links
+                .normalized(self.packages.directory(path), RepositoryPath(written))
+                .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
                 .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
         }
         if written.starts_with(PACKAGE_IMPORT) {
@@ -241,11 +199,44 @@ impl Links for LinksService {
         if written.starts_with(SEPARATOR) {
             return ImportOutcome::Outside;
         }
-        bare(files, packages, path, specifier)
+        let Some(configuration) = configuration_of(packages, path) else {
+            return ImportOutcome::Outside;
+        };
+        let options = options_of(packages, configuration);
+        let best = options
+            .aliases
+            .iter()
+            .filter_map(|alias| matched(&alias.pattern, specifier).map(|text| (alias, text)))
+            .max_by_key(|(alias, _)| {
+                alias
+                    .pattern
+                    .0
+                    .split_once(WILDCARD)
+                    .map_or(alias.pattern.0.len(), |(prefix, _)| prefix.len())
+            });
+        if let Some((alias, text)) = best {
+            return alias
+                .targets
+                .iter()
+                .filter_map(|target| {
+                    self.links.normalized(
+                        Directory(ROOT),
+                        RepositoryPath(&target.0.replacen(WILDCARD, text.0, 1)),
+                    )
+                })
+                .find_map(|target| self.links.probed(files, RepositoryPath(&target.0)))
+                .map_or(ImportOutcome::Unresolved, ImportOutcome::File);
+        }
+        options
+            .base
+            .and_then(|base| {
+                self.links
+                    .normalized(Directory(&base.0), RepositoryPath(&specifier.0))
+            })
+            .and_then(|target| self.links.probed(files, RepositoryPath(&target.0)))
+            .map_or(ImportOutcome::Outside, ImportOutcome::File)
     }
-}
 
-impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], packages: PackageSet) -> Linked {
         let start = self
             .instruments
@@ -259,10 +250,10 @@ impl<I: ryo_language::Instruments> ResolveLinks for LinkResolver<I> {
             let Some(note) = note else {
                 continue;
             };
-            let source = LinksService.file_id(FilePlace(place));
+            let source = self.links.file_id(FilePlace(place));
             found.analyzed.push(source);
             for import in &note.imports {
-                match LinksService.outcome(
+                match self.outcome(
                     files,
                     &packages,
                     RepositoryPath(file.as_ref()),

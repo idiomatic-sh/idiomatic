@@ -1,6 +1,6 @@
 //! Project configuration shape validation: JSONC comments, references and unrelated options.
 
-use super::schemas::read;
+use super::adapter::ManifestReadingTsconfigAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use ryo_language::{FilePath, ManifestFile, ManifestText};
 
@@ -38,7 +38,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    read(&ManifestFile {
+    ManifestReadingTsconfigAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::packages::service::PackagesService,
+    )
+    .read(&ManifestFile {
         path: FilePath::from("tsconfig.json".to_owned()),
         text: ManifestText::from(text.to_owned()),
     })

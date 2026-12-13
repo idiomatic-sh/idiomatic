@@ -1,8 +1,8 @@
 //! Bun catalog shapes: top level, beside the workspace packages, and neither.
 
-use super::schemas::read;
+use super::adapter::ManifestReadingBunAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::catalogs::interface::Catalogs as _;
+use crate::domain::catalogs::interface::ReadRequirements as _;
 use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{Binding, Directory, Spec};
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
@@ -44,20 +44,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    read(&ManifestFile {
-        path: FilePath::from("package.json".to_owned()),
-        text: ManifestText::from(text.to_owned()),
-    })
-    .map(|declared| {
-        (
-            declared.catalogs.default.0.len(),
-            declared.catalogs.named.len(),
-            origins(&declared),
-        )
-    })
-    .map_err(|error| match error {
-        crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
-    })
+    ManifestReadingBunAdapter::new(crate::fixtures::contract::QuietKit, CatalogsService)
+        .read(&ManifestFile {
+            path: FilePath::from("package.json".to_owned()),
+            text: ManifestText::from(text.to_owned()),
+        })
+        .map(|declared| {
+            (
+                declared.catalogs.default.0.len(),
+                declared.catalogs.named.len(),
+                origins(&declared),
+            )
+        })
+        .map_err(|error| match error {
+            crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(
+                _message,
+            ) => (),
+        })
 }
 /// Where each entry of the default catalog says its package comes from, once a `catalog:` requirement takes its version.
 fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str {
@@ -69,15 +72,17 @@ fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str 
         .map(|(name, version)| {
             format!(
                 "{:?}",
-                CatalogsService
-                    .requirement(
-                        Directory(""),
-                        Binding(&name.0),
-                        Spec(&version.0),
-                        DependencyKind::Normal,
-                        Optionality::Required,
-                    )
-                    .origin
+                crate::domain::catalogs::types::RequirementReader {
+                    packages: crate::domain::packages::service::PackagesService
+                }
+                .requirement(
+                    Directory(""),
+                    Binding(&name.0),
+                    Spec(&version.0),
+                    DependencyKind::Normal,
+                    Optionality::Required,
+                )
+                .origin
             )
         })
         .collect::<Vec<_>>()

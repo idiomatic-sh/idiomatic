@@ -6,24 +6,23 @@ use super::types::{
 };
 use ryo_language::{FileId, FilePackageRow, FilePath, Symbol, Symbols, WorkspaceMemberRow};
 
-/// Pure operations over TypeScript package manifests and repository files.
-pub(crate) trait Packages {
-    /// Project operation bound to the provider's measuring kit.
-    type PackageAssembler<I: ryo_language::Instruments>: AssemblePackages;
-
-    /// Bind the project operation once when linking the provider.
-    fn assembler<I>(&self, instruments: I) -> Self::PackageAssembler<I>
-    where
-        I: ryo_language::Instruments;
-
-    /// Directory containing `path` (empty at repository root).
-    fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a>;
+/// Resolve a path against the declaring package.
+pub(crate) trait RelativePaths {
     /// Resolves `path` relative to `base`, normalizing `.` and `..`.
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath;
+}
+
+/// Classify workspace members and expand globs against the linked repository.
+pub(crate) trait ManifestPaths: PackageLocations + RelativePaths {
     /// Whether `path` names a `package.json` or a configuration file.
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind;
-    /// Whether `path` lies inside `directory`.
-    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment;
+}
+
+/// Pure operations over TypeScript package manifests and repository files.
+pub(crate) trait Packages: ManifestPaths {
+    /// The project operation bound to its root-selected collaborators.
+    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations>: AssemblePackages;
+
     /// Nearest enclosing package manifest for `path`.
     fn owner<'a>(&self, packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package>;
     /// File id of `path` in `files`, if present.
@@ -38,8 +37,6 @@ pub(crate) trait Packages {
     ) -> PackageProjection<Dependency>;
     /// Workspace member rows across all repository manifests.
     fn members(&self, files: &[FilePath], packages: &PackageSet) -> Vec<WorkspaceMemberRow>;
-    /// Merges two declarations for the same package manifest.
-    fn combined(&self, left: Declared, right: Declared) -> Declared;
     /// Nearest-package ownership rows for all files in `files`.
     fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow>;
     /// Interns `name` as a derived symbol in `symbols`.
@@ -48,8 +45,22 @@ pub(crate) trait Packages {
     fn projected<Row>(&self, packages: &PackageSet, rows: Vec<Row>) -> PackageProjection<Row>;
 }
 
+/// Reconcile declarations from multiple sources for one manifest.
+pub(crate) trait CombineDeclarations {
+    /// Merges two declarations for the same package manifest.
+    fn combined(&self, left: Declared, right: Declared) -> Declared;
+}
+
 /// Assemble the package facts of a project.
 pub(crate) trait AssemblePackages {
     /// Assembles per-adapter facts into deduplicated `Package` entries.
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package>;
+}
+
+/// Locate a manifest relative to package directories.
+pub(crate) trait PackageLocations {
+    /// Directory containing `path` (empty at repository root).
+    fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a>;
+    /// Whether `path` lies inside `directory`.
+    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment;
 }

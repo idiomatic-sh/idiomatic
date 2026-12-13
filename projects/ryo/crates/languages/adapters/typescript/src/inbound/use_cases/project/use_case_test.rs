@@ -5,8 +5,11 @@ use super::fixtures::fake_resolve_counts;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::fixtures::projects::{WORKSPACE, project, request};
 use crate::outbound::manifest_reading::fixtures::fake::ManifestReadingFake;
-use ryo_language::Relation;
 use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::{
+    EntryObservation, FilePath, ObservedEntries, ObservedEntryState, ProjectContext,
+    ProjectContextService, Relation,
+};
 
 /// Whether the run asks for a relation of the links between the files.
 #[derive(Clone, Copy, Debug)]
@@ -71,4 +74,32 @@ fn succeeds() {
     let owned = request(&[("package.json", "{}")], vec![Relation::PackageDependency]);
     let counts = owned.with_request(|req| fake_resolve_counts(ManifestReadingFake, req));
     assert_eq!(counts, Ok((1, 0)));
+    let custom = super::fixtures::fake_project(ManifestReadingFake, SelectedContext);
+    let result = owned
+        .with_request(|req| custom.resolve(req))
+        .expect("valid project");
+    assert_eq!(
+        result.observed_entries,
+        [EntryObservation {
+            path: FilePath::from("selected".to_owned()),
+            state: ObservedEntryState::Directory
+        }]
+    );
+}
+
+/// Supply a distinct receipt through the project's injected observation policy.
+struct SelectedContext;
+impl ProjectContext for SelectedContext {
+    fn entries<'a>(&self, entries: &'a ObservedEntries) -> &'a [EntryObservation] {
+        ProjectContextService.entries(entries)
+    }
+    fn receipt(&self, _: &ObservedEntries) -> Vec<EntryObservation> {
+        vec![EntryObservation {
+            path: FilePath::from("selected".to_owned()),
+            state: ObservedEntryState::Directory,
+        }]
+    }
+    fn state(&self, entries: &ObservedEntries, path: &FilePath) -> ObservedEntryState {
+        ProjectContextService.state(entries, path)
+    }
 }

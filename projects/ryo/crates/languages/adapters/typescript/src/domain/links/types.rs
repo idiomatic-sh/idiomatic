@@ -79,7 +79,11 @@ pub(crate) struct Options<'a> {
 
 /// Resolves all imports in one project with the provider's measuring kit.
 #[derive(Debug)]
-pub(crate) struct LinkResolver<I> {
+pub(crate) struct LinkResolver<I, L, P> {
     /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
+    pub instruments: I,
+    /// Lookup and normalization rules for module paths.
+    pub links: L,
+    /// Package path rules used for relative imports.
+    pub packages: P,
 }

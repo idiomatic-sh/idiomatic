@@ -1,15 +1,60 @@
 //! The `links` service's cases: where a specifier leads as TypeScript's resolution finds it, its file before its endings, its endings
 //! before its `index`, an alias of `paths` before `baseUrl`, and a package of the repository or outside it is no file and no doubt.
 
-use super::interface::{Links as _, ResolveLinks as _};
+use super::interface::ResolveLinks as _;
 use super::service::LinksService;
-use super::types::ImportOutcome;
+use super::types::{
+    Candidate, Cause, FilePlace, ImportOutcome, LinkResolver, Linked, TypeScriptImportLink,
+    Unresolved,
+};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::types::{Note, Specifier};
 use crate::domain::packages::types::{
-    AliasPattern, Declared, ManifestPath, Package, PackageSet, PathAlias, RepositoryPath,
+    AliasPattern, Containment, Declared, Directory, ManifestPath, Package, PackageSet, PathAlias,
+    RepositoryPath,
 };
-use ryo_language::{FileId, FilePath};
+use ryo_language::{ByteSpan, FileId, FilePath, ManifestInput};
+
+/// A virtual manifest moves relative imports into the shared library.
+struct LibraryRoot;
+impl crate::domain::packages::interface::PackageLocations for LibraryRoot {
+    fn directory<'a>(&self, _path: RepositoryPath<'a>) -> Directory<'a> {
+        Directory("lib")
+    }
+    fn within(&self, _directory: Directory<'_>, _path: RepositoryPath<'_>) -> Containment {
+        Containment::Inside
+    }
+}
+
+/// Resolve an otherwise missing virtual module and number its source independently.
+struct VirtualModule;
+impl super::interface::Links for VirtualModule {
+    type Resolver<
+        I: ryo_language::Instruments,
+        P: crate::domain::packages::interface::PackageLocations,
+    > = LinkResolver<I, Self, P>;
+    fn file_id(&self, _: FilePlace) -> FileId {
+        FileId::from(41_u32)
+    }
+    fn normalized(&self, _: Directory<'_>, path: RepositoryPath<'_>) -> Option<Candidate> {
+        (path.0 == "./virtual").then(|| Candidate("virtual-entry".into()))
+    }
+    fn probed(&self, _: &[FilePath], path: RepositoryPath<'_>) -> Option<FileId> {
+        (path.0 == "virtual-entry").then(|| FileId::from(42_u32))
+    }
+    fn link_span(&self, link: &TypeScriptImportLink) -> ByteSpan {
+        LinksService.link_span(link)
+    }
+    fn cause_of(&self, unresolved: &Unresolved) -> Cause {
+        LinksService.cause_of(unresolved)
+    }
+    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
+        LinksService.linked_in(input)
+    }
+    fn packages_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a PackageSet {
+        LinksService.packages_in(input)
+    }
+}
 
 /// The files of the repository the cases import in, in the order of their paths.
 const FILES: &[&str] = &[
@@ -166,7 +211,12 @@ fn subject((path, specifier): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    match LinksService.outcome(
+    let resolver = LinkResolver {
+        instruments: crate::fixtures::contract::QuietKit,
+        links: LinksService,
+        packages: crate::domain::packages::service::PackagesService,
+    };
+    match resolver.outcome(
         &files,
         &packages(),
         RepositoryPath(path),
@@ -184,12 +234,31 @@ fn subject((path, specifier): Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
+    let relocated = LinkResolver {
+        instruments: crate::fixtures::contract::QuietKit,
+        links: LinksService,
+        packages: LibraryRoot,
+    };
+    assert_eq!(
+        relocated.outcome(
+            &[FilePath::from("lib/b.ts".to_owned())],
+            &PackageSet::default(),
+            RepositoryPath("src/a.ts"),
+            &Specifier("./b".into()),
+        ),
+        ImportOutcome::File(FileId::from(0_u32))
+    );
+
     // Only the file with a decoded note counts as analyzed, even when it has no imports.
     let files = [
         FilePath::from("missing.ts".to_owned()),
         FilePath::from("empty.ts".to_owned()),
     ];
-    let resolver = LinksService.resolver(crate::fixtures::contract::QuietKit);
+    let resolver = LinkResolver {
+        instruments: crate::fixtures::contract::QuietKit,
+        links: LinksService,
+        packages: crate::domain::packages::service::PackagesService,
+    };
     let found = resolver.linked(
         &files,
         &[None, Some(Note::default())],
@@ -198,4 +267,25 @@ fn succeeds() {
     assert_eq!(found.analyzed, [FileId::from(1_u32)]);
     assert_eq!(found.dependencies, []);
     assert_eq!(found.unresolved, []);
+
+    let custom = LinkResolver {
+        instruments: crate::fixtures::contract::QuietKit,
+        links: VirtualModule,
+        packages: crate::domain::packages::service::PackagesService,
+    };
+    assert_eq!(
+        custom.outcome(
+            &files,
+            &PackageSet::default(),
+            RepositoryPath("empty.ts"),
+            &Specifier("./virtual".into())
+        ),
+        ImportOutcome::File(FileId::from(42_u32))
+    );
+    let alternate = custom.linked(
+        &files,
+        &[None, Some(Note::default())],
+        PackageSet::default(),
+    );
+    assert_eq!(alternate.analyzed, [FileId::from(41_u32)]);
 }

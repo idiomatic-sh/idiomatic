@@ -52,6 +52,58 @@ impl<I: Instruments> LanguageRegistration<I> for RootCapturingRegistrar {
     }
 }
 
+type FieldEvents = Vec<(&'static str, bool)>;
+
+/// Each root must record exactly one ordered field enumeration during vocabulary construction.
+#[derive(Clone, Default)]
+struct FieldTrace(std::sync::Arc<std::sync::Mutex<FieldEvents>>);
+
+impl FieldTrace {
+    fn record(&self, point: &'static str, entering: bool) {
+        if matches!(point, "language.vocabulary" | "OrderedFields.names") {
+            self.0.lock().expect("trace lock").push((point, entering));
+        }
+    }
+
+    fn assert_complete(&self) {
+        let outer = "language.vocabulary";
+        let inner = "OrderedFields.names";
+        let recorded = std::mem::take(&mut *self.0.lock().expect("trace lock"));
+        assert_eq!(
+            recorded,
+            [(outer, true), (inner, true), (inner, false), (outer, false)]
+        );
+    }
+}
+
+impl Instruments for FieldTrace {
+    type Start = &'static str;
+    fn enter(&self, point: PointName) -> Self::Start {
+        let full = <&str>::from(point);
+        let name = full.rsplit_once("::").map_or(full, |(_, name)| name);
+        self.record(name, true);
+        name
+    }
+    fn leave(&self, start: Self::Start, _: &[MeasurementCount]) {
+        self.record(start, false);
+    }
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+#[test]
+fn both_roots_record_field_names_inside_the_walk_vocabulary_span() {
+    let trace = FieldTrace::default();
+    let _connection = crate::linked(trace.clone()).expect("link TypeScript");
+    trace.assert_complete();
+    let _name = crate::register(
+        trace.clone(),
+        ryo_language::DictionaryFactory::new(trace.clone()),
+        &mut RootCapturingRegistrar::default(),
+    )
+    .expect("register TypeScript");
+    trace.assert_complete();
+}
+
 #[test]
 fn linked_succeeds() {
     let connection = crate::linked(RootQuietInstruments).expect("linked() must succeed");

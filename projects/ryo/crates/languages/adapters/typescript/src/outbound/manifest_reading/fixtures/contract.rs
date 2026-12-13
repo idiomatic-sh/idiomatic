@@ -2,7 +2,7 @@
 
 use super::super::interface::ManifestReadingPort;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::interface::Packages as _;
+use crate::domain::packages::interface::PackageLocations as _;
 use crate::domain::packages::service::PackagesService;
 use crate::domain::packages::types::{Catalog, CatalogTable, Declared, RepositoryPath};
 use ryo_language::{FilePath, ManifestFile, ManifestText};
@@ -48,9 +48,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 pub(crate) fn check(adapter: &impl ManifestReadingPort) {
     let subject = |text: Input| {
         adapter
-            .declared(&ManifestFile {
-                path: FilePath::from("package.json".to_owned()),
-                text: ManifestText::from(text.to_owned()),
+            .declared(crate::outbound::manifest_reading::types::ManifestRequest {
+                manifest: &ManifestFile {
+                    path: FilePath::from("package.json".to_owned()),
+                    text: ManifestText::from(text.to_owned()),
+                },
+                candidates: &[],
             })
             .map_err(|error| match error {
                 crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(

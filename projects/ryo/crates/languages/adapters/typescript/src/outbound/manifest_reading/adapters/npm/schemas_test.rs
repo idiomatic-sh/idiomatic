@@ -1,8 +1,7 @@
 //! Package manifest shape validation, dependency precedence and workspace forms.
 
-use super::schemas::NpmManifestSchema;
+use super::adapter::ManifestReadingNpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::packages::types::Declared;
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
 
 type Input = (&'static str, &'static str);
@@ -52,13 +51,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject((path, text): Input) -> Result<Value, Failure> {
-    let declared = Declared::try_from(NpmManifestSchema {
-        manifest: &ManifestFile {
+    let declared = ManifestReadingNpmAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::packages::service::PackagesService,
+        crate::domain::catalogs::service::CatalogsService,
+        crate::domain::catalogs::types::RequirementReader {
+            packages: crate::domain::packages::service::PackagesService,
+        },
+    )
+    .read(
+        &ManifestFile {
             path: FilePath::from(path.to_owned()),
             text: ManifestText::from(text.to_owned()),
         },
-        candidates: &[FilePath::from("packages/core/package.json".to_owned())],
-    })
+        &[FilePath::from("packages/core/package.json".to_owned())],
+    )
     .map_err(|error| match error {
         crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(_message) => (),
     })?;

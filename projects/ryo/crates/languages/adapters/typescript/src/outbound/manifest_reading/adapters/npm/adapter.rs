@@ -1,34 +1,46 @@
 //! Package manifests as npm and Yarn write them: name, dependencies and workspaces.
 
 use super::constants::CLAIMS;
-use super::schemas::read;
 use crate::domain::packages::types::{Declared, ManifestPath};
+use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
     errors::ManifestReadingError, interface::ManifestReadingPort,
 };
-use ryo_language::{FilePath, ManifestFile, ManifestName};
+use ryo_language::{ManifestFile, ManifestName};
 
 /// Reads a package manifest as npm and Yarn write it.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingNpmAdapter<I> {
+pub(crate) struct ManifestReadingNpmAdapter<I, P, C, R> {
     /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
-    /// The manifests of the run, which member globs select from.
-    candidates: Vec<FilePath>,
+    instruments: I,
+    /// Linked packages operations.
+    pub(super) packages: P,
+    /// Linked catalogs operations.
+    pub(super) catalogs: C,
+    /// Dependency parser for the npm requirement tables.
+    pub(super) requirements: R,
 }
 
-impl<I> ManifestReadingNpmAdapter<I> {
-    /// The adapter over the manifests of the run.
-    #[must_use = "constructs the npm/Yarn manifest reader"]
-    pub(crate) fn new(instruments: I, candidates: Vec<FilePath>) -> Self {
+impl<I, P, C, R> ManifestReadingNpmAdapter<I, P, C, R> {
+    /// Bind the reader once for all project requests.
+    #[must_use = "the reader must be bound into the project"]
+    pub(crate) const fn new(instruments: I, packages: P, catalogs: C, requirements: R) -> Self {
         Self {
             instruments,
-            candidates,
+            packages,
+            catalogs,
+            requirements,
         }
     }
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingNpmAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::catalogs::interface::ReadRequirements + Send + Sync,
+    P: crate::domain::packages::interface::ManifestPaths + Send + Sync,
+    C: crate::domain::catalogs::interface::CatalogEntries + Send + Sync,
+> ManifestReadingPort for ManifestReadingNpmAdapter<I, P, C, R>
+{
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS
     }
@@ -37,14 +49,14 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingNpmAda
         ManifestPath(manifest.path.as_ref().into())
     }
 
-    fn declared(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ManifestReadingNpmAdapter.declared)
             )),
-            || read(manifest, &self.candidates),
+            || self.read(request.manifest, request.candidates),
         )
     }
 }

@@ -1,27 +1,24 @@
 //! The `project` use case: resolves package manifests and configuration references, and, when requested,
 //! source dependencies and analyzed sources from per-file notes.
 
-use crate::domain::catalogs::interface::ResolveCatalogs as _;
-use crate::domain::catalogs::types::CatalogResolver;
-use crate::domain::links::interface::ResolveLinks as _;
-use crate::domain::links::types::{LinkResolver, Linked};
+use crate::domain::catalogs::interface::ResolveCatalogs;
+use crate::domain::links::interface::ResolveLinks;
+use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::{
     analyzed_source::item::AnalyzedSourceItem, file_package::item::FilePackageItem,
     manifest_diagnostic::item::ManifestDiagnosticItem,
     package_dependency::item::PackageDependencyItem, source_dependency::item::SourceDependencyItem,
     workspace_member::item::WorkspaceMemberItem,
 };
-use crate::domain::manifests::interface::{LinksDemand, Manifests as _};
-use crate::domain::manifests::service::ManifestsService;
-use crate::domain::packages::interface::AssemblePackages as _;
-use crate::domain::packages::types::PackageAssembler;
+use crate::domain::manifests::interface::{LinksDemand, Manifests};
+use crate::domain::packages::interface::AssemblePackages;
 use crate::domain::packages::types::{Fact, PackageSet};
 use crate::outbound::notes::interface::NotesPort;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, FilePath, Files as _, FilesService, ManifestFile, ManifestName, ManifestReader,
-    NoPerFileProject, PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectError,
-    ProjectRequest, Refused, Resolved, SourcePath, Support, absent, reads_manifests,
+    NoPerFileProject, PrimaryFileRole, ProjectContext, ProjectError, ProjectRequest, Refused,
+    Resolved, SourcePath, Support, absent, reads_manifests,
 };
 
 /// Static dispatch over the manifest adapters of one TypeScript project request.
@@ -42,45 +39,50 @@ pub(crate) trait ManifestReaders: Send + Sync + 'static {
 
 /// Collaborators injected into the TypeScript project use case.
 #[derive(Debug)]
-pub(crate) struct ProjectPorts<R, N, I> {
+pub(crate) struct ProjectPorts<R, N, M, P, C, L, X> {
     /// Select whether project resolution must link source imports.
-    pub(crate) manifests: ManifestsService<I>,
+    pub(crate) manifests: M,
     /// Assembles package facts from all manifest readers.
-    pub(crate) packages: PackageAssembler<I>,
+    pub(crate) packages: P,
     /// Resolves dependencies against workspace catalogs.
-    pub(crate) catalogs: CatalogResolver<I>,
+    pub(crate) catalogs: C,
     /// Links import notes against the assembled packages.
-    pub(crate) links: LinkResolver<I>,
-    /// Manifest readers factory.
+    pub(crate) links: L,
+    /// Project observation receipts.
+    pub(crate) context: X,
+    /// Manifest readers bound when linking this provider.
     pub(crate) readers: R,
     /// Per-file note codec.
     pub(crate) notes: N,
 }
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, N, I> {
+pub(crate) struct ProjectContract<I, Ports> {
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Injected collaborators for manifest reading and note decoding.
-    ports: ProjectPorts<R, N, I>,
+    ports: Ports,
 }
 
-impl<R, N, I: ryo_language::Instruments> ProjectContract<R, N, I>
-where
-    R: ManifestReaders,
-    N: NotesPort,
-{
-    /// Builds `ProjectContract` from its injected ports.
+impl<I, Ports> ProjectContract<I, Ports> {
+    /// Builds the project reader from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(instruments: I, ports: ProjectPorts<R, N, I>) -> Self {
+    pub(crate) const fn new(instruments: I, ports: Ports) -> Self {
         Self { instruments, ports }
     }
 }
 
-impl<R, N, I: ryo_language::Instruments> ProjectUseCase for ProjectContract<R, N, I>
+impl<I, R, N, M, P, C, L, X> ProjectUseCase
+    for ProjectContract<I, ProjectPorts<R, N, M, P, C, L, X>>
 where
+    I: ryo_language::Instruments,
     R: ManifestReaders,
     N: NotesPort,
+    M: Manifests + Send + Sync,
+    P: AssemblePackages + Send + Sync,
+    C: ResolveCatalogs + Send + Sync,
+    L: ResolveLinks + Send + Sync,
+    X: ProjectContext + Send + Sync,
 {
     type Derived = Linked;
     type PerFile = NoPerFileProject;
@@ -152,7 +154,7 @@ where
             }
         };
         Ok(Resolved {
-            observed_entries: ProjectContextService.receipt(request.observed_entries),
+            observed_entries: self.ports.context.receipt(request.observed_entries),
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
@@ -252,11 +254,9 @@ where
 /// Compile each manifest dispatch against the TypeScript project model.
 pub(crate) struct TypeScriptManifests;
 
-impl<R, N, I: ryo_language::Instruments> ryo_language::ManifestPlan<ProjectContract<R, N, I>>
-    for TypeScriptManifests
+impl<I, Ports> ryo_language::ManifestPlan<ProjectContract<I, Ports>> for TypeScriptManifests
 where
-    R: ManifestReaders,
-    N: NotesPort,
+    ProjectContract<I, Ports>: ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

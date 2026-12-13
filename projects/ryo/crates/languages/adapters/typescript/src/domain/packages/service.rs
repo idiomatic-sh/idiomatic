@@ -1,7 +1,9 @@
 //! Implementation of `Packages`: pure repository package edges and nearest-package file ownership.
 
 use super::constants::{CURRENT, EMPTY, PACKAGE, PARENT, SEPARATOR, UNRESOLVED_CATALOG};
-use super::interface::{AssemblePackages, Packages};
+use super::interface::{
+    AssemblePackages, CombineDeclarations, ManifestPaths, PackageLocations, Packages, RelativePaths,
+};
 use super::types::PackageAssembler;
 use super::types::{
     Containment, Declared, Dependency, Diagnosed, Directory, Fact, ManifestKind, ManifestPath,
@@ -36,16 +38,7 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
         .unwrap_or_else(|| Version(Box::default()))
 }
 
-impl Packages for PackagesService {
-    type PackageAssembler<I: ryo_language::Instruments> = PackageAssembler<I>;
-
-    fn assembler<I>(&self, instruments: I) -> Self::PackageAssembler<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        PackageAssembler { instruments }
-    }
-
+impl PackageLocations for PackagesService {
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
         Directory(
             path.0
@@ -54,6 +47,21 @@ impl Packages for PackagesService {
         )
     }
 
+    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
+        if directory.0.is_empty()
+            || path
+                .0
+                .strip_prefix(directory.0)
+                .is_some_and(|rest| rest.starts_with(SEPARATOR))
+        {
+            Containment::Inside
+        } else {
+            Containment::Outside
+        }
+    }
+}
+
+impl RelativePaths for PackagesService {
     fn relative(&self, base: Directory<'_>, path: RepositoryPath<'_>) -> ManifestPath {
         if path.0.starts_with(SEPARATOR) {
             return ManifestPath(path.0.into());
@@ -78,7 +86,9 @@ impl Packages for PackagesService {
         }
         ManifestPath(parts.join(&SEPARATOR.to_string()).into())
     }
+}
 
+impl ManifestPaths for PackagesService {
     fn is_package(&self, path: RepositoryPath<'_>) -> ManifestKind {
         if path.0.rsplit(SEPARATOR).next() == Some(PACKAGE) {
             ManifestKind::Package
@@ -86,19 +96,10 @@ impl Packages for PackagesService {
             ManifestKind::Configuration
         }
     }
+}
 
-    fn within(&self, directory: Directory<'_>, path: RepositoryPath<'_>) -> Containment {
-        if directory.0.is_empty()
-            || path
-                .0
-                .strip_prefix(directory.0)
-                .is_some_and(|rest| rest.starts_with(SEPARATOR))
-        {
-            Containment::Inside
-        } else {
-            Containment::Outside
-        }
-    }
+impl Packages for PackagesService {
+    type Assembler<I: ryo_language::Instruments, D: CombineDeclarations> = PackageAssembler<I, D>;
 
     fn owner<'a>(&self, packages: &'a PackageSet, path: RepositoryPath<'_>) -> Option<&'a Package> {
         packages
@@ -260,22 +261,6 @@ impl Packages for PackagesService {
             .collect()
     }
 
-    fn combined(&self, mut left: Declared, right: Declared) -> Declared {
-        left.name = left.name.or(right.name);
-        left.members.extend(right.members);
-        left.members.sort();
-        left.members.dedup();
-        left.requirements.extend(right.requirements);
-        left.references.extend(right.references);
-        left.catalogs.default.0.extend(right.catalogs.default.0);
-        left.catalogs.named.extend(right.catalogs.named);
-        left.base_url = left.base_url.or(right.base_url);
-        left.aliases.extend(right.aliases);
-        left.extends.extend(right.extends);
-        left.overrides.extend(right.overrides);
-        left
-    }
-
     fn ownership(&self, files: &[FilePath], packages: &PackageSet) -> Vec<FilePackageRow> {
         files
             .iter()
@@ -309,7 +294,27 @@ impl Packages for PackagesService {
     }
 }
 
-impl<I: ryo_language::Instruments> AssemblePackages for PackageAssembler<I> {
+impl CombineDeclarations for PackagesService {
+    fn combined(&self, mut left: Declared, right: Declared) -> Declared {
+        left.name = left.name.or(right.name);
+        left.members.extend(right.members);
+        left.members.sort();
+        left.members.dedup();
+        left.requirements.extend(right.requirements);
+        left.references.extend(right.references);
+        left.catalogs.default.0.extend(right.catalogs.default.0);
+        left.catalogs.named.extend(right.catalogs.named);
+        left.base_url = left.base_url.or(right.base_url);
+        left.aliases.extend(right.aliases);
+        left.extends.extend(right.extends);
+        left.overrides.extend(right.overrides);
+        left
+    }
+}
+
+impl<I: ryo_language::Instruments, D: CombineDeclarations> AssemblePackages
+    for PackageAssembler<I, D>
+{
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
         let start = self
             .instruments
@@ -328,7 +333,8 @@ impl<I: ryo_language::Instruments> AssemblePackages for PackageAssembler<I> {
                 .find(|package| package.manifest == fact.about)
             {
                 Some(package) => {
-                    package.declared = PackagesService
+                    package.declared = self
+                        .declarations
                         .combined(std::mem::take(&mut package.declared), fact.declared);
                 }
                 None if fact.manifest == fact.about => packages.push(Package {

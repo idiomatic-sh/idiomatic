@@ -1,8 +1,8 @@
 //! YAML workspace shape validation, member globs and catalogs.
 
-use super::schemas::read;
+use super::adapter::ManifestReadingPnpmAdapter;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::catalogs::interface::Catalogs as _;
+use crate::domain::catalogs::interface::ReadRequirements as _;
 use crate::domain::catalogs::service::CatalogsService;
 use crate::domain::packages::types::{Binding, Directory, Spec};
 use ryo_language::{DependencyKind, FilePath, ManifestFile, ManifestText, Optionality};
@@ -50,7 +50,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 fn subject(text: Input) -> Result<Value, Failure> {
-    let declared = read(
+    let declared = ManifestReadingPnpmAdapter::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::packages::service::PackagesService,
+        CatalogsService,
+    )
+    .read(
         &ManifestFile {
             path: FilePath::from("pnpm-workspace.yaml".to_owned()),
             text: ManifestText::from(text.to_owned()),
@@ -82,15 +87,17 @@ fn origins(declared: &crate::domain::packages::types::Declared) -> &'static str 
         .map(|(name, version)| {
             format!(
                 "{:?}",
-                CatalogsService
-                    .requirement(
-                        Directory(""),
-                        Binding(&name.0),
-                        Spec(&version.0),
-                        DependencyKind::Normal,
-                        Optionality::Required,
-                    )
-                    .origin
+                crate::domain::catalogs::types::RequirementReader {
+                    packages: crate::domain::packages::service::PackagesService
+                }
+                .requirement(
+                    Directory(""),
+                    Binding(&name.0),
+                    Spec(&version.0),
+                    DependencyKind::Normal,
+                    Optionality::Required,
+                )
+                .origin
             )
         })
         .collect::<Vec<_>>()

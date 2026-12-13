@@ -25,6 +25,68 @@ const FILES: [&str; 7] = [
     "src/b.rs",
 ];
 
+/// Capture nested calls made while the registry links each walk.
+#[derive(Clone, Default)]
+struct VocabularyTrace(std::sync::Arc<std::sync::Mutex<Vec<VocabularyEvent>>>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VocabularyEvent {
+    Begin,
+    BeginKinds,
+    EndKinds,
+    End,
+}
+
+impl instrumentation::Instruments for VocabularyTrace {
+    type Start = &'static str;
+
+    fn enter(&self, point: instrumentation::PointName) -> Self::Start {
+        let name = <&str>::from(point);
+        let event = match name {
+            "language.vocabulary" => VocabularyEvent::Begin,
+            _ if name.ends_with("::kind_names") => VocabularyEvent::BeginKinds,
+            _ => return name,
+        };
+        self.0.lock().expect("trace lock").push(event);
+        name
+    }
+
+    fn leave(&self, start: Self::Start, _: &[instrumentation::MeasurementCount]) {
+        let event = match start {
+            "language.vocabulary" => VocabularyEvent::End,
+            _ if start.ends_with("::kind_names") => VocabularyEvent::EndKinds,
+            _ => return,
+        };
+        self.0.lock().expect("trace lock").push(event);
+    }
+
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
+}
+
+/// Each linked walk reads its ordered kinds once inside the registry's vocabulary span.
+/// A detached recorder loses the nested event even when all its answers are correct.
+#[test]
+fn every_registered_walk_records_kind_names_inside_the_root_vocabulary_span() {
+    use VocabularyEvent::{Begin, BeginKinds, End, EndKinds};
+    let kit = VocabularyTrace::default();
+    let registered = LanguageRegistry::new(kit.clone())
+        .connect()
+        .expect("link every registered walk");
+    let languages = &registered.languages.0;
+    assert!(!languages.is_empty());
+    let events = kit.0.lock().expect("trace lock");
+    let mut groups = events.chunks(4);
+    for language in languages {
+        assert_eq!(
+            groups.next(),
+            Some([Begin, BeginKinds, EndKinds, End].as_slice()),
+            "vocabulary events for {:?}",
+            language.name(),
+        );
+    }
+    assert_eq!(groups.next(), None, "unexpected vocabulary events");
+}
+
 /// `query run` does not enter the directories the linked languages declare.
 #[test]
 fn the_walk_does_not_enter_the_directories_the_linked_languages_declare() {
