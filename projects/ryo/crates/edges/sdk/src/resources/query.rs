@@ -11,7 +11,9 @@ pub use crate::domain::language::errors::RegistrationError;
 pub use crate::domain::language::types::LanguageRegistrations;
 pub use run::connections::{DefaultScheduler, SequentialScheduler};
 pub use run::types::{Linter, Runner, WorkerPool};
-pub use types::{query_module_catalog_try_new, query_module_source_try_new, with_modules};
+pub use types::{
+    ProviderRegistrar, query_module_catalog_try_new, query_module_source_try_new, with_modules,
+};
 pub use validate::entry::operator_word;
 pub use validate::types::Validator;
 

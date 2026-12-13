@@ -22,12 +22,12 @@ use ryo_language::{
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
     Function, FunctionRow, GivenProjectInventory, Intern as _, KindBits, LanguageBuild,
-    LanguageName, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NumberedWalk,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
-    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
-    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
+    LanguageName, ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset,
+    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
+    Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _, UnknownName,
+    WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{CompareService, OperatorCatalogService};
 use ryo_plan::LowerService;
@@ -573,10 +573,9 @@ fn check_send_sync_pool_sizing_and_empty_lint() -> RunVerdict {
     assert_eq!(with_kit.workers(), WorkerCount::from(1_u32));
 
     let linter = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(kit.clone()),
         pool,
         crate::resources::query::cache::entry::off(),
-        kit.clone(),
         crate::resources::query::report::entry::off(),
     );
     let answers = linter.lint(Vec::new());
@@ -606,10 +605,9 @@ fn check_instrumented_rebinds_workers_pool() -> RunVerdict {
     let kit = RecordingKit::default();
     let pool = WorkerPool::from(Workers(NonZeroUsize::new(2_usize).expect("non-zero")));
     let linter = Linter::instrumented(
-        LanguageRegistrations::default(),
+        LanguageRegistrations::instrumented(kit.clone()),
         pool,
         crate::resources::query::cache::entry::off(),
-        kit.clone(),
         crate::resources::query::report::entry::off(),
     );
     let answers = linter.lint(vec![empty_request(
@@ -636,7 +634,6 @@ fn check_lint_refuses_unknown_relation() -> Result<RunVerdict, RunCaseError> {
         mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
         crate::resources::query::cache::entry::off(),
-        kit.clone(),
         crate::resources::query::report::entry::off(),
     );
     let mut request = empty_request(
@@ -1417,19 +1414,24 @@ fn mini_languages<K>(kit: K) -> LanguageRegistrations<K>
 where
     K: Instruments,
 {
-    let mut languages = LanguageRegistrations::<K>::default();
+    let mut languages = LanguageRegistrations::instrumented(kit);
     let _ordinal = languages
-        .register_walk(
-            LanguageName::from(String::from("mini")),
-            LanguageBuild::from(String::from("mini-test")),
-            NumberedWalk::new(
-                MiniWalk { kit: kit.clone() },
-                ryo_language::DictionaryFactory::new(kit.clone()),
-                kit,
-            )
-            .expect("valid walk"),
-            MiniProjectEngine,
-        )
+        .register_provider(|worker, dictionaries, registrar| {
+            let numbered = NumberedWalk::new(
+                MiniWalk {
+                    kit: worker.clone(),
+                },
+                dictionaries,
+                worker,
+            )?;
+            Ok(ryo_language::LanguageRegistration::register(
+                registrar,
+                LanguageName::from(String::from("mini")),
+                LanguageBuild::from(String::from("mini-test")),
+                numbered,
+                MiniProjectEngine,
+            ))
+        })
         .expect("unique registration");
     languages
 }
@@ -1461,7 +1463,6 @@ fn check_run_over_disk_repo() -> RunVerdict {
         mini_languages(kit.clone()),
         WorkerPool::current_thread(kit.clone()),
         MemoryBudget::Unbounded,
-        kit.clone(),
     );
     let inst_report = inst_runner
         .run(RunRequest {
@@ -1471,12 +1472,19 @@ fn check_run_over_disk_repo() -> RunVerdict {
         })
         .expect("Runner::instrumented succeeds");
     assert_eq!(inst_report.rows, report.rows);
-    let instrumented_saw_rows = kit
-        .log
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .iter()
-        .any(|entry| entry.name == "query.rows");
+    let events = kit.log.lock().unwrap_or_else(PoisonError::into_inner);
+    for point in [
+        "language.connection.register",
+        "language.walk",
+        "symbols.intern",
+        "tree.numbering.postings",
+    ] {
+        assert!(
+            events.iter().any(|entry| entry.name == point),
+            "missing {point}"
+        );
+    }
+    let instrumented_saw_rows = events.iter().any(|entry| entry.name == "query.rows");
 
     let cols: Vec<&str> = report.columns.iter().map(AsRef::as_ref).collect();
     RunVerdict::DiskRun {
@@ -1509,7 +1517,6 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
         LanguageRegistrations::<InstrumentsOff>::default(),
         pool,
         memory_double,
-        InstrumentsOff,
     );
     let result = runner.run(RunRequest {
         root: dir.path().to_path_buf(),
@@ -1535,48 +1542,40 @@ fn check_memory_probe_case(fail_budget: bool) -> Result<RunVerdict, RunCaseError
 /// Checks duplicate language and conflicting named-relation rejection in `LanguageRegistrations`.
 fn check_registration_rejections() -> Result<RunVerdict, RunCaseError> {
     let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
-    let first = bundle.register(
+    let invalid = ryo_language::FixedNamesError::Empty {
+        place: ryo_language::FixedWord::from(0_u32),
+    };
+    assert_eq!(
+        bundle.register_provider(|_, _, _| Err(invalid)),
+        Err(RegistrationError::FixedNames(invalid))
+    );
+    let first = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(
-            NamedWalkA,
-            ryo_language::DictionaryFactory::new(InstrumentsOff),
-            InstrumentsOff,
-        )
-        .expect("walk a"),
-        MiniProjectEngine,
+        |_| NamedWalkA,
+        |_| MiniProjectEngine,
     );
     assert!(
         matches!(first, Ok(number) if u32::from(number) == 0_u32),
         "first registration must yield ordinal 0"
     );
 
-    let duplicate = bundle.register(
+    let duplicate = bundle.register_walk(
         LanguageName::from(String::from("lang-a")),
         LanguageBuild::from(String::from("2.0")),
-        NumberedWalk::new(
-            NamedWalkA,
-            ryo_language::DictionaryFactory::new(InstrumentsOff),
-            InstrumentsOff,
-        )
-        .expect("walk a"),
-        MiniProjectEngine,
+        |_| NamedWalkA,
+        |_| MiniProjectEngine,
     );
     let duplicate_rejected = matches!(
         &duplicate,
         Err(RegistrationError::DuplicateLanguage { name }) if name.as_ref() == "lang-a"
     );
 
-    let conflict = bundle.register(
+    let conflict = bundle.register_walk(
         LanguageName::from(String::from("lang-b")),
         LanguageBuild::from(String::from("1.0")),
-        NumberedWalk::new(
-            NamedWalkB,
-            ryo_language::DictionaryFactory::new(InstrumentsOff),
-            InstrumentsOff,
-        )
-        .expect("walk b"),
-        MiniProjectEngine,
+        |_| NamedWalkB,
+        |_| MiniProjectEngine,
     );
     let conflict_rejected = matches!(
         &conflict,

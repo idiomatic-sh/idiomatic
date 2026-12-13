@@ -16,13 +16,12 @@ use ryo_language::{
     Coverage, Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FilePackageRow, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
     Fillers, FixedNames, Function, FunctionRow, IdentifierTest, Intern as _, KindBits,
-    LanguageBuild, LanguageRegistration as _, ManifestName, NO_FIELD, NameText, NumberedWalk,
-    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
-    PrimaryFileRole, ProjectContext as _, ProjectContextService, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary, WordForm,
+    LanguageBuild, ManifestName, NO_FIELD, NameText, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectContext as _,
+    ProjectContextService, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows,
+    ProjectRequest, ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory,
+    SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _,
+    TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary, WordForm,
 };
 use ryo_query::GlobSchema;
 use ryo_query::outbound::scheduler::types::{JobCount, JobNumber, Spread};
@@ -715,20 +714,16 @@ pub(crate) fn demo_registrations<K>(walk: DemoWalk<K>) -> Result<LanguageRegistr
 where
     K: Instruments,
 {
-    let mut bundle = LanguageRegistrations::<K>::default();
-    let instruments = walk.kit.clone();
-    let numbered = NumberedWalk::new(
-        walk,
-        ryo_language::DictionaryFactory::new(instruments.clone()),
-        instruments,
-    )
-    .map_err(|err| err.to_string())?;
+    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
     let _ordinal = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            numbered,
-            NoopProjectEngine,
+            |worker| DemoWalk {
+                kit: worker,
+                ..walk
+            },
+            |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)
@@ -832,24 +827,20 @@ pub(crate) fn observing_demo_registrations<K>(kit: K) -> Result<LanguageRegistra
 where
     K: Instruments,
 {
-    let mut bundle = LanguageRegistrations::<K>::default();
     let walk = DemoWalk {
         uses_project: true,
         ..DemoWalk::new(kit)
     };
-    let instruments = walk.kit.clone();
-    let numbered = NumberedWalk::new(
-        walk,
-        ryo_language::DictionaryFactory::new(instruments.clone()),
-        instruments,
-    )
-    .map_err(|err| err.to_string())?;
+    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
     let _ordinal = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            numbered,
-            ObservingProjectEngine,
+            |worker| DemoWalk {
+                kit: worker,
+                ..walk
+            },
+            |_| ObservingProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)
@@ -860,24 +851,20 @@ pub(crate) fn module_id_demo_registrations<K>(kit: K) -> Result<LanguageRegistra
 where
     K: Instruments,
 {
-    let mut bundle = LanguageRegistrations::<K>::default();
     let walk = DemoWalk {
         uses_project: true,
         ..DemoWalk::new(kit)
     };
-    let instruments = walk.kit.clone();
-    let numbered = NumberedWalk::new(
-        walk,
-        ryo_language::DictionaryFactory::new(instruments.clone()),
-        instruments,
-    )
-    .map_err(|err| err.to_string())?;
+    let mut bundle = LanguageRegistrations::instrumented(walk.kit);
     let _ordinal = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            numbered,
-            ModuleIdProjectEngine,
+            |worker| DemoWalk {
+                kit: worker,
+                ..walk
+            },
+            |_| ModuleIdProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     Ok(bundle)
@@ -887,28 +874,20 @@ where
 /// bundle.
 pub(crate) fn multi_language_registrations() -> Result<LanguageRegistrations<Off>, String> {
     let mut bundle = LanguageRegistrations::<Off>::default();
-    let demo_walk = NumberedWalk::new(
-        DemoWalk::default(),
-        ryo_language::DictionaryFactory::new(Off),
-        Off,
-    )
-    .map_err(|err| err.to_string())?;
-    let beta_walk = NumberedWalk::new(BetaWalk, ryo_language::DictionaryFactory::new(Off), Off)
-        .map_err(|err| err.to_string())?;
     let demo_ord = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            demo_walk,
-            NoopProjectEngine,
+            |_| DemoWalk::default(),
+            |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     let beta_ord = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("beta")),
             LanguageBuild::from(String::from("0.1.0")),
-            beta_walk,
-            NoopProjectEngine,
+            |_| BetaWalk,
+            |_| NoopProjectEngine,
         )
         .map_err(|err| err.to_string())?;
     assert_eq!(

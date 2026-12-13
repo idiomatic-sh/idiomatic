@@ -8,6 +8,9 @@ use thiserror::Error;
 /// uniqueness or capacity invariants.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RegistrationError {
+    /// A provider declared an empty or duplicate fixed name.
+    #[error(transparent)]
+    FixedNames(#[from] ryo_language::FixedNamesError),
     /// A language with the same [`LanguageName`] was already registered.
     #[error("duplicate language registration `{}`", .name.as_ref())]
     DuplicateLanguage {

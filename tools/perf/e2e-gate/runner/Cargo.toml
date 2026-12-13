@@ -9,7 +9,6 @@ resolver = "3"
 
 [dependencies]
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../../../projects/ryo/crates/edges/sdk" }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../../../projects/ryo/crates/languages/interface" }
 ryo_css = { package = "idiomatic-sh-ryo-css", path = "../../../../projects/ryo/crates/languages/adapters/css" }
 ryo_go = { package = "idiomatic-sh-ryo-go", path = "../../../../projects/ryo/crates/languages/adapters/go" }
 ryo_html = { package = "idiomatic-sh-ryo-html", path = "../../../../projects/ryo/crates/languages/adapters/html" }

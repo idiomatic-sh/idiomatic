@@ -20,7 +20,7 @@ use super::pool::PoolScheduler;
 use super::types::{Linter, RunExecutor, Runner, WorkerPool};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
-use crate::domain::language::types::LanguageRegistrations;
+use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
 use crate::domain::wiring::types::{
     SdkCheckEnv, SdkLowerEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
 };
@@ -367,7 +367,7 @@ impl<K: Instruments> ScanEnv for SdkScanEnv<K> {
     type Project = SdkProjectPopulation<K>;
     type Stores = SdkStores<K>;
     type Locate = LocateService<K>;
-    type Openers = RegisteredOpeners<K>;
+    type Openers = RegisteredOpeners<LanguagePortService<K>>;
     type ScreeningPass = ScreeningPassService<SdkPassEnv<K>>;
     type Run = SdkRun<K>;
     type Bind = BindService<SdkBindEnv<K>>;
@@ -799,8 +799,8 @@ pub(crate) struct QueryRunParts<K, B, S, M, Ld, Pg, C, R, Rf>
 where
     K: Instruments,
 {
-    /// Registered language connections in ordinal order (shared by openers and language port).
-    linked: Arc<[LanguageConnection<K>]>,
+    /// Factories selected when registering the providers.
+    workers: WorkerFactories<K>,
     /// Pre-built kernel services reused across scan, cross-file, load, and validate.
     kernels: KernelServices<K>,
     /// Shared store factory.
@@ -856,7 +856,7 @@ where
         kernels.lower,
         kernels.prepare,
         CatalogService,
-        ryo_language::DictionaryFactory::new(kit.clone()),
+        parts.workers.dictionaries.clone(),
         kit.clone(),
     );
     let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
@@ -874,7 +874,7 @@ where
     let pass =
         ScreeningPassService::<SdkPassEnv<K>>::new(screen.clone(), SymbolTableService, kit.clone());
     let locate = LocateService::new(kit.clone());
-    let openers = RegisteredOpeners::from_shared(parts.linked);
+    let openers = RegisteredOpeners::from_shared(Arc::clone(&parts.language.0));
     let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K>>::new(ScanParts {
         pass,
         run: kernels.run.clone(),
@@ -887,8 +887,8 @@ where
         operators: kernels.operators.clone(),
         symbols: SymbolTableService,
         openers,
-        dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
-        trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+        dictionaries: parts.workers.dictionaries.clone(),
+        trees: parts.workers.trees.clone(),
         instruments: kit.clone(),
     })));
     let closed_scheduler = composer.select_closed_scheduler(parts.closed_workers, &parts.scheduler);
@@ -910,8 +910,8 @@ where
                 ryo_relations::row_writer::service::RowWriterService::new(kit.clone()),
                 kit.clone(),
             ),
-            dictionaries: ryo_language::DictionaryFactory::new(kit.clone()),
-            trees: ryo_tree::FileTreeFactory::new(kit.clone()),
+            dictionaries: parts.workers.dictionaries.clone(),
+            trees: parts.workers.trees.clone(),
             instruments: kit.clone(),
         }),
     ));
@@ -930,8 +930,8 @@ where
 }
 
 /// Collects static skipped directory names across all registered languages.
-fn language_skips_of(linked: &[LanguageConnection<impl Instruments>]) -> Arc<[FilePath]> {
-    Languages(linked.to_vec())
+fn language_skips_of(languages: &Languages<impl Instruments>) -> Arc<[FilePath]> {
+    languages
         .skipped()
         .into_keys()
         .map(|directory| FilePath::from(String::from(<&str>::from(directory))))
@@ -1039,6 +1039,7 @@ impl<K: Instruments> RunComposer<K> {
         kernels: &KernelServices<K>,
         language: &SharedLanguage<LanguagePortService<K>>,
         pack_cache: PackCachePolicy,
+        workers: &WorkerFactories<K>,
     ) -> SharedRunPorts<
         impl LoadPort + use<K>,
         impl RefusalPort + use<K>,
@@ -1050,7 +1051,7 @@ impl<K: Instruments> RunComposer<K> {
             kernels.lower.clone(),
             kernels.prepare.clone(),
             TermsService,
-            ryo_language::DictionaryFactory::new(self.kit.clone()),
+            workers.dictionaries.clone(),
             self.kit.clone(),
         );
         let load = SharedLoad(Arc::new(
@@ -1131,7 +1132,8 @@ impl<K: Instruments> RunComposer<K> {
         S: SchedulerPort + 'static,
     {
         let start = self.kit.enter(PointName::from(SdkRunPoint::LinterNew));
-        let linked = languages.into_shared();
+        let workers = languages.workers;
+        let linked = Languages(languages.connections);
         let language_skips = language_skips_of(&linked);
         let shared_cache = SharedKeptRun::new(cache);
         let disk_factory = SdkDiskCorpusFactory {
@@ -1148,20 +1150,17 @@ impl<K: Instruments> RunComposer<K> {
         let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
         let stores = Stores::new(ColumnPoolService::new(self.kit.clone()), self.kit.clone());
         let kernels = self.build_kernel_services();
-        let language = SharedLanguage(Arc::new(LanguagePortService::new(
-            Languages(linked.to_vec()),
-            self.kit.clone(),
-        )));
+        let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
         let SharedRunPorts {
             load,
             refusal,
             path_globs,
-        } = self.build_shared_ports(&kernels, &language, shared_cache.pack_cache());
+        } = self.build_shared_ports(&kernels, &language, shared_cache.pack_cache(), &workers);
 
         let parts = compose(
             self.connections,
             QueryRunParts {
-                linked,
+                workers,
                 kernels,
                 stores,
                 missing,
@@ -1216,7 +1215,8 @@ impl<K: Instruments> RunComposer<K> {
         S: SchedulerPort + 'static,
         M: MemoryPort + 'static,
     {
-        let linked = languages.into_shared();
+        let workers = languages.workers;
+        let linked = Languages(languages.connections);
         let language_skips = language_skips_of(&linked);
         let cache = SharedKeptRun::new(InProcessStore::new(
             ryo_query::outbound::cache::factory::discard(self.kit.clone()),
@@ -1232,17 +1232,14 @@ impl<K: Instruments> RunComposer<K> {
         };
         let missing = SdkMissingContribution::new(disk_factory.clone());
         let kernels = self.build_kernel_services();
-        let headings = collect_named_declarations(&linked)
+        let headings = collect_named_declarations(&linked.0)
             .map(|named| SdkHeadings::new(kernels.check.clone(), kernels.lower.clone(), named));
-        let language = SharedLanguage(Arc::new(LanguagePortService::new(
-            Languages(linked.to_vec()),
-            self.kit.clone(),
-        )));
+        let language = SharedLanguage(Arc::new(LanguagePortService::new(linked, self.kit.clone())));
         let SharedRunPorts {
             load,
             refusal,
             path_globs,
-        } = self.build_shared_ports(&kernels, &language, PackCachePolicy::Disabled);
+        } = self.build_shared_ports(&kernels, &language, PackCachePolicy::Disabled, &workers);
         let closed_workers = pool.workers;
         let scheduler = PoolScheduler::from_owned_pool(pool, self.kit.clone());
         let closed_scheduler = self.select_closed_scheduler(closed_workers, &scheduler);
@@ -1252,7 +1249,7 @@ impl<K: Instruments> RunComposer<K> {
             kernels.lower,
             kernels.prepare,
             CatalogService,
-            ryo_language::DictionaryFactory::new(self.kit.clone()),
+            workers.dictionaries.clone(),
             self.kit.clone(),
         );
         let screen = SharedScreen(Arc::new(ScreenService::<SdkScreenEnv<K>>::new(
@@ -1273,7 +1270,7 @@ impl<K: Instruments> RunComposer<K> {
             self.kit.clone(),
         );
         let locate = LocateService::new(self.kit.clone());
-        let openers = RegisteredOpeners::from_shared(linked);
+        let openers = RegisteredOpeners::from_shared(Arc::clone(&language.0));
         let scan = SharedScan(Arc::new(ScanService::<SdkScanEnv<K>>::new(ScanParts {
             pass,
             run: kernels.run.clone(),
@@ -1286,8 +1283,8 @@ impl<K: Instruments> RunComposer<K> {
             operators: kernels.operators.clone(),
             symbols: SymbolTableService,
             openers,
-            dictionaries: ryo_language::DictionaryFactory::new(self.kit.clone()),
-            trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
+            dictionaries: workers.dictionaries.clone(),
+            trees: workers.trees.clone(),
             instruments: self.kit.clone(),
         })));
         let session_report = SharedSessionReport(Arc::new(
@@ -1313,6 +1310,7 @@ impl<K: Instruments> RunComposer<K> {
                 missing,
                 headings,
                 memory_port: SharedMemory::new(memory_port),
+                workers,
                 kit: self.kit,
             }),
         }
@@ -1363,6 +1361,8 @@ where
     headings: Result<SdkHeadings<K>, Message>,
     /// Shared memory port probed once per `run` call.
     memory_port: SharedMemory<M>,
+    /// Registration factories retained for per-run cross-file execution.
+    workers: WorkerFactories<K>,
     /// Active measuring kit.
     kit: K,
 }
@@ -1420,8 +1420,8 @@ where
                 ryo_relations::row_writer::service::RowWriterService::new(self.kit.clone()),
                 self.kit.clone(),
             ),
-            dictionaries: ryo_language::DictionaryFactory::new(self.kit.clone()),
-            trees: ryo_tree::FileTreeFactory::new(self.kit.clone()),
+            dictionaries: self.workers.dictionaries.clone(),
+            trees: self.workers.trees.clone(),
             instruments: self.kit.clone(),
         })));
 
@@ -1465,7 +1465,6 @@ where
         languages,
         pool,
         cache,
-        InstrumentsOff,
         ryo_query::outbound::session_report::factory::off(InstrumentsOff),
     )
 }
@@ -1476,7 +1475,6 @@ pub(super) fn build_linter<C, K, R, S>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     cache: C,
-    kit: K,
     report: R,
 ) -> Linter
 where
@@ -1485,7 +1483,8 @@ where
     R: SessionReportPort + 'static,
     S: SchedulerPort + 'static,
 {
-    RunComposer::new(connections, kit).build_linter(languages, pool, cache, report)
+    RunComposer::new(connections, languages.kit.clone())
+        .build_linter(languages, pool, cache, report)
 }
 
 /// Builds a full production [`Runner`] once with silent instrumentation (`InstrumentsOff`).
@@ -1499,7 +1498,7 @@ where
     S: SchedulerPort + 'static,
 {
     let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, InstrumentsOff);
-    RunComposer::new(connections, InstrumentsOff).build_runner_with_memory(
+    RunComposer::new(connections, languages.kit).build_runner_with_memory(
         languages,
         pool,
         memory_port,
@@ -1513,14 +1512,13 @@ pub(super) fn build_runner<K, S>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory: MemoryBudget,
-    kit: K,
 ) -> Runner
 where
     K: Instruments,
     S: SchedulerPort + 'static,
 {
-    let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, kit.clone());
-    build_runner_with_memory(connections, languages, pool, memory_port, kit)
+    let memory_port = ryo_query::outbound::memory::factory::sysinfo(memory, languages.kit.clone());
+    build_runner_with_memory(connections, languages, pool, memory_port)
 }
 
 /// Builds a [`Runner`] over an injected [`MemoryPort`] so tests can verify single-probe and
@@ -1530,12 +1528,15 @@ pub(super) fn build_runner_with_memory<K, S, M>(
     languages: LanguageRegistrations<K>,
     pool: WorkerPool<S>,
     memory_port: M,
-    kit: K,
 ) -> Runner
 where
     K: Instruments,
     S: SchedulerPort + 'static,
     M: MemoryPort + 'static,
 {
-    RunComposer::new(connections, kit).build_runner_with_memory(languages, pool, memory_port)
+    RunComposer::new(connections, languages.kit.clone()).build_runner_with_memory(
+        languages,
+        pool,
+        memory_port,
+    )
 }

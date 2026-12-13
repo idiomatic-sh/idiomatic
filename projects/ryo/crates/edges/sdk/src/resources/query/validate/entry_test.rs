@@ -203,7 +203,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
         }
         ValidateInput::InstrumentedQuery(text) => {
             let kit = ValidateKit::default();
-            let languages = LanguageRegistrations::<ValidateKit>::default();
+            let languages = LanguageRegistrations::instrumented(kit.clone());
             let query =
                 RyoQlQuery::try_from(QueryText::from(String::from(text))).expect("non-blank query");
             let request = ValidateRequest {
@@ -212,7 +212,7 @@ fn subject(input: ValidateInput) -> Result<ValidateVerdict, ValidateFailure> {
                 observations: Vec::new(),
                 named: Vec::new(),
             };
-            let validator = Validator::instrumented(languages, kit.clone());
+            let validator = Validator::instrumented(languages);
             match validator.validate(request) {
                 Ok(report) => {
                     let points = kit.points.lock().unwrap_or_else(PoisonError::into_inner);

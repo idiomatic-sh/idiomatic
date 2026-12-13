@@ -19,13 +19,12 @@ use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts,
     FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
-    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageRegistration as _,
-    ManifestName, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
-    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectEngine, ProjectEntries,
-    ProjectError, ProjectFileRows, ProjectRequest, ProjectUse, Recognition, Relation, Resolved,
-    Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SyntaxCompleteness, TextBytes,
-    TextCarriage, TreeRead as _, TreeWrite as _, UnknownName, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, ManifestName, NO_FIELD, NameText,
+    ObservedEntries, Offset, OptionalCapability, ParseConfigurationIdentity, Position,
+    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
+    ProjectUse, Recognition, Relation, Resolved, Rows, SkippedDirectory, SourcePath, SourceWords,
+    Symbol, SyntaxCompleteness, TextBytes, TextCarriage, TreeRead as _, TreeWrite as _,
+    UnknownName, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_relations::{Description as _, DescriptionService, FileId, Provenance, RowWriter};
 use ryo_table::Count;
@@ -311,16 +310,11 @@ impl ProjectEngine for AllocProject {
 fn alloc_languages() -> LanguageRegistrations<InstrumentsOff> {
     let mut bundle = LanguageRegistrations::<InstrumentsOff>::default();
     let _ord = bundle
-        .register(
+        .register_walk(
             LanguageName::from(String::from("demo")),
             LanguageBuild::from(String::from("0.1.0")),
-            NumberedWalk::new(
-                AllocDemoWalk,
-                ryo_language::DictionaryFactory::new(InstrumentsOff),
-                InstrumentsOff,
-            )
-            .expect("walk links"),
-            AllocProject,
+            |_| AllocDemoWalk,
+            |_| AllocProject,
         )
         .expect("unique registration");
     bundle

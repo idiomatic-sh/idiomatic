@@ -7,7 +7,7 @@ use ryo_engine::{
 };
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FileProject,
-    FileRows, FillCompleteness, LanguageConnection, LanguageNumber, NamedRequest, NumberedConsumer,
+    FileRows, FillCompleteness, LanguageNumber, LanguagePort, NamedRequest, NumberedConsumer,
     NumberedFile, NumberedReader, Relation, RenderOutcome, RenderRequest, Symbols, TableFill,
     TypedReader, VisitRequest, WalkError,
 };
@@ -226,30 +226,33 @@ impl<E: ScanEnv> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate, 
 
 /// Registry opening one retained per-worker language reader per registered [`LanguageNumber`].
 ///
-/// Shares the exact same `Arc<[LanguageConnection<I>]>` slice as the composed `LanguagePortService`,
+/// Shares the composed language port with the query and cross-file services,
 /// guaranteeing that ordinal indices always agree with registered languages.
 #[derive(Clone, Debug)]
-pub(super) struct RegisteredOpeners<I> {
+pub(super) struct RegisteredOpeners<L> {
     /// Registered language connections indexed by [`LanguageNumber`].
-    registered: Arc<[LanguageConnection<I>]>,
+    registered: Arc<L>,
 }
 
-impl<I> RegisteredOpeners<I> {
+impl<L> RegisteredOpeners<L> {
     /// Builds an opener registry over the shared registered language connections in ordinal order.
     #[must_use = "pass RegisteredOpeners into ScanParts"]
-    pub(super) const fn from_shared(registered: Arc<[LanguageConnection<I>]>) -> Self {
+    pub(super) const fn from_shared(registered: Arc<L>) -> Self {
         Self { registered }
     }
 }
 
-impl<E: ScanEnv>
+impl<E, L>
     WholeFileOpeners<
         <E::Stores as StoreFactory>::Store,
         E::Locate,
         E::Host,
         E::Project,
         ScanService<E>,
-    > for RegisteredOpeners<E::Instruments>
+    > for RegisteredOpeners<L>
+where
+    E: ScanEnv,
+    L: LanguagePort<Instruments = E::Instruments>,
 {
     type Instruments = E::Instruments;
     type Worker<'s>
@@ -260,15 +263,15 @@ impl<E: ScanEnv>
 
     fn open<'s>(&'s self, number: LanguageNumber, scan: &'s ScanService<E>) -> Self::Worker<'s> {
         let index = usize::try_from(u32::from(number)).unwrap_or(usize::MAX);
+        let connections = self.registered.connections();
         debug_assert!(
-            index < self.registered.len(),
+            index < connections.len(),
             "claimed language ordinal {} out of bounds for {} registered languages",
             u32::from(number),
-            self.registered.len()
+            connections.len()
         );
         let reader = WorkerReader {
-            inner: self
-                .registered
+            inner: connections
                 .get(index)
                 .map(|connection| connection.walk().open()),
         };
