@@ -23,6 +23,10 @@ enum Scenario {
     DecodedSpan,
     /// Resolves a relative parent link with fragment without allocating after warmup.
     RelativeTarget,
+    /// Resolve a link with the custom site policy.
+    SiteTarget(&'static str),
+    /// Read decoded text supplied by the parser's selected token recorder.
+    RecordedToken,
 }
 
 /// Scenario input.
@@ -51,6 +55,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Scenario::RelativeTarget,
         expect: Expect::Value(Cow::Borrowed("guide.md#setup")),
+    },
+    Case {
+        name: CaseName("bound_target_policy_keeps_site_links_external"),
+        word: Word::Succeeds,
+        input: || Scenario::SiteTarget("site/guide.md"),
+        expect: Expect::Value(Cow::Borrowed("site/guide.md")),
+    },
+    Case {
+        name: CaseName("bound_target_policy_joins_local_links"),
+        word: Word::Succeeds,
+        input: || Scenario::SiteTarget("guide.md"),
+        expect: Expect::Value(Cow::Borrowed("docs/guide.md")),
+    },
+    Case {
+        name: CaseName("parser_records_decoded_text_for_the_file_reader"),
+        word: Word::Succeeds,
+        input: || Scenario::RecordedToken,
+        expect: Expect::Value(Cow::Borrowed("recorded-code")),
     },
 ];
 
@@ -153,6 +175,8 @@ fn subject(scenario: Input) -> Value {
     match scenario {
         Scenario::HeadingLevel => check_heading_level(),
         Scenario::DecodedSpan => check_decoded_span(),
+        Scenario::RecordedToken => recorded_token(),
+        Scenario::SiteTarget(written) => site_target(written),
         Scenario::RelativeTarget => {
             let mut out = RowText::default();
             let mut joined = JoinedTarget::default();
@@ -199,8 +223,8 @@ impl ryo_language::Targets for SiteTargets {
     }
 }
 
-#[test]
-fn uses_bound_target_policy_before_joining_relative_links() {
+/// Resolve a destination with the selected policy before joining a relative path.
+fn site_target(written: &str) -> Value {
     let reader = super::FileViewService::new(
         crate::fixtures::contract::QuietKit,
         ryo_language::CellsService,
@@ -209,19 +233,14 @@ fn uses_bound_target_policy_before_joining_relative_links() {
     let mut out = RowText::default();
     let mut joined = JoinedTarget::default();
     let mut parts = Vec::new();
-    for (written, expected) in [
-        ("site/guide.md", "site/guide.md"),
-        ("guide.md", "docs/guide.md"),
-    ] {
-        reader.resolve_target(
-            SourcePath::from("docs/a.md"),
-            NameText::from(written),
-            &mut out,
-            &mut joined,
-            &mut parts,
-        );
-        assert_eq!(out.0, expected);
-    }
+    reader.resolve_target(
+        SourcePath::from("docs/a.md"),
+        NameText::from(written),
+        &mut out,
+        &mut joined,
+        &mut parts,
+    );
+    Cow::Owned(out.0)
 }
 
 /// Marks each decoded token to distinguish the selected recorder from the parser defaults.
@@ -235,8 +254,8 @@ impl<R: super::RecordDecoded> super::RecordDecoded for MarkedTokens<R> {
     }
 }
 
-#[test]
-fn parser_records_decoded_text_for_the_file_reader() {
+/// Parse inline code and read the marked token alongside the original source.
+fn recorded_token() -> Value {
     use crate::fixtures::contract::QuietKit;
     use crate::outbound::syntax::interface::SyntaxPort as _;
     use crate::outbound::syntax::types::SyntaxSource;
@@ -272,8 +291,6 @@ fn parser_records_decoded_text_for_the_file_reader() {
         panic!("expected exactly one inline code node");
     };
     assert_eq!(reader.written(&syntax, *at), NameText::from("` code `"));
-    assert_eq!(
-        reader.decoded(&syntax, *at),
-        Some(NameText::from("recorded-code"))
-    );
+    let decoded = reader.decoded(&syntax, *at).map_or("", <&str>::from);
+    Cow::Owned(decoded.to_owned())
 }

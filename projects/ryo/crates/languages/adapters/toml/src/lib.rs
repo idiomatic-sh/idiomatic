@@ -102,7 +102,8 @@ where
     compose_walk(instruments, view, documents, syntax, diagnostics)
 }
 
-/// Bind the selected readers and parser to one provider.
+/// Bind the selected readers and parser to one provider. The parser and documents
+/// use the same view as the relations, and diagnostics use its cell encoder.
 fn compose_walk<I, V, D, S, E>(
     instruments: I,
     view: V,

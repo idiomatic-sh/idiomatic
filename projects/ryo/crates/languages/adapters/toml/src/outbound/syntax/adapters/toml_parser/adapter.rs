@@ -12,8 +12,8 @@
 
 use super::schemas::{event_kind, string_kind};
 use super::types::{Decoding, Opened, TableReadPhase, TokenPart, TomlPasses};
-use super::walk::service::{Numbered, PublishDiagnostics as _};
-use super::writer::service::{EventWriter, ParseEvents as _, TreeSink, start_of};
+use super::walk::service::{PublishDiagnostics as _, TomlTokenWriter};
+use super::writer::service::{DocumentParser, EventWriter, ParseEvents as _, TreeSink, start_of};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{Decodings, ParserScratch};
 use crate::domain::nodes::types::Node;
@@ -207,13 +207,14 @@ impl<
             field_bits(Field::None),
             Offset::from(0_u32),
         );
-        let parsed = self.passes.parse_events(
-            Numbered::new(
-                &self.recorder,
-                builder,
-                decodings,
-                &mut scratch.numbered_open,
-            ),
+        let tree = TomlTokenWriter::new(
+            &self.recorder,
+            builder,
+            decodings,
+            &mut scratch.numbered_open,
+        );
+        let parser = DocumentParser::new(&self.passes.instruments, &self.passes.source, tree);
+        let parsed = parser.parse_events(
             text,
             &mut scratch.writer_open,
             &mut scratch.held,

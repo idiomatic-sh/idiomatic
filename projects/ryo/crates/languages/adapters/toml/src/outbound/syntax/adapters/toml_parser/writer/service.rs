@@ -3,7 +3,7 @@
 use super::super::constants::{DIGIT_SEPARATOR, FALSE_TEXT, NESTING, TRUE_TEXT};
 use super::super::schemas::{reports, scalar_kind};
 use super::super::types::{DecodeOutcome, Decoding, Opened, TableReadPhase, TokenPart};
-use super::super::types::{ParsedEvents, TomlPasses, TomlText};
+use super::super::types::{ParsedEvents, TomlText};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{DecodeBuffer, DecodedSlice, DigitBuffer, HeldSpace};
 use crate::domain::nodes::types::Node;
@@ -359,35 +359,54 @@ impl<T: TreeSink> EventWriter<'_, '_, T> {
     }
 }
 
-/// Drive the event writer for a complete TOML source.
-pub(in super::super) trait ParseEvents {
-    /// Reads the events of `text` into `tree`, which already holds the document node, and closes the document.
-    fn parse_events<T>(
-        &self,
-        tree: T,
-        text: SyntaxSource<'_>,
-        writer_open: &mut Vec<Kind>,
-        held: &mut Vec<HeldSpace>,
-        decode_buf: &mut DecodeBuffer,
-        digit_buf: &mut DigitBuffer,
-    ) -> ParsedEvents<T>
-    where
-        T: TreeSink;
+/// One document's output and the parser dependencies borrowed from the provider.
+pub(in super::super) struct DocumentParser<'p, I, U, T> {
+    /// The linked kit for the event pass.
+    instruments: &'p I,
+    /// Source prefix reader chosen for the provider.
+    source: &'p U,
+    /// The output for this document, with its document node open.
+    tree: T,
 }
 
-impl<I: ryo_language::Instruments, U: Trees> ParseEvents for TomlPasses<I, U> {
-    fn parse_events<T>(
-        &self,
-        tree: T,
+impl<'p, I: ryo_language::Instruments, U: Trees, T: TreeSink> DocumentParser<'p, I, U, T> {
+    /// Bind the file writer before processing any parser events.
+    pub(in super::super) const fn new(instruments: &'p I, source: &'p U, tree: T) -> Self {
+        Self {
+            instruments,
+            source,
+            tree,
+        }
+    }
+}
+
+/// Drive the event writer for a complete TOML source.
+pub(in super::super) trait ParseEvents {
+    /// The completed tree returned alongside diagnostics.
+    type Tree: TreeSink;
+    /// Fill and close the bound document tree.
+    fn parse_events(
+        self,
         text: SyntaxSource<'_>,
         writer_open: &mut Vec<Kind>,
         held: &mut Vec<HeldSpace>,
         decode_buf: &mut DecodeBuffer,
         digit_buf: &mut DigitBuffer,
-    ) -> ParsedEvents<T>
-    where
-        T: TreeSink,
-    {
+    ) -> ParsedEvents<Self::Tree>;
+}
+
+impl<I: ryo_language::Instruments, U: Trees, T: TreeSink> ParseEvents
+    for DocumentParser<'_, I, U, T>
+{
+    type Tree = T;
+    fn parse_events(
+        self,
+        text: SyntaxSource<'_>,
+        writer_open: &mut Vec<Kind>,
+        held: &mut Vec<HeldSpace>,
+        decode_buf: &mut DecodeBuffer,
+        digit_buf: &mut DigitBuffer,
+    ) -> ParsedEvents<T> {
         let mark = self
             .instruments
             .enter(ryo_language::PointName::from(concat!(
@@ -406,7 +425,7 @@ impl<I: ryo_language::Instruments, U: Trees> ParseEvents for TomlPasses<I, U> {
         decode_buf.0.clear();
         digit_buf.0.clear();
         let mut writer = EventWriter {
-            tree,
+            tree: self.tree,
             source,
             open: writer_open,
             held,

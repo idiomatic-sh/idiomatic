@@ -36,7 +36,7 @@ impl<I: ryo_language::Instruments, V: FileView> WalkedModelService<I, V> {
                 module_path!(),
                 stringify!(::),
                 // Preserve the measurement identity used by existing replay captures.
-                "FileViews.settle"
+                stringify!(FileViews.settle)
             )));
         sections.0.clear();
         let document_end = self.view.span_at(syntax, Position::from(0_u32)).end;

@@ -46,6 +46,8 @@ pub(crate) struct CountedReader<R> {
     /// Calls to the operation under observation.
     pub(crate) calls: Arc<AtomicUsize>,
 }
+
+/// Count each traversal of a document.
 impl<R: Documents> Documents for CountedReader<R> {
     fn keyness(&self, kind: Kind) -> Keyness {
         self.reader.keyness(kind)
@@ -64,6 +66,7 @@ impl<R: Documents> Documents for CountedReader<R> {
     }
 }
 
+/// Count each observed-entry receipt requested by project resolution.
 impl<R: ProjectContext> ProjectContext for CountedReader<R> {
     fn entries<'o>(&self, entries: &'o ObservedEntries) -> &'o [EntryObservation] {
         self.reader.entries(entries)
@@ -77,6 +80,7 @@ impl<R: ProjectContext> ProjectContext for CountedReader<R> {
     }
 }
 
+/// Count the decoded tokens the parser records.
 impl<R: FileView> FileView for CountedReader<R> {
     type Instruments = R::Instruments;
     fn kind(&self, syntax: &TomlSyntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind {

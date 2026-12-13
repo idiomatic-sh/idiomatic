@@ -6,7 +6,6 @@ use super::super::types::{ParsedEvents, TomlPasses};
 use super::super::writer::service::{TreeSink, offset};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView;
-
 use crate::domain::file_view::types::{DecodedSlice, Decodings};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_between, field_bits, kind_bits};
@@ -15,7 +14,7 @@ use ryo_language::{Count, NameText, SyntaxAcceptance};
 use ryo_language::{FieldCode, FileTreeWriter, Offset, TreeWrite as _};
 
 /// The tree written into the writer of a file's tree, and where its last token ends.
-pub(in super::super) struct Numbered<'b, 'w, 'd, 'o, I, R> {
+pub(in super::super) struct TomlTokenWriter<'b, 'w, 'd, 'o, I, R> {
     /// Where decoded token text is retained.
     recorder: &'d R,
     /// What the tree is written through.
@@ -28,7 +27,7 @@ pub(in super::super) struct Numbered<'b, 'w, 'd, 'o, I, R> {
     decodings: &'d mut Decodings,
 }
 
-impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, R> Numbered<'b, 'w, 'd, 'o, I, R> {
+impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, R> TomlTokenWriter<'b, 'w, 'd, 'o, I, R> {
     /// A tree written through `builder`, whose document node is open.
     pub(in super::super) fn new(
         recorder: &'d R,
@@ -64,7 +63,7 @@ impl<'b, 'w, 'd, 'o, I: ryo_language::Instruments, R> Numbered<'b, 'w, 'd, 'o, I
     }
 }
 
-impl<I: ryo_language::Instruments, R: FileView> TreeSink for Numbered<'_, '_, '_, '_, I, R> {
+impl<I: ryo_language::Instruments, R: FileView> TreeSink for TomlTokenWriter<'_, '_, '_, '_, I, R> {
     fn end(&self) -> Offset {
         self.end
     }
@@ -114,7 +113,7 @@ pub(in super::super) trait PublishDiagnostics {
     fn publish(
         &self,
         parsed: ParsedEvents<
-            Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
+            TomlTokenWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
         >,
         bytes: Count,
     );
@@ -124,7 +123,7 @@ impl<I: ryo_language::Instruments, U> PublishDiagnostics for TomlPasses<I, U> {
     fn publish(
         &self,
         parsed: ParsedEvents<
-            Numbered<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
+            TomlTokenWriter<'_, '_, '_, '_, impl ryo_language::Instruments, impl FileView>,
         >,
         bytes: Count,
     ) {

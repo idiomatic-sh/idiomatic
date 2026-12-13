@@ -4,13 +4,12 @@ use super::interface::WalkedValues as _;
 use super::service::WalkedValuesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::interface::FileView as _;
-use crate::fixtures::contracts::view;
-
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contracts::view;
 use ryo_language::{ByteSlice, Count, FileId, Flag, Offset, Position, TreeWrite as _};
 
 /// Case input type.

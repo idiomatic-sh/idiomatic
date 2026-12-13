@@ -3,7 +3,6 @@
 use super::constants::{UNDECODED, UNREADABLE_VALUE};
 use super::interface::WalkedValues;
 use crate::domain::file_view::interface::FileView;
-
 use crate::domain::file_view::types::{ModelledFile, TomlSyntax};
 use crate::domain::model::constants::{DECIMAL, RADIX_PREFIXES};
 use crate::domain::model::types::Readability;
@@ -13,7 +12,6 @@ use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::service::value_kind;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-
 use ryo_language::{Dictionary, Flag, Integer, NO_SYMBOL, NameText, Position, Symbol, ValueKind};
 use ryo_language::{
     EntryRow, Missing, ReportText, SequenceElementRow, StringLiteralRow, TreeRead as _,

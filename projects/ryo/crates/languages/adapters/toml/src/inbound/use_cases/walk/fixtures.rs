@@ -4,7 +4,6 @@
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{Decodings, ParserScratch, TomlScratch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::FileSources as _;
