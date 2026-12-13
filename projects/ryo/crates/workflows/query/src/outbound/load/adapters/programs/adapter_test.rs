@@ -10,13 +10,6 @@ use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
 use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{MAX_CACHED_PACKS, PACK_CHECKSUM_BYTES, PACK_FILE_EXTENSION};
 use super::types::PackVersion;
-
-/// Published v1 format, pinned independently of the chosen encoder.
-const V1: PackVersion = PackVersion {
-    frame: *b"RYPK\x01",
-    payload: *b"PROG1",
-};
-
 use super::types::{EncodedPack, PackFrameFault};
 use super::types::{PackDecodeFault, PackGroupKey};
 use super::writer::{pack_file_path, packs_dir};
@@ -62,6 +55,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tempfile::tempdir;
+
+/// Published v1 format, pinned independently of the chosen encoder.
+const V1: PackVersion = PackVersion {
+    frame: *b"RYPK\x01",
+    payload: *b"PROG1",
+};
 
 /// Captured hosted relation names and rule ordinals from one forwarded `LoadRequest`.
 #[derive(Clone, Debug, PartialEq, Eq)]

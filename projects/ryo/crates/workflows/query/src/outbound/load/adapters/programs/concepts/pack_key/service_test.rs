@@ -2,13 +2,6 @@
 
 use super::super::super::types::PackFileName;
 use super::super::super::types::PackVersion;
-
-/// Published v1 format, pinned independently of the chosen encoder.
-const V1: PackVersion = PackVersion {
-    frame: *b"RYPK\x01",
-    payload: *b"PROG1",
-};
-
 use super::service::PackKey as _;
 use super::service::PackKeyService;
 use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdentity};
@@ -22,6 +15,12 @@ use ryo_relations::{
 };
 use ryo_ryoql::syntax::service::{query_module_catalog_try_new, query_module_source_try_new};
 use ryo_ryoql::{QueryModuleCatalog, QueryText, QueryView, RuleText};
+
+/// Published v1 format, pinned independently of the chosen encoder.
+const V1: PackVersion = PackVersion {
+    frame: *b"RYPK\x01",
+    payload: *b"PROG1",
+};
 
 /// Builds a one-kind `LinkedLanguage` for sensitivity tests.
 fn single_kind_lang(kind: &str) -> [LinkedLanguage; 1] {
