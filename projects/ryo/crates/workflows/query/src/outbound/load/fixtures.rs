@@ -4,3 +4,6 @@ pub(crate) mod contract;
 pub(crate) mod fake;
 #[path = "../../../tests/support/load/queries.rs"]
 pub(crate) mod queries;
+
+/// Standard codecs for adapter tests.
+pub(crate) mod snapshots;

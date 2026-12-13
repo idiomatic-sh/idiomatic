@@ -123,10 +123,7 @@ impl<S: StepSnapshots, P: PrefixSnapshots, I: instrumentation::Instruments>
                 let regexes = snapshot
                     .regexes
                     .iter()
-                    .map(|pat| {
-                        regex::bytes::Regex::new(pat.0.as_str())
-                            .map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)
-                    })
+                    .map(|pat| self.steps.compile_regex(pat))
                     .collect::<Result<Vec<_>, _>>()?;
                 let globs = snapshot
                     .globs

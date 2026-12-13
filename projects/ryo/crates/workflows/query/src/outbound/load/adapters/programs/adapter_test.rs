@@ -566,7 +566,7 @@ fn selected_keys_control_both_the_written_pack_and_the_next_lookup() {
     let recorder = Recorder::default();
     let loader = MockLoad::default();
     let snapshots = ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::fixtures::contract::prepared_snapshots(recorder.clone()),
+        crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
         recorder.clone(),
     );
     let adapter = LoadProgramsAdapter::with_cache(
@@ -795,7 +795,7 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         PackFormat::new(CatalogService, Off).program_codec(),
         {
             let snapshots = ryo_programs::ProgramSnapshotService::new(
-                crate::outbound::load::fixtures::contract::prepared_snapshots(Off),
+                crate::outbound::load::fixtures::snapshots::prepared_snapshots(Off),
                 Off,
             );
             move |snapshot| snapshots.restore_programs(snapshot)
@@ -813,6 +813,63 @@ fn check_catalog_wiring(group: LoadGroup<'_>, build: &PackBuildIdentity) {
         bases(&first[0].programs, ordinal),
         bases(&second[0].programs, ordinal)
     );
+}
+
+/// Observe substitutions independently of the production recorder.
+#[derive(Clone)]
+struct ConversionProbe<T> {
+    /// Real conversion behind the selected probe.
+    inner: T,
+    /// Snapshot requests made by the cache.
+    writes: Arc<AtomicUsize>,
+    /// Restore requests made by the cache.
+    reads: Arc<AtomicUsize>,
+}
+impl<T> ConversionProbe<T> {
+    fn new(inner: T) -> Self {
+        Self {
+            inner,
+            writes: Arc::default(),
+            reads: Arc::default(),
+        }
+    }
+    fn check(&self) {
+        assert_eq!(self.writes.load(Ordering::SeqCst), 1);
+        assert_eq!(self.reads.load(Ordering::SeqCst), 1);
+    }
+}
+impl<T: ryo_operators::PreparedSnapshots> ryo_operators::PreparedSnapshots for ConversionProbe<T> {
+    fn snapshot_prepared(
+        &self,
+        program: &ryo_operators::PreparedProgram,
+    ) -> ryo_operators::PreparedSnapshot {
+        let _previous = self.writes.fetch_add(1, Ordering::SeqCst);
+        self.inner.snapshot_prepared(program)
+    }
+    fn restore_prepared(
+        &self,
+        snapshot: ryo_operators::PreparedSnapshot,
+    ) -> Result<ryo_operators::PreparedProgram, ryo_operators::PreparedRestoreFault> {
+        let _previous = self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.restore_prepared(snapshot)
+    }
+}
+impl<T: ryo_programs::ProgramSnapshots> ryo_programs::ProgramSnapshots for ConversionProbe<T> {
+    type Instruments = T::Instruments;
+    fn snapshot_programs(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
+        let _previous = self.writes.fetch_add(1, Ordering::SeqCst);
+        self.inner.snapshot_programs(programs)
+    }
+    fn restore_programs(
+        &self,
+        snapshot: ryo_programs::ProgramsSnapshot,
+    ) -> Result<ryo_programs::Programs, ryo_programs::ProgramsRestoreFault> {
+        let _previous = self.reads.fetch_add(1, Ordering::SeqCst);
+        self.inner.restore_programs(snapshot)
+    }
 }
 
 /// The first cache miss extracts one plan and subsequent hits only restore its bytes.
@@ -849,7 +906,11 @@ fn assert_single_snapshot(recorder: &Recorder, lookups: u64) {
         "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
         "ryo_operators::prepare::concepts::prefix_snapshot::service::restore_prefix",
     ] {
-        assert_eq!(calls(restore), lookups - 1, "{restore}");
+        assert_eq!(
+            calls(restore),
+            lookups.checked_sub(1).expect("initial lookup"),
+            "{restore}"
+        );
     }
 }
 
@@ -878,6 +939,19 @@ fn check_captured_frame(cache_dir: &PackCacheDirectory, pack_path: &std::path::P
     frame
 }
 
+/// Compare the executable rule projection recovered from the selected plan.
+fn check_rule_projection(first: &LoadedRules, second: &LoadedRules) {
+    let ord = RuleOrdinal::from(0_u32);
+    assert_eq!(
+        admission(&second.programs, ord),
+        admission(&first.programs, ord)
+    );
+    assert_eq!(bases(&second.programs, ord), bases(&first.programs, ord));
+    assert_eq!(
+        program_emit(&second.programs, ord),
+        program_emit(&first.programs, ord)
+    );
+}
 #[test]
 fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let dir = tempdir().expect("tempdir");
@@ -885,10 +959,17 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     let build = PackBuildIdentity::from(String::from("build-v1"));
     let (loader, calls) = CountingRealLoad::new();
     let recorder = Recorder::default();
+    let plans = ConversionProbe::new(
+        crate::outbound::load::fixtures::snapshots::prepared_snapshots(recorder.clone()),
+    );
+    let programs = ConversionProbe::new(ryo_programs::ProgramSnapshotService::new(
+        plans.clone(),
+        recorder.clone(),
+    ));
     let adapter = programs_with_blake3_cache(
         loader,
         CatalogService,
-        snapshots_for(recorder.clone()),
+        programs.clone(),
         PackCachePolicy::Enabled(PackCacheLocation {
             directory: cache_dir.clone(),
             build: PackBuild::Explicit(build.clone()),
@@ -930,20 +1011,10 @@ fn miss_writes_pack_and_hit_restores_without_recompiling() {
     assert_eq!(calls.load(Ordering::SeqCst), 1_usize);
     assert_eq!(group_outcome_count(&recorder, LoadOutcome::Hit), 1_u64);
     assert_single_snapshot(&recorder, 2);
+    programs.check();
+    plans.check();
 
-    let ord = RuleOrdinal::from(0_u32);
-    assert_eq!(
-        admission(&second[0].programs, ord),
-        admission(&first[0].programs, ord)
-    );
-    assert_eq!(
-        bases(&second[0].programs, ord),
-        bases(&first[0].programs, ord)
-    );
-    assert_eq!(
-        program_emit(&second[0].programs, ord),
-        program_emit(&first[0].programs, ord)
-    );
+    check_rule_projection(&first[0], &second[0]);
 
     // Corrupting the on-disk pack fails closed, recompiles, and atomically overwrites.
     write(&pack_path, b"corrupted bytes").expect("corrupt pack file");
@@ -1221,7 +1292,7 @@ where
     I: instrumentation::Instruments,
 {
     ryo_programs::ProgramSnapshotService::new(
-        crate::outbound::load::fixtures::contract::prepared_snapshots(kit.clone()),
+        crate::outbound::load::fixtures::snapshots::prepared_snapshots(kit.clone()),
         kit,
     )
 }

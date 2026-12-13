@@ -320,38 +320,6 @@ fn check_prior_node(
     Ok(checked)
 }
 
-/// Compile one [`GlobPoolEntry`] into a shared [`TextGlobProgram`], validating interpreted ranges.
-fn compile_glob_entry(entry: GlobPoolEntry) -> Result<TextGlobProgram, PreparedRestoreFault> {
-    let compiled = if entry.compiled_patterns.is_empty() {
-        regex::bytes::RegexSet::empty()
-    } else {
-        regex::bytes::RegexSet::new(entry.compiled_patterns.iter().map(|pat| pat.0.as_str()))
-            .map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)?
-    };
-    let mut interpreted = Vec::with_capacity(entry.interpreted.len());
-    for item in entry.interpreted {
-        let start = usize::try_from(item.required_start.0)
-            .map_err(|_err| PreparedRestoreFault::InvalidGlobBounds)?;
-        let end = usize::try_from(item.required_end.0)
-            .map_err(|_err| PreparedRestoreFault::InvalidGlobBounds)?;
-        if start > end
-            || end > item.glob_pattern.0.len()
-            || !item.glob_pattern.0.is_char_boundary(start)
-            || !item.glob_pattern.0.is_char_boundary(end)
-        {
-            return Err(PreparedRestoreFault::InvalidGlobBounds);
-        }
-        interpreted.push(OwnedGlobText {
-            pattern: AuthoredGlob(item.glob_pattern.0.into_boxed_str()),
-            required: GlobIndex(start)..GlobIndex(end),
-        });
-    }
-    Ok(TextGlobProgram {
-        compiled,
-        interpreted: interpreted.into(),
-    })
-}
-
 /// Convert a [`BoundPredicate`] into [`BoundPredicateSnapshot`].
 fn snap_predicate(pred: &BoundPredicate, pools: &mut PoolEncoder) -> BoundPredicateSnapshot {
     match pred {
@@ -757,11 +725,45 @@ impl<I: instrumentation::Instruments> super::interface::StepSnapshots for StepSn
         )
     }
 
+    fn compile_regex(
+        &self,
+        pattern: &PatternString,
+    ) -> Result<regex::bytes::Regex, PreparedRestoreFault> {
+        regex::bytes::Regex::new(&pattern.0)
+            .map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)
+    }
     fn compile_glob_entry(
         &self,
         entry: GlobPoolEntry,
     ) -> Result<TextGlobProgram, PreparedRestoreFault> {
-        compile_glob_entry(entry)
+        let compiled = if entry.compiled_patterns.is_empty() {
+            regex::bytes::RegexSet::empty()
+        } else {
+            regex::bytes::RegexSet::new(entry.compiled_patterns.iter().map(|pat| pat.0.as_str()))
+                .map_err(|_err| PreparedRestoreFault::InvalidPatternCompilation)?
+        };
+        let mut interpreted = Vec::with_capacity(entry.interpreted.len());
+        for item in entry.interpreted {
+            let start = usize::try_from(item.required_start.0)
+                .map_err(|_err| PreparedRestoreFault::InvalidGlobBounds)?;
+            let end = usize::try_from(item.required_end.0)
+                .map_err(|_err| PreparedRestoreFault::InvalidGlobBounds)?;
+            if start > end
+                || end > item.glob_pattern.0.len()
+                || !item.glob_pattern.0.is_char_boundary(start)
+                || !item.glob_pattern.0.is_char_boundary(end)
+            {
+                return Err(PreparedRestoreFault::InvalidGlobBounds);
+            }
+            interpreted.push(OwnedGlobText {
+                pattern: AuthoredGlob(item.glob_pattern.0.into_boxed_str()),
+                required: GlobIndex(start)..GlobIndex(end),
+            });
+        }
+        Ok(TextGlobProgram {
+            compiled,
+            interpreted: interpreted.into(),
+        })
     }
     fn intern_regex(&self, pools: &mut PoolEncoder, pattern: PatternString) -> RegexPoolId {
         intern_regex(pools, pattern)
