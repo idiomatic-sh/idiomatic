@@ -14,21 +14,22 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Dependency audit before the next migration
 
-The [checkpoint at 1a4ab178f](https://github.com/idiomatic-sh/idiomatic/commit/1a4ab178f) has **4,511 findings in 1,150 files across 24 crates**. The same Rust sources under the [older rules](https://github.com/idiomatic-sh/idiomatic/commit/ff7a71069) had 1,603. The net increase of 2,908 reflects changed enforcement. Findings can overlap and a single contract can affect many callers.
+The [checkpoint at 1dd4b7c5a](https://github.com/idiomatic-sh/idiomatic/commit/1dd4b7c5a) has **5,075 findings in 1,159 files across 24 crates**. The same Rust sources under the [older rules](https://github.com/idiomatic-sh/idiomatic/commit/ff7a71069) had 1,603. The net increase of 3,472 reflects changed enforcement. Findings can overlap and a single contract can affect many callers.
 
 | Check | Reports | Files |
 |---|---:|---:|
 | Operations outside trait dispatch | 1,184 | 200 |
-| Dependency passed to an operation | 768 | 258 |
+| Dependency passed to an operation | 1,312 | 433 |
 | Trait name and architectural role | 756 | 493 |
 | Missing service or service port implementation | 476 | 463 |
 | Provider contract template | 315 | 18 |
-| Dependency carried in data | 154 | 53 |
+| Dependency carried in data | 174 | 61 |
 
 - The 476 service findings include 131 modules without a qualifying service and 345 services without a qualifying implementation. Of the exposed operations, 887 are free functions and 297 are inherent methods.
-- Local `tm validate` passed all 352 Ryo and 291 repository definition versions. The full code check fails. Asymptote 0.2.4 reported 4,498 new and 318 resolved against its lock. No baseline change was accepted.
-- Claude Opus requested revisions in both audits. Seven of 14 deliberately invalid patterns escaped six selected workspace checks. Seven were caught and both valid controls passed. Address associated bounds, collections, non-nominal implementation targets, externally defined records, external traits and consuming operations. Reconcile generated scaffolds before resuming crate changes.
-- The role checks and templates are on `checkpoint/ryo-workers`. [#808](https://github.com/idiomatic-sh/idiomatic/pull/808) is a separate runner update stacked on #807. On December 13 at 13:27 UTC the 74 linked heads had 33 successes, 40 failures and one in progress. This does not verify the unpublished architecture changes.
+- Local `tm validate` passed all 352 Ryo and 291 repository definition versions. The full product check failed. Asymptote 0.2.4 reported 5,062 new and 318 resolved against its lock. No baseline change was accepted.
+- The six selected checks caught seven of 14 invalid structural probes at `1a4ab178f` and all 14 at `1dd4b7c5a`. Two valid controls passed on both revisions. The added coverage includes foreign callbacks, nested readers, mutable opaque sinks, aliases, receiverless operations and trait predicates. These probes check syntax.
+- Claude Opus requested further revisions to the wiring exemptions, neutral trait bounds, data visibility, role aliases and conflicting owner patterns. Align generated contracts, workers, syntax adapters, composition and tests before production migration. Reproduce review findings against the complete policy.
+- The audit checkpoint is on `checkpoint/ryo-workers`. [#808](https://github.com/idiomatic-sh/idiomatic/pull/808) is the separate runner update stacked on #807. On December 13 at 13:42 UTC five checks passed and the Ryo job was pending.
 
 ### Previous verified integration
 
