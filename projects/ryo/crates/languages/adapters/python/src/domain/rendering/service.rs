@@ -2,12 +2,15 @@
 //! syntax tree proves are rendered; every other valid form is no text, which the caller answers as unsupported rather than
 //! silently losing a row.
 
-use super::constants::LIST_SEPARATOR;
+use super::constants::{LIST_SEPARATOR, UNRENDERED};
 use super::interface::Rendering;
-use super::types::{RenderRole, RenderedText};
+use super::types::{RenderRead, RenderRole, RenderedText};
+use crate::domain::node::types::SyntaxFile;
 use ruff_python_ast::{ExprContext, ExprRef};
 use ruff_text_size::Ranged as _;
-use ryo_language::{Flag, NameText};
+use ryo_language::{
+    Dictionary, Flag, Intern as _, NameText, RenderOutcome, RenderReason, RenderRequest, TextBytes,
+};
 
 /// The source text an expression spans.
 fn source_slice<'a>(expr: ExprRef<'_>, source: NameText<'a>) -> Option<NameText<'a>> {
@@ -71,6 +74,30 @@ impl<I> RenderingService<I> {
 }
 
 impl<I: ryo_language::Instruments> Rendering for RenderingService<I> {
+    type Instruments = I;
+
+    fn render_file(
+        &self,
+        syntax: &SyntaxFile<'_, I>,
+        request: &RenderRequest<'_>,
+        words: &mut Dictionary<I>,
+    ) -> RenderOutcome {
+        let RenderRead::Role(role) = RenderRead::from(request.context) else {
+            return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
+        };
+        let place = usize::try_from(u32::from(request.node)).unwrap_or(usize::MAX);
+        let Some(expr) = syntax.nodes.get(place).and_then(|node| node.as_expr_ref()) else {
+            return RenderOutcome::Unsupported(RenderReason::from(UNRENDERED));
+        };
+        if role == RenderRole::AssignmentTarget && self.target(expr) == Flag::Lowered {
+            return RenderOutcome::NotApplicable;
+        }
+        match self.render(expr, role, syntax.text) {
+            Some(text) => RenderOutcome::Rendered(words.intern(TextBytes::from(text.0.as_bytes()))),
+            None => RenderOutcome::Unsupported(RenderReason::from(UNRENDERED)),
+        }
+    }
+
     fn target(&self, expr: ExprRef<'_>) -> Flag {
         let stored = match expr {
             ExprRef::Name(name) => name.ctx == ExprContext::Store,

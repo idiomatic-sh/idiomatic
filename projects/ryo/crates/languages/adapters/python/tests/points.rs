@@ -70,7 +70,7 @@ fn parser_target_controls_the_captured_diagnostic() -> Result<(), ryo_replay::Re
         (PythonTargetVersion::Py37, expected),
         (PythonTargetVersion::Py313, Vec::new()),
     ] {
-        let linked = support::FixtureLanguage::with(
+        let linked = support::contract::FixtureLanguage::with(
             ryo_replay::RecordingKit::default().component(),
             |kit| ryo_python::linked_with_settings(PythonParserSettings::new(target), kit),
         )

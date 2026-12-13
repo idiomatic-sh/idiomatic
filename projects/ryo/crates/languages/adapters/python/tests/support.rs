@@ -10,7 +10,7 @@ pub(crate) mod replay;
 pub(crate) mod routes;
 pub(crate) mod table_fill;
 
-pub(crate) use contract::{FixtureLanguage, QuietKit};
+use contract::{FixtureLanguage, QuietKit};
 
 /// Runs the named integration suite against `language` (when provided) and `manifest_dir`.
 pub(crate) fn run(suite: &str, language: Option<&FixtureLanguage<QuietKit>>, manifest_dir: &str) {
