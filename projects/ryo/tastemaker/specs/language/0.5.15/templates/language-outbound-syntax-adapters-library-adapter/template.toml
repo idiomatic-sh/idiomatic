@@ -5,50 +5,44 @@ content = '''
 //! file is the root node and the text the library read is its token; bytes past the last valid UTF-8 are text it could not read, and
 //! the library's names stop in the schemas: what leaves is the language's own `Kind`.
 
-use ryo_language::{self, Count, Offset};
-
+use ryo_language::{FieldCode, FileTreeWriter, NameText, Offset, TreeWrite as _};
 use crate::domain::extras::types::Extra;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
-
 use super::constants::NOT_UTF8;
 use super::schemas::piece_kind;
 use super::types::Piece;
 
 /// The `{{ library }}` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct Syntax{{ library | pascal }}Adapter;
-
-{% if scaffold | default(false) %}
-/// The offset of a byte index of the text.
-fn offset(index: Count) -> Offset {
-    Offset(u32::try_from(index.0).unwrap_or(u32::MAX))
+pub(crate) struct Syntax{{ library | pascal }}Adapter<I> {
+    /// Selected by the provider root.
+    pub(crate) instruments: I,
 }
-{% endif %}
 
-impl SyntaxPort for Syntax{{ library | pascal }}Adapter {
-    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut ryo_language::TableBuilder<'_>) {
+impl<I: ryo_language::Instruments> SyntaxPort<I> for Syntax{{ library | pascal }}Adapter<I> {
+    fn read(&self, bytes: SyntaxSource<'_>, builder: &mut FileTreeWriter<'_, I>) {
+        let mark = self.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(Syntax{{ library | pascal }}Adapter.read)).into());
         let readable = match std::str::from_utf8(bytes.0) {
             Ok(text) => text.len(),
             Err(error) => error.valid_up_to(),
         };
-        let (valid, length) = (offset(Count(readable)), offset(Count(bytes.0.len())));
-        ryo_language::enter_node(builder, kind_bits(piece_kind(Piece::File)), Offset(0));
-        if valid > Offset(0) {
-            ryo_language::token(builder, kind_bits(piece_kind(Piece::Text)), Offset(0), valid);
+        let valid = Offset::from(u32::try_from(readable).unwrap_or(u32::MAX));
+        let length = Offset::from(u32::try_from(bytes.0.len()).unwrap_or(u32::MAX));
+        let start = Offset::from(0_u32);
+        let field = FieldCode::from(0_u16);
+        builder.enter_node(kind_bits(piece_kind(Piece::File)), field, start);
+        if valid > start {
+            builder.token(kind_bits(piece_kind(Piece::Text)), field, start, valid);
         }
         if valid < length {
-            ryo_language::token(
-                builder,
-                kind_bits(Kind::Extra(Extra::Error)),
-                valid,
-                length,
-            );
-            ryo_language::diagnose(builder, ryo_language::ReportText(NOT_UTF8), valid, length);
+            builder.token(kind_bits(Kind::Extra(Extra::Error)), field, valid, length);
+            builder.diagnose(valid, length, NameText::from(NOT_UTF8));
         }
-        ryo_language::leave_node(builder, length);
+        builder.leave_node(length);
+        self.instruments.leave(mark, &[]);
     }
 }
 '''

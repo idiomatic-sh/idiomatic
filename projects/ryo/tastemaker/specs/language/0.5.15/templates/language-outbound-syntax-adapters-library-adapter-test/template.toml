@@ -31,10 +31,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(text: Input) -> Value {
-    check(&Syntax{{ library | pascal }}Adapter);
-    let shown = elements_of(&Syntax{{ library | pascal }}Adapter, text)
+    let adapter = Syntax{{ library | pascal }}Adapter { instruments: crate::fixtures::contract::QuietKit };
+    check(&adapter);
+    let shown = elements_of(&adapter, text)
         .iter()
-        .map(|(kind, _)| kind_name(*kind).0)
+        .map(|(kind, _)| <&str>::from(kind_name(*kind)))
         .collect::<Vec<_>>()
         .join(" ");
     Box::leak(shown.into_boxed_str())
