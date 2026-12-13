@@ -537,12 +537,12 @@ impl<
         let rule_hosted = self.wire.read_vec(reader, |cur| {
             Ok(HostedNumber::from(self.wire.read_u32(cur)?.0))
         })?;
-        let rule_admission = super::super::super::schemas::decode_admission([
+        let rule_admission = ryo_programs::Admission::try_from(AdmissionTags([
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
             self.wire.read_tag(reader)?,
-        ])?;
+        ]))?;
         let remapped_cut = match self.wire.read_tag(reader)?.0 {
             0_u8 => OptionalRuleCut::Absent,
             1_u8 => OptionalRuleCut::Cut(self.dec_cut(reader)?),

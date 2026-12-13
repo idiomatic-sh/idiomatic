@@ -1,6 +1,6 @@
 //! Constructor-injection factory for `load` port adapters.
 //!
-//! Alternate roots must pass the complete v1 relation order to the key service.
+//! The sealed relation declarations define the complete v1 numbering.
 //! Catalog clones must agree for the cache lifetime. Incompatible frames or payloads
 //! require distinct version labels. If a restorer changes which snapshots are valid
 //! or how they are interpreted, use a distinct build identity or frame version.
@@ -83,12 +83,9 @@ where
         LoadProgramsAdapter::with_cache(
             loader,
             cache,
-            PackKeyService::new(
-                self.catalog.clone(),
-                ryo_relations::CatalogService.all(),
-                kit.clone(),
-            ),
+            PackKeyService::new(self.catalog.clone(), kit.clone()),
             FrameCodecService::new(
+                super::adapters::programs::schemas::FrameSchema,
                 self.program_codec(),
                 ryo_programs::restore_programs,
                 kit.clone(),

@@ -7,7 +7,7 @@ use crate::outbound::load::types::{LoadGroup, LoadPack, LoadRule, PackBuildIdent
 use ryo_operators::{PlanConstant, PlanNumber};
 use ryo_plan::{ContextObservation, ContextTable, RuleRole};
 use ryo_programs::{LinkedLanguage, Parameter, Supply};
-use ryo_relations::{HostKind, HostedRelation, Relation};
+use ryo_relations::{HostKind, HostedRelation};
 use ryo_ryoql::RuleText;
 use ryo_table::{CellKind, Count, Shape};
 
@@ -229,14 +229,13 @@ impl<C: PackRelations, I: instrumentation::Instruments> PackKeyService<C, I> {
     /// groups with no supplies. Extra lookup slots can only alias existing variants.
     /// The decoder rejects aliases by checking the ordinal in both directions.
     #[must_use = "supply the keys to the cached programs adapter"]
-    pub(in crate::outbound::load) fn new(
-        catalog: C,
-        v1_order: &[Relation],
-        instruments: I,
-    ) -> Self {
+    pub(in crate::outbound::load) fn new(catalog: C, instruments: I) -> Self {
         let mut hash = blake3::Hasher::new();
         let mut original = true;
-        for (index, relation) in v1_order.iter().enumerate() {
+        for (index, relation) in ryo_relations::catalog::service::ALL_RELATIONS
+            .iter()
+            .enumerate()
+        {
             let ordinal = catalog.ordinal(*relation);
             original &=
                 usize::from(ordinal) == index && catalog.relation_at(ordinal) == Some(*relation);
