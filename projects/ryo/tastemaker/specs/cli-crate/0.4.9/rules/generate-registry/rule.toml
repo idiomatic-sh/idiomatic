@@ -1,0 +1,88 @@
+description = "Return the registry generator's result to Cargo."
+why = "A stale checked-in file can hide a disconnected generator, a stub or a discarded error until another provider appears."
+query = '''
+let files = select path as file from "filesystem.file";
+let nodes = select id,kind from "syntax-tree" where text="";
+let edges = select e.parent as parent,n.id as id,n.kind as kind from "syntax-child" as e join nodes as n on e.child=n.id;
+let items = select e.id as id from edges as e join nodes as n on e.parent=n.id where n.kind="source-file";
+let gates = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr,test}");
+let live = antijoin(left=items,right=gates,left-on=["id"],right-on=["id"]);
+let functions = select f.id as id,f.file as file,f.name as name from "defines" as f join live as l on f.id=l.id where f.kind="function";
+let blocks = select f.file as file,e.id as id from functions as f join edges as e on f.id=e.parent where f.name="main" and e.kind="block-expr";
+let bodies = select b.file as file,e.id as id from blocks as b join edges as e on b.id=e.parent where e.kind="stmt-list";
+let tails = select b.file as file,e.id as id from bodies as b join edges as e on b.id=e.parent where glob_any(e.kind,"{method-call-expr,call-expr}");
+let calls = select owner,target,occurrence from "static-call";
+let direct = select e.parent as id from calls as c join edges as e on c.occurrence=e.id where c.target="generate";
+let methods = select e.parent as id,t.text as name from "syntax-tree" as t join "syntax-child" as e on t.id=e.child where glob_any(t.text,"{map_err,read_dir}");
+let names = select e.parent as id,m.name as name from methods as m join edges as e on m.id=e.id where e.kind="name-ref";
+let converted = select e.parent as id from direct as d join edges as e on d.id=e.id;
+let mapped = select c.id as id from converted as c join names as n on c.id=n.id where n.name="map_err";
+let propagated = union(left=direct,right=mapped);
+let entries = select t.file as file from tails as t join propagated as p on t.id=p.id;
+let scans = select n.id as id from names as n join nodes as t on n.id=t.id where n.name="read_dir" and t.kind="method-call-expr";
+let owners = axis(from=scans,relation="syntax-child",direction=nearest-ancestor,domain=functions);
+let discovered = select f.id as id,f.file as file from functions as f join owners as o on f.id=o.related where f.name="generate";
+let rendered = select d.id as id,d.file as file from discovered as d join calls as c on d.id=c.owner where c.target="render";
+let written = select r.file as file from rendered as r join calls as c on r.id=c.owner where c.target="std::fs::write";
+let driven = select e.file as file from entries as e join written as w on e.file=w.file;
+let missing = antijoin(left=files,right=driven,left-on=["file"],right-on=["file"]);
+emit missing subject file key(file);
+'''
+[diagnostic]
+primary = "file"
+message = "The CLI build must propagate errors from an active registry generator."
+help = "Return generate().map_err(|error| error.to_string()) from main. Keep provider discovery, rendering and writing in generate."
+
+[given]
+include = ["build.rs"]
+
+[[scenarios]]
+id = "called"
+scenario = "The build returns the result of discovering providers and writing the rendered registry."
+given.files.'build.rs' = '''
+fn main() -> Result<(), String> { generate().map_err(|error| error.to_string()) }
+fn generate() -> std::io::Result<()> {
+    let entries = std::path::Path::new("../../languages/adapters").read_dir()?;
+    std::fs::write("src/languages.rs", render(entries)?)
+}
+'''
+
+[[scenarios]]
+id = "discarded"
+scenario = "A successful main cannot mask failed generation."
+given.files.'build.rs' = '''
+fn main() -> Result<(), String> { let _ = generate(); Ok(()) }
+fn generate() -> std::io::Result<()> {
+    let entries = std::path::Path::new("../../languages/adapters").read_dir()?;
+    std::fs::write("src/languages.rs", render(entries)?)
+}
+'''
+then.findings = [{ path = 'build.rs' }]
+
+[[scenarios]]
+id = "stub"
+scenario = "Returning success cannot stand in for discovering, rendering and writing the registry."
+given.files.'build.rs' = '''
+fn main() -> Result<(), String> { generate().map_err(|error| error.to_string()) }
+fn generate() -> std::io::Result<()> { Ok(()) }
+'''
+then.findings = [{ path = 'build.rs' }]
+
+[[scenarios]]
+id = "disconnected"
+scenario = "Calling the generator in a different function cannot cover an empty main."
+given.files.'build.rs' = 'fn main() {} fn unused() { generate(); }'
+then.findings = [{ path = 'build.rs' }]
+
+[[scenarios]]
+id = "preview"
+scenario = "Rendering without writing leaves the checked registry stale."
+given.files.'build.rs' = '''
+fn main() -> Result<(), String> { generate().map_err(|error| error.to_string()) }
+fn generate() -> std::io::Result<()> {
+    let entries = std::path::Path::new("../../languages/adapters").read_dir()?;
+    let _ = render(entries)?;
+    Ok(())
+}
+'''
+then.findings = [{ path = 'build.rs' }]

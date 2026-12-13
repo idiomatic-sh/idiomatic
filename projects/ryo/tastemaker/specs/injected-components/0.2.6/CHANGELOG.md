@@ -1,0 +1,45 @@
+## 0.2.6
+
+Apply unit and replay obligations to the same set of executable roles.
+
+## 0.2.5
+
+Scaffold replay manifests beside their inputs and reject unfinished slots.
+
+## 0.2.4
+
+Keep caller-selected implementations behind the contracts owned by their consumers.
+
+## 0.2.3
+
+Check for discarded factory inputs as well as discarded constructor parameters.
+
+## 0.2.2
+
+Enforce one factory per injectable component, static dispatch and caller-selected dependencies.
+
+## 0.2.1
+
+Expose construction through src/factory.rs and keep implementation choices at the edge.
+
+# injected-components 0.2.0
+
+Use wiring template placements for concrete selection. Treat ordinary factories, connections and entry points as consumers.
+
+# injected-components
+
+## 0.1.3
+
+Check services throughout production source, retaining the concrete struct requirement for each service.rs.
+
+## 0.1.2
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+## 0.1.1
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
+## 0.1.0
+
+Discover nested services and check trait implementation, API visibility and instrument injection.
