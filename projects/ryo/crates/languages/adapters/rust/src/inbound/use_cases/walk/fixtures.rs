@@ -21,6 +21,37 @@ use ryo_language::{
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// An application that excludes every source from native processing.
+struct DeclineFiles;
+
+impl crate::domain::language::interface::Language for DeclineFiles {
+    fn recognizes(&self, _path: SourcePath<'_>) -> ryo_language::Recognition {
+        ryo_language::Recognition::Declines
+    }
+}
+
+/// Keep the production walk's exact collaborators except for the source selection policy.
+pub(crate) fn declining_walk() -> impl WalkUseCase {
+    let selected = crate::build_walk(QuietKit).ports;
+    RustWalk {
+        ports: WalkPorts {
+            language: DeclineFiles,
+            builders: selected.builders,
+            expansion_marks: selected.expansion_marks,
+            roles: selected.roles,
+            files: selected.files,
+            connection: selected.connection,
+            model: selected.model,
+            fields: selected.fields,
+            mentions: selected.mentions,
+            shapes: selected.shapes,
+            syntax: selected.syntax,
+            notes: selected.notes,
+            instruments: selected.instruments,
+        },
+    }
+}
+
 /// Thread-safe `Instruments` spy counting enter/leave pairs for error-path span-balance tests.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct CountingKit {
