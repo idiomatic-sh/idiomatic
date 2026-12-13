@@ -1,12 +1,9 @@
-//! Shared static environments (`SdkSyntaxEnv`, `SdkCheckEnv`) and zero-erasure
+//! Static syntax environment (`SdkSyntaxEnv`) and zero-erasure
 //! shared wrappers for SDK query composition.
 
 use core::marker::PhantomData;
-use instrumentation::Instruments;
-use ryo_operators::OperatorCatalogService;
 use ryo_plan::{JudgedQuery, Lower, LowerRequest, Plan, PlanError, StepNodes, WorkerRule};
-use ryo_relations::{CatalogService, KindVocabularies};
-use ryo_ryoql::check::service::CheckEnv;
+use ryo_relations::KindVocabularies;
 use ryo_ryoql::syntax::errors::SyntaxError;
 use ryo_ryoql::syntax::interface::Syntax;
 use ryo_ryoql::syntax::types::{
@@ -14,7 +11,7 @@ use ryo_ryoql::syntax::types::{
 };
 use ryo_ryoql::{
     Attribution, Check, CheckError, CheckedQuery, ParsedModules, QueryRequest as RyoQlCheckRequest,
-    QuerySummary, SyntaxService,
+    QuerySummary,
 };
 use std::sync::Arc;
 
@@ -121,18 +118,3 @@ impl<T: Lower> Lower for SharedLower<T> {
 /// The SDK run composition module selects this grammar for program loading and checking.
 #[derive(Debug)]
 pub(crate) struct SdkSyntaxEnv<K>(PhantomData<K>);
-
-/// Static [`CheckEnv`] binding shared syntax, relation catalog, operator catalog, and kit `K`.
-#[derive(Debug)]
-pub(crate) struct SdkCheckEnv<K>(PhantomData<K>);
-
-impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
-    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
-    type Validation =
-        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<K>;
-    type Instruments = K;
-}

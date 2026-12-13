@@ -1,3 +1,3 @@
-//! Shared wiring environments (`SdkSyntaxEnv`, `SdkCheckEnv`) and [`Measured`].
+//! Shared query wrappers and syntax environment.
 
 pub(crate) mod types;

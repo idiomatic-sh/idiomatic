@@ -21,9 +21,7 @@ use super::types::{Linter, RunExecutor, Runner, WorkerPool};
 use crate::domain::cache::types::{InProcessStore, KeptRun, SharedKeptRun};
 use crate::domain::capacity::types::ClosedSpreadScheduler;
 use crate::domain::language::types::{LanguageRegistrations, WorkerFactories};
-use crate::domain::wiring::types::{
-    SdkCheckEnv, SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax,
-};
+use crate::domain::wiring::types::{SdkSyntaxEnv, SharedCheck, SharedLower, SharedSyntax};
 use core::marker::PhantomData;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, Off as InstrumentsOff, PointName,
@@ -71,7 +69,7 @@ use ryo_relations::terms::service::VocabularyReader;
 use ryo_relations::{
     CatalogService, DescriptionService, HostedRelation, KindVocabularies, RowWriter, TermsService,
 };
-use ryo_ryoql::{CheckService, ParseService, RyoQlQuery, SyntaxService};
+use ryo_ryoql::{CheckEnv, CheckService, ParseService, RyoQlQuery, SyntaxService};
 use ryo_store::{ColumnPoolService, PackedTable, Stores};
 use ryo_table::PackTables;
 use ryo_tree::LocateService;
@@ -1660,3 +1658,18 @@ type RunHeadings<K> = SdkHeadings<
     SharedCheck<CheckService<SdkCheckEnv<K>>>,
     SharedLower<LowerService<SdkLowerEnv<K>>>,
 >;
+
+/// Static [`CheckEnv`] binding shared syntax, relation catalog, operator catalog, and kit `K`.
+#[derive(Debug)]
+pub(super) struct SdkCheckEnv<K>(PhantomData<K>);
+
+impl<K: Instruments> CheckEnv for SdkCheckEnv<K> {
+    type Conditions = ryo_ryoql::ConditionSitesService<Self::Instruments>;
+    type ObservationInputs = ryo_ryoql::ObservationInputsService<Self::Instruments>;
+    type Validation =
+        ryo_ryoql::ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
+    type Syntax = SharedSyntax<SyntaxService<SdkSyntaxEnv<K>>>;
+    type Catalog = CatalogService;
+    type Operators = OperatorCatalogService<K>;
+    type Instruments = K;
+}
