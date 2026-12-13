@@ -1,0 +1,27 @@
+# domain-crate 0.3.3
+
+Require service port implementations throughout the crate.
+
+# 0.3.2
+
+Clarify dependency inversion (DIP), constructor injection (DI) and composition root ownership.
+
+# 0.3.1
+
+Check for discarded constructor inputs on services, adapters, use cases and executable items.
+
+# 0.3.0
+
+Discover services at any nesting depth and apply the same interface and construction checks in all six crate families.
+
+# 0.2.2
+
+Recognize a borrowed instrument parameter when its generic has an Instruments bound on the same implementation.
+
+# 0.2.1
+
+Classify catalog relation descriptors as checked data declarations.
+
+# 0.2.0
+
+Require independently runnable captured operations at the executable placements of this crate.

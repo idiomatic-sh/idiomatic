@@ -21,7 +21,7 @@ let spelled = select l.owner as owner, l.id as id, r.file as file, r.target as t
 let imported = select l.owner as owner, l.id as id, l.file as file, r.target as target from spelled as l join "static-import" as r on l.file = r.file and l.target = r.binding;
 let direct = antijoin(left=spelled, right=imported, left-on=["id"], right-on=["id"]);
 let resolved = union(left=direct, right=imported);
-let inherited = select owner, id from resolved where matches(target,"(?:^|::)\w+(ServicePort|OutboundPort|UseCase|Item)\z");
+let inherited = select owner, id from resolved where matches(target,"(?:^|::)(?:\w+(?:ServicePort|OutboundPort|UseCase|Item)|(?:Async)?Fn(?:Mut|Once)?)\z");
 let capabilities = union(left=operations, right=inherited);
 let owners = group-count(from=capabilities, keys=["owner"], distinct="id", count="n");
 let behavior = select l.id as id, l.file as file, l.span as span, l.name as name from traits as l join owners as r on l.id = r.owner;
@@ -161,8 +161,14 @@ use crate::SwapOutboundPort as Inner;
 trait Masked: Inner {}
 use std::marker::Send as FakeServicePort;
 trait Tag: FakeServicePort {}
+trait Hook: FnMut(u8) {}
+use std::ops::FnOnce as Once;
+trait SendOnce: Once(u8) {}
+trait ObserveServicePort: Fn(u8) {}
 '''
 then.findings = [
   { path = "sample/src/types.rs", line = 1 },
   { path = "sample/src/types.rs", line = 6 },
+  { path = "sample/src/types.rs", line = 9 },
+  { path = "sample/src/types.rs", line = 11 },
 ]
