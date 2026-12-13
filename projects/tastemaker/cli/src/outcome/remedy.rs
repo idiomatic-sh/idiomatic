@@ -174,6 +174,7 @@ impl Remedy for scaffold::errors::ScaffoldError {
         use scaffold::errors::ScaffoldError;
         match self {
             ScaffoldError::Analysis(_) | ScaffoldError::Undecided { .. } | ScaffoldError::Unsettled => Next::Run("tm check".to_owned()),
+            ScaffoldError::CompetingTemplates { .. } => Next::Fix("check overlapping includes and captures, then give each path a single active template".to_owned()),
             ScaffoldError::InvalidPath { .. } => Next::Fix("use a relative scaffold target inside the repository".to_owned()),
             ScaffoldError::UnresolvedAt { .. } => {
                 Next::Fix("pass `--at` the directory of one instance, each capture replaced by its name".to_owned())

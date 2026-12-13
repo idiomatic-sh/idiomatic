@@ -52,7 +52,7 @@ pub(super) fn condition_parameters(
     for scope in &placement.scopes {
         let composition = composition_of(loaded, &scope.composition);
         for (name, condition) in &composition.conditions {
-            let needed = staged.drafts.values().any(|draft| {
+            let needed = staged.drafts.values().flatten().any(|draft| {
             draft.directory == scope.dir
                 && matches!(&draft.entry.count, Count::When { condition: waited, .. } if waited == name)
         });

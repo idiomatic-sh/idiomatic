@@ -65,3 +65,12 @@ pub(super) struct StagedDigest {
     /// Hash over entries in descending path order with lengths.
     pub reverse: StagedHash,
 }
+
+/// The prospective files and any remaining ownership conflict in one rendering pass.
+#[derive(Debug)]
+pub(super) struct RenderedDrafts {
+    /// Each unambiguous, active output.
+    pub texts: BTreeMap<RepoPath, tastemaker_values::domain::files::types::FileText>,
+    /// An overlap can disappear as conditions settle.
+    pub conflict: Option<super::errors::ScaffoldError>,
+}

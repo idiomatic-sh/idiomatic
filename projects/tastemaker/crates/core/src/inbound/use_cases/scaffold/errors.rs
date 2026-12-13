@@ -15,6 +15,20 @@ pub enum ScaffoldError {
         /// The requested path.
         path: String,
     },
+    /// Two active templates would publish the same file.
+    #[error("{} generate `{file}`. No files were written", if first == second {
+        format!("two placements of `{first}` with different outputs")
+    } else {
+        format!("both `{first}` and `{second}`")
+    })]
+    CompetingTemplates {
+        /// The path both entries resolve to.
+        file: String,
+        /// One active template, including its alias.
+        first: String,
+        /// The other active template, including its alias.
+        second: String,
+    },
     /// A condition could not be evaluated.
     #[error(transparent)]
     Analysis(#[from] crate::outbound::analysis::errors::AnalysisError),
