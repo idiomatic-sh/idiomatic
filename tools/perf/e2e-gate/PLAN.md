@@ -14,13 +14,13 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`9da4dd56b`](https://github.com/idiomatic-sh/idiomatic/commit/9da4dd56b) has **1,941 findings across 22 crates**. Compared with `977a7891e`, 412 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
+The workspace scan at [`5319b9842`](https://github.com/idiomatic-sh/idiomatic/commit/5319b9842) has **1,940 findings across 21 crates**. Compared with `977a7891e`, 413 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
 | service-operations-on-traits | 71 | 554 | 1,419 |
 | component-construction-at-root | 226 | 1,702 | 133 |
-| concrete-service-implementation | 6 | 48 | 206 |
+| concrete-service-implementation | 7 | 49 | 205 |
 | no-collaborator-params | 36 | 221 | 4 |
 | service-constructor-kit | 34 | 129 | 45 |
 | no-operation-dependency-params | 36 | 186 | 5 |
@@ -30,7 +30,16 @@ The workspace scan at [`9da4dd56b`](https://github.com/idiomatic-sh/idiomatic/co
 | no-unwrap-or-default | 0 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
 
-### Language assembly and cache restoration
+### Go syntax and walk ownership at `5319b9842`
+
+- The first attempt moved the last Go finding to the walk and introduced two RyoQL violations. Tastemaker rejected the forwarding export and a mismatched environment name. The final scan clears Go and adds no findings relative to `9da4dd56b`.
+- The provider keeps `GoWalk` as the single owner of `WalkUseCase` and `Fillers`. The contract template rejected renaming this type. The root supplies a vocabulary service with both the grammar reader and the same field role selection as relation fills. The injected `SyntaxService` owns kind names, text carriage and completeness. The parser adapter remains a separate collaborator. New unit cases check which kinds retain text and both completeness flags on a clean tree and one with a diagnostic.
+- The new `fields.names` replay checks 75 ordered field names. It measures vocabulary assembly, including the grammar read. The existing `syntax.kind_names` replay isolates that read. The unfiltered points test checks the nesting, and a separate test compares the field codes with the relation readers and checks that no fixed names are added. The outer measurement is new. Do not compare it to the inner clock.
+- The RyoQL reader and its environment are now `DocumentSyntaxService` and `DocumentSyntaxEnv`. These public names changed to reserve `SyntaxService` for language providers. All in-tree callers migrated. External Rust consumers must update their imports.
+- Integrated validation passed strict workspace Clippy, formatting, 2,520 library tests, 30 compile cases, 17 language contracts, Go points and routes, the RyoQL contract and 1,786 replay captures with wrong-answer checks. Claude Opus reviewed the cumulative code and fixture change and passed it. The checkpoint is separate from published PR heads.
+- Remote checks at 2026-12-13 10:52 UTC across 69 linked PR heads show 33 successful, 33 failed and 3 still running. No PR was merged. Architecture cleanup continues before profiling.
+
+### Language assembly and cache restoration at 9da4dd56b
 
 | Scope | Before | Remaining | Removed |
 |---|---:|---:|---:|
