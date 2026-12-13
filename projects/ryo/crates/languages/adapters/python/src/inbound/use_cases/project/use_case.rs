@@ -20,7 +20,7 @@ use crate::domain::project_namespace::types::{
 };
 use crate::outbound::module_context::interface::ModuleContextPort;
 use crate::outbound::notes::interface::NotesPort;
-use crate::types::PythonPoint;
+use crate::types::{ManifestSymbols as _, PythonPoint, PythonSemantics};
 use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
 use ryo_language::{
     ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestName, ManifestReader,
@@ -31,12 +31,12 @@ use ryo_language::{
 };
 
 /// `project`, implementing `ryo_language::project::interface::ProjectUseCase`.
-pub(crate) struct ProjectContract<R, C, N, I: Instruments, M, L, S, G, D, P, X, T> {
+pub(crate) struct ProjectContract<R, C, N, I: Instruments, M, L, S, G, D, P, X> {
     /// Injected collaborators for manifest reading, module context, notes, and measurement.
-    ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X, T>,
+    ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X>,
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X, T> ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>
+impl<R, C, N, I, M, L, S, G, D, P, X> ProjectContract<R, C, N, I, M, L, S, G, D, P, X>
 where
     R: ReaderFactory,
     C: ModuleContextPort,
@@ -49,11 +49,10 @@ where
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
-    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     /// Builds `ProjectContract` from its injected ports.
     #[must_use = "returns a value that should be used by the caller"]
-    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X, T>) -> Self {
+    pub(crate) const fn new(ports: ProjectPorts<R, C, N, I, M, L, S, G, D, P, X>) -> Self {
         Self { ports }
     }
 
@@ -172,8 +171,8 @@ fn search_roots(scope: &ProjectSearchScope) -> Option<&[FilePath]> {
     }
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X, T> PerFileProject
-    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>
+impl<R, C, N, I, M, L, S, G, D, P, X> PerFileProject
+    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X>
 where
     R: ReaderFactory,
     C: ModuleContextPort,
@@ -186,7 +185,6 @@ where
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
-    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     const SUPPORT: ryo_language::PerFileSupport = ryo_language::PerFileSupport::Supported;
     const RELATIONS: &'static [Relation] = &[Relation::ProjectNamespaceMembership];
@@ -243,9 +241,12 @@ where
             |path, shape| self.observed_presence(observed, path, shape),
         );
         let intern = |table: &mut Symbols, text: NameText<'_>| {
-            self.ports
-                .symbols
-                .intern_derived(table, ByteSlice::from(&[][..]), text)
+            ryo_language::SymbolTable::intern_derived(
+                &PythonSemantics::TABLE,
+                table,
+                ByteSlice::from(&[][..]),
+                text,
+            )
         };
         for incomplete_file in &found.incomplete_notes {
             Rows::<ProjectNamespaceMembershipRow>::partial_at(
@@ -303,8 +304,8 @@ where
     }
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X, T> ProjectUseCase
-    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>
+impl<R, C, N, I, M, L, S, G, D, P, X> ProjectUseCase
+    for ProjectContract<R, C, N, I, M, L, S, G, D, P, X>
 where
     R: ReaderFactory,
     C: ModuleContextPort,
@@ -317,7 +318,6 @@ where
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
-    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     type Derived = Linked;
     type PerFile = Self;
@@ -549,9 +549,8 @@ where
 /// Compile each manifest dispatch against the Python project model.
 pub(crate) struct PythonManifests;
 
-impl<R, C, N, I, M, L, S, G, D, P, X, T>
-    ryo_language::ManifestPlan<ProjectContract<R, C, N, I, M, L, S, G, D, P, X, T>>
-    for PythonManifests
+impl<R, C, N, I, M, L, S, G, D, P, X>
+    ryo_language::ManifestPlan<ProjectContract<R, C, N, I, M, L, S, G, D, P, X>> for PythonManifests
 where
     R: ReaderFactory,
     C: ModuleContextPort,
@@ -564,7 +563,6 @@ where
     D: crate::domain::dependencies::interface::Dependencies + Send + Sync + 'static,
     P: crate::domain::packages::interface::ReadPackages + Send + Sync + 'static,
     X: ryo_language::ProjectContext + Send + Sync + 'static,
-    T: ryo_language::SymbolTable + Send + Sync + 'static,
 {
     type AnalyzedSource = AnalyzedSourceItem;
     type FilePackage = FilePackageItem;

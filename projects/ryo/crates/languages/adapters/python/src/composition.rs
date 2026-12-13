@@ -240,7 +240,7 @@ type Passes<I, N> = ModelPasses<
     N,
     Definitions<I, N>,
 >;
-/// Lexical policy selected for the file relation catalog.
+/// Build the default lexical reader for focused model tests.
 #[cfg(test)]
 pub(crate) fn lexical_reader<I>(kit: &I) -> Lexical<I, Names<I>>
 where
@@ -320,7 +320,7 @@ where
     )
 }
 
-/// Bind all semantic stages once when linking a Python provider.
+/// Build a model with the default vocabulary for test fixtures.
 #[cfg(test)]
 pub(crate) fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider<I>>::Builder
 where

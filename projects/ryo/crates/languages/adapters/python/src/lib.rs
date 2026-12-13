@@ -41,7 +41,7 @@ use domain::terminal_flow::service::TerminalFlowService;
 use domain::type_facts::service::TypeFactsService;
 use ryo_language::{ManifestFile, ManifestName};
 pub use types::PythonPoint;
-use types::{ManifestSymbols as _, PythonSemantics, SemanticProvider};
+use types::{PythonSemantics, SemanticProvider};
 
 #[cfg(test)]
 pub(crate) mod cases;
@@ -603,7 +603,6 @@ type ProviderProject<R, C, N, I, W> = ProjectContract<
     Dependencies<I, W>,
     Packages<I, W>,
     ryo_language::ProjectContextService,
-    <PythonSemantics as types::ManifestSymbols>::Table,
 >;
 /// Select one grammar for all readers and link projections.
 fn manifest_policies<I, W>(
@@ -674,7 +673,6 @@ where
         dependencies,
         packages,
         context: ryo_language::ProjectContextService,
-        symbols: PythonSemantics::TABLE,
         language: language(instruments.clone()),
         readers,
         module_context,

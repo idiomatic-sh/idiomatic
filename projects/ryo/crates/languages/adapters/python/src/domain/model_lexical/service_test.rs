@@ -149,13 +149,25 @@ fn subject(input: Input) -> Value {
                 source,
                 FileId::from(0),
                 &mut |view| {
+                    use crate::domain::node::interface::NodeLookup as _;
+                    let nodes = crate::domain::node::service::NodeService;
+                    let reader = crate::lexical_reader(&QuietKit);
+                    let tree = view.tree;
+                    let root = Position::from(0);
+                    assert_eq!(nodes.parent_of(tree, root), root);
+                    let outside = Position::from(u32::MAX);
+                    assert_eq!(nodes.parent_of(tree, outside), outside);
+                    assert_eq!(reader.parent_of(tree, outside), outside);
                     let lexical = &view.semantics(ModelPart::Lexical).model.lexical;
                     for (number, class) in lexical.class.iter().enumerate() {
+                        let position =
+                            Position::from(u32::try_from(number).expect("node position"));
+                        assert_eq!(
+                            nodes.parent_of(tree, position),
+                            reader.parent_of(tree, position)
+                        );
                         if *class == NodeClass::Name {
-                            let scope = crate::lexical_reader(&QuietKit).scope_at(
-                                lexical,
-                                Position::from(u32::try_from(number).unwrap_or(u32::MAX)),
-                            );
+                            let scope = reader.scope_at(lexical, position);
                             scopes.push(
                                 lexical
                                     .class

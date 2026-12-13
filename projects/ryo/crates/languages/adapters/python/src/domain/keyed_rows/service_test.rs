@@ -177,6 +177,8 @@ fn check_selected_names() {
     with_parsed(&walk, "x = 'named'\ny = x\n", |file| {
         let sources = WalkFiles::new(&walk, &QuietKit);
         let mut facts = sources.file_source(file);
+        let before_syntax = names.interns.load(Ordering::Relaxed);
+        let mut initial_interns = None;
         for prefix in [None, Some(b"other".as_slice())] {
             let mut words = ryo_language::Dictionaries::layer(
                 &ryo_language::DictionaryFactory::new(QuietKit),
@@ -196,7 +198,16 @@ fn check_selected_names() {
             );
             assert!(matches!(prepared, FactAnswer::Answered(_)));
             assert_eq!(assignments.columns.first().map(Vec::len), Some(1));
-            assert!(names.interns.load(Ordering::Relaxed) > 0);
+            let prepared_interns = names.interns.load(Ordering::Relaxed);
+            if let Some(initial) = initial_interns {
+                assert_eq!(
+                    prepared_interns, initial,
+                    "a new dictionary should reuse the file model"
+                );
+            } else {
+                assert!(prepared_interns > before_syntax);
+                initial_interns = Some(prepared_interns);
+            }
             let mut whole = ColumnSink::default();
             let relation = Relation::BindingRead;
             let before = names.writes.load(Ordering::Relaxed);
@@ -206,6 +217,11 @@ fn check_selected_names() {
             let Some([key]) = whole.columns.get(1).map(Vec::as_slice) else {
                 panic!("expected one name read from the complete file");
             };
+            assert_eq!(
+                names.interns.load(Ordering::Relaxed),
+                prepared_interns,
+                "whole binding read rebuilt names"
+            );
             assert_eq!(names.finds.load(Ordering::Relaxed), finds);
             let written = names.writes.load(Ordering::Relaxed);
             assert!(written > before);
@@ -219,12 +235,16 @@ fn check_selected_names() {
                 facts.fill(relation, &demand, &mut words, &mut keyed),
                 FactAnswer::Answered(FillExtent::Asked)
             );
+            assert_eq!(
+                names.interns.load(Ordering::Relaxed),
+                prepared_interns,
+                "keyed binding read rebuilt names"
+            );
             assert_eq!(keyed.columns, whole.columns);
             assert!(names.writes.load(Ordering::Relaxed) > written);
             assert!(names.finds.load(Ordering::Relaxed) > finds);
         }
     });
-    assert!(names.interns.load(Ordering::Relaxed) > 0);
     let [first, second] = keys.as_slice() else {
         panic!("expected two demand dictionaries");
     };

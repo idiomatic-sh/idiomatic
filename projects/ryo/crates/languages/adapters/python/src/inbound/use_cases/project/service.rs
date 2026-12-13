@@ -28,7 +28,7 @@ pub(crate) trait ReaderFactory: Send + Sync {
 }
 
 /// Collaborator ports injected into `ProjectContract::new`.
-pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X, T> {
+pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X> {
     /// Manifest demand.
     pub(crate) manifests: M,
     /// Import resolution.
@@ -43,8 +43,6 @@ pub(crate) struct ProjectPorts<R, C, N, I: Instruments, M, L, S, G, D, P, X, T> 
     pub(crate) packages: P,
     /// Observed entry lookup and receipts.
     pub(crate) context: X,
-    /// Intern project symbols.
-    pub(crate) symbols: T,
     /// File classification, bound at provider construction.
     pub(crate) language:
         <crate::types::PythonSemantics as crate::types::SemanticProvider<I>>::Language,
@@ -67,7 +65,7 @@ pub(super) struct ReadPackages {
     pub(super) consulted: Vec<ProjectDependency>,
 }
 
-impl<R, C, N, I, M, L, S, G, D, P, X, T> ProjectPorts<R, C, N, I, M, L, S, G, D, P, X, T>
+impl<R, C, N, I, M, L, S, G, D, P, X> ProjectPorts<R, C, N, I, M, L, S, G, D, P, X>
 where
     R: ReaderFactory,
     I: Instruments,

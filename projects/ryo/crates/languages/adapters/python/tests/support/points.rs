@@ -1532,26 +1532,32 @@ fn exercise_percent_writers(
 
 /// Only the full project requests workspace membership and file ownership.
 fn assert_package_reads(log: &PointLog, additional: usize) {
+    // Resolution prepares requested projections before manifest item dispatch.
+    for (projection, expected) in [
+        (
+            "ryo_python::domain::dependencies::service::DependencyReader.wirings_in",
+            1,
+        ),
+        (
+            "ryo_python::domain::packages::service::PackageReader.holdings_in",
+            additional,
+        ),
+        (
+            "ryo_python::domain::packages::service::PackageReader.placed_in",
+            additional,
+        ),
+    ] {
+        assert_eq!(
+            log.scope_count(projection),
+            expected,
+            "unexpected reads for {projection}"
+        );
+        log.assert_parents(projection, "language.project.resolve", expected);
+    }
     assert_eq!(
         log.scope_count("ryo_python::domain::patterns::service::WorkspaceMatcher.members_of"),
         1 + additional,
         "one membership pass for each dependency and workspace request"
-    );
-
-    assert_eq!(
-        log.scope_count("ryo_python::domain::dependencies::service::DependencyReader.wirings_in"),
-        1,
-        "read dependencies once including refused manifests"
-    );
-    assert_eq!(
-        log.scope_count("ryo_python::domain::packages::service::PackageReader.holdings_in"),
-        additional,
-        "read only requested package relations"
-    );
-    assert_eq!(
-        log.scope_count("ryo_python::domain::packages::service::PackageReader.placed_in"),
-        additional,
-        "read only requested package relations"
     );
 }
 

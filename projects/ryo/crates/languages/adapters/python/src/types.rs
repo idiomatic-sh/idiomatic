@@ -71,7 +71,7 @@ pub(crate) trait SemanticProvider<I: ryo_language::Instruments> {
         + Send
         + Sync
         + 'static;
-    /// Vocabulary used to build the file model.
+    /// Default vocabulary for terminal, literal and expression type labels.
     type Names: crate::domain::model_names::interface::ModelNames;
     /// Project expression shapes.
     type ExpressionShapes: crate::domain::expression_shapes::interface::ExpressionShapes
