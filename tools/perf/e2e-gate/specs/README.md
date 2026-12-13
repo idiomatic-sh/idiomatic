@@ -78,7 +78,7 @@ fn doubles_the_first_byte() {
 
 ## Evidence
 
-These documents propose the target architecture. The linked definition directories at this revision still contain the previous published rules. The [7,310 findings](inventory.md) are the previous baseline. A new scan follows the rule and manifest changes. The [work queue](../PLAN.md#spec-work-queue) separates proposals, local trials and remote results.
+The [versioned rules and scaffolds](https://github.com/idiomatic-sh/idiomatic/commit/e13aab094b14810ceb959abe341bfcff51d22061) now accompany these proposals. See the [inventory](inventory.md) for the change from 7,310 to 9,947 findings on unchanged production code. The [work queue](../PLAN.md#spec-work-queue) separates local verification, remote checks and migration.
 
 The workflow, domain and domain adapter guides include isolated Rust checks. The language smoke test substitutes a parser and registration code. The CLI and SDK examples compile as single files. These checks do not establish a passing Ryo build.
 
