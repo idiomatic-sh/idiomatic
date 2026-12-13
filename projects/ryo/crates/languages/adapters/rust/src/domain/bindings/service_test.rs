@@ -67,47 +67,21 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
             .find(|at| kind(&tree, *at) == wanted)
             .ok_or(())
     };
+    let bindings = crate::build_walk(crate::fixtures::contract::QuietKit)
+        .ports
+        .files
+        .writers
+        .bindings;
     Ok(match question {
-        Question::Bound(owner) => crate::build_walk(crate::fixtures::contract::QuietKit)
-            .ports
-            .files
-            .writers
-            .bindings
+        Question::Bound(owner) => bindings
             .bound_name(&tree, first(owner)?)
             .map_or(Answer::Nothing, |name| Answer::Name(text(&tree, name))),
         Question::LetPattern(owner) => Answer::LetPattern(
-            crate::build_walk(crate::fixtures::contract::QuietKit)
-                .ports
-                .files
-                .writers
-                .bindings
-                .in_let_pattern(
-                    &tree,
-                    crate::build_walk(crate::fixtures::contract::QuietKit)
-                        .ports
-                        .files
-                        .writers
-                        .bindings
-                        .bound_name(&tree, first(owner)?)
-                        .ok_or(())?,
-                ),
+            bindings.in_let_pattern(&tree, bindings.bound_name(&tree, first(owner)?).ok_or(())?),
         ),
         Question::Constant(owner) => Answer::Constness(
-            crate::build_walk(crate::fixtures::contract::QuietKit)
-                .ports
-                .files
-                .writers
-                .bindings
-                .looks_like_constant(
-                    &tree,
-                    crate::build_walk(crate::fixtures::contract::QuietKit)
-                        .ports
-                        .files
-                        .writers
-                        .bindings
-                        .bound_name(&tree, first(owner)?)
-                        .ok_or(())?,
-                ),
+            bindings
+                .looks_like_constant(&tree, bindings.bound_name(&tree, first(owner)?).ok_or(())?),
         ),
     })
 }
@@ -186,16 +160,16 @@ fn succeeds() {
         source: ryo_language::ByteSlice::from(text.as_bytes()),
         file: ryo_language::FileId::from(0),
     };
+    let bindings = crate::build_walk(crate::fixtures::contract::QuietKit)
+        .ports
+        .files
+        .writers
+        .bindings;
     let name = ryo_language::ElementReads::positions(&ryo_language::ElementReadsService, &elements)
         .find(|at| kind(&tree, *at) == Kind::Node(Node::Name))
         .expect("binding name");
     assert_eq!(
-        crate::build_walk(crate::fixtures::contract::QuietKit)
-            .ports
-            .files
-            .writers
-            .bindings
-            .looks_like_constant(&tree, name),
+        bindings.looks_like_constant(&tree, name),
         Constness::Constant
     );
     // An in-bounds malformed spelling and a valid prefix shorter than the
@@ -207,12 +181,7 @@ fn succeeds() {
             ..tree
         };
         assert_eq!(
-            crate::build_walk(crate::fixtures::contract::QuietKit)
-                .ports
-                .files
-                .writers
-                .bindings
-                .looks_like_constant(&incomplete, name),
+            bindings.looks_like_constant(&incomplete, name),
             Constness::NotConstant,
             "incomplete or invalid binding bytes {source:?}",
         );

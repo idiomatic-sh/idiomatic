@@ -295,14 +295,20 @@ use super::service::RustRelations;
 use crate::domain::file_view::interface::{FileCell, FileView as _, ReadFile};
 use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::relations::collections::relations::annotates::item::AnnotatesItem;
+use crate::domain::relations::collections::relations::assigns::item::AssignsItem;
 use crate::domain::relations::collections::relations::attribute_path::item::AttributePathItem;
+use crate::domain::relations::collections::relations::call_argument::item::CallArgumentItem;
+use crate::domain::relations::collections::relations::decorates::item::DecoratesItem;
 use crate::domain::relations::collections::relations::defines::item::DefinesItem;
 use crate::domain::relations::collections::relations::function::item::FunctionItem;
+use crate::domain::relations::collections::relations::inherits::item::InheritsItem;
 use crate::domain::relations::collections::relations::numeric_literal::item::NumericLiteralItem;
 use crate::domain::relations::collections::relations::parameter::item::ParameterItem;
 use crate::domain::relations::collections::relations::reference::item::ReferenceItem;
 use crate::domain::relations::collections::relations::resolves::item::ResolvesItem;
 use crate::domain::relations::collections::relations::scope::item::ScopeItem;
+use crate::domain::relations::collections::relations::static_call::item::StaticCallItem;
 use crate::domain::relations::collections::relations::static_import::item::StaticImportItem;
 use crate::domain::relations::collections::relations::string_literal::item::StringLiteralItem;
 use crate::domain::relations::collections::relations::syntax_error::item::SyntaxErrorItem;
@@ -450,22 +456,23 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
 
     // Every specialized writer must use the selected reader, even for an empty result.
     macro_rules! verify_traversal {
-        ($item:ty,$count:literal) => {
+        ($item:ty) => {
+            let before = visits.load(Ordering::Relaxed);
             worker.fill_relation::<$item>(&mut file, &mut words, &mut rows);
             assert_eq!(
                 visits.load(Ordering::Relaxed),
-                $count,
+                before + 1,
                 concat!(stringify!($item), " must traverse the selected reader")
             );
         };
     }
-    verify_traversal!(AttributePathItem, 2);
-    verify_traversal!(StaticImportItem, 3);
-    verify_traversal!(ResolvesItem, 4);
-    verify_traversal!(StringLiteralItem, 5);
-    verify_traversal!(VisibilityItem, 6);
+    verify_traversal!(AttributePathItem);
+    verify_traversal!(StaticImportItem);
+    verify_traversal!(ResolvesItem);
+    verify_traversal!(StringLiteralItem);
+    verify_traversal!(VisibilityItem);
 
-    verify_traversal!(DefinesItem, 7);
+    verify_traversal!(DefinesItem);
     assert_eq!(
         lookups.load(Ordering::Relaxed),
         1,
@@ -475,10 +482,16 @@ pub(super) fn traced_relations(source: &str) -> Option<(usize, usize)> {
         rows.by_relation.get(&Relation::Defines).map(Vec::len),
         Some(1)
     );
-    verify_traversal!(ScopeItem, 8);
-    verify_traversal!(ReferenceItem, 9);
-    verify_traversal!(ParameterItem, 10);
-    verify_traversal!(NumericLiteralItem, 11);
+    verify_traversal!(ScopeItem);
+    verify_traversal!(ReferenceItem);
+    verify_traversal!(ParameterItem);
+    verify_traversal!(NumericLiteralItem);
+    verify_traversal!(AnnotatesItem);
+    verify_traversal!(AssignsItem);
+    verify_traversal!(InheritsItem);
+    verify_traversal!(StaticCallItem);
+    verify_traversal!(CallArgumentItem);
+    verify_traversal!(DecoratesItem);
     worker.fill_relation::<SourceLocationItem>(&mut file, &mut words, &mut rows);
     assert_eq!(
         rows.by_relation

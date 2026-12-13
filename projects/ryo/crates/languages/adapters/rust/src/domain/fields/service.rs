@@ -24,6 +24,7 @@ pub(crate) struct FieldsService<I, L> {
 
 impl<I: ryo_language::Instruments, L: Labels> FieldsService<I, L> {
     /// Select the field grammar and recorder for this walk.
+    #[must_use]
     pub(crate) const fn new(labels: L, instruments: I) -> Self {
         Self {
             instruments,

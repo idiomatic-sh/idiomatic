@@ -175,7 +175,7 @@ impl<
         path: ryo_language::Position,
     ) -> Option<ryo_language::Symbol> {
         let (mut counted, mut only) = (0_i32, ryo_language::NO_SYMBOL);
-        segments(tree, path, &mut |segment| {
+        self.segments(tree, path, &mut |segment| {
             counted += 1_i32;
             only = segment;
         });
