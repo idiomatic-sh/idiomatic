@@ -392,3 +392,15 @@ Tooling extras and the ORM SDK and Go comparison remain parked.
 | Architecture | At `64bf4dcbd`, Tastemaker removed eight construction findings relative to #800 and introduced none. The full scan still has 4,739 findings. |
 | Local verification | Formatting, strict all-target workspace Clippy, 2,485 library tests, 26 compile cases, 17 language contracts, the numbered, points and routes checks for all seven providers and 1,777 replay captures with wrong-answer controls passed. Claude Opus passed the cumulative provider diff. |
 | Outstanding | Remote CI on this head, the architecture backlog, the previous TypeScript npm timing alerts and six unidentified failure reports from #800 remain open. The integration checkpoint has a separate migration count. No performance claim is made. |
+
+### Query cache formats and frame replay · 2026-12-13
+
+| Scope | Evidence on this branch |
+|---|---|
+| Composition | The load factory binds the key, frame, payload, wire and nested codecs. The key service receives the selected numbering and the canonical catalog. A different frame, payload or numbering has a different address. The restore policy still relies on a compatible build and format identity. |
+| Correctness | A regression test first reproduced identical addresses for different supplies under a catalog with colliding ordinals. The fixed key includes canonical supply identity for nonstandard numbering. The existing v1 key and frame match the historical capture byte for byte. Every admission tag is checked against all 256 byte values. A corrupt frame records a failed read and triggers recompilation. |
+| Replay | A cold write and warm read each have an independent operation and checked outputs. The frame timer covers the whole conversion, with snapshot extraction measured separately from payload encoding. |
+| Architecture | At `a99fc92cf`, the full Tastemaker scan removed 108 findings relative to #801 and added none. The total fell from 4,739 to 4,631. The architecture gate remains red. |
+| Verification | Formatting, strict all-target workspace Clippy, 2,489 library tests, 26 compile cases, 17 language contracts, query tests and 1,779 replay captures with wrong-answer controls passed. Claude Opus passed the revised code and the final outcome assertions. |
+| Timing | An earlier concurrent run failed the unchanged planner growth test at 12.58× wall and 6.62× thread CPU against the strict 8× limit. Three isolated reruns passed at 4.01–4.25× wall. The full rerun passed. Scheduling interference is plausible and remains unconfirmed. |
+| Outstanding | GitHub results on this head, the remaining architecture findings, the TypeScript timing alerts and the unidentified timing reports on #800 remain separate from these local results. No end-to-end performance claim. |
