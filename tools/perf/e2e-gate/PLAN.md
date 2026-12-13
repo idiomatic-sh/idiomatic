@@ -14,23 +14,42 @@ The [enforcement review](ENFORCEMENT.md) explains the gains, recurring checks an
 
 ### Current verified integration
 
-The workspace scan at [`977a7891e`](https://github.com/idiomatic-sh/idiomatic/commit/977a7891e) has **2,353 findings across 22 crates**. Compared with `077c62365`, 346 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
+The workspace scan at [`9da4dd56b`](https://github.com/idiomatic-sh/idiomatic/commit/9da4dd56b) has **1,941 findings across 22 crates**. Compared with `977a7891e`, 412 findings cleared and none were added. The original baseline had 5,158. The full architecture check remains red.
 
 | Rule | Net removed this batch | Net removed since baseline | Remaining |
 |---|---:|---:|---:|
-| service-operations-on-traits | 6 | 483 | 1,490 |
-| component-construction-at-root | 271 | 1,476 | 359 |
-| concrete-service-implementation | 2 | 42 | 212 |
-| no-collaborator-params | 18 | 185 | 40 |
-| service-constructor-kit | 24 | 95 | 79 |
-| no-operation-dependency-params | 18 | 150 | 41 |
-| role-construction-at-root | 7 | 122 | 64 |
+| service-operations-on-traits | 71 | 554 | 1,419 |
+| component-construction-at-root | 226 | 1,702 | 133 |
+| concrete-service-implementation | 6 | 48 | 206 |
+| no-collaborator-params | 36 | 221 | 4 |
+| service-constructor-kit | 34 | 129 | 45 |
+| no-operation-dependency-params | 36 | 186 | 5 |
+| role-construction-at-root | 3 | 125 | 61 |
 | no-ignored-port-params | 0 | 3 | 60 |
 | provider-fill-receivers | 0 | 25 | 0 |
 | no-unwrap-or-default | 0 | 1 | 8 |
 | contract-operation-receiver | 0 | 18 | 0 |
 
-### Provider file readers and replay comparability
+### Language assembly and cache restoration
+
+| Scope | Before | Remaining | Removed |
+|---|---:|---:|---:|
+| kernel/operators | 444 | 419 | 25 |
+| kernel/programs | 73 | 69 | 4 |
+| languages/adapters/go | 188 | 1 | 187 |
+| languages/adapters/python | 234 | 83 | 151 |
+| languages/adapters/rust | 81 | 36 | 45 |
+
+- Python and Go both assemble the file walk and the project use case. The manifest reader selection is bound through the item type. Python selects one model builder for whole-file and keyed lexical reads. Tests check name-table reuse and that the three projection measurements run under `language.project.resolve` with the selected instruments. Rust selects one traversal source for the walk. A sparse traversal test reproduced a missing visibility edge after six omitted slots and now checks the exact positions. The previous fixed grammar point stays distinct from the new vocabulary reader.
+- The SDK constructs the prepared program graph for both cache directions. The query adapter owns the v1 envelope and numbering policy. Tests separate the recorders of the parent, steps, prefix and tree patterns, check failed restores and verify hit-only calls. The public plan contract can be replaced. Its internal node and pattern contracts still use crate-private types.
+- [PR #802](https://github.com/idiomatic-sh/idiomatic/pull/802) publishes the cache codec graph on #801. A test demonstrated a key collision for different relation supplies when a custom catalog aliased two ordinals. The fix preserves the saved v1 address and bytes. The parent-relative scan removed 108 findings with zero additions, leaving 4,631. The published cache code and its read outcome assertions passed Claude Opus review. Publication and integration totals are separate.
+- [PR #803](https://github.com/idiomatic-sh/idiomatic/pull/803) publishes the SDK-selected program graph on #802. Both conversion seams have test doubles that check one write and one restore across a cache miss and hit. The programs replay restores with an unmeasured verifier. The operators replay now includes the selected restore instrumentation. The first replay audit rejected four undeclared cache-hit measurements. The persisted fixture now requires one successful restore each for programs, the prepared plan, nodes and prefix. Claude Opus passed the cumulative code diff and the fixture update. The branch scan cleared 29 findings with none added, leaving 4,602. Recheck timing comparability before drawing performance conclusions.
+- Integrated local checks passed formatting, strict workspace Clippy, 2,519 library tests across 26 packages, the language suite (241 unit, 30 compile cases, 17 contracts) and 1,785 replay captures with wrong-answer controls.
+- Remote checks at 2026-12-13 10:40 UTC across 69 linked PR heads show 33 successful, 33 failed and 3 still running. A checkpoint push carries no independent PR verdict.
+- [CI on #801](https://github.com/idiomatic-sh/idiomatic/actions/runs/49095520889) reported architecture violations and a confirmed timing regression in `sdk.validate.dispatch`. Across ten pairs, median wall time rose from 111.0 to 166.4 µs and thread CPU from 111.8 to 167.2 µs. The operation and its point report the same event. Isolate the cause after architecture cleanup and keep the gate unchanged.
+- Continue removing remaining architecture violations and verifying replay attribution. The full-program profile, Agy’s three trials and workload comparisons remain gated. Shared behavioral test enforcement is tracked separately.
+
+### Provider file readers and replay comparability at 977a7891e
 
 | Scope | Before | Remaining | Removed |
 |---|---:|---:|---:|
