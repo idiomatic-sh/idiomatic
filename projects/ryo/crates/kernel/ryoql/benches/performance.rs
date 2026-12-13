@@ -81,6 +81,8 @@ fn replay() -> Result<(), ryo_replay::ReplayError> {
     suite.run_corpus_matrix::<suites::rooting::AttributionReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::expanding::RootLinkReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::validation::EmitReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::conditions::SiteReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<suites::observation_inputs::LocalReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::validation::LinkedReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::operation_shapes::FirstUseReplay>(&subject_dir)?;
     suite.run_corpus_matrix::<suites::linking::CallLinkReplay>(&subject_dir)?;
