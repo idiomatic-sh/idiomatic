@@ -12,7 +12,7 @@ use ryo_language::{FileId, FileTree};
 #[derive(Debug)]
 pub(crate) struct PythonFile<
     'f,
-    I: ryo_language::Instruments,
+    I,
     M = <crate::types::PythonSemantics as crate::types::SemanticProvider<I>>::Builder,
 > {
     /// File-wide binding rows.

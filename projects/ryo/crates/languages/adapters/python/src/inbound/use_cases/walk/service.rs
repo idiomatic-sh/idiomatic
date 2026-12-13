@@ -61,10 +61,7 @@ impl<I: Instruments, M: BuildModel<Instruments = I>> SemanticsAccess for PythonF
 fn with_python_file<N, I, M, R>(
     walk_file: &mut PythonWalkFile<'_, N, I, M>,
     run: impl FnOnce(&mut PythonFile<'_, I, M>) -> R,
-) -> R
-where
-    I: Instruments,
-{
+) -> R {
     let index = walk_file
         .typed
         .get_or_init(|| NodeService.index_ast(walk_file.ast));

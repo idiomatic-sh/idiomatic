@@ -198,8 +198,8 @@ macro_rules! fills {
             type Relation = $relation;
         }
 
-        impl<Recorder: $crate::Instruments, Schema: $crate::Catalog $(, $kit: $crate::Instruments)?>
-            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder, Schema>
+        impl<Recorder: $crate::Instruments, Registry: $crate::Catalog $(, $kit: $crate::Instruments)?>
+            $crate::FillRows<$item $(<$kit>)?> for $crate::FillService<Recorder, Registry>
         {
             fn fill(
                 &self,
@@ -246,8 +246,8 @@ macro_rules! fills {
             };
         )+
 
-        impl<Recorder: $crate::Instruments, Schema: $crate::Catalog $(, $kit: $crate::Instruments)?>
-            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder, Schema>
+        impl<Recorder: $crate::Instruments, Registry: $crate::Catalog $(, $kit: $crate::Instruments)?>
+            $crate::KeyedFillItem<$item $(<$kit>)?> for $crate::FillService<Recorder, Registry>
         {
             const KEYS: &'static [$crate::Column] = &[ $( $column ),+ ];
 

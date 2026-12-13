@@ -5,12 +5,13 @@ use crate::store_table::open_worker;
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::{
-    Bytes, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet, Connection as _,
-    ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote, FilePath, FileRows,
-    FillDispatch as _, FixedNames, FixedWord, GivenProjectInventory, KindBits, LanguageNumber,
-    LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText,
-    NameText, NamedRequest, ObservedEntries, Position, ProjectFileRows, ProjectSearchScope,
-    ProjectToRead, Relation, RenderContext, Repository, RootPath, Rows, Symbols, link,
+    Bytes, CatalogService, CellKind, CellWord, Cells as _, CellsService, ColumnNumber, ColumnSet,
+    Connection as _, ConnectionService, Demand, FactAnswer, FactSource as _, FileId, FileNote,
+    FilePath, FileRows, FillDispatch as _, FillService, FixedNames, FixedWord,
+    GivenProjectInventory, KindBits, LanguageNumber, LanguagePort as _, LanguagePortService,
+    Languages, ManifestFile, ManifestReading, ManifestText, NameText, NamedRequest,
+    ObservedEntries, Position, ProjectFileRows, ProjectSearchScope, ProjectToRead, Relation,
+    RenderContext, Repository, RootPath, Rows, Symbols, link,
 };
 use ryo_language::{Dictionaries as _, DictionaryFactory};
 use ryo_language::{FileSources as _, ParsedFile, ParsedVisit as _, WalkFiles};
@@ -328,10 +329,7 @@ where
             links: file.links.clone(),
             named_rows: file.links.len(),
         };
-        let walk = ConnWalk(ryo_language::FillService::new(
-            ryo_language::CatalogService,
-            kit.clone(),
-        ));
+        let walk = ConnWalk(FillService::new(CatalogService, kit.clone()));
         let sources = WalkFiles::new(&walk, kit);
         {
             let mut source = sources.file_source(&mut state);
@@ -417,7 +415,7 @@ where
 {
     let Ok(connection) = link!(
         "bench-lang",
-        walk: ConnWalk(ryo_language::FillService::new(ryo_language::CatalogService, kit.clone())),
+        walk: ConnWalk(FillService::new(CatalogService, kit.clone())),
         project: ConnProject,
         dictionaries: DictionaryFactory::new(kit.clone()),
         instruments: kit.clone(),
@@ -534,10 +532,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
     bencher.bench_local(|| {
         ryo_symbols::intern::service::clear(&mut words);
         ryo_symbols::intern::service::clear(&mut named_words);
-        let walk = ConnWalk(ryo_language::FillService::new(
-            ryo_language::CatalogService,
-            Off,
-        ));
+        let walk = ConnWalk(FillService::new(CatalogService, Off));
         let sources = WalkFiles::new(&walk, &Off);
         let mut source = sources.file_source(&mut state);
 
@@ -591,10 +586,7 @@ impl ReplayCase<RecordingKit> for FillReplay {
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, kit, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let walk = ConnWalk(ryo_language::FillService::new(
-            ryo_language::CatalogService,
-            kit.clone(),
-        ));
+        let walk = ConnWalk(FillService::new(CatalogService, kit.clone()));
         let sources = WalkFiles::new(&walk, kit);
         let mut source = sources.file_source(file);
         let answer = source.fill(Relation::TokenLink, demand, words, &mut sink);

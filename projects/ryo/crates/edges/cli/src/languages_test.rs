@@ -203,6 +203,20 @@ fn clean_sample_for(name: &str) -> (&'static str, &'static [u8]) {
     }
 }
 
+/// Count rows for each emitted column without involving the engine's native tables.
+#[derive(Default)]
+struct LocationColumns(Vec<usize>);
+
+impl ryo_language::TableFill for LocationColumns {
+    fn take(&mut self) -> Vec<ryo_language::CellWord> {
+        Vec::new()
+    }
+
+    fn column(&mut self, cells: Vec<ryo_language::CellWord>) {
+        self.0.push(cells.len());
+    }
+}
+
 /// Every registered language must report `FillCompleteness::Complete` on a syntax-complete file
 /// without unconditionally forcing eager upfront semantic fills.
 #[test]
@@ -213,7 +227,8 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
         WordRequest,
     };
 
-    let registered = LanguageRegistry::new(Off)
+    let kit = instrumentation::recording::Recorder::default();
+    let registered = LanguageRegistry::new(kit.clone())
         .connect()
         .expect("all registered languages link");
 
@@ -248,8 +263,33 @@ fn all_registered_languages_report_complete_fills_on_clean_syntax() {
                     FillCompleteness::Complete,
                     "language `{lang_name}` must report FillCompleteness::Complete on a clean file without forcing eager upfront fills"
                 );
+                // Direct dispatch ensures the generated method and collection reader both run.
+                let mut output = LocationColumns::default();
+                let answer = file.facts.fill(ryo_language::Relation::SourceLocation,
+                    &ryo_language::Demand::Exists, file.fact_words, &mut output);
+                assert_eq!(answer, ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked), "{lang_name}");
+                let rows = output.0.first().copied().expect("at least one emitted column");
+                assert!(rows > 0 && output.0.iter().all(|&height| height == rows), "locations for {lang_name}");
             })
             .unwrap_or_else(|err| panic!("walk failed for `{lang_name}`: {err:?}"));
         assert!(saw_visit, "walk consumer must run for `{lang_name}`");
+        let trace = kit.snapshot().expect("balanced provider spans");
+        let provider = format!("ryo_{lang_name}::");
+        for suffix in [
+            "::walk::service::source_location",
+            "::SourceLocationItem.fill",
+        ] {
+            let calls: u64 = trace
+                .threads
+                .values()
+                .flat_map(|thread| thread.points.iter())
+                .filter(|(name, _)| name.starts_with(&provider) && name.ends_with(suffix))
+                .map(|(_, point)| point.calls)
+                .sum();
+            assert_eq!(
+                calls, 1,
+                "expected one {suffix} on the root worker for {lang_name}"
+            );
+        }
     }
 }
