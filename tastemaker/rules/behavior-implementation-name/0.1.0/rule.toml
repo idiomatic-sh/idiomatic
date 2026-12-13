@@ -1,0 +1,153 @@
+description = "The concrete type that implements a behavior contract names its implementation role."
+why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and local type aliases. A blanket impl over a type parameter has no concrete owner to name. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve reexports or cross-file type aliases, or infer generic substitutions."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
+let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
+let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=nodes);
+let descendants = select related as id from gated;
+let tests = union(left=test-only, right=descendants);
+let live = antijoin(left=nodes, right=tests, left-on=["id"], right-on=["id"]);
+let impls = select id, file, span from live where kind = "impl";
+let tokens = select l.parent as id, l.ordinal as pos, r.text as word from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw" or r.text = "!";
+let negative = select id from tokens where word = "!";
+let positive = antijoin(left=impls, right=negative, left-on=["id"], right-on=["id"]);
+let separators = select l.id as id, l.file as file, l.span as span, r.pos as sep from positive as l join tokens as r on l.id = r.id where r.word = "for";
+let headers = select l.id as id, l.file as file, l.span as span, l.sep as sep, r.pos as pos, r.id as ty from separators as l join children as r on l.id = r.parent where glob_any(r.kind,"{path-type,ref-type,paren-type}");
+
+let wrappers = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind,"{ref-type,paren-type}") and glob_any(r.kind,"{path-type,ref-type,paren-type}");
+let paths = select l.id as ty, r.id as path from children as l join children as r on l.id = r.parent where l.kind = "path-type" and r.kind = "path";
+let written = select l.ty as ty, r.file as file, r.target as target from paths as l join "reference" as r on l.path = r.occurrence;
+let imported = select l.ty as ty, l.file as file, r.target as target from written as l join "static-import" as r on l.file = r.file and l.target = r.binding;
+let direct = antijoin(left=written, right=imported, left-on=["ty"], right-on=["ty"]);
+let resolved = union(left=direct, right=imported);
+let names = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="name");
+
+let aliases = select l.id as id, l.file as file, r.name as name from live as l join "defines" as r on l.id = r.id where l.kind = "type-alias";
+let associated = select r.id as id from children as l join children as r on l.id = r.parent where l.kind = "assoc-item-list" and r.kind = "type-alias";
+let local = antijoin(left=aliases, right=associated, left-on=["id"], right-on=["id"]);
+let values = select l.file as file, l.name as name, r.id as ty from local as l join children as r on l.id = r.parent where glob_any(r.kind,"{path-type,ref-type,paren-type}");
+let links = select l.ty as src, r.ty as dst from names as l join values as r on l.file = r.file and l.name = r.name where l.target = l.name or l.target = concat("self::",l.name);
+let edges = union(left=links, right=wrappers);
+let chain = closure(edges=edges, source="src", destination="dst");
+let inner = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.dst as ty from headers as l join chain as r on l.ty = r.src;
+let all = union(left=headers, right=inner);
+let leaves = antijoin(left=all, right=edges, left-on=["ty"], right-on=["src"]);
+let sides = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.target as target, r.name as name from leaves as l join names as r on l.ty = r.ty;
+let traits = select id, name as trait from sides where pos < sep and glob_any(name,"{?*ServicePort,?*OutboundPort,?*UseCase,?*Item}");
+let owners = select id, file, span, target, name from sides where pos > sep;
+
+let params = select l.parent as id, r.id as param from children as l join children as r on l.id = r.parent where l.kind = "generic-param-list" and r.kind = "type-param";
+let identifiers = select l.id as id, r.id as ident from params as l join children as r on l.param = r.parent where r.kind = "name";
+let words = select l.id as id, r.child as token from identifiers as l join "syntax-child" as r on l.ident = r.parent;
+let generic = select l.id as id, r.text as target from words as l join "syntax-tree" as r on l.token = r.id;
+let concrete = antijoin(left=owners, right=generic, left-on=["id","target"], right-on=["id","target"]);
+let pairs = select l.id as id, l.file as file, l.span as span, l.name as name, r.trait as trait from concrete as l join traits as r on l.id = r.id;
+let valid = select id from pairs where (ends_with(trait,"ServicePort") and glob_any(name,"{?*Service,?*Reader,?*Writer,?*Factory}")) or (ends_with(trait,"OutboundPort") and glob_any(name,"?*Adapter")) or (ends_with(trait,"UseCase") and glob_any(name,"{?*UseCaseImpl,?*Service}")) or (ends_with(trait,"Item") and glob_any(name,"?*Item"));
+let findings = antijoin(left=pairs, right=valid, left-on=["id"], right-on=["id"]);
+emit findings subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` does not name an implementation role for `{trait}`"
+help = "Use <Role>Service, Reader, Writer or Factory for service ports, <Role>Adapter for outbound ports, <Role>UseCaseImpl or Service for inbound contracts, and <Role>Item for collection items."
+
+[given]
+include = ["**/src/**/*.rs"]
+
+[[scenarios]]
+id = "behavior-versus-data"
+scenario = "Data, marker impls and inherent methods introduce no contract role."
+given.files.'demo/src/types.rs' = '''
+struct Reservoir;
+impl Clone for Reservoir { fn clone(&self) -> Self { Self } }
+impl Marker for Reservoir {}
+impl Reservoir { fn len(&self) -> usize { 0 } }
+'''
+then.findings = []
+
+[[scenarios]]
+id = "service-owners"
+scenario = "A service port requires a named implementation, including for an empty impl."
+given.files.'demo/src/service.rs' = '''
+struct Reservoir;
+impl WaveWriteServicePort for Reservoir { fn write(&mut self) {} }
+impl WaveWriteServicePort for TideWriter {}
+impl WaveReadServicePort for TideReader {}
+impl WaveOpenServicePort for TideFactory {}
+impl WaveServicePort for TideService {}
+'''
+then.findings = [{ path = "demo/src/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "imports"
+scenario = "Resolve both sides before comparing names, including renamed imports which pretend to offer a role."
+given.files.'demo/src/adapter.rs' = '''
+use crate::WaveWriteServicePort as Write;
+use crate::sink::{Reservoir as SinkWriter, TideWriter as Plain};
+use crate::Marker as MockOutboundPort;
+impl Write for Reservoir {}
+impl Write for SinkWriter {}
+impl Write for Plain {}
+impl MockOutboundPort for Reservoir {}
+'''
+then.findings = [
+  { path = "demo/src/adapter.rs", line = 4 },
+  { path = "demo/src/adapter.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "generic-owners"
+scenario = "Inspect the outer nominal type through references and local alias chains. A type argument, generic bound or where clause cannot substitute for it."
+given.files.'demo/src/engine.rs' = '''
+type Mask<T> = crate::Reservoir<T>;
+type LakeService<T> = Mask<T>;
+type Neutral<T> = crate::LakeService<T>;
+impl<T> crate::StoreServicePort<T> for LakeService<T> {}
+impl<T> AccessServicePort<T> for &mut (crate::Reservoir<LakeService<T>>) where T: WaveServicePort {}
+impl<T> crate::StoreServicePort<T> for Neutral<T> {}
+impl<T: StoreServicePort> StoreServicePort for T {}
+impl<T> StoreServicePort for &T where T: StoreServicePort {}
+impl<T: StoreServicePort> core::fmt::Debug for Reservoir<T> {}
+impl<T> StoreServicePort<T> for crate::T where T: StoreServicePort {}
+'''
+then.findings = [
+  { path = "demo/src/engine.rs", line = 4 },
+  { path = "demo/src/engine.rs", line = 5 },
+  { path = "demo/src/engine.rs", line = 10 },
+]
+
+[[scenarios]]
+id = "role-pairs"
+scenario = "Valid role names in the wrong pair fail. Keep the collection convention and both inbound implementation forms."
+given.files.'demo/src/roles.rs' = '''
+impl LookupOutboundPort for LookupService {}
+impl LookupServicePort for LookupAdapter {}
+impl LookupUseCase for LookupReader {}
+impl EntriesItem for LookupUseCaseImpl {}
+impl LookupServicePort for Writer {}
+impl LookupOutboundPort for SqlAdapter {}
+impl LookupUseCase for LookupUseCaseImpl {}
+impl LookupUseCase for LookupService {}
+impl EntriesItem for MapleItem {}
+'''
+then.findings = [
+  { path = "demo/src/roles.rs", line = 1 },
+  { path = "demo/src/roles.rs", line = 2 },
+  { path = "demo/src/roles.rs", line = 3 },
+  { path = "demo/src/roles.rs", line = 4 },
+  { path = "demo/src/roles.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "production"
+scenario = "Negative impls and test-only code bind no production behavior. A nested production impl still counts."
+given.files.'demo/src/lib.rs' = '''
+impl !GateServicePort for Closed {}
+#[cfg(test)] impl GateServicePort for Fake {}
+#[cfg(test)] mod tests { impl GateServicePort for Mock {} }
+mod inner { impl GateServicePort for Door {} }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 4 }]
