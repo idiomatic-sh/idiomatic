@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest==9.1.1"]
+# ///
 """Exercise the import checker using real Rust producers and external consumers."""
 
 import subprocess

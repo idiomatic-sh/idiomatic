@@ -136,6 +136,14 @@ The all-features library sweep used the pinned nightly and included hidden items
 
 ### External consumer check
 
+Run the same three checks as the Ryo PR plan from the repository root.
+
+```sh
+asymptote check --root projects/ryo --groups pr --tool boundary-tests --tool boundary-consumer --tool boundary-consumer-all-features
+```
+
+The first check runs the checker fixtures and reports JUnit results. Each of the other two builds all production libraries and fails if any forbidden import compiles. A failed build also fails the check.
+
 From the repository root run both feature configurations.
 
 ```sh

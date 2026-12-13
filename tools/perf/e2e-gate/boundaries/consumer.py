@@ -192,6 +192,10 @@ def main():
         for path in violations:
             print(f"{crate}\t{path}")
         failures += len(violations)
+    print(
+        f"Checked {len(members)} Rust libraries, found {failures} import paths outside their contracts.",
+        file=sys.stderr,
+    )
     return int(bool(failures))
 
 
