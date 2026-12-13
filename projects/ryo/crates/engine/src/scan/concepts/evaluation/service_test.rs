@@ -88,11 +88,11 @@ impl HostTables for EmptyHost {
 struct EmptyProject {
     fail: bool,
 }
-impl ProjectTables for EmptyProject {
+impl<K: instrumentation::Instruments> ProjectTables<K> for EmptyProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
@@ -102,18 +102,16 @@ impl ProjectTables for EmptyProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         if self.fail {
             Err(FileRefusal::Project(ProjectRefusal::from(
@@ -130,11 +128,11 @@ struct CountingProject {
     malformed: bool,
 }
 
-impl ProjectTables for CountingProject {
+impl<K: instrumentation::Instruments> ProjectTables<K> for CountingProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
@@ -144,18 +142,16 @@ impl ProjectTables for CountingProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         let _prev = self.calls.fetch_add(1_usize, Ordering::Relaxed);
         for (&rel, filler) in request.wanted.iter().zip(request.fills.iter_mut()) {

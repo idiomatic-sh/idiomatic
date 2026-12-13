@@ -61,11 +61,11 @@ impl HostTables for TestStub {
     }
 }
 
-impl ProjectTables for TestStub {
+impl<K: instrumentation::Instruments> ProjectTables<K> for TestStub {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         _: Relation,
         _: SourcePath<'_>,
@@ -75,18 +75,16 @@ impl ProjectTables for TestStub {
     ) -> WitnessAvailability
     where
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         if self.0 {
             Err(FileRefusal::OverBudget)
@@ -323,7 +321,7 @@ fn make_service_and_programs() -> (ScanService<TestStub>, Programs) {
 }
 
 #[test]
-fn scan_handles_no_work_manifest_and_layout_fault() {
+fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let (service, programs) = make_service_and_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -339,10 +337,16 @@ fn scan_handles_no_work_manifest_and_layout_fault() {
         given: Box::new([]),
     }];
     let places = [BindingPlace(Count::from(0_usize))];
-    let targets = [ScanTarget {
-        language: FileLanguage::Unclaimed,
-        bindings: &places,
-    }];
+    let targets = [
+        ScanTarget {
+            language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
+            bindings: &places,
+        },
+        ScanTarget {
+            language: FileLanguage::Unclaimed,
+            bindings: &places,
+        },
+    ];
     let (hosts, paths) = ([], [SourcePath::from("project.manifest")]);
     let shared = service.share(ScanInputs {
         loads: &loads,
@@ -359,7 +363,7 @@ fn scan_handles_no_work_manifest_and_layout_fault() {
     );
     assert_eq!(
         scratch.open_counters().requirement_bindings,
-        Count::from(1_usize)
+        Count::from(2_usize)
     );
     let (observe, root, empty_projects) = (
         TestStub(false, 0_usize),
@@ -388,11 +392,18 @@ fn scan_handles_no_work_manifest_and_layout_fault() {
     };
     let r1 = service.scan(file, &mut scratch, &mut findings, &mut sink);
     r1.status.expect("no work");
+    assert!(scratch.core_mut().expect("worker core").groups.is_empty());
     file.project = ProjectNotes::Wanted {
         manifest: ManifestRole::Manifest,
     };
     let r2 = service.scan(file, &mut scratch, &mut findings, &mut sink);
     r2.status.expect("manifest");
+    let groups = &scratch.core_mut().expect("returned worker core").groups;
+    assert_eq!(groups.len(), 1);
+    assert_eq!(
+        groups.keys().next().expect("opened group").language,
+        FileLanguage::Unclaimed
+    );
     assert_eq!(sink.1, 1_usize);
     let failing = [TestStub(true, 0_usize)];
     let enabled = [EnabledRule {

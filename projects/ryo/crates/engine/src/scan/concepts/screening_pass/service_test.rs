@@ -81,11 +81,11 @@ impl HostTables for TestHost {
 }
 
 struct TestProject;
-impl ProjectTables for TestProject {
+impl<K: instrumentation::Instruments> ProjectTables<K> for TestProject {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         _part: Relation,
         _path: SourcePath<'_>,
@@ -95,18 +95,16 @@ impl ProjectTables for TestProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         Ok(ProjectFileRead::default())
     }

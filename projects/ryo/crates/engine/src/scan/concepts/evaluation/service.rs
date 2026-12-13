@@ -178,7 +178,7 @@ pub(crate) fn populate_project_layouts<S, L, H, P, O, I>(
 where
     I: Instruments,
     S: Tables,
-    P: ProjectTables,
+    P: ProjectTables<I>,
     O: FileProject,
 {
     let mut tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>> = BTreeMap::new();
@@ -784,7 +784,7 @@ where
     ) -> ScanResult
     where
         S: Tables,
-        P: ProjectTables,
+        P: ProjectTables<I>,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
         Runner: Run<S>,
@@ -842,7 +842,7 @@ where
     ) -> Result<(), ScanError>
     where
         S: Tables,
-        P: ProjectTables,
+        P: ProjectTables<I>,
         O: FileProject,
         Runner: Run<S>,
         F: FactAccess<I>,

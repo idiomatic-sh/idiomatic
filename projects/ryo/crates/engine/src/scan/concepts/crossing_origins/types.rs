@@ -64,7 +64,6 @@ impl<O, W, K> fmt::Debug for FileTablesRequest<'_, O, W, K> {
 }
 
 /// Source identities borrowed for the duration of one `CrossFileSink::carry` call.
-#[derive(Clone, Copy, Debug)]
 pub struct CarrySource<'a, K> {
     /// Run-wide paths for decoding source file numbers.
     pub paths: &'a [SourcePath<'a>],
@@ -76,6 +75,23 @@ pub struct CarrySource<'a, K> {
     pub absent: AbsentWord,
     /// Source language selecting destination reason vocabulary.
     pub language: FileLanguage,
+}
+
+impl<K> Copy for CarrySource<'_, K> {}
+impl<K> Clone for CarrySource<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K> fmt::Debug for CarrySource<'_, K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(CarrySource))
+            .field(stringify!(paths), &self.paths)
+            .field(stringify!(reserved), &self.reserved)
+            .field(stringify!(absent), &self.absent)
+            .field(stringify!(language), &self.language)
+            .finish_non_exhaustive()
+    }
 }
 
 /// One distinct carried crossing table and its retained column ordinals.

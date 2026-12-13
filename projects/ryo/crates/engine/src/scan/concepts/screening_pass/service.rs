@@ -479,7 +479,7 @@ where
         results: &mut [ScreenedRule],
     ) where
         S: Tables,
-        P: ProjectTables,
+        P: ProjectTables<E::Instruments>,
         F: FactAccess<E::Instruments>,
     {
         let catalog = &core.shared.state().catalog;
@@ -581,7 +581,7 @@ where
     ) -> Option<ContentsPhaseState>
     where
         S: Tables,
-        P: ProjectTables,
+        P: ProjectTables<E::Instruments>,
         F: FactAccess<E::Instruments>,
     {
         let binding_nums: Vec<BindingNumber> = entries.iter().map(|entry| entry.binding).collect();
@@ -655,7 +655,7 @@ fn finish_group_screen<S, P, O, I>(
 ) where
     I: Instruments,
     S: Tables,
-    P: ProjectTables,
+    P: ProjectTables<I>,
 {
     fill_surviving_tail_engine_and_project(post_fill_ctx, worker_group);
     for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
@@ -717,7 +717,7 @@ impl<S, L, H, P, E> ScreeningPass<S, L, H, P, E::Instruments> for ScreeningPassS
 where
     S: Tables,
     L: Locate,
-    P: ProjectTables,
+    P: ProjectTables<E::Instruments>,
     E: ScreeningPassEnv,
 {
     fn pass<O, F>(

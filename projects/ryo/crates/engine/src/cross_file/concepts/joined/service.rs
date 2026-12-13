@@ -445,15 +445,16 @@ impl<I: Instruments> Resources for PhaseResources<'_, I> {
 ///
 /// Returns [`FileRefusal::Project`] when a frontier is missing/incomplete or [`FileRefusal::Table`]
 /// on provider/step shape mismatch or row-count overflow.
-pub(crate) fn build_joined_frontiers<S>(
+pub(crate) fn build_joined_frontiers<S, I>(
     cut: &Cut,
     files: &[FileId],
     binding: BindingPlace,
     request: RequestPlace,
-    joined: &JoinedHandovers<S, impl Instruments>,
+    joined: &JoinedHandovers<S, I>,
     buffers: &mut FileBuffers<S>,
 ) -> Result<FxHashMap<InputNumber, S::Table>, FileRefusal>
 where
+    I: Instruments,
     S: Tables,
 {
     let crossing_count = cut.crossing.len();

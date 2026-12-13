@@ -374,7 +374,6 @@ pub struct ScanTarget<'p> {
 }
 
 /// Language metadata pair supplied at its linked ordinal in `ScanInputs.languages`.
-#[derive(Clone, Copy, Debug)]
 pub struct ScanLanguage<'p, I> {
     /// Connection providing walk engine, naming, and declared schemas.
     pub connection: &'p LanguageConnection<I>,
@@ -382,6 +381,22 @@ pub struct ScanLanguage<'p, I> {
     pub linked: &'p LinkedLanguage,
     /// Screen metadata (kinds, fields, extensions).
     pub screen: &'p ScreenLanguage<'p>,
+}
+
+impl<I> Copy for ScanLanguage<'_, I> {}
+impl<I> Clone for ScanLanguage<'_, I> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<I> fmt::Debug for ScanLanguage<'_, I> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(stringify!(ScanLanguage))
+            .field(stringify!(connection), &self.connection)
+            .field(stringify!(linked), &self.linked)
+            .field(stringify!(screen), &self.screen)
+            .finish()
+    }
 }
 
 /// Which language claims a file.

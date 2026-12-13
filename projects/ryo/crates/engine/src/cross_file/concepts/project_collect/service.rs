@@ -83,10 +83,10 @@ impl DigestState {
     }
 
     /// Computes a deterministic 128-bit digest over inventory read state, notes, and manifests.
-    pub(crate) fn digest_inventory<S, O>(
+    pub(crate) fn digest_inventory<S, O, I>(
         inputs: &ProjectInputs<'_, O>,
         inventory_files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S, impl Instruments>,
+        joined: &JoinedHandovers<S, I>,
     ) -> InventoryInputsDigest
     where
         S: Tables,
@@ -216,12 +216,15 @@ where
     }
 
     /// Decodes one language `Symbol` from `symbols` into the destination `Dictionary`.
-    pub(crate) fn intern_language_symbol(
+    pub(crate) fn intern_language_symbol<I>(
         &self,
         symbols: &Symbols,
         raw_word: CellWord,
-        words: &mut Dictionary<impl Instruments>,
-    ) -> CellWord {
+        words: &mut Dictionary<I>,
+    ) -> CellWord
+    where
+        I: Instruments,
+    {
         let raw = u64::from(raw_word);
         if raw == NULL_WORD {
             return CellWord::from(NULL_WORD);
@@ -248,15 +251,16 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] when the provider emitted an unrequested relation.
-    pub(crate) fn drain_visit_rows<W>(
+    pub(crate) fn drain_visit_rows<W, I>(
         &self,
         collector: ProjectRowCollector,
         target: &VisitDrainTarget<'_>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary<I>,
         fills: &mut [W],
         partials_out: &mut Vec<PartialRead>,
     ) -> Result<Count, FileRefusal>
     where
+        I: Instruments,
         W: TableFill,
     {
         let at_u64 = u64::from(u32::from(target.inventory_at));
@@ -386,15 +390,16 @@ pub(crate) const fn repository_kind<O>(inputs: &ProjectInputs<'_, O>) -> Reposit
 
 /// Writes one precollected packed block into a `TableFill` sink, replacing `File` cells with
 /// `target_file` and interning `Symbol` cells into `words`.
-pub(crate) fn write_packed_slice<K, W>(
+pub(crate) fn write_packed_slice<K, W, I>(
     packed: Option<&K>,
     kinds: &[CellKind],
     source_words: &FrozenDictionary,
     target_file: FileId,
-    words: &mut Dictionary<impl Instruments>,
+    words: &mut Dictionary<I>,
     sink: &mut W,
 ) -> Count
 where
+    I: Instruments,
     K: StoredRead,
     W: TableFill,
 {
@@ -541,16 +546,17 @@ where
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] on unrequested relations or unbound file references.
-    pub(crate) fn drain_into_writers<S>(
+    pub(crate) fn drain_into_writers<S, I>(
         &self,
         collector: ProjectRowCollector,
         symbols: &Symbols,
         paths: &[FilePath],
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary<I>,
         writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
         partials_out: &mut Vec<CollectedPartial>,
     ) -> Result<(), FileRefusal>
     where
+        I: Instruments,
         S: Tables,
     {
         let no_file_raw = u64::from(u32::from(NO_FILE));
@@ -641,10 +647,10 @@ where
 
 /// Builds the full cache key for closed project collection including root check and input digest.
 #[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ProjectCollectService::ensure_closed_population."]
-pub(crate) fn closed_population_key<S, O>(
+pub(crate) fn closed_population_key<S, O, I>(
     inputs: &ProjectInputs<'_, O>,
     inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S, impl Instruments>,
+    joined: &JoinedHandovers<S, I>,
     wanted: &[Relation],
 ) -> ClosedPopulationKey
 where
@@ -962,7 +968,7 @@ where
 
         let mut words = self.dictionaries.layer(&FrozenDictionary::default());
         let mut partials = Vec::new();
-        if let Err(err) = self.writers.drain_into_writers::<S>(
+        if let Err(err) = self.writers.drain_into_writers::<S, I>(
             collector,
             &symbols,
             &all_paths,

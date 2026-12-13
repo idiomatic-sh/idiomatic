@@ -11,7 +11,9 @@ use ryo_tree::Presence;
 /// Plan and populate the project relations required by a run.
 pub(crate) trait BuildPopulation {
     /// Tables retained for the file visits of this run.
-    type Population: ProjectTables;
+    type Population: ProjectTables<Self::Instruments>;
+    /// Instruments used by the population and its dictionaries.
+    type Instruments: instrumentation::Instruments;
 
     /// Build tables for the selected rule ordinals.
     fn build_project_population<O>(

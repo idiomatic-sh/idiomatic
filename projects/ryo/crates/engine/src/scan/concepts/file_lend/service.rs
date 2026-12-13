@@ -73,12 +73,12 @@ where
 
 /// Computes effective `NoteRequest` by unioning `file.project` with live layouts' `reads_in_visit`.
 #[must_use = "Pass the effective NoteRequest into WalkRequest."]
-pub(crate) fn effective_notes<P, O>(
+pub(crate) fn effective_notes<P, O, I>(
     file: &ScanFile<'_, P, O>,
     bindings: &[ScanBinding],
 ) -> NoteRequest
 where
-    P: ProjectTables,
+    P: ProjectTables<I>,
 {
     if matches!(file.project, ProjectNotes::Wanted { .. }) {
         return NoteRequest::Wanted;
@@ -101,7 +101,7 @@ where
     S: Tables,
     L: Locate,
     H: HostTables,
-    P: ProjectTables,
+    P: ProjectTables<I>,
     O: FileProject,
     Pass: ScreeningPass<S, L, H, P, I>,
     Runner: Run<S>,
@@ -212,7 +212,7 @@ where
     ) -> ScanResult
     where
         S: Tables,
-        P: ProjectTables,
+        P: ProjectTables<I>,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
         Runner: Run<S>,
@@ -231,7 +231,7 @@ where
     where
         S: Tables,
         H: HostTables,
-        P: ProjectTables,
+        P: ProjectTables<I>,
         O: FileProject,
         Pass: ScreeningPass<S, L, H, P, I>,
         Runner: Run<S>,
@@ -256,26 +256,27 @@ where
             FileRead::Available { bytes, .. } => bytes.into(),
             FileRead::Missing(_) | FileRead::Unreadable(_) => &[],
         };
-        let notes = effective_notes(&file, core.shared.state().bindings);
-        let words = if demand.needs_words == Presence::Present {
-            WordRequest::Wanted
-        } else {
-            WordRequest::Unwanted
-        };
+        let notes = effective_notes::<_, _, I>(&file, core.shared.state().bindings);
+        let words = word_request(demand.needs_words);
         let request = WalkRequest {
             path: file.path,
             file: file.file,
             source: ByteSlice::from(source_bytes),
             fields: field_request(demand.needs_fields),
         };
-        let Some(mut tree) = core.visit_tree.take() else {
+        let retained = core.visit_tree.take();
+        let mut symbols = std::mem::take(&mut core.visit_symbols);
+        let mut loan = VisitTree {
+            scratch,
+            tree: retained,
+        };
+        let Some(tree) = loan.tree.as_mut() else {
             self.instruments.leave(read_start, &[]);
             return ScanResult {
                 counters: ScanCounters::default(),
                 status: Err(ScanError::NotDelivered),
             };
         };
-        let mut symbols = std::mem::take(&mut core.visit_symbols);
 
         let findings_before = findings.rules.len();
         let mut consumer = VisitConsumer {
@@ -283,7 +284,7 @@ where
             eval: &self.eval,
             file: &file,
             demand,
-            scratch,
+            scratch: loan.scratch,
             findings,
             sink,
             delivered: Count::from(0_usize),
@@ -296,7 +297,7 @@ where
                 notes,
                 words,
             },
-            &mut tree,
+            tree,
             &mut symbols,
             &mut consumer,
         );
@@ -304,7 +305,8 @@ where
         let eval_result = consumer.result;
 
         let clear_start = self.instruments.enter(ScanPoint::ScanClear.into());
-        self.return_visit_buffers(scratch, tree, symbols, Count::from(source_bytes.len()));
+        drop(loan);
+        self.return_symbols(scratch, symbols, Count::from(source_bytes.len()));
         self.instruments.leave(clear_start, &[]);
         self.instruments.leave(read_start, &[]);
 
@@ -338,18 +340,16 @@ where
         }
     }
 
-    /// Clears and returns per-visit tree and symbol buffers to `scratch`, shrinking oversized
+    /// Clears and returns the symbol buffer to `scratch`, shrinking oversized
     /// allocations immediately after large files.
-    fn return_visit_buffers<S, H>(
+    fn return_symbols<S, H>(
         &self,
         scratch: &mut ScanScratch<'_, S, L, H, (), I>,
-        mut tree: ryo_tree::FileTree<I>,
         mut symbols: Symbols,
         source_len: Count,
     ) where
         S: Tables,
     {
-        ryo_tree::tree_write::service::clear(&mut tree);
         self.symbols.clear_symbols(&mut symbols);
         let retained_symbols =
             if usize::from(source_len) > crate::scan::constants::LARGE_FILE_SYMBOLS_SHRINK_BYTES {
@@ -359,7 +359,6 @@ where
                 symbols
             };
         if let Some(core_back) = scratch.core_mut() {
-            core_back.visit_tree = Some(tree);
             core_back.visit_symbols = retained_symbols;
         }
     }
@@ -370,5 +369,31 @@ fn field_request(needs_fields: Presence) -> FieldRequest {
     match needs_fields {
         Presence::Present => FieldRequest::Wanted,
         Presence::Absent => FieldRequest::Unwanted,
+    }
+}
+
+/// Returns the reader's reusable tree on every exit, including unwinding.
+struct VisitTree<'a, 's, S: Tables, L, H, I> {
+    /// The scratch state used by the file consumer.
+    scratch: &'a mut ScanScratch<'s, S, L, H, (), I>,
+    /// Tree borrowed by the reader until the visit ends.
+    tree: Option<ryo_tree::FileTree<I>>,
+}
+impl<S: Tables, L, H, I> Drop for VisitTree<'_, '_, S, L, H, I> {
+    fn drop(&mut self) {
+        if let Some(core) = self.scratch.core_mut() {
+            core.visit_tree = self.tree.take();
+            if let Some(tree) = &mut core.visit_tree {
+                ryo_tree::tree_write::service::clear(tree);
+            }
+        }
+    }
+}
+
+/// Request projected token words only when a selected binding needs them.
+fn word_request(needs_words: Presence) -> WordRequest {
+    match needs_words {
+        Presence::Present => WordRequest::Wanted,
+        Presence::Absent => WordRequest::Unwanted,
     }
 }

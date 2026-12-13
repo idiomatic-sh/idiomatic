@@ -66,11 +66,11 @@ impl HostTables for EmptyHost {
 struct StubProject {
     wants_notes: NoteRequest,
 }
-impl ProjectTables for StubProject {
+impl<K: instrumentation::Instruments> ProjectTables<K> for StubProject {
     fn reads_in_visit(&self) -> NoteRequest {
         self.wants_notes
     }
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         _part: Relation,
         _path: SourcePath<'_>,
@@ -80,18 +80,16 @@ impl ProjectTables for StubProject {
     ) -> WitnessAvailability
     where
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        K: instrumentation::Instruments,
     {
         Ok(ProjectFileRead::default())
     }
@@ -222,25 +220,6 @@ impl Run<TestStore> for StubRunner {
     where
         K: instrumentation::Instruments,
     {
-        Ok(())
-    }
-}
-
-struct FailingReader {
-    walk_err: Option<WalkError>,
-}
-impl TypedReader for FailingReader {
-    type Instruments = Off;
-    fn visit(
-        &mut self,
-        _visit: VisitRequest<'_>,
-        _tree: &mut FileTree<Off>,
-        _symbols: &mut Symbols,
-        _consumer: &mut impl NumberedConsumer<Instruments = Off>,
-    ) -> Result<(), WalkError> {
-        if let Some(err) = self.walk_err {
-            return Err(err);
-        }
         Ok(())
     }
 }
@@ -384,52 +363,42 @@ fn visit_with_reader_reports_not_delivered_walk_error_and_effective_notes() {
         request: RequestPlace::from(0_u32),
     }];
     let file = make_scan_file(&enabled, &observe, &projects, &root);
-    assert_eq!(effective_notes(&file, &bindings), NoteRequest::Wanted);
+    assert_eq!(
+        effective_notes::<_, _, Off>(&file, &bindings),
+        NoteRequest::Wanted
+    );
     let lend_svc = make_test_lend_svc();
     let mut findings = FileAnswers::default();
     let mut sink = |_: SinkEvent<'_, '_, TestStore, Off>| Ok(());
-    let mut silent = FailingReader { walk_err: None };
-    assert!(matches!(
+    let mut read = |mut reader: TestReader, findings: &mut FileAnswers<TestStore>| {
         visit_test_reader(
             &lend_svc,
             file,
             &mut scratch,
-            &mut findings,
+            findings,
             &mut sink,
-            &mut silent
+            &mut reader,
         )
-        .status,
-        Err(ScanError::NotDelivered)
-    ));
-    let mut broken = FailingReader {
-        walk_err: Some(WalkError::Unsupported),
+        .status
     };
+    for count in [0, 2] {
+        assert!(matches!(
+            read(TestReader::Deliver(count), &mut findings),
+            Err(ScanError::NotDelivered)
+        ));
+    }
     assert!(matches!(
-        visit_test_reader(
-            &lend_svc,
-            file,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
-            &mut broken
-        )
-        .status,
+        read(TestReader::Fail, &mut findings),
         Err(ScanError::Walk(WalkError::Unsupported))
     ));
-    let mut double_reader = DoubleDeliveryReader;
-    assert!(matches!(
-        visit_test_reader(
-            &lend_svc,
-            file,
-            &mut scratch,
-            &mut findings,
-            &mut sink,
-            &mut double_reader,
-        )
-        .status,
-        Err(ScanError::NotDelivered)
-    ));
     assert!(findings.rules.is_empty());
+    let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        read(TestReader::Abort, &mut findings)
+    }));
+    let _payload = aborted.expect_err("reader unwinds during the visit");
+    read(TestReader::Deliver(1), &mut findings)
+        .expect("the same worker can deliver the next file after an aborted visit");
+    assert_eq!(findings.rules.len(), 1);
 }
 
 fn visit_test_reader<R>(
@@ -507,8 +476,12 @@ impl ryo_language::FactSource for DummyFacts {
     }
 }
 
-struct DoubleDeliveryReader;
-impl TypedReader for DoubleDeliveryReader {
+enum TestReader {
+    Abort,
+    Fail,
+    Deliver(usize),
+}
+impl TypedReader for TestReader {
     type Instruments = Off;
     fn visit(
         &mut self,
@@ -517,6 +490,11 @@ impl TypedReader for DoubleDeliveryReader {
         symbols: &mut Symbols,
         consume: &mut impl NumberedConsumer<Instruments = Off>,
     ) -> Result<(), WalkError> {
+        let deliveries = match self {
+            Self::Abort => std::panic::resume_unwind(Box::new(())),
+            Self::Fail => return Err(WalkError::Unsupported),
+            Self::Deliver(count) => *count,
+        };
         let mut fact_words = ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(Off),
             &FrozenDictionary::default(),
@@ -528,7 +506,7 @@ impl TypedReader for DoubleDeliveryReader {
         let notes = ryo_language::Bytes::default();
         let fields = ryo_language::FieldNames(Vec::new());
         let mut facts = DummyFacts;
-        for _ in 0_usize..2_usize {
+        for _ in 0_usize..deliveries {
             consume.consume(
                 ryo_language::NumberedFile {
                     tree,

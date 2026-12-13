@@ -8,12 +8,12 @@ use ryo_symbols::Dictionary;
 use ryo_table::TableFill;
 
 /// A file's share of cross-file project data, built once per selected layout.
-pub trait ProjectTables: Sync {
+pub trait ProjectTables<K>: Sync {
     /// Requests per-file project notes during the walk when an active layout part needs them.
     fn reads_in_visit(&self) -> NoteRequest;
 
     /// Writes precollected witness rows for screening checks; `Unavailable` discards tentative rows.
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         part: Relation,
         path: SourcePath<'_>,
@@ -22,7 +22,6 @@ pub trait ProjectTables: Sync {
         output: &mut W,
     ) -> WitnessAvailability
     where
-        K: instrumentation::Instruments,
         W: TableFill;
 
     /// Populates each live selected layout relation once per file using path, observer, and notes.
@@ -30,12 +29,11 @@ pub trait ProjectTables: Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal::Project`] or a table refusal when the layout read fails.
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
-        K: instrumentation::Instruments,
         W: TableFill;
 }

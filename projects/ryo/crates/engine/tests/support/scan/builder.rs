@@ -55,11 +55,11 @@ impl HostTables for DemoHost {
 #[derive(Clone, Copy, Default)]
 pub(crate) struct DemoProjectTables;
 
-impl ProjectTables for DemoProjectTables {
+impl<K: Instruments> ProjectTables<K> for DemoProjectTables {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W, K>(
+    fn witness<W>(
         &self,
         _relation: Relation,
         _path: SourcePath<'_>,
@@ -69,18 +69,16 @@ impl ProjectTables for DemoProjectTables {
     ) -> WitnessAvailability
     where
         W: TableFill,
-        K: Instruments,
     {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W, K>(
+    fn file_tables<O, W>(
         &self,
         _request: FileTablesRequest<'_, O, W, K>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        K: Instruments,
     {
         Ok(ProjectFileRead::default())
     }

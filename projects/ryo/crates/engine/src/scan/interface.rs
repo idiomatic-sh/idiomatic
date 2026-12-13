@@ -44,7 +44,7 @@ pub trait ScanWorkers {
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
     /// Project table provider fixed by the composing edge.
-    type Project: ProjectTables;
+    type Project: ProjectTables<Self::Instruments>;
     /// Shared immutable call preparation read by every worker.
     type Shared<'p>: Sync
     where

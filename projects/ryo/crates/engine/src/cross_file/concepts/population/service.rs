@@ -191,7 +191,7 @@ where
         &self,
         visit: &VisitContext<I>,
         req: &VisitReadRequest<'_, O>,
-        words: &mut Dictionary<impl Instruments>,
+        words: &mut Dictionary<I>,
         fills: &mut [W],
         result: &mut ProjectFileRead,
     ) -> Result<Count, FileRefusal>
@@ -608,7 +608,7 @@ where
         let mut partials = Vec::new();
         if self
             .writers
-            .drain_into_writers::<S>(
+            .drain_into_writers::<S, I>(
                 collector,
                 &symbols,
                 &all_paths,
@@ -725,6 +725,7 @@ where
     D: ryo_symbols::Dictionaries<Instruments = I>,
     I: Instruments + Clone,
 {
+    type Instruments = I;
     type Population = ProjectPopulation<<F::Store as PackTables>::Packed, I, Sym, P>;
 
     /// Builds the owned per-file [`ProjectPopulation`] for `selected` rule ordinals.
@@ -846,7 +847,7 @@ where
     }
 }
 
-impl<K, I, Sym, P> ProjectTables for ProjectPopulation<K, I, Sym, P>
+impl<K, I, Sym, P> ProjectTables<I> for ProjectPopulation<K, I, Sym, P>
 where
     K: StoredRead + Send + Sync + 'static,
     I: Instruments,
@@ -861,17 +862,16 @@ where
         }
     }
 
-    fn witness<W, Kit>(
+    fn witness<W>(
         &self,
         part: Relation,
         path: SourcePath<'_>,
         file: FileId,
-        words: &mut Dictionary<Kit>,
+        words: &mut Dictionary<I>,
         output: &mut W,
     ) -> WitnessAvailability
     where
         W: TableFill,
-        Kit: Instruments,
     {
         let Some(entry) = self.parts.get(&part) else {
             return WitnessAvailability::Unavailable;
@@ -885,14 +885,13 @@ where
         WitnessAvailability::Known
     }
 
-    fn file_tables<O, W, Kit>(
+    fn file_tables<O, W>(
         &self,
-        request: FileTablesRequest<'_, O, W, Kit>,
+        request: FileTablesRequest<'_, O, W, I>,
     ) -> Result<ProjectFileRead, FileRefusal>
     where
         O: FileProject,
         W: TableFill,
-        Kit: Instruments,
     {
         let FileTablesRequest {
             file,

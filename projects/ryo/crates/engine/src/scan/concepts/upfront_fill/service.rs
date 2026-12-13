@@ -213,7 +213,7 @@ fn fill_project_witness<S, P, O, I>(
 ) where
     I: instrumentation::Instruments,
     S: Tables,
-    P: ProjectTables,
+    P: ProjectTables<I>,
 {
     let mut selected_idx: Option<Count> = None;
     for entry in entries {
@@ -454,7 +454,7 @@ pub(crate) fn fill_surviving_tail_engine_and_project<S, P, O, I>(
 ) where
     I: instrumentation::Instruments,
     S: Tables,
-    P: ProjectTables,
+    P: ProjectTables<I>,
 {
     let mut seen: FxHashSet<Relation> = FxHashSet::default();
     for (&verdict, &binding_num) in ctx.verdicts.iter().zip(ctx.binding_nums.iter()) {
@@ -496,7 +496,7 @@ pub(crate) fn fill_group_upfront<S, P, O, F, I>(
 ) where
     I: instrumentation::Instruments,
     S: Tables,
-    P: ProjectTables,
+    P: ProjectTables<I>,
     F: FactAccess<I>,
 {
     let upfront = collect_upfront_relations(ctx.catalog, ctx.group, ctx.binding_nums, ctx.verdicts);

@@ -8,7 +8,7 @@ use super::concepts::file_lend::service::{FileLendService, forward_sink};
 use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::file_visit::service::FileVisitService;
-use super::concepts::file_visit::types::{ScanScratch, SharedScan};
+use super::concepts::file_visit::types::{ScanScratch, ScanScratchCore, SharedScan};
 use super::concepts::outcomes::service::inc_rule;
 use super::concepts::outcomes::types::{
     FileAnswers, OpenCounters, RuleAnswer, RuleOutcome, ScanCounters, ScanResult,
@@ -32,7 +32,7 @@ pub trait ScanEnv: Sized + Send + Sync {
     /// Host table provider fixed by the composing edge.
     type Host: HostTables;
     /// Project table provider fixed by the composing edge.
-    type Project: ProjectTables;
+    type Project: ProjectTables<Self::Instruments>;
     /// Table store factory creating one worker store per thread.
     type Stores: StoreFactory + Send + Sync;
     /// Line/column locator cloned once per worker during `open`.
@@ -379,13 +379,17 @@ where
             self.visit
                 .ensure_language_groups_opened(core, file.language);
         }
-        let mut pass_scratch = ScanScratch::from_parts(
+        let pass = ScanScratch::from_parts(
             split.core.take(),
             split.open_counters,
             Vec::<Option<()>>::new(),
             self.instruments.clone(),
         );
 
+        let mut loan = PassScratch {
+            slot: split.core,
+            pass,
+        };
         let result = match file.language {
             FileLanguage::Claimed(lang_num) if is_available => {
                 let lang_idx = usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX);
@@ -394,7 +398,7 @@ where
                         let wf = WorkerFile {
                             file,
                             demand,
-                            scratch: &mut pass_scratch,
+                            scratch: &mut loan.pass,
                             findings,
                             sink: &mut sink_fn,
                         };
@@ -403,7 +407,7 @@ where
                     None => self.lend.evaluate_no_lend(
                         &file,
                         demand,
-                        &mut pass_scratch,
+                        &mut loan.pass,
                         findings,
                         &mut sink_fn,
                     ),
@@ -411,11 +415,11 @@ where
             }
             FileLanguage::Unclaimed | FileLanguage::Claimed(_) => {
                 self.lend
-                    .evaluate_no_lend(&file, demand, &mut pass_scratch, findings, &mut sink_fn)
+                    .evaluate_no_lend(&file, demand, &mut loan.pass, findings, &mut sink_fn)
             }
         };
 
-        *split.core = pass_scratch.take_core();
+        drop(loan);
         let added = Count::from(findings.rules.len().saturating_sub(before_findings));
         self.lend.leave_scan_window(scan_start, rules_in, added);
         result
@@ -440,5 +444,18 @@ where
         R: TypedReader<Instruments = E::Instruments>,
     {
         self.lend.visit_with_reader(file, reader)
+    }
+}
+
+/// Restores the worker core even when a language reader unwinds during a pass.
+struct PassScratch<'a, 's, S: Tables, L, H, I> {
+    /// Worker slot temporarily emptied while the core is on loan.
+    slot: &'a mut Option<ScanScratchCore<'s, S, L, H, I>>,
+    /// Active pass, independent of the worker's concrete reader type.
+    pass: ScanScratch<'s, S, L, H, (), I>,
+}
+impl<S: Tables, L, H, I> Drop for PassScratch<'_, '_, S, L, H, I> {
+    fn drop(&mut self) {
+        *self.slot = self.pass.take_core();
     }
 }

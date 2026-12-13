@@ -14,7 +14,7 @@ where
     S: Tables,
     L: Locate,
     H: HostTables,
-    P: ProjectTables,
+    P: ProjectTables<Self::Instruments>,
 {
     /// Kit selected for this worker and its typed reader.
     type Instruments: instrumentation::Instruments;
@@ -34,7 +34,7 @@ where
     S: Tables,
     L: Locate,
     H: HostTables,
-    P: ProjectTables,
+    P: ProjectTables<Self::Instruments>,
 {
     /// Kit selected for this worker and its typed reader.
     type Instruments: instrumentation::Instruments;
