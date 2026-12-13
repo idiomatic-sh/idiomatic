@@ -93,6 +93,7 @@ impl<V: EmbeddedPort + 'static, S: EmbeddedPort + 'static> EmbeddedReaders
 /// Runs one manifest reader over `manifest` when its basename matches, recording facts or a deduplicated refusal.
 fn read_with_adapter<A>(
     adapter: &A,
+    candidates: &[FilePath],
     file_name: Option<NameText<'_>>,
     manifest: &ManifestFile,
     facts: &mut Vec<Fact>,
@@ -107,7 +108,10 @@ fn read_with_adapter<A>(
     {
         return;
     }
-    match adapter.declared(manifest) {
+    match adapter.declared(outbound::manifest_reading::types::ManifestRequest {
+        manifest,
+        candidates,
+    }) {
         Ok(declared) => facts.push(Fact {
             manifest: ManifestPath(manifest.path.as_ref().to_owned().into()),
             about: adapter.about(manifest),
@@ -125,13 +129,24 @@ fn read_with_adapter<A>(
 }
 
 /// Static composition of TypeScript's four manifest readers (`npm`, `pnpm`, `bun`, `tsconfig`).
-#[derive(Clone, Copy, Debug, Default)]
-struct TypeScriptManifestReaders<I> {
-    /// Measuring kit supplied by the linked provider.
-    instruments: I,
+struct TypeScriptManifestReaders<N, P, B, T> {
+    /// npm and Yarn package manifests.
+    npm: N,
+    /// pnpm workspaces.
+    pnpm: P,
+    /// Bun catalogs.
+    bun: B,
+    /// TypeScript project configuration.
+    tsconfig: T,
 }
 
-impl<I: Instruments> ManifestReaders for TypeScriptManifestReaders<I> {
+impl<N, P, B, T> ManifestReaders for TypeScriptManifestReaders<N, P, B, T>
+where
+    N: ManifestReadingPort + 'static,
+    P: ManifestReadingPort + 'static,
+    B: ManifestReadingPort + 'static,
+    T: ManifestReadingPort + 'static,
+{
     fn manifests(&self) -> &'static [ManifestName] {
         TYPESCRIPT_MANIFESTS
     }
@@ -143,10 +158,6 @@ impl<I: Instruments> ManifestReaders for TypeScriptManifestReaders<I> {
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
     ) {
-        let npm_reader = npm(self.instruments.clone(), candidates.to_vec());
-        let pnpm_reader = pnpm(self.instruments.clone(), candidates.to_vec());
-        let bun_reader = bun(self.instruments.clone());
-        let tsconfig_reader = tsconfig(self.instruments.clone());
         for manifest in manifests {
             let file_name = manifest
                 .path
@@ -154,10 +165,17 @@ impl<I: Instruments> ManifestReaders for TypeScriptManifestReaders<I> {
                 .rsplit(SEPARATOR)
                 .next()
                 .map(NameText::from);
-            read_with_adapter(&npm_reader, file_name, manifest, facts, refused);
-            read_with_adapter(&pnpm_reader, file_name, manifest, facts, refused);
-            read_with_adapter(&bun_reader, file_name, manifest, facts, refused);
-            read_with_adapter(&tsconfig_reader, file_name, manifest, facts, refused);
+            read_with_adapter(&self.npm, candidates, file_name, manifest, facts, refused);
+            read_with_adapter(&self.pnpm, candidates, file_name, manifest, facts, refused);
+            read_with_adapter(&self.bun, candidates, file_name, manifest, facts, refused);
+            read_with_adapter(
+                &self.tsconfig,
+                candidates,
+                file_name,
+                manifest,
+                facts,
+                refused,
+            );
         }
     }
 }
@@ -210,10 +228,31 @@ where
     }
 }
 
+/// Resolve dependency specifications against the linked package path rules.
+fn catalog_resolver<I>(
+    instruments: I,
+) -> impl domain::catalogs::interface::ReadRequirements + domain::catalogs::interface::ResolveCatalogs
+where
+    I: Instruments,
+{
+    CatalogsService.resolver(instruments, PackagesService)
+}
+
 /// Builds the concrete TypeScript project reader wired with its manifest readers and notes codec.
 fn build_project<I>(
     instruments: I,
-) -> ProjectContract<TypeScriptManifestReaders<I>, impl outbound::notes::interface::NotesPort, I>
+) -> ProjectContract<
+    I,
+    ProjectPorts<
+        impl ManifestReaders,
+        impl outbound::notes::interface::NotesPort,
+        impl domain::manifests::interface::Manifests,
+        impl domain::packages::interface::AssemblePackages,
+        impl domain::catalogs::interface::ResolveCatalogs,
+        impl domain::links::interface::ResolveLinks,
+        impl ryo_language::ProjectContext,
+    >,
+>
 where
     I: Instruments,
 {
@@ -222,10 +261,19 @@ where
         ProjectPorts {
             manifests: domain::manifests::service::ManifestsService::new(instruments.clone()),
             packages: PackagesService.assembler(instruments.clone()),
-            catalogs: CatalogsService.resolver(instruments.clone()),
-            links: LinksService.resolver(instruments.clone()),
+            catalogs: catalog_resolver(instruments.clone()),
+            links: LinksService.resolver(instruments.clone(), PackagesService),
+            context: ryo_language::ProjectContextService,
             readers: TypeScriptManifestReaders {
-                instruments: instruments.clone(),
+                npm: npm(
+                    instruments.clone(),
+                    PackagesService,
+                    CatalogsService,
+                    catalog_resolver(instruments.clone()),
+                ),
+                pnpm: pnpm(instruments.clone(), PackagesService, CatalogsService),
+                bun: bun(instruments.clone(), CatalogsService),
+                tsconfig: tsconfig(instruments.clone(), PackagesService),
             },
             notes: postcard(instruments),
         },

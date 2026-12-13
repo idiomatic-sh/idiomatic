@@ -16,13 +16,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        let adapter =
-            ManifestReadingPnpmAdapter::new(crate::fixtures::contract::QuietKit, Vec::new());
+        let adapter = ManifestReadingPnpmAdapter::new(
+            crate::fixtures::contract::QuietKit,
+            crate::domain::packages::service::PackagesService,
+            crate::domain::catalogs::service::CatalogsService,
+        );
         check(&adapter);
         let read = |text: &str| {
-            adapter.declared(&ManifestFile {
-                path: FilePath::from("pnpm-workspace.yaml".to_owned()),
-                text: ManifestText::from(text.to_owned()),
+            adapter.declared(crate::outbound::manifest_reading::types::ManifestRequest {
+                manifest: &ManifestFile {
+                    path: FilePath::from("pnpm-workspace.yaml".to_owned()),
+                    text: ManifestText::from(text.to_owned()),
+                },
+                candidates: &[],
             })
         };
         for empty in ["", "null", "# a comment"] {

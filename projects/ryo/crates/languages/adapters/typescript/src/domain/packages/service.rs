@@ -37,13 +37,16 @@ fn replacement_of(packages: &PackageSet, package: &Package, name: &PackageName) 
 }
 
 impl Packages for PackagesService {
-    type PackageAssembler<I: ryo_language::Instruments> = PackageAssembler<I>;
+    type PackageAssembler<I: ryo_language::Instruments> = PackageAssembler<I, Self>;
 
     fn assembler<I>(&self, instruments: I) -> Self::PackageAssembler<I>
     where
         I: ryo_language::Instruments,
     {
-        PackageAssembler { instruments }
+        PackageAssembler {
+            declarations: *self,
+            instruments,
+        }
     }
 
     fn directory<'a>(&self, path: RepositoryPath<'a>) -> Directory<'a> {
@@ -309,7 +312,7 @@ impl Packages for PackagesService {
     }
 }
 
-impl<I: ryo_language::Instruments> AssemblePackages for PackageAssembler<I> {
+impl<I: ryo_language::Instruments, P: Packages> AssemblePackages for PackageAssembler<I, P> {
     fn assembled(&self, facts: Vec<Fact>) -> Vec<Package> {
         let start = self
             .instruments
@@ -328,7 +331,8 @@ impl<I: ryo_language::Instruments> AssemblePackages for PackageAssembler<I> {
                 .find(|package| package.manifest == fact.about)
             {
                 Some(package) => {
-                    package.declared = PackagesService
+                    package.declared = self
+                        .declarations
                         .combined(std::mem::take(&mut package.declared), fact.declared);
                 }
                 None if fact.manifest == fact.about => packages.push(Package {

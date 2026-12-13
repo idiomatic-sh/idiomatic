@@ -166,12 +166,17 @@ fn subject((path, specifier): Input) -> Value {
         .iter()
         .map(|each| FilePath::from((*each).to_owned()))
         .collect();
-    match LinksService.outcome(
-        &files,
-        &packages(),
-        RepositoryPath(path),
-        &Specifier(specifier.into()),
-    ) {
+    match LinksService
+        .resolver(
+            crate::fixtures::contract::QuietKit,
+            crate::domain::packages::service::PackagesService,
+        )
+        .outcome(
+            &files,
+            &packages(),
+            RepositoryPath(path),
+            &Specifier(specifier.into()),
+        ) {
         ImportOutcome::File(file) => {
             ExpectedOutcome::File(u32::from(FileId::from(u32::from(file))))
         }
@@ -189,7 +194,10 @@ fn succeeds() {
         FilePath::from("missing.ts".to_owned()),
         FilePath::from("empty.ts".to_owned()),
     ];
-    let resolver = LinksService.resolver(crate::fixtures::contract::QuietKit);
+    let resolver = LinksService.resolver(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::packages::service::PackagesService,
+    );
     let found = resolver.linked(
         &files,
         &[None, Some(Note::default())],

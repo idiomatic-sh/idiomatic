@@ -1,6 +1,5 @@
 //! Test fixtures for the `project` use case.
 
-use crate::domain::catalogs::{interface::Catalogs as _, service::CatalogsService};
 use crate::domain::links::{interface::Links as _, service::LinksService};
 use crate::domain::packages::types::{Fact, ManifestPath};
 use crate::domain::packages::{interface::Packages as _, service::PackagesService};
@@ -26,7 +25,7 @@ impl ManifestReaders for FakeManifestReaders {
 
     fn read_all(
         &self,
-        _candidates: &[FilePath],
+        candidates: &[FilePath],
         manifests: &[ManifestFile],
         facts: &mut Vec<Fact>,
         refused: &mut Vec<Refused>,
@@ -40,7 +39,12 @@ impl ManifestReaders for FakeManifestReaders {
             if !claimed {
                 continue;
             }
-            match self.reader.declared(manifest) {
+            match self
+                .reader
+                .declared(crate::outbound::manifest_reading::types::ManifestRequest {
+                    manifest,
+                    candidates,
+                }) {
                 Ok(declared) => facts.push(Fact {
                     manifest: ManifestPath(manifest.path.as_ref().into()),
                     about: self.reader.about(manifest),
@@ -59,7 +63,10 @@ impl ManifestReaders for FakeManifestReaders {
 #[must_use = "constructs a fake-backed project use case for unit tests"]
 pub(crate) fn fake_project(
     reader: ManifestReadingFake,
-) -> ProjectContract<FakeManifestReaders, NotesFake, crate::fixtures::contract::QuietKit> {
+) -> impl ryo_language::project::interface::ProjectUseCase<
+    Derived = crate::domain::links::types::Linked,
+    PerFile = ryo_language::NoPerFileProject,
+> {
     ProjectContract::new(
         crate::fixtures::contract::QuietKit,
         ProjectPorts {
@@ -67,8 +74,9 @@ pub(crate) fn fake_project(
                 crate::fixtures::contract::QuietKit,
             ),
             packages: PackagesService.assembler(crate::fixtures::contract::QuietKit),
-            catalogs: CatalogsService.resolver(crate::fixtures::contract::QuietKit),
-            links: LinksService.resolver(crate::fixtures::contract::QuietKit),
+            catalogs: crate::catalog_resolver(crate::fixtures::contract::QuietKit),
+            links: LinksService.resolver(crate::fixtures::contract::QuietKit, PackagesService),
+            context: ryo_language::ProjectContextService,
             readers: FakeManifestReaders { reader },
             notes: NotesFake,
         },

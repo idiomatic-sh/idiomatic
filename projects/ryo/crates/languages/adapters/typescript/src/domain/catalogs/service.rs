@@ -4,11 +4,10 @@ use super::constants::{
     ALIAS_PREFIX, ANYWHERE, CATALOG_PREFIX, DEFAULT, FILE_MANIFEST, FILE_PREFIX, GIT_PREFIXES,
     GIT_SUFFIX, LINK_PREFIX, PATH_STARTS, SEMVER_PREFIX, URL_PREFIXES, WORKSPACE_PREFIX,
 };
-use super::interface::{Catalogs, ResolveCatalogs};
+use super::interface::{Catalogs, ReadRequirements, ResolveCatalogs};
 use super::types::CatalogResolver;
 use crate::domain::packages::constants::{SEPARATOR, UNRESOLVED_CATALOG};
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::interface::Packages;
 use crate::domain::packages::types::{
     Binding, Catalog, CatalogName, CatalogTable, Containment, Directory, ManifestPath, PackageName,
     PackageSet, RepositoryPath, Requirement, Spec, Version,
@@ -82,63 +81,15 @@ fn spec_of<'a>(
 }
 
 impl Catalogs for CatalogsService {
-    type CatalogResolver<I: ryo_language::Instruments> = CatalogResolver<I>;
-
-    fn resolver<I>(&self, instruments: I) -> Self::CatalogResolver<I>
+    type Resolver<I: ryo_language::Instruments, P: Packages> = CatalogResolver<I, P>;
+    fn resolver<I, P>(&self, instruments: I, packages: P) -> Self::Resolver<I, P>
     where
         I: ryo_language::Instruments,
+        P: Packages,
     {
-        CatalogResolver { instruments }
-    }
-
-    fn requirement(
-        &self,
-        base: Directory<'_>,
-        binding: Binding<'_>,
-        spec: Spec<'_>,
-        kind: DependencyKind,
-        optional: Optionality,
-    ) -> Requirement {
-        if let Some(name) = spec.0.strip_prefix(CATALOG_PREFIX) {
-            return Requirement {
-                binding: PackageName(binding.0.into()),
-                package: PackageName(binding.0.into()),
-                target: None,
-                kind,
-                optional,
-                origin: DependencyOrigin::Registry,
-                catalog: Some(CatalogName(name.trim().into())),
-                spec: Version(spec.0.into()),
-                written_catalog: Version(spec.0.into()),
-            };
-        }
-        let name = spec
-            .0
-            .strip_prefix(ALIAS_PREFIX)
-            .map_or(binding.0, |alias| {
-                alias
-                    .rsplit_once('@')
-                    .filter(|(name, _)| !name.is_empty())
-                    .map_or(alias, |(name, _)| name)
-            });
-        Requirement {
-            binding: PackageName(binding.0.into()),
-            package: PackageName(name.into()),
-            origin: origin_of(spec),
-            target: directory_of(spec).map(|path| {
-                PackagesService.relative(
-                    base,
-                    RepositoryPath(&format!(
-                        "{}{SEPARATOR}{FILE_MANIFEST}",
-                        path.0.trim_end_matches(SEPARATOR)
-                    )),
-                )
-            }),
-            kind,
-            optional,
-            catalog: None,
-            spec: Version(spec.0.into()),
-            written_catalog: Version(Box::default()),
+        CatalogResolver {
+            instruments,
+            packages,
         }
     }
 
@@ -209,7 +160,59 @@ impl Catalogs for CatalogsService {
     }
 }
 
-impl<I: ryo_language::Instruments> ResolveCatalogs for CatalogResolver<I> {
+impl<I, P: Packages> ReadRequirements for CatalogResolver<I, P> {
+    fn requirement(
+        &self,
+        base: Directory<'_>,
+        binding: Binding<'_>,
+        spec: Spec<'_>,
+        kind: DependencyKind,
+        optional: Optionality,
+    ) -> Requirement {
+        if let Some(name) = spec.0.strip_prefix(CATALOG_PREFIX) {
+            return Requirement {
+                binding: PackageName(binding.0.into()),
+                package: PackageName(binding.0.into()),
+                target: None,
+                kind,
+                optional,
+                origin: DependencyOrigin::Registry,
+                catalog: Some(CatalogName(name.trim().into())),
+                spec: Version(spec.0.into()),
+                written_catalog: Version(spec.0.into()),
+            };
+        }
+        let name = spec
+            .0
+            .strip_prefix(ALIAS_PREFIX)
+            .map_or(binding.0, |alias| {
+                alias
+                    .rsplit_once('@')
+                    .filter(|(name, _)| !name.is_empty())
+                    .map_or(alias, |(name, _)| name)
+            });
+        Requirement {
+            binding: PackageName(binding.0.into()),
+            package: PackageName(name.into()),
+            origin: origin_of(spec),
+            target: directory_of(spec).map(|path| {
+                self.packages.relative(
+                    base,
+                    RepositoryPath(&format!(
+                        "{}{SEPARATOR}{FILE_MANIFEST}",
+                        path.0.trim_end_matches(SEPARATOR)
+                    )),
+                )
+            }),
+            kind,
+            optional,
+            catalog: None,
+            spec: Version(spec.0.into()),
+            written_catalog: Version(Box::default()),
+        }
+    }
+}
+impl<I: ryo_language::Instruments, P: Packages> ResolveCatalogs for CatalogResolver<I, P> {
     fn resolved(&self, packages: &mut PackageSet) -> Vec<Refused> {
         let start = self
             .instruments
@@ -230,12 +233,12 @@ impl<I: ryo_language::Instruments> ResolveCatalogs for CatalogResolver<I> {
             let nearest = roots
                 .iter()
                 .filter(|(root, _)| {
-                    PackagesService.within(
-                        PackagesService.directory(RepositoryPath(&root.0)),
+                    self.packages.within(
+                        self.packages.directory(RepositoryPath(&root.0)),
                         RepositoryPath(&manifest.0),
                     ) == Containment::Inside
                 })
-                .max_by_key(|(root, _)| PackagesService.directory(RepositoryPath(&root.0)).0.len());
+                .max_by_key(|(root, _)| self.packages.directory(RepositoryPath(&root.0)).0.len());
             for requirement in &mut package.declared.requirements {
                 let Some(name) = requirement.catalog.clone() else {
                     continue;
@@ -245,8 +248,8 @@ impl<I: ryo_language::Instruments> ResolveCatalogs for CatalogResolver<I> {
                 });
                 if let Some((root, version)) = version {
                     let written = requirement.written_catalog.clone();
-                    *requirement = CatalogsService.requirement(
-                        PackagesService.directory(RepositoryPath(&root.0)),
+                    *requirement = self.requirement(
+                        self.packages.directory(RepositoryPath(&root.0)),
                         Binding(&requirement.binding.0),
                         Spec(&version.0),
                         requirement.kind,

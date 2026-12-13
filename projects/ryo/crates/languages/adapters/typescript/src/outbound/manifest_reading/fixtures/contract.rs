@@ -48,9 +48,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 pub(crate) fn check(adapter: &impl ManifestReadingPort) {
     let subject = |text: Input| {
         adapter
-            .declared(&ManifestFile {
-                path: FilePath::from("package.json".to_owned()),
-                text: ManifestText::from(text.to_owned()),
+            .declared(crate::outbound::manifest_reading::types::ManifestRequest {
+                manifest: &ManifestFile {
+                    path: FilePath::from("package.json".to_owned()),
+                    text: ManifestText::from(text.to_owned()),
+                },
+                candidates: &[],
             })
             .map_err(|error| match error {
                 crate::outbound::manifest_reading::errors::ManifestReadingError::Unreadable(

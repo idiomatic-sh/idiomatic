@@ -2,6 +2,7 @@
 
 use super::super::{errors::ManifestReadingError, interface::ManifestReadingPort};
 use crate::domain::packages::types::{Declared, ManifestPath};
+use crate::outbound::manifest_reading::types::ManifestRequest;
 use ryo_language::{ManifestFile, ManifestName};
 
 /// Manifest claimed by `ManifestReadingFake`.
@@ -20,8 +21,8 @@ impl ManifestReadingPort for ManifestReadingFake {
         ManifestPath(manifest.path.as_ref().into())
     }
 
-    fn declared(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
-        if manifest.text.as_ref() == "{}" {
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
+        if request.manifest.text.as_ref() == "{}" {
             Ok(Declared::default())
         } else {
             Err(ManifestReadingError::Unreadable(

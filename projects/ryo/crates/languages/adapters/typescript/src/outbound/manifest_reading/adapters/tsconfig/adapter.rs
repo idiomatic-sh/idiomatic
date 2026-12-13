@@ -1,8 +1,8 @@
 //! The project references of TypeScript project configuration.
 
 use super::constants::MANIFEST;
-use super::schemas::read;
 use crate::domain::packages::types::{Declared, ManifestPath};
+use crate::outbound::manifest_reading::types::ManifestRequest;
 use crate::outbound::manifest_reading::{
     errors::ManifestReadingError, interface::ManifestReadingPort,
 };
@@ -13,12 +13,26 @@ const CLAIMS: &[ManifestName] = &[ManifestName::literal(MANIFEST)];
 
 /// Reads a project configuration's references, extensions and import paths.
 #[derive(Debug)]
-pub(crate) struct ManifestReadingTsconfigAdapter<I> {
+pub(crate) struct ManifestReadingTsconfigAdapter<I, P> {
     /// Kit chosen by the provider composition root.
-    pub(crate) instruments: I,
+    instruments: I,
+    /// Linked packages operations.
+    pub(super) packages: P,
 }
 
-impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingTsconfigAdapter<I> {
+impl<I, P> ManifestReadingTsconfigAdapter<I, P> {
+    /// Bind the reader once for all project requests.
+    pub(crate) const fn new(instruments: I, packages: P) -> Self {
+        Self {
+            instruments,
+            packages,
+        }
+    }
+}
+
+impl<I: ryo_language::Instruments, P: crate::domain::packages::interface::Packages + Send + Sync>
+    ManifestReadingPort for ManifestReadingTsconfigAdapter<I, P>
+{
     fn claims(&self) -> &'static [ManifestName] {
         CLAIMS
     }
@@ -27,14 +41,14 @@ impl<I: ryo_language::Instruments> ManifestReadingPort for ManifestReadingTsconf
         ManifestPath(manifest.path.as_ref().into())
     }
 
-    fn declared(&self, manifest: &ManifestFile) -> Result<Declared, ManifestReadingError> {
+    fn declared(&self, request: ManifestRequest<'_>) -> Result<Declared, ManifestReadingError> {
         self.instruments.measure(
             ryo_language::PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
                 stringify!(ManifestReadingTsconfigAdapter.declared)
             )),
-            || read(manifest),
+            || self.read(request.manifest),
         )
     }
 }

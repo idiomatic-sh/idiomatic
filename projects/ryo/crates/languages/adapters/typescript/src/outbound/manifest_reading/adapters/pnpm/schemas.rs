@@ -1,9 +1,7 @@
 //! The typed shape of `pnpm-workspace.yaml` and its conversion to package declarations.
 
-use crate::domain::catalogs::interface::Catalogs as _;
-use crate::domain::catalogs::service::CatalogsService;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::catalogs::interface::Catalogs;
+use crate::domain::packages::interface::Packages;
 use crate::domain::packages::types::{
     Binding, CatalogName, CatalogTable, Declared, ManifestKind, ManifestPath, RepositoryPath,
     Version,
@@ -52,26 +50,23 @@ struct PnpmWorkspaceSchema {
     overrides: BTreeMap<PnpmKeySchema, PnpmTextSchema>,
 }
 
-/// The workspace file to read and the files its globs may match.
-pub(super) struct PnpmManifestSchema<'a> {
-    /// The workspace file's path and text.
-    pub manifest: &'a ManifestFile,
-    /// The repository's files, which the member globs select from.
-    pub candidates: &'a [FilePath],
-}
-
-impl TryFrom<PnpmManifestSchema<'_>> for Declared {
-    type Error = ManifestReadingError;
-
-    fn try_from(input: PnpmManifestSchema<'_>) -> Result<Self, Self::Error> {
-        let base = PackagesService.directory(RepositoryPath(input.manifest.path.as_ref()));
-        // An empty file is a null document, which declares nothing.
+impl<I, P: Packages, C: Catalogs> super::adapter::ManifestReadingPnpmAdapter<I, P, C> {
+    /// Decode a manifest and apply the provider's package rules.
+    pub(super) fn read(
+        &self,
+        manifest: &ManifestFile,
+        candidates: &[FilePath],
+    ) -> Result<Declared, ManifestReadingError> {
+        // An empty YAML document declares nothing.
         let Some(workspace) =
-            yaml_serde::from_str::<Option<PnpmWorkspaceSchema>>(input.manifest.text.as_ref())
+            yaml_serde::from_str::<Option<PnpmWorkspaceSchema>>(manifest.text.as_ref())
                 .map_err(|error| ManifestReadingError::Unreadable(error.to_string().into()))?
         else {
             return Ok(Declared::default());
         };
+        let base = self
+            .packages
+            .directory(RepositoryPath(manifest.path.as_ref()));
         let mut includes = Vec::new();
         let mut excludes = Vec::new();
         for pattern in workspace.packages {
@@ -79,7 +74,7 @@ impl TryFrom<PnpmManifestSchema<'_>> for Declared {
                 .0
                 .strip_prefix('!')
                 .map_or((false, pattern.0.as_str()), |pattern| (true, pattern));
-            let pattern = PackagesService.relative(base, RepositoryPath(pattern));
+            let pattern = self.packages.relative(base, RepositoryPath(pattern));
             let matcher = globset::GlobBuilder::new(&pattern.0)
                 .literal_separator(true)
                 .build()
@@ -92,10 +87,10 @@ impl TryFrom<PnpmManifestSchema<'_>> for Declared {
             }
         }
         let mut members = Vec::new();
-        for candidate in input.candidates {
+        for candidate in candidates {
             let candidate_path = candidate.as_ref();
-            let candidate_directory = PackagesService.directory(RepositoryPath(candidate_path)).0;
-            if PackagesService.is_package(RepositoryPath(candidate_path)) == ManifestKind::Package
+            let candidate_directory = self.packages.directory(RepositoryPath(candidate_path)).0;
+            if self.packages.is_package(RepositoryPath(candidate_path)) == ManifestKind::Package
                 && includes
                     .iter()
                     .any(|pattern| pattern.is_match(candidate_directory))
@@ -113,7 +108,7 @@ impl TryFrom<PnpmManifestSchema<'_>> for Declared {
             .overrides
             .into_iter()
             .filter_map(|(key, spec)| {
-                CatalogsService
+                self.catalogs
                     .overridden(Binding(&key.0))
                     .map(|name| (name, Version(spec.0.into())))
             })
@@ -122,27 +117,16 @@ impl TryFrom<PnpmManifestSchema<'_>> for Declared {
             members,
             overrides,
             catalogs: CatalogTable {
-                default: CatalogsService.catalog(workspace.catalog),
+                default: self.catalogs.catalog(workspace.catalog),
                 named: workspace
                     .catalogs
                     .into_iter()
                     .map(|(name, entries)| {
-                        (CatalogName(name.into()), CatalogsService.catalog(entries))
+                        (CatalogName(name.into()), self.catalogs.catalog(entries))
                     })
                     .collect(),
             },
             ..Declared::default()
         })
     }
-}
-
-/// Read the external workspace manifest into the domain's declaration.
-pub(super) fn read(
-    manifest: &ManifestFile,
-    candidates: &[FilePath],
-) -> Result<Declared, ManifestReadingError> {
-    Declared::try_from(PnpmManifestSchema {
-        manifest,
-        candidates,
-    })
 }

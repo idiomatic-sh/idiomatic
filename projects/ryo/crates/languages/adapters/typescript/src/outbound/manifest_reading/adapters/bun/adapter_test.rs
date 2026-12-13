@@ -14,9 +14,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 #[test]
 fn succeeds() {
     run(CASES, Word::Succeeds, |()| {
-        check(&ManifestReadingBunAdapter {
-            instruments: crate::fixtures::contract::QuietKit,
-        });
+        check(&ManifestReadingBunAdapter::new(
+            crate::fixtures::contract::QuietKit,
+            crate::domain::catalogs::service::CatalogsService,
+        ));
         Ok(())
     });
 }
