@@ -21,7 +21,13 @@ use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
+use crate::screen::concepts::clause_scratch::interface::ClauseScratch as _;
+use crate::screen::concepts::proved_nodes::interface::ProvedNodes;
+use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup;
+use crate::screen::concepts::screen_plan::interface::ScreenPlan;
+use crate::screen::concepts::screen_results::interface::ScreenResults;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
+use crate::screen::concepts::word_demand::interface::WordDemand;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::{Compare, RuleOrdinal};
@@ -446,9 +452,35 @@ impl<'a> NodeSet<'a> {
     pub(crate) fn from_words(words: &'a [BitWord]) -> Self {
         Self { words }
     }
+}
 
-    /// Yields each position once, in ascending order.
-    pub fn iter(&self) -> impl Iterator<Item = Position> + '_ {
+impl ScreenRequirements {
+    /// Creates the per-program requirement cache belonging to one loaded [`Programs`] instance.
+    #[must_use = "Retain ScreenRequirements alongside Programs across calls to share derived clauses."]
+    pub fn for_programs(_programs: &Programs) -> Self {
+        Self {
+            programs: Mutex::new(FxHashMap::default()),
+        }
+    }
+}
+
+impl Screens {
+    /// Constructs the zero-binding result directly when no bindings are admitted.
+    #[must_use = "Return Screens::empty() when no bindings are admitted."]
+    pub(crate) fn empty() -> Self {
+        Self {
+            program: WitnessProgram::empty(),
+            clauses: ClauseTable::default(),
+            asked_first: Box::new([]),
+            tree_needs: FxHashMap::default(),
+            word_intern_bindings: FxHashSet::default(),
+            requirement_programs: Count::from(0_usize),
+        }
+    }
+}
+
+impl ProvedNodes for NodeSet<'_> {
+    fn iter(&self) -> impl Iterator<Item = Position> + '_ {
         self.words
             .iter()
             .enumerate()
@@ -458,9 +490,7 @@ impl<'a> NodeSet<'a> {
             })
     }
 
-    /// Reports whether the set holds any position.
-    #[must_use = "Inspect occupancy before preparing rows for an ExactCandidate verdict."]
-    pub fn occupancy(&self) -> Occupancy {
+    fn occupancy(&self) -> Occupancy {
         if self.words.iter().any(|word| word.0 != 0_u64) {
             Occupancy::Occupied
         } else {
@@ -469,15 +499,12 @@ impl<'a> NodeSet<'a> {
     }
 }
 
-impl ScreenScratch {
-    /// For an `Absent` rule: per carried input, whether this file has none.
-    #[must_use = "Inspect the returned Presence slice to skip absent carried inputs."]
-    pub fn absent(&self, binding: BindingNumber) -> &[Presence] {
+impl ScreenResults for ScreenScratch {
+    fn absent(&self, binding: BindingNumber) -> &[Presence] {
         self.absent.get(&binding).map_or(&[], Vec::as_slice)
     }
 
-    /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
-    pub fn located<'a>(
+    fn located<'a>(
         &'a self,
         screens: &'a Screens,
         binding: BindingNumber,
@@ -506,21 +533,17 @@ impl ScreenScratch {
             })
     }
 
-    /// New positions indexed on demand in this file; reset at entry and counts only extensions.
-    #[must_use = "Read the last-file literal position delta into execution counters."]
-    pub fn literal_positions(&self) -> Count {
+    fn literal_positions(&self) -> Count {
         self.eval.literal_positions.scanned_delta
     }
 
-    /// Whole bindings reaching witness evaluation after exclusion, before testing all exact roots.
-    #[must_use = "Read the last-file distinct pairs delta into execution counters."]
-    pub fn distinct_pairs(&self) -> Count {
+    fn distinct_pairs(&self) -> Count {
         self.eval.distinct_pairs
     }
+}
 
-    /// Clears cached pattern verdicts whose subject `TextId` lies at or above `base_count`,
-    /// keeping allocated capacity and base-dictionary hits intact.
-    pub(crate) fn clear_ephemeral_words(&mut self, base_count: TextCount) {
+impl ScreenCleanup for ScreenScratch {
+    fn clear_ephemeral_words(&mut self, base_count: TextCount) {
         let limit = u64::from(base_count);
         for slot in &mut self.eval.tag_cache.slots {
             if u64::from(u32::from(slot.subject)) >= limit {
@@ -529,9 +552,7 @@ impl ScreenScratch {
         }
     }
 
-    /// Releases per-file witness indexes, domain bitsets, and certified node masks immediately
-    /// after file evaluation, shrinking oversized buffers back to soft caps.
-    pub(crate) fn end_file_and_shrink(&mut self) {
+    fn end_file_and_shrink(&mut self) {
         use super::concepts::evaluate::constants::SOFT_CAP_VERDICT_MAPS;
         self.clauses.end_file_and_shrink();
         self.eval.end_file_and_shrink();
@@ -554,33 +575,26 @@ impl ScreenScratch {
     }
 }
 
-impl ScreenRequirements {
-    /// Creates the per-program requirement cache belonging to one loaded [`Programs`] instance.
-    #[must_use = "Retain ScreenRequirements alongside Programs across calls to share derived clauses."]
-    pub fn for_programs(_programs: &Programs) -> Self {
-        Self {
-            programs: Mutex::new(FxHashMap::default()),
-        }
+impl ScreenPlan for Screens {
+    fn asked_first(&self) -> &[Relation] {
+        &self.asked_first
+    }
+
+    fn tree_needs(&self, binding: BindingNumber) -> &[TreeNeed] {
+        self.tree_needs.get(&binding).map_or(&[], |list| list)
+    }
+
+    fn requirement_programs(&self) -> Count {
+        self.requirement_programs
+    }
+
+    fn certified_roots(&self) -> Count {
+        Count::from(self.program.exact.len())
     }
 }
 
-impl Screens {
-    /// Constructs the zero-binding result directly when no bindings are admitted.
-    #[must_use = "Return Screens::empty() when no bindings are admitted."]
-    pub(crate) fn empty() -> Self {
-        Self {
-            program: WitnessProgram::empty(),
-            clauses: ClauseTable::default(),
-            asked_first: Box::new([]),
-            tree_needs: FxHashMap::default(),
-            word_intern_bindings: FxHashSet::default(),
-            requirement_programs: Count::from(0_usize),
-        }
-    }
-
-    /// Reports whether `binding` has any pre-fill content word clauses.
-    #[must_use = "Inspect presence to decide whether contents pass needs projected position words."]
-    pub(crate) fn has_word_clauses(&self, binding: BindingNumber) -> Presence {
+impl WordDemand for Screens {
+    fn has_word_clauses(&self, binding: BindingNumber) -> Presence {
         if self
             .clauses
             .by_binding
@@ -593,37 +607,11 @@ impl Screens {
         }
     }
 
-    /// Reports whether `binding` evaluates pattern predicates over unseen position words.
-    #[must_use = "Inspect presence to decide whether position words must be interned or lookup-only."]
-    pub(crate) fn needs_word_interning(&self, binding: BindingNumber) -> Presence {
+    fn needs_word_interning(&self, binding: BindingNumber) -> Presence {
         if self.word_intern_bindings.contains(&binding) {
             Presence::Present
         } else {
             Presence::Absent
         }
-    }
-
-    /// The relations to fill in one provider call before the checks pass runs.
-    #[must_use = "Fill these relations ahead of checks when scheduling provider reads."]
-    pub fn asked_first(&self) -> &[Relation] {
-        &self.asked_first
-    }
-
-    /// The screen's projection demand to union with the binding's base reads.
-    #[must_use = "Union these TreeNeeds with the binding's execution tree demands."]
-    pub fn tree_needs(&self, binding: BindingNumber) -> &[TreeNeed] {
-        self.tree_needs.get(&binding).map_or(&[], |list| list)
-    }
-
-    /// Number of first requirement insertions performed during this preparation.
-    #[must_use = "Read the requirement_programs count into owner preparation counters."]
-    pub fn requirement_programs(&self) -> Count {
-        self.requirement_programs
-    }
-
-    /// Number of exact root certificates proved during this preparation.
-    #[must_use = "Read the certified_roots count into owner preparation bound_proofs counters."]
-    pub fn certified_roots(&self) -> Count {
-        Count::from(self.program.exact.len())
     }
 }

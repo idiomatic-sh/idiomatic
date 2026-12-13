@@ -25,6 +25,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
     FileBytes, FileLanguage, HostSource, JobRules, ScanBinding, ScanInputs, ScanLanguage, ScanPoint,
 };
+use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
 use crate::screen::interface::Screen;
 use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;

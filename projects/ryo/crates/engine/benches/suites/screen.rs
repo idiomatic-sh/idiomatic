@@ -13,6 +13,7 @@ use crate::screening::{
 use crate::walk::{ScanWalk, fill_functions, fill_token_links};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use ryo_engine::ScreenPlan as _;
 use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
 use ryo_engine::screen::concepts::compile::types::{
     DOMAIN_EMPTY, ExactProjectionSpec, NEED_EMPTY, RootIndex,

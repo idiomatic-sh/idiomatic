@@ -36,6 +36,9 @@ use super::types::{
     WordScan,
 };
 use crate::scan::service_test::fake_store::{Store, TestTable};
+use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
+use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
+use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};

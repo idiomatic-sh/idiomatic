@@ -78,6 +78,9 @@ pub use screen::concepts::evaluate::service::WitnessRunService;
 pub use screen::concepts::exact::interface::ExactAnalysis;
 pub use screen::concepts::exact::service::ExactService;
 pub use screen::concepts::exact::types::LocationColumn;
+pub use screen::concepts::proved_nodes::interface::ProvedNodes;
+pub use screen::concepts::screen_plan::interface::ScreenPlan;
+pub use screen::concepts::screen_results::interface::ScreenResults;
 pub use screen::interface::{Screen, ScreenFile};
 pub use screen::service::{ScreenEnv, ScreenParts, ScreenService};
 pub use screen::types::{

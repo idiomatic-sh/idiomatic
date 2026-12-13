@@ -1,5 +1,7 @@
 //! Requirement extraction, clause atom binding, and per-file contents-pass evaluation service.
 
+use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra;
+use crate::screen::concepts::clause_scratch::interface::ClauseScratch;
 use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
 use crate::screen::concepts::file_cache::interface::FileCache as _;
 
@@ -38,54 +40,8 @@ impl ClauseList {
         }
     }
 
-    /// Merges all clauses from `other`, keeping canonical order and capping at [`CLAUSE_CAP`].
-    pub(crate) fn include(&mut self, other: &Self) {
-        if other.items.is_empty() {
-            return;
-        }
-        self.items.extend(other.items.iter().cloned());
-        self.normalize();
-    }
-
-    /// Appends one clause and re-normalizes.
-    pub(crate) fn push_clause(&mut self, clause: RawClause) {
-        self.items.push(clause);
-        self.normalize();
-    }
-
-    /// Combines two union branches into disjunctive requirements when both branches are constrained:
-    /// preserves every clause shared by both branches plus the disjunction of the smallest differing pair.
-    #[must_use = "Use the combined ClauseList for a union step's file prerequisites."]
-    pub(crate) fn either(&self, other: &Self) -> Self {
-        if self.items.is_empty() || other.items.is_empty() {
-            return Self::default();
-        }
-        let mut combined = Self::default();
-        let mut left_only: Option<&RawClause> = None;
-        for clause in &self.items {
-            if other.items.contains(clause) {
-                combined.items.push(clause.clone());
-            } else if left_only.is_none() {
-                left_only = Some(clause);
-            } else {
-                // Only the smallest differing left clause is paired into the union disjunction.
-            }
-        }
-        if let Some(left) = left_only
-            && let Some(right) = other
-                .items
-                .iter()
-                .find(|clause| !self.items.contains(clause))
-        {
-            let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
-            combined.items.push(RawClause(Arc::new(merged)));
-        }
-        combined.normalize();
-        combined
-    }
-
     /// Sorts clauses by ascending alternative count, deduplicates, and truncates to [`CLAUSE_CAP`].
-    pub(crate) fn normalize(&mut self) {
+    fn normalize(&mut self) {
         self.items.sort_unstable_by(|left, right| {
             left.0
                 .len()
@@ -97,34 +53,7 @@ impl ClauseList {
     }
 }
 
-impl FileClauseState {
-    /// Clears all per-file clause state and advances the file stamp.
-    pub(crate) fn reset_file(&mut self, shape_count: Count, word_count: Count) {
-        self.stamp = FileStamp(self.stamp.0.wrapping_add(1_u64));
-        self.shape_answers.clear();
-        self.shape_answers
-            .resize(usize::from(shape_count), ClauseAnswer::Unknown);
-        self.word_answers.clear();
-        self.word_answers
-            .resize(usize::from(word_count), ClauseAnswer::Unknown);
-        self.fields_loaded = FieldProjectionState::Unloaded;
-        self.present_fields.clear();
-        self.deferred_excluded.clear();
-    }
-
-    /// Releases oversized per-file clause scratch buffers at file boundaries.
-    pub(crate) fn end_file_and_shrink(&mut self) {
-        use crate::screen::concepts::evaluate::constants::SOFT_CAP_CLAUSE_SCRATCH;
-        self.present_fields.clear();
-        if self.present_fields.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
-            self.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
-        }
-        self.deferred_excluded.clear();
-        if self.deferred_excluded.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
-            self.deferred_excluded.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
-        }
-    }
-}
+impl FileClauseState {}
 
 /// Builds an offer map from `language.relations` for provenance checks.
 pub(crate) fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
@@ -667,5 +596,75 @@ where
             },
         ];
         self.instruments.leave(start, &counts);
+    }
+}
+
+impl ClauseAlgebra for ClauseList {
+    fn include(&mut self, other: &Self) {
+        if other.items.is_empty() {
+            return;
+        }
+        self.items.extend(other.items.iter().cloned());
+        self.normalize();
+    }
+
+    fn push_clause(&mut self, clause: RawClause) {
+        self.items.push(clause);
+        self.normalize();
+    }
+
+    fn either(&self, other: &Self) -> Self {
+        if self.items.is_empty() || other.items.is_empty() {
+            return Self::default();
+        }
+        let mut combined = Self::default();
+        let mut left_only: Option<&RawClause> = None;
+        for clause in &self.items {
+            if other.items.contains(clause) {
+                combined.items.push(clause.clone());
+            } else if left_only.is_none() {
+                left_only = Some(clause);
+            } else {
+                // Only the smallest differing left clause is paired into the union disjunction.
+            }
+        }
+        if let Some(left) = left_only
+            && let Some(right) = other
+                .items
+                .iter()
+                .find(|clause| !self.items.contains(clause))
+        {
+            let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
+            combined.items.push(RawClause(Arc::new(merged)));
+        }
+        combined.normalize();
+        combined
+    }
+}
+
+impl ClauseScratch for FileClauseState {
+    fn reset_file(&mut self, shape_count: Count, word_count: Count) {
+        self.stamp = FileStamp(self.stamp.0.wrapping_add(1_u64));
+        self.shape_answers.clear();
+        self.shape_answers
+            .resize(usize::from(shape_count), ClauseAnswer::Unknown);
+        self.word_answers.clear();
+        self.word_answers
+            .resize(usize::from(word_count), ClauseAnswer::Unknown);
+        self.fields_loaded = FieldProjectionState::Unloaded;
+        self.present_fields.clear();
+        self.deferred_excluded.clear();
+    }
+
+    fn end_file_and_shrink(&mut self) {
+        use crate::screen::concepts::evaluate::constants::SOFT_CAP_CLAUSE_SCRATCH;
+        self.present_fields.clear();
+        if self.present_fields.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
+            self.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        }
+        self.deferred_excluded.clear();
+        if self.deferred_excluded.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
+            self.deferred_excluded.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        }
     }
 }

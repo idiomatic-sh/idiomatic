@@ -37,6 +37,7 @@ use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, ScanOutcome, ScanPoint, SyntaxGate,
 };
+use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::types::{LocatedNodes, Verdict};
 use instrumentation::Instruments;
 use ryo_operators::run::interface::{WorkerFrame as _, WorkerResults as _};

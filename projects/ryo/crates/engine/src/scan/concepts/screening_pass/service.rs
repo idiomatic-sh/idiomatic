@@ -26,6 +26,7 @@ use crate::scan::concepts::word_projection::service::{
     lend_completeness, refresh_file_fields, surviving_word_demand,
 };
 use crate::scan::types::{FileBytes, FileLanguage, FileRead, ScanFile, ScanPoint};
+use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::interface::Screen;
 use crate::screen::types::{NonAsciiBareWord, ParseRecovery, Verdict};
 use instrumentation::Instruments;

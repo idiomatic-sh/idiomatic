@@ -17,6 +17,8 @@ use crate::screen::concepts::fact_words::service::FactWordProbe;
 use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
 use crate::screen::concepts::patterns::types::PatternText;
 use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
+use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::service_test::RecordingKit;

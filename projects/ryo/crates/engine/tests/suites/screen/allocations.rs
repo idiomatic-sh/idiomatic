@@ -8,6 +8,8 @@ use crate::screen_fixture::{
     FakeScreenFile, available_offer, build_tree, demo_fields, demo_kinds, project_words,
     screen_language, screen_service,
 };
+use crate::subject::ProvedNodes as _;
+use crate::subject::ScreenResults as _;
 use crate::subject::{
     Screen as _, ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };

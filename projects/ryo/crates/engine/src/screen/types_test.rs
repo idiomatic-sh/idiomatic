@@ -6,6 +6,8 @@ use super::types::{
 };
 use crate::screen::concepts::evaluate::types::{BitWord, WitnessBitMask};
 use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
+use crate::screen::concepts::screen_results::interface::ScreenResults as _;
 use ryo_plan::BindingNumber;
 use ryo_table::{Count, Position};
 
@@ -94,5 +96,42 @@ fn screen_scratch_default_reports_empty_absent_and_zero_deltas() {
         scratch.distinct_pairs(),
         Count::from(0_usize),
         "default scratch must have zero distinct pairs"
+    );
+}
+
+#[test]
+fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
+    use super::concepts::evaluate::types::TaggedSlot;
+    use super::concepts::screen_cleanup::interface::ScreenCleanup as _;
+    use ryo_symbols::{TextCount, TextId};
+    use ryo_tree::Presence;
+
+    let binding = BindingNumber(Count::from(0_usize));
+    let mut scratch = ScreenScratch::default();
+    let _old = scratch.absent.insert(binding, vec![Presence::Present]);
+    scratch.eval.tag_cache.slots = vec![
+        TaggedSlot {
+            subject: TextId::from(1_u32),
+            ..TaggedSlot::default()
+        },
+        TaggedSlot {
+            subject: TextId::from(2_u32),
+            ..TaggedSlot::default()
+        },
+    ];
+    assert_eq!(scratch.absent(binding), &[Presence::Present]);
+    scratch.end_file_and_shrink();
+    assert_eq!(scratch.absent(binding), &[]);
+    scratch.clear_ephemeral_words(TextCount::from(2_u64));
+    let subjects: Vec<_> = scratch
+        .eval
+        .tag_cache
+        .slots
+        .iter()
+        .map(|slot| slot.subject)
+        .collect();
+    assert_eq!(
+        subjects,
+        [TextId::from(1_u32), TaggedSlot::default().subject]
     );
 }
