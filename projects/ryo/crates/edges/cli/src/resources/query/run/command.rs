@@ -24,7 +24,7 @@ pub(crate) struct RunArguments {
     pub(super) limit: u64,
 }
 
-/// Composed `query run` executor owning its pre-wired [`RowsUseCase`] and selected render adapter.
+/// Composed `query run` executor owning its pre-wired [`RowsUseCase`], report writer and selected render adapter.
 pub(crate) struct RunExecutor<'a, U, W> {
     /// Pre-wired rows use case constructed once from composition settings and collaborators.
     rows_use_case: U,
