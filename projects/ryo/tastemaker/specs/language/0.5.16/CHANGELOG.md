@@ -1,6 +1,6 @@
 # 0.5.16
 
-Generate one shared walk builder without an adapter-local file source.
+Generate one shared walk builder without an adapter-local file source. Measure the syntax read on the injected recorder, matching the WalkSyntax scope of all nine providers.
 
 # 0.5.15
 

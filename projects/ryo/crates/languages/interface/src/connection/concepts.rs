@@ -1,6 +1,7 @@
 //! Subconcepts of the language connection layer.
 
 pub mod declared;
+pub mod fact_source;
 pub mod file_project;
 pub mod file_visit;
 pub mod filler_writer;

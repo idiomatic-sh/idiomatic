@@ -1,6 +1,6 @@
 # contract 0.8.5
 
-Lend the parse through the worker-bound visitor. The reader supplies the walk and recording kit for lazy fills.
+Lend the parse through the worker-bound visitor. The reader supplies the walk and recording kit for lazy fills. Measure the syntax read on the injected recorder, matching the WalkSyntax scope of all nine providers.
 
 # contract 0.8.4
 

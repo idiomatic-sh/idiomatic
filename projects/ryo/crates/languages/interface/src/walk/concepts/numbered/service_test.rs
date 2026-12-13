@@ -528,6 +528,26 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
                     },
                     &mut [],
                 );
+                use crate::{FactSource as _, FileSources as _};
+                let direct_kit = Recorder::default();
+                let direct = crate::WalkFiles::new(&walk.walk, &direct_kit);
+                let mut state = ();
+                let mut source = direct.file_source(&mut state);
+                let mut notes = crate::Bytes::default();
+                source.notes(file.tree, ByteSlice::from(&b"x"[..]), &mut notes);
+                assert_eq!(&notes, file.notes);
+                assert_eq!(source.completeness(), file.completeness);
+                assert_eq!(source.fills_are_complete(), file.facts.fills_are_complete());
+                assert_eq!(
+                    source.named(
+                        crate::NamedRequest {
+                            relations: &[&schema],
+                            words: file.named_words
+                        },
+                        &mut []
+                    ),
+                    result
+                );
                 assert_eq!(
                     result,
                     if carries {

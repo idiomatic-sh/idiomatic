@@ -1,7 +1,8 @@
 //! `ConnectionService`, `WalkFactSource`, and `link!`.
 
+use super::concepts::fact_source::interface::FactSource;
 use super::concepts::file_visit::{
-    interface::{FactSource, FileSources, FileVisit, ParsedVisit},
+    interface::{FileSources, FileVisit, ParsedVisit},
     types::{FileFacts, ParsedFile},
 };
 use super::concepts::filler_writer::types::FillResult;
@@ -126,7 +127,8 @@ impl Connection for ConnectionService {
     }
 }
 
-/// Worker-scoped binding for a provider and its recording kit.
+/// Borrowed binding for direct visits to an existing provider, including fixture replays.
+/// Registered readers receive their binding from `NumberedWalk` at link time.
 #[derive(Debug)]
 pub struct WalkFiles<'w, W: Fillers> {
     /// Walk selected by the composition root.

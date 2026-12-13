@@ -115,6 +115,6 @@ where
 pub(super) struct ClosureConsumer<'c, I, C: ?Sized> {
     /// Caller-owned recipient.
     pub consume: &'c mut C,
-    /// Worker type required by the consumer contract.
+    /// Instrumentation type required by the consumer contract.
     pub worker: core::marker::PhantomData<I>,
 }

@@ -9,7 +9,7 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::errors::FixedNamesError;
 use crate::author::service::FixedVocabulary;
 use crate::author::types::{ByteSlice, Bytes, CheckedNames, SourcePath};
-use crate::connection::concepts::file_visit::interface::FactSource;
+use crate::connection::concepts::fact_source::interface::FactSource;
 use crate::connection::concepts::file_visit::interface::FileVisit;
 use crate::connection::concepts::file_visit::interface::{FileSources, ParsedVisit};
 use crate::connection::concepts::file_visit::types::FileFacts;

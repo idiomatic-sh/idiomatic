@@ -2,7 +2,7 @@
 
 use super::types::NumberedFile;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::connection::concepts::file_visit::interface::FactSource;
+use crate::connection::concepts::fact_source::interface::FactSource;
 use crate::connection::errors::WalkError;
 use crate::connection::types::VisitRequest;
 use ryo_tree::FileTree;
