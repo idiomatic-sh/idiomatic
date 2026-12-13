@@ -42,23 +42,34 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub(super) struct TypedWalkReader<'a, W, I, D>
+pub struct TypedWalkReader<'a, W, I, D>
 where
     W: WalkUseCase<Instruments = I>,
     I: Instruments,
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
-    pub walk: &'a NumberedWalk<W, I, D>,
+    pub(super) walk: &'a NumberedWalk<W, I, D>,
     /// Reusable language scratch allocated once per worker.
-    pub scratch: W::Scratch,
+    pub(super) scratch: W::Scratch,
     /// Reusable token-word buffer populated when `WordRequest::Wanted` is requested.
-    pub words: Vec<Symbol>,
+    pub(super) words: Vec<Symbol>,
     /// Per-file dictionary layer for catalog fills and concrete renders.
-    pub fact_words: Dictionary<I>,
+    pub(super) fact_words: Dictionary<I>,
     /// Independent per-file dictionary layer for named relations.
-    pub named_words: Dictionary<I>,
+    pub(super) named_words: Dictionary<I>,
     /// Reusable per-file notes buffer cleared before each visit.
-    pub notes: Bytes,
+    pub(super) notes: Bytes,
+}
+
+impl<W, I, D> fmt::Debug for TypedWalkReader<'_, W, I, D>
+where
+    W: WalkUseCase<Instruments = I>,
+    I: Instruments,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(core::any::type_name::<Self>())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Bridges `FileVisit::visit` from `WalkUseCase::walk` to `NumberedConsumer::consume`.

@@ -56,7 +56,7 @@ use ryo_engine::{
     CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, FileRead, Handover,
     Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation,
     ProviderFault, RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult,
-    ScanWorkers, SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+    ScanWorkers, SerialSpread, UnboundedBudget, WorkerState,
 };
 use ryo_language::{
     EntryObservation, FilePath, FileProject, GivenProjectInventory, LanguageConnection,
@@ -352,29 +352,6 @@ impl Scan for MatrixScan {
                 },
             });
         }
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
-    fn visit_file<O, R>(
-        &self,
-        _file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        _reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
-    {
         ScanResult {
             counters: ScanCounters::default(),
             status: Ok(()),
@@ -1466,27 +1443,6 @@ impl<S: Scan> Scan for RecordingScan<S> {
     {
         self.inner.scan(file, scratch, findings, cross_file)
     }
-
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
-    {
-        self.inner.visit_file(file, reader)
-    }
 }
 
 struct RecordingPipelineEnv<S, Ca, Co, L, P, R, Sc, Sr> {
@@ -2502,30 +2458,6 @@ impl Scan for OverBudgetScan {
                 answer: RuleAnswer::Refused(ryo_engine::FileRefusal::OverBudget),
             });
         }
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        _file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        _reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
-    {
         ScanResult {
             counters: ScanCounters::default(),
             status: Ok(()),

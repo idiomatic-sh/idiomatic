@@ -16,13 +16,13 @@ use instrumentation::{Instruments, Off};
 use ryo_engine::{
     AbsentWord, BindingLayout, BindingPlace, CrossFile, EnabledRule, FileAnswers, FileLanguage,
     Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer, Scan as _, ScanBinding, ScanEnv,
-    ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanService, ScanTarget,
-    ScanWorkers, ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate,
-    WholeFileOpeners, WholeFileWorker, WorkerFile, WorkerState as _,
+    ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanService, ScanTarget, ScanWorkers,
+    ScreenRequirements, ScreeningPassEnv, ScreeningPassService, SyntaxGate, WholeFileOpeners,
+    WorkerState as _,
 };
 use ryo_language::{
-    FileProject, LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath,
-    SourcePath, SymbolTableService,
+    LanguageBuild, LanguageConnection, LanguageNumber, NumberedWalk, RootPath, SourcePath,
+    SymbolTableService,
 };
 use ryo_operators::{
     CompareService, KernelsService, OperatorCatalogService, RuleOrdinal, RunService, StopsService,
@@ -42,50 +42,37 @@ use std::sync::Arc;
 type BenchStore = Store;
 /// Concrete scan service alias used by scan benchmarks.
 type ScanSvc<I> = ScanService<BenchScanEnv<I>>;
-/// Worker file alias for `WholeFileWorker` and `WholeFileOpeners`.
-type BenchWorkerFile<'a, 'b, O, I> =
-    WorkerFile<'a, 'b, BenchStore, LocateService<Off>, EmptyHost, EmptyHost, O, I>;
 /// Operator runner alias for `ScanEnv`.
 type BenchRunner = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
-/// Concrete typed worker driving `NumberedWalk::open_typed()` through `Scan::visit_file`.
-struct TypedScanWorker<'s, I>(
-    &'s ScanSvc<I>,
+/// The replay fixtures include the cost of opening a fresh typed walk per captured file.
+struct TypedScanWorker<'s, I: Instruments>(
     &'s NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>,
-)
-where
-    I: Instruments;
-impl<I> WholeFileWorker<BenchStore, LocateService<Off>, EmptyHost, EmptyHost>
-    for TypedScanWorker<'_, I>
-where
-    I: Instruments,
-{
+);
+impl<I: Instruments> ryo_language::TypedReader for TypedScanWorker<'_, I> {
     type Instruments = I;
-    fn scan<O>(&mut self, file: BenchWorkerFile<'_, '_, O, I>) -> ScanResult
-    where
-        O: FileProject,
-    {
-        let mut reader = self.1.open_typed();
-        self.0.visit_file(file, &mut reader)
+    fn visit(
+        &mut self,
+        visit: ryo_language::VisitRequest<'_>,
+        tree: &mut ryo_tree::FileTree<I>,
+        symbols: &mut ryo_language::Symbols,
+        consume: &mut impl ryo_language::NumberedConsumer<Instruments = I>,
+    ) -> Result<(), ryo_language::WalkError> {
+        ryo_language::TypedReader::visit(&mut self.0.open_typed(), visit, tree, symbols, consume)
     }
 }
 /// Opener creating a [`TypedScanWorker`] backed by [`NumberedWalk<ScanWalk<I>, I,ryo_symbols::DictionaryFactory<I>>`].
 struct ScanOpeners<I: Instruments>(
     Arc<NumberedWalk<ScanWalk<I>, I, ryo_symbols::DictionaryFactory<I>>>,
 );
-impl<I> WholeFileOpeners<BenchStore, LocateService<Off>, EmptyHost, EmptyHost, ScanSvc<I>>
-    for ScanOpeners<I>
-where
-    I: Instruments,
-{
+impl<I: Instruments> WholeFileOpeners for ScanOpeners<I> {
     type Instruments = I;
-    type Worker<'s>
+    type Reader<'s>
         = TypedScanWorker<'s, I>
     where
-        Self: 's,
-        ScanSvc<I>: 's;
-    fn open<'s>(&'s self, _: LanguageNumber, scan: &'s ScanSvc<I>) -> Self::Worker<'s> {
-        TypedScanWorker(scan, &self.0)
+        Self: 's;
+    fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
+        TypedScanWorker(&self.0)
     }
 }
 

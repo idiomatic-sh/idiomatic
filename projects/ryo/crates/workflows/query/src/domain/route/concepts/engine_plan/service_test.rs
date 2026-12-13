@@ -11,25 +11,23 @@ use crate::domain::route::types::{ByteLength, FileIndex, RequestHosts, ShardBudg
 use instrumentation::Off;
 use ryo_engine::{
     BindingPlace, ClausesService, CrossFileEnv, CrossFileParts, CrossFileService,
-    MissingContribution, PriceService, ProjectPopulation, Scan as _, ScanEnv, ScanParts,
-    ScanResult, ScanService, ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv,
-    ScreeningPassService, SerialSpread, UnboundedBudget, WholeFileOpeners, WholeFileWorker,
-    WitnessRunService, WorkerFile,
+    MissingContribution, PriceService, ProjectPopulation, ScanEnv, ScanParts, ScanService,
+    ScreenEnv, ScreenParts, ScreenService, ScreeningPassEnv, ScreeningPassService, SerialSpread,
+    UnboundedBudget, WholeFileOpeners, WitnessRunService,
 };
 use ryo_language::walk::interface::WalkUseCase;
 use ryo_language::{
     AbsenceCause, Bytes, Cells as _, CellsService, Connection as _, ConnectionService, Coverage,
     Demand, Dictionary, ElementForm, Expansions, FieldNames, FileCompleteness, FileFacts, FilePath,
-    FileProject, FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness,
-    Fillers, FixedNames, Function, FunctionRow, Intern as _, KindBits, LanguageBuild,
-    LanguageConnection, LanguageError, LanguageNumber, LanguagePort, LinkedName, LinkedNames,
-    ManifestName, ManifestReading, NO_FIELD, NameText, NumberedWalk, ObservedEntries, Offset,
-    OptionalCapability, ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer,
-    ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead,
-    ProjectUse, Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords,
-    Symbol, SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage,
-    TreeRead as _, TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest,
-    WalkVocabulary,
+    FileRelation, FileTree, FileTreeWriter, FileVisit, Fill, FillCompleteness, Fillers, FixedNames,
+    Function, FunctionRow, Intern as _, KindBits, LanguageBuild, LanguageConnection, LanguageError,
+    LanguageNumber, LanguagePort, LinkedName, LinkedNames, ManifestName, ManifestReading, NO_FIELD,
+    NameText, NumberedWalk, ObservedEntries, Offset, OptionalCapability,
+    ParseConfigurationIdentity, Position, PrimaryFileRole, ProjectAnswer, ProjectEngine,
+    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectToRead, ProjectUse,
+    Recognition, Resolved, RootPath, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol,
+    SymbolTableService, SyntaxCompleteness, TextBytes, TextCarriage, ToolMessage, TreeRead as _,
+    TreeWrite as _, UnknownName, UnknownReasons, WalkError, WalkKinds, WalkRequest, WalkVocabulary,
 };
 use ryo_operators::{
     ColumnSet, CompareService, KernelsService, LogicalNode, LogicalProgram, OperatorCall,
@@ -716,36 +714,6 @@ type FullProjectPopulation = ProjectPopulation<
 >;
 type FullRun = RunService<KernelsService<CompareService<Off>, Off>, StopsService<Off>, Off>;
 
-pub(crate) struct FullWorker<'s> {
-    scan: &'s ScanService<FullScanEnv>,
-    walk: &'s NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>,
-}
-
-impl WholeFileWorker<FakeStore, LocateService<Off>, RequestHosts, FullProjectPopulation>
-    for FullWorker<'_>
-{
-    type Instruments = Off;
-    fn scan<O>(
-        &mut self,
-        file: WorkerFile<
-            '_,
-            '_,
-            FakeStore,
-            LocateService<Off>,
-            RequestHosts,
-            FullProjectPopulation,
-            O,
-            Off,
-        >,
-    ) -> ScanResult
-    where
-        O: FileProject,
-    {
-        let mut reader = self.walk.open_typed();
-        self.scan.visit_file(file, &mut reader)
-    }
-}
-
 pub(crate) struct FullOpeners {
     walk: Arc<NumberedWalk<ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>>,
 }
@@ -761,27 +729,13 @@ impl FullOpeners {
     }
 }
 
-impl
-    WholeFileOpeners<
-        FakeStore,
-        LocateService<Off>,
-        RequestHosts,
-        FullProjectPopulation,
-        ScanService<FullScanEnv>,
-    > for FullOpeners
-{
+impl WholeFileOpeners for FullOpeners {
     type Instruments = Off;
-    type Worker<'s> = FullWorker<'s>;
+    type Reader<'s> =
+        ryo_language::TypedWalkReader<'s, ExtWalk, Off, ryo_symbols::DictionaryFactory<Off>>;
 
-    fn open<'s>(
-        &'s self,
-        _language: LanguageNumber,
-        scan: &'s ScanService<FullScanEnv>,
-    ) -> Self::Worker<'s> {
-        FullWorker {
-            scan,
-            walk: &self.walk,
-        }
+    fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
+        self.walk.open_typed()
     }
 }
 

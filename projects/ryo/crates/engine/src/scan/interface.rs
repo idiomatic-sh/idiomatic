@@ -2,11 +2,10 @@
 
 use super::concepts::crossing_origins::interface::ProjectTables;
 use super::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
-use super::concepts::file_lend::types::WorkerFile;
 use super::concepts::file_relations::interface::HostTables;
 use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, ScanResult};
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
-use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText, TypedReader};
+use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
 use ryo_operators::FileBuffers;
 use ryo_relations::FileId;
 use ryo_table::{TableError, Tables, WorkerShare};
@@ -25,12 +24,6 @@ pub trait Scan: ScanWorkers + Send + Sync {
     where
         X: CrossFileSink<Self::Store, Self::Instruments>,
         O: FileProject;
-
-    /// Drives one claimed file through the worker's retained `TypedReader`.
-    fn visit_file<O, R>(&self, file: ScanWorkerFile<'_, '_, Self, O>, reader: &mut R) -> ScanResult
-    where
-        O: FileProject,
-        R: TypedReader<Instruments = Self::Instruments>;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.
@@ -111,15 +104,3 @@ pub trait CrossFileSink<S: Tables, I: instrumentation::Instruments> {
     /// Records a manifest file's text when requested.
     fn manifest(&mut self, file: FileId, text: ManifestText);
 }
-
-/// File lent to a scan with its worker's associated types.
-type ScanWorkerFile<'a, 's, C, O> = WorkerFile<
-    'a,
-    's,
-    <C as ScanWorkers>::Store,
-    <C as ScanWorkers>::Locate,
-    <C as ScanWorkers>::Host,
-    <C as ScanWorkers>::Project,
-    O,
-    <C as ScanWorkers>::Instruments,
->;

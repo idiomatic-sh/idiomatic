@@ -1,9 +1,9 @@
 //! Per-worker language opener registry bridging heterogeneous registered languages onto
-//! `ryo_engine`'s `WholeFileOpeners` and `WholeFileWorker`.
+//! `ryo_engine`'s `WholeFileOpeners`.
 
 use ryo_engine::{
-    CrossFileSink, FileAnswers, JobRules, Scan, ScanEnv, ScanFile, ScanInputs, ScanResult,
-    ScanService, ScanWorkers, WholeFileOpeners, WholeFileWorker, WorkerFile,
+    CrossFileSink, FileAnswers, JobRules, Scan, ScanFile, ScanInputs, ScanResult, ScanWorkers,
+    WholeFileOpeners,
 };
 use ryo_language::{
     ByteSlice, Bytes, Demand, Dictionary, FactAnswer, FactSource, FileCompleteness, FileProject,
@@ -11,7 +11,7 @@ use ryo_language::{
     NumberedFile, NumberedReader, Relation, RenderOutcome, RenderRequest, Symbols, TableFill,
     TypedReader, VisitRequest, WalkError,
 };
-use ryo_table::{StoreFactory, WorkerShare};
+use ryo_table::WorkerShare;
 use ryo_tree::FileTree;
 use std::sync::Arc;
 
@@ -75,36 +75,10 @@ impl<T: Scan> Scan for SharedScan<T> {
     {
         self.0.scan(file, scratch, findings, cross_file)
     }
-
-    fn visit_file<O, R>(
-        &self,
-        file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: TypedReader<Instruments = Self::Instruments>,
-    {
-        self.0.visit_file(file, reader)
-    }
 }
 
 /// Sized forwarding wrapper allowing a borrowed `&mut dyn FactSource` to satisfy
 /// `NumberedConsumer::consume<F: FactSource>` (which requires `F: Sized`).
-///
-/// Note: `ryo_engine::WholeFileWorker::scan<O: FileProject>` is generic over `O` and
-/// `WorkerFile` fields are crate-private to `ryo_engine`, so heterogeneous multi-language
-/// dispatch in the SDK crosses `NumberedReader` once per worker open and bridges `FactSource`
-/// inside `visit`.
 struct BorrowedFactSource<'a, I>(
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary returned by NumberedReader::visit
     // ignore: idiomatic.arch/static-domain-interfaces - FactSource is erased across heterogeneous registered languages by NumberedReader::visit
@@ -192,38 +166,6 @@ impl<I: instrumentation::Instruments> TypedReader for WorkerReader<'_, I> {
     }
 }
 
-/// Opened per-worker handle retaining one language reader across files.
-pub(super) struct RegisteredWorker<'s, E: ScanEnv> {
-    /// Borrowed scan service receiving each file visit.
-    scan: &'s ScanService<E>,
-    /// Retained per-worker language reader.
-    reader: WorkerReader<'s, E::Instruments>,
-}
-
-impl<E: ScanEnv> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate, E::Host, E::Project>
-    for RegisteredWorker<'_, E>
-{
-    type Instruments = E::Instruments;
-    fn scan<O>(
-        &mut self,
-        file: WorkerFile<
-            '_,
-            '_,
-            <E::Stores as StoreFactory>::Store,
-            E::Locate,
-            E::Host,
-            E::Project,
-            O,
-            E::Instruments,
-        >,
-    ) -> ScanResult
-    where
-        O: FileProject,
-    {
-        self.scan.visit_file(file, &mut self.reader)
-    }
-}
-
 /// Registry opening one retained per-worker language reader per registered [`LanguageNumber`].
 ///
 /// Shares the composed language port with the query and cross-file services,
@@ -242,26 +184,13 @@ impl<L> RegisteredOpeners<L> {
     }
 }
 
-impl<E, L>
-    WholeFileOpeners<
-        <E::Stores as StoreFactory>::Store,
-        E::Locate,
-        E::Host,
-        E::Project,
-        ScanService<E>,
-    > for RegisteredOpeners<L>
-where
-    E: ScanEnv,
-    L: LanguagePort<Instruments = E::Instruments>,
-{
-    type Instruments = E::Instruments;
-    type Worker<'s>
-        = RegisteredWorker<'s, E>
+impl<L: LanguagePort> WholeFileOpeners for RegisteredOpeners<L> {
+    type Instruments = L::Instruments;
+    type Reader<'s>
+        = WorkerReader<'s, L::Instruments>
     where
-        Self: 's,
-        ScanService<E>: 's;
-
-    fn open<'s>(&'s self, number: LanguageNumber, scan: &'s ScanService<E>) -> Self::Worker<'s> {
+        Self: 's;
+    fn open(&self, number: LanguageNumber) -> Self::Reader<'_> {
         let index = usize::try_from(u32::from(number)).unwrap_or(usize::MAX);
         let connections = self.registered.connections();
         debug_assert!(
@@ -270,11 +199,10 @@ where
             u32::from(number),
             connections.len()
         );
-        let reader = WorkerReader {
+        WorkerReader {
             inner: connections
                 .get(index)
                 .map(|connection| connection.walk().open()),
-        };
-        RegisteredWorker { scan, reader }
+        }
     }
 }

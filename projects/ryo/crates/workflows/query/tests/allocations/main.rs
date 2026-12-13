@@ -12,7 +12,7 @@ use ryo_engine::{
     CrossFileParts, CrossFileRun, CrossFileService, CrossFileSink, FileAnswers, FileRead, Handover,
     Handovers, JobRules, MissingContribution, OpenCounters, ProjectInputs, ProjectPopulation,
     RuleAnswer, RuleOutcome, Scan, ScanCounters, ScanFile, ScanInputs, ScanResult, ScanWorkers,
-    SerialSpread, UnboundedBudget, WorkerFile, WorkerState,
+    SerialSpread, UnboundedBudget, WorkerState,
 };
 use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, LanguageConnection, LanguageError, LanguagePort,
@@ -167,30 +167,6 @@ impl Scan for AllocScan {
                 },
             });
         }
-        ScanResult {
-            counters: ScanCounters::default(),
-            status: Ok(()),
-        }
-    }
-
-    fn visit_file<O, R>(
-        &self,
-        _file: WorkerFile<
-            '_,
-            '_,
-            Self::Store,
-            Self::Locate,
-            Self::Host,
-            Self::Project,
-            O,
-            Self::Instruments,
-        >,
-        _reader: &mut R,
-    ) -> ScanResult
-    where
-        O: FileProject,
-        R: ryo_language::TypedReader<Instruments = Self::Instruments>,
-    {
         ScanResult {
             counters: ScanCounters::default(),
             status: Ok(()),

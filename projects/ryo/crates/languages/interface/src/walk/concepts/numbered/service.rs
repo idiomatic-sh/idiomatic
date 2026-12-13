@@ -96,12 +96,7 @@ where
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
     #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> impl TypedReader<Instruments = I> + '_ {
-        self.open_reader()
-    }
-
-    /// Allocates one worker reader with independent fact and named dictionary layers.
-    fn open_reader(&self) -> TypedWalkReader<'_, W, I, D> {
+    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
@@ -162,7 +157,7 @@ where
     }
     // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
     fn open(&self) -> Box<dyn NumberedReader<Instruments = I> + '_> {
-        Box::new(self.open_reader())
+        Box::new(self.open_typed())
     }
     fn projections(&self) -> &'static [Relation] {
         PROJECTIONS
