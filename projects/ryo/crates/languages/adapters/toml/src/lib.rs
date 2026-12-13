@@ -14,7 +14,7 @@ use crate::domain::key_slots::service::KeySlotsService;
 use crate::domain::model::service::ModelService;
 use crate::domain::relations::interface::ReadFile;
 use crate::domain::syntax::{
-    interface::{Syntax, Values, Vocabulary},
+    interface::{Values, Vocabulary},
     service::SyntaxService,
 };
 use crate::domain::walked_documents::{
@@ -24,7 +24,7 @@ use crate::domain::walked_values::{interface::WalkedValues, service::WalkedValue
 use crate::inbound::use_cases::project::use_case::ProjectContract;
 use crate::inbound::use_cases::walk::use_case::WalkPorts;
 use crate::inbound::use_cases::walk::{service::TomlVocabularyService, use_case::TomlWalk};
-use crate::outbound::syntax::factory::{numbered_walk, toml_parser, toml_writer};
+use crate::outbound::syntax::composition::build_parser;
 use crate::outbound::syntax::interface::SyntaxPort;
 use ryo_language::DiagnosticRows;
 use ryo_language::{FixedNamesError, Instruments, LanguageConnection, LanguageRegistration};
@@ -109,20 +109,6 @@ where
     let recorder = view.clone();
     let syntax = |kit, selected| build_parser(kit, recorder, selected);
     compose_walk(instruments, view, documents, syntax, diagnostics, grammar)
-}
-
-/// Bind both parser passes to the same grammar and kit as the file readers.
-fn build_parser<I>(
-    instruments: I,
-    recorder: impl FileView + Send + Sync + 'static,
-    grammar: impl Syntax + Send + Sync + 'static,
-) -> impl SyntaxPort<I>
-where
-    I: Instruments,
-{
-    let walk = numbered_walk(instruments.clone(), recorder, grammar);
-    let source = ryo_language::SourceTextService::owned(instruments.clone());
-    toml_parser(instruments.clone(), toml_writer(instruments, source, walk))
 }
 
 /// Bind the selected readers and parser to one provider. The parser and documents

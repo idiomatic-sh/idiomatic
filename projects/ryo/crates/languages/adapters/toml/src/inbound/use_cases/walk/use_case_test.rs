@@ -371,7 +371,8 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         roles: std::sync::Arc::default(),
         values: std::sync::Arc::default(),
     };
-    let syntax = |kit, selected| crate::build_parser(kit, recorder, selected);
+    let syntax =
+        |kit, selected| crate::outbound::syntax::composition::build_parser(kit, recorder, selected);
     let diagnostics =
         ryo_language::DiagnosticRowsService::new(ryo_language::CellsService, QuietKit);
     let instance = crate::compose_walk(

@@ -38,7 +38,7 @@ pub(crate) const fn grammar() -> crate::domain::syntax::service::SyntaxService<Q
 
 /// Bind the production parser to the same fixture kit as the file reader.
 pub(crate) fn parser() -> impl crate::outbound::syntax::interface::SyntaxPort<QuietKit> {
-    crate::build_parser(QuietKit, view(), grammar())
+    crate::outbound::syntax::composition::build_parser(QuietKit, view(), grammar())
 }
 
 /// Count calls through a selected reader while preserving its production behavior.
