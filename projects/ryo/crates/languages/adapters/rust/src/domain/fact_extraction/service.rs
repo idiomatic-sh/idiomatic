@@ -8,8 +8,8 @@ use crate::domain::fact_notes::types::{
 };
 use crate::domain::module_tree::constants::{CRATE, GLOB, SELF, SELF_TYPE, SUPER};
 use crate::domain::nodes::types::Node;
+use crate::domain::syntax::service::{kind_bits, kind_of, leaf_of};
 use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
-use crate::domain::syntax::{interface::Syntax as _, service::kind_bits};
 use crate::domain::tokens::types::Token;
 use ryo_language::{ByteSpan, Decoded, DecodedText, ElementReads, Position, Tree};
 use std::borrow::Cow;
@@ -35,11 +35,41 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         }
     }
 
+    /// Interpret the kind returned by the same reader used for navigation.
+    fn kind(&self, tree: &Tree<'_>, at: Position) -> Kind {
+        kind_of(self.elements.kind_at(tree.elements, at))
+    }
+    /// Interpret the leaf flag of a discovered child.
+    fn is_token(&self, tree: &Tree<'_>, at: Position) -> Leaf {
+        leaf_of(self.elements.flags_at(tree.elements, at))
+    }
+    /// Select the first direct child of a particular kind.
+    fn child(&self, tree: &Tree<'_>, at: Position, wanted: Kind) -> Option<Position> {
+        self.elements
+            .children(tree.elements, at)
+            .find(|each| self.kind(tree, *each) == wanted)
+    }
+    /// Walk outward from the parent up to and including the root.
+    fn ancestors<'a>(
+        &'a self,
+        tree: &'a Tree<'a>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        let mut next = at;
+        std::iter::from_fn(move || {
+            let parent = self.elements.parent_at(tree.elements, next);
+            if parent == next {
+                return None;
+            }
+            next = parent;
+            Some(next)
+        })
+    }
     /// The name a `NAME` or `NAME_REF` at `at` holds, stripping raw identifier prefix `r#`.
     fn first_token<'a>(&self, tree: &Tree<'a>, at: Position) -> Option<LexemeText<'a>> {
         self.elements
             .children(tree.elements, at)
-            .find(|each| self.elements.is_token(tree, *each) == Leaf::Token)
+            .find(|each| self.is_token(tree, *each) == Leaf::Token)
             .map(|each| self.written_text(tree, each))
             .map(|text| LexemeText(text.0.strip_prefix(RAW_PREFIX).unwrap_or(text.0)))
     }
@@ -53,18 +83,17 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         declared: &mut Vec<DeclaredNote<'a>>,
     ) {
         for item in self.elements.children(tree.elements, node) {
-            if self.elements.kind(tree, item) != Kind::Node(Node::Module) {
+            if self.kind(tree, item) != Kind::Node(Node::Module) {
                 continue;
             }
             let Some(name) = self
-                .elements
                 .child(tree, item, Kind::Node(Node::Name))
                 .and_then(|each| self.first_token(tree, each))
             else {
                 continue;
             };
             let path = self.path_attribute(tree, item);
-            let list = self.elements.child(tree, item, Kind::Node(Node::ItemList));
+            let list = self.child(tree, item, Kind::Node(Node::ItemList));
             declared.push(DeclaredNote {
                 around: around.clone(),
                 name: NoteName(Cow::Borrowed(name.0)),
@@ -72,8 +101,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
                 path: path.clone(),
                 test_only: self.test_attribute(tree, item),
                 exported: NoteFlag(
-                    self.elements
-                        .child(tree, item, Kind::Node(Node::Visibility))
+                    self.child(tree, item, Kind::Node(Node::Visibility))
                         .is_some_and(|visibility| {
                             self.spelled(tree, visibility).0 == EXPORTED_VISIBILITY
                         }),
@@ -96,7 +124,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         NoteFlag(
             self.elements
                 .children(tree.elements, item)
-                .filter(|each| self.elements.kind(tree, *each) == Kind::Node(Node::Attr))
+                .filter(|each| self.kind(tree, *each) == Kind::Node(Node::Attr))
                 .any(|attr| self.spelled(tree, attr).0 == TEST_ATTRIBUTE),
         )
     }
@@ -105,26 +133,21 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     fn path_attribute(&self, tree: &Tree<'_>, item: Position) -> Option<NotePath> {
         self.elements
             .children(tree.elements, item)
-            .filter(|each| self.elements.kind(tree, *each) == Kind::Node(Node::Attr))
+            .filter(|each| self.kind(tree, *each) == Kind::Node(Node::Attr))
             .find_map(|attr| {
-                let meta = self
-                    .elements
-                    .child(tree, attr, Kind::Node(Node::KeyValueMeta))?;
+                let meta = self.child(tree, attr, Kind::Node(Node::KeyValueMeta))?;
                 if self
-                    .written_text(
-                        tree,
-                        self.elements.child(tree, meta, Kind::Node(Node::Path))?,
-                    )
+                    .written_text(tree, self.child(tree, meta, Kind::Node(Node::Path))?)
                     .0
                     != PATH_ATTRIBUTE
                 {
                     return None;
                 }
-                let literal = self.elements.child(tree, meta, Kind::Node(Node::Literal))?;
+                let literal = self.child(tree, meta, Kind::Node(Node::Literal))?;
                 let text = self
                     .elements
                     .children(tree.elements, literal)
-                    .find(|each| self.elements.kind(tree, *each) == Kind::Token(Token::String))?;
+                    .find(|each| self.kind(tree, *each) == Kind::Token(Token::String))?;
                 match self.decoded.decoded_at(tree.elements, text) {
                     DecodedText::Text(value) => Some(NotePath(<&str>::from(value).to_owned())),
                     DecodedText::Unrecorded | DecodedText::NotUtf8 => None,
@@ -142,16 +165,14 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         for node in self.elements.positions(tree.elements) {
             let bits = self.elements.kind_at(tree.elements, node);
             if bits == use_bits {
-                if let Some(use_tree) = self.elements.child(tree, node, Kind::Node(Node::UseTree)) {
+                if let Some(use_tree) = self.child(tree, node, Kind::Node(Node::UseTree)) {
                     prefix.clear();
                     self.flatten(tree, use_tree, &mut prefix, node, out);
                 }
                 continue;
             }
             if bits != path_bits
-                || self
-                    .elements
-                    .kind(tree, self.elements.parent_at(tree.elements, node))
+                || self.kind(tree, self.elements.parent_at(tree.elements, node))
                     == Kind::Node(Node::Path)
             {
                 continue;
@@ -162,9 +183,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
             });
             if segments.len() < 2
                 || self
-                    .elements
                     .ancestors(tree, node)
-                    .any(|each| self.elements.kind(tree, each) == Kind::Node(Node::UseTree))
+                    .any(|each| self.kind(tree, each) == Kind::Node(Node::UseTree))
             {
                 continue;
             }
@@ -183,17 +203,16 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
     /// The names of the inline `mod name { ... }` blocks around `node`, outermost first.
     fn enclosing_of<'a>(&self, tree: &Tree<'a>, node: Position) -> Vec<NoteName<'a>> {
         let blocks = |each: &Position| {
-            self.elements.kind(tree, *each) == Kind::Node(Node::Module)
+            self.kind(tree, *each) == Kind::Node(Node::Module)
                 && self
-                    .elements
                     .child(tree, *each, Kind::Node(Node::ItemList))
                     .is_some()
         };
         let name_of = |each: Position| {
-            let name = self.elements.child(tree, each, Kind::Node(Node::Name))?;
+            let name = self.child(tree, each, Kind::Node(Node::Name))?;
             self.first_token(tree, name)
         };
-        let around: Vec<Position> = self.elements.ancestors(tree, node).filter(blocks).collect();
+        let around: Vec<Position> = self.ancestors(tree, node).filter(blocks).collect();
         around
             .iter()
             .rev()
@@ -212,7 +231,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         out: &mut Vec<WrittenNote<'a>>,
     ) {
         let before = prefix.len();
-        if let Some(path) = self.elements.child(tree, use_tree, Kind::Node(Node::Path)) {
+        if let Some(path) = self.child(tree, use_tree, Kind::Node(Node::Path)) {
             let mut local: Vec<LexemeText<'_>> = Vec::new();
             self.segments_of(tree, path, &mut |segment| local.push(segment));
             let names_prefix = matches!(local.as_slice(), [only] if only.0 == SELF) && before != 0;
@@ -220,14 +239,11 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
                 prefix.extend(local);
             }
         }
-        if let Some(list) = self
-            .elements
-            .child(tree, use_tree, Kind::Node(Node::UseTreeList))
-        {
+        if let Some(list) = self.child(tree, use_tree, Kind::Node(Node::UseTreeList)) {
             for each in self
                 .elements
                 .children(tree.elements, list)
-                .filter(|each| self.elements.kind(tree, *each) == Kind::Node(Node::UseTree))
+                .filter(|each| self.kind(tree, *each) == Kind::Node(Node::UseTree))
             {
                 self.flatten(tree, each, prefix, use_node, out);
             }
@@ -235,8 +251,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
             return;
         }
         let glob = self.elements.children(tree.elements, use_tree).any(|each| {
-            (self.elements.is_token(tree, each) == Leaf::Token)
-                && self.elements.kind(tree, each) == Kind::Token(Token::Star)
+            (self.is_token(tree, each) == Leaf::Token)
+                && self.kind(tree, each) == Kind::Token(Token::Star)
         });
         if !prefix.is_empty() || glob {
             let mut segments: Vec<NoteName<'a>> = prefix
@@ -246,12 +262,8 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
             if glob {
                 segments.push(NoteName(Cow::Borrowed(GLOB)));
             }
-            let bound = match self
-                .elements
-                .child(tree, use_tree, Kind::Node(Node::Rename))
-            {
+            let bound = match self.child(tree, use_tree, Kind::Node(Node::Rename)) {
                 Some(rename) => self
-                    .elements
                     .child(tree, rename, Kind::Node(Node::Name))
                     .and_then(|name| self.first_token(tree, name))
                     .map(|name| NoteName(Cow::Borrowed(name.0))),
@@ -279,7 +291,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
         each: &mut impl FnMut(LexemeText<'a>),
     ) {
         for part in self.elements.children(tree.elements, path) {
-            let part_kind = self.elements.kind(tree, part);
+            let part_kind = self.kind(tree, part);
             if part_kind == Kind::Node(Node::Path) {
                 self.segments_of(tree, part, each);
                 continue;
@@ -294,18 +306,15 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
 
     /// The name a path segment writes; none for `<T as Trait>`.
     fn segment_of<'a>(&self, tree: &Tree<'a>, segment: Position) -> Option<LexemeText<'a>> {
-        if let Some(name) = self
-            .elements
-            .child(tree, segment, Kind::Node(Node::NameRef))
-        {
+        if let Some(name) = self.child(tree, segment, Kind::Node(Node::NameRef)) {
             return self.first_token(tree, name);
         }
         self.elements
             .children(tree.elements, segment)
             .find(|each| {
-                (self.elements.is_token(tree, *each) == Leaf::Token)
+                (self.is_token(tree, *each) == Leaf::Token)
                     && matches!(
-                        self.elements.kind(tree, *each),
+                        self.kind(tree, *each),
                         Kind::Token(
                             Token::SelfTypeKw | Token::SelfKw | Token::SuperKw | Token::CrateKw
                         )
@@ -334,9 +343,9 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded> FactExtractionSe
 
     /// The span of the innermost block of statements or inline module around `node`.
     fn scope_of(&self, tree: &Tree<'_>, node: Position) -> Option<ByteSpan> {
-        let scope = self.elements.ancestors(tree, node).find(|each| {
+        let scope = self.ancestors(tree, node).find(|each| {
             matches!(
-                self.elements.kind(tree, *each),
+                self.kind(tree, *each),
                 Kind::Node(Node::StmtList | Node::ItemList)
             )
         })?;

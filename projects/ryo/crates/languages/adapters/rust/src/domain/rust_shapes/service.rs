@@ -4,7 +4,7 @@ use super::interface::RustShapes;
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-use crate::domain::syntax::interface::Syntax as _;
+use crate::domain::syntax::service::{kind_of, leaf_of};
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
 use ryo_language::{
@@ -95,7 +95,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
         symbols: &mut Symbols,
         numeric: Option<NameText<'_>>,
     ) -> Option<ShapeWord> {
-        match self.elements.kind(tree, at) {
+        match kind_of(self.elements.kind_at(tree.elements, at)) {
             Kind::Token(Token::Whitespace | Token::Newline | Token::Comment)
             | Kind::Extra(_)
             | Kind::Node(_) => None,
@@ -117,7 +117,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
     /// The one node a parenthesized expression, pattern, or type holds.
     fn parenthesized(&self, tree: &Tree<'_>, at: Position) -> Option<Position> {
         if !matches!(
-            self.elements.kind(tree, at),
+            kind_of(self.elements.kind_at(tree.elements, at)),
             Kind::Node(Node::ParenExpr | Node::ParenPat | Node::ParenType)
         ) {
             return None;
@@ -125,7 +125,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
         let mut held = self
             .elements
             .children(tree.elements, at)
-            .filter(|child| self.elements.is_token(tree, *child) == Leaf::Node);
+            .filter(|child| leaf_of(self.elements.flags_at(tree.elements, *child)) == Leaf::Node);
         match (held.next(), held.next()) {
             (Some(only), None) => Some(only),
             (Some(_), Some(_)) | (None, _) => None,
@@ -162,7 +162,7 @@ impl<I: ryo_language::Instruments, E: ElementReads, D: Decoded, T: SymbolTable, 
             DecodedText::Unrecorded | DecodedText::NotUtf8 => None,
         };
         for child in self.elements.children(tree.elements, at) {
-            let word = match self.elements.is_token(tree, child) {
+            let word = match leaf_of(self.elements.flags_at(tree.elements, child)) {
                 Leaf::Node => match self.shapes.child_class(key, child) {
                     ShapeClass::Class(class) => ShapeWord::Child {
                         field: NO_FIELD,
