@@ -4,24 +4,44 @@ use super::interface::RawFormat as _;
 use super::types::RawFormatToken;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
+use ryo_language::SyntaxCompleteness;
+use std::borrow::Cow;
+
+/// Outcome of decoding the second segment of the middle literal.
+#[derive(Clone, Copy)]
+enum Segment {
+    /// A fully decoded segment.
+    Parsed,
+    /// Parser explicitly reports the segment unavailable.
+    Unavailable,
+    /// No parser result was available.
+    Missing,
+}
+
+/// Literal index followed by segment, field, and per-segment field ordinals.
+type Field = (usize, i64, i64, i64);
+
 /// Token extraction and partial field projection cases.
 #[derive(Clone, Copy)]
 enum Input {
     /// A raw string token.
     Token(&'static str),
     /// The five combinations of missing segments and incomplete input.
-    PartialFields,
+    PartialFields(SyntaxCompleteness, Segment),
 }
 /// Observations from raw-format projection.
 #[derive(Debug, PartialEq, Eq)]
 enum Value {
     /// Whether the raw token has a string body and its exact contents.
     Body(Option<&'static str>),
-    /// Relation-wide partial reports across the five projections.
-    Reports(usize),
+    /// Relation-wide partial reports and all visible field identities in order.
+    Fields(usize, Cow<'static, [Field]>),
 }
 /// Nothing is refused.
 type Failure = ();
+
+/// The incomplete middle literal contributes no rows. The last literal restarts at zero.
+const OUTER: &[Field] = &[(0, 0, 0, 0), (0, 1, 1, 0), (2, 0, 0, 0)];
 
 /// The rows of this concept's cases.
 const CASES: &[Case<Input, Value, Failure>] = &[
@@ -38,10 +58,34 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(Value::Body(Some("%s"))),
     },
     Case {
-        name: CaseName("missing_segments_reset_ordinals_and_incomplete_sources_suppress_fields"),
+        name: CaseName("unavailable_segment_skips_literal_and_resets_ordinals"),
         word: Word::Succeeds,
-        input: || Input::PartialFields,
-        expect: Expect::Value(Value::Reports(5)),
+        input: || Input::PartialFields(SyntaxCompleteness::Complete, Segment::Unavailable),
+        expect: Expect::Value(Value::Fields(1, Cow::Borrowed(OUTER))),
+    },
+    Case {
+        name: CaseName("missing_segment_skips_literal_and_resets_ordinals"),
+        word: Word::Succeeds,
+        input: || Input::PartialFields(SyntaxCompleteness::Complete, Segment::Missing),
+        expect: Expect::Value(Value::Fields(1, Cow::Borrowed(OUTER))),
+    },
+    Case {
+        name: CaseName("incomplete_source_suppresses_parsed_fields"),
+        word: Word::Succeeds,
+        input: || Input::PartialFields(SyntaxCompleteness::Incomplete, Segment::Parsed),
+        expect: Expect::Value(Value::Fields(1, Cow::Borrowed(&[]))),
+    },
+    Case {
+        name: CaseName("incomplete_source_with_unavailable_segment_reports_once"),
+        word: Word::Succeeds,
+        input: || Input::PartialFields(SyntaxCompleteness::Incomplete, Segment::Unavailable),
+        expect: Expect::Value(Value::Fields(1, Cow::Borrowed(&[]))),
+    },
+    Case {
+        name: CaseName("incomplete_source_with_missing_segment_reports_once"),
+        word: Word::Succeeds,
+        input: || Input::PartialFields(SyntaxCompleteness::Incomplete, Segment::Missing),
+        expect: Expect::Value(Value::Fields(1, Cow::Borrowed(&[]))),
     },
 ];
 
@@ -60,7 +104,7 @@ fn subject(input: Input) -> Value {
             .body(RawFormatToken(token))
             .map(|each| each.0),
         ),
-        Input::PartialFields => Value::Reports(partial_fields()),
+        Input::PartialFields(source, segment) => partial_fields(source, segment),
     }
 }
 
@@ -133,7 +177,7 @@ impl ryo_language::Rows<ryo_language::RawFormatFieldRow> for Output {
 }
 
 /// An unavailable segment drops its entire literal. An incomplete file drops all literals.
-fn partial_fields() -> usize {
+fn partial_fields(source: SyntaxCompleteness, segment: Segment) -> Value {
     use super::interface::WriteRawFields as _;
     use super::types::{RawFieldWriter, RawSegments};
     use crate::domain::format_syntax::types::{FormatDialect, FormatInput, FormatParseResult};
@@ -141,11 +185,7 @@ fn partial_fields() -> usize {
     use crate::domain::{nodes::types::Node, syntax::types::Kind, tokens::types::Token};
     use crate::fixtures::contract::QuietKit;
     use crate::outbound::format_syntax::interface::FormatSyntaxPort as _;
-    use ryo_language::{
-        Position,
-        SyntaxCompleteness::{Complete, Incomplete},
-        TreeRead as _,
-    };
+    use ryo_language::{Position, TreeRead as _};
     let grammar = super::service::RawFormatService::new(
         crate::domain::node::service::NodeService,
         ModelNamesService,
@@ -157,7 +197,7 @@ fn partial_fields() -> usize {
         QuietKit,
     );
     let parse = |text| Some(parser.parse(FormatInput(text), FormatDialect::PercentString));
-    let mut reports = 0_usize;
+    let mut observed = None;
     crate::fixtures::syntax_files::with_file("'%d' '%s'\n'%i' '%f'\n'%x'\n", &mut |file| {
         let count = u32::try_from(usize::from(file.table.element_count())).expect("small fixture");
         let of_kind = |kind| {
@@ -176,71 +216,61 @@ fn partial_fields() -> usize {
         let [decimal, string, integer, float, hex] = tokens.as_slice() else {
             panic!("expected five tokens")
         };
-        for (source, answer) in [
-            (Complete, Some(FormatParseResult::Unavailable)),
-            (Complete, None),
-            (Incomplete, parse("%f")),
-            (Incomplete, Some(FormatParseResult::Unavailable)),
-            (Incomplete, None),
-        ] {
-            let mut syntax = *file;
-            syntax.completeness.syntax = source;
-            let literals = [
-                RawSegments {
-                    id: *first,
-                    tokens: &[*decimal, *string],
-                    parses: &[parse("%d"), parse("%s")],
-                },
-                RawSegments {
-                    id: *middle,
-                    tokens: &[*integer, *float],
-                    parses: &[parse("%i"), answer],
-                },
-                RawSegments {
-                    id: *last,
-                    tokens: &[*hex],
-                    parses: &[parse("%x")],
-                },
-            ];
-            let mut words = ryo_language::Dictionaries::layer(
-                &ryo_language::DictionaryFactory::new(QuietKit),
-                &ryo_language::FrozenDictionary::default(),
-            );
-            let mut out = Output::default();
-            RawFieldWriter::new(&grammar, Literals(literals.into_iter())).field_rows(
-                &syntax,
-                &mut words,
-                &mut crate::domain::model_names::types::FixedWords::default(),
-                &mut out,
-            );
-            assert_eq!(out.partials, 1);
-            reports += out.partials;
-            if source == Incomplete {
-                assert_eq!(out.rows.len(), 0);
-            } else {
-                let node =
-                    |id| ryo_language::Cells::node_id(&ryo_language::CellsService, file.file, id);
-                let actual = out.rows.iter().map(field_ordinals).collect::<Vec<_>>();
-                assert_eq!(
-                    actual,
-                    [
-                        (node(*first), 0, 0, 0),
-                        (node(*first), 1, 1, 0),
-                        (node(*last), 0, 0, 0)
-                    ]
-                );
-            }
-        }
+        let answer = match segment {
+            Segment::Parsed => parse("%f"),
+            Segment::Unavailable => Some(FormatParseResult::Unavailable),
+            Segment::Missing => None,
+        };
+        let mut syntax = *file;
+        syntax.completeness.syntax = source;
+        let literals = [
+            RawSegments {
+                id: *first,
+                tokens: &[*decimal, *string],
+                parses: &[parse("%d"), parse("%s")],
+            },
+            RawSegments {
+                id: *middle,
+                tokens: &[*integer, *float],
+                parses: &[parse("%i"), answer],
+            },
+            RawSegments {
+                id: *last,
+                tokens: &[*hex],
+                parses: &[parse("%x")],
+            },
+        ];
+        let mut words = ryo_language::Dictionaries::layer(
+            &ryo_language::DictionaryFactory::new(QuietKit),
+            &ryo_language::FrozenDictionary::default(),
+        );
+        let mut out = Output::default();
+        RawFieldWriter::new(&grammar, Literals(literals.into_iter())).field_rows(
+            &syntax,
+            &mut words,
+            &mut crate::domain::model_names::types::FixedWords::default(),
+            &mut out,
+        );
+        let rows = out
+            .rows
+            .iter()
+            .map(|row| {
+                let literal = hosts
+                    .iter()
+                    .position(|&id| {
+                        ryo_language::Cells::node_id(&ryo_language::CellsService, file.file, id)
+                            == row.id
+                    })
+                    .expect("field must belong to one of the three input literals");
+                (
+                    literal,
+                    i64::from(row.segment_ordinal),
+                    i64::from(row.ordinal),
+                    i64::from(row.segment_field_ordinal),
+                )
+            })
+            .collect::<Vec<_>>();
+        observed = Some(Value::Fields(out.partials, Cow::Owned(rows)));
     });
-    reports
-}
-
-/// Literal identity, segment, field within the literal, and field within the segment.
-fn field_ordinals(row: &ryo_language::RawFormatFieldRow) -> (ryo_language::NodeId, i64, i64, i64) {
-    (
-        row.id,
-        i64::from(row.segment_ordinal),
-        i64::from(row.ordinal),
-        i64::from(row.segment_field_ordinal),
-    )
+    observed.expect("raw format fixture visited")
 }
