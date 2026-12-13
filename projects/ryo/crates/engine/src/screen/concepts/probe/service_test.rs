@@ -12,6 +12,8 @@ use crate::screen::concepts::evaluate::types::{
 use crate::screen::concepts::fact_words::service::eval_fact_column_need;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
+use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,

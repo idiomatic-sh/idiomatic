@@ -8,7 +8,10 @@ use super::concepts::compile::types::{
     BindingWitnessPlan, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
 use super::concepts::cost::service::PriceService;
-use super::concepts::evaluate::service::WitnessRunService;
+use super::concepts::evaluate::interface::WitnessRun as _;
+use super::concepts::evaluate::service::{WitnessEvaluator, WitnessRunService};
+use super::concepts::exact::service::ExactService;
+use super::concepts::fact_words::service::DirectFactWords;
 use super::interface::{Screen as _, ScreenFile};
 use super::service::{ScreenEnv, ScreenParts, ScreenService};
 use super::types::{
@@ -21,6 +24,7 @@ use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
+use ryo_operators::run::interface::{WorkerFactory, WorkerResults};
 use ryo_operators::{
     AntijoinArguments, BoundObservationPlace, CapturePath, Comparator, CompareService, CountMark,
     Demand, ExpressionColumn, ExpressionPair, FactRows, FieldWords, FileBuffers, FrontierPlace,
@@ -65,6 +69,8 @@ use std::sync::{Arc, Mutex};
 /// Recording `Instruments` double checking balanced enter/leave pairs and outcomes.
 #[derive(Clone, Debug, Default)]
 struct RecordingKit {
+    /// Tag the exact analyzer's events in the shared recorder to prove its injection.
+    source: &'static str,
     events: Arc<Mutex<Vec<String>>>,
     outcomes: Arc<Mutex<Vec<String>>>,
 }
@@ -75,7 +81,7 @@ impl Instruments for RecordingKit {
     fn enter(&self, point: PointName) -> Self::Start {
         let name: &'static str = point.into();
         if let Ok(mut log) = self.events.lock() {
-            log.push(format!("enter:{name}"));
+            log.push(format!("{}enter:{name}", self.source));
         }
         point
     }
@@ -83,7 +89,7 @@ impl Instruments for RecordingKit {
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
         let name: &'static str = start.into();
         if let Ok(mut log) = self.events.lock() {
-            log.push(format!("leave:{name}"));
+            log.push(format!("{}leave:{name}", self.source));
         }
     }
 
@@ -102,9 +108,8 @@ impl ScreenEnv for TestEnv {
     type Clauses = ClausesService<RecordingKit>;
     type WitnessRun = WitnessRunService<RecordingKit>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, RecordingKit>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = RecordingKit;
 }
 
@@ -212,9 +217,15 @@ fn make_service(kit: &RecordingKit) -> ScreenService<TestEnv> {
         clauses: ClausesService::new(kit.clone()),
         witness_run: WitnessRunService::new(kit.clone()),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            crate::scan::service_test::test_catalog(),
+            RecordingKit {
+                source: "exact:",
+                ..kit.clone()
+            },
+        ),
         description: DescriptionService,
-        operators: crate::scan::service_test::test_catalog(),
         instruments: kit.clone(),
     })
 }
@@ -322,7 +333,13 @@ fn empty_screens_direct_helpers_leave_bindings_run() {
     let binding = BindingNumber(Count::from(0_usize));
     let mut verdicts = [Verdict::Run];
     Screens::empty().contents(&[binding], &file, &mut scratch, &mut verdicts);
-    Screens::empty().checks(&[binding], &file, &mut scratch, &mut verdicts);
+    WitnessEvaluator::new(DirectFactWords).checks(
+        &Screens::empty(),
+        &[binding],
+        &file,
+        &mut scratch,
+        &mut verdicts,
+    );
     assert_eq!(
         verdicts,
         [Verdict::Run],
@@ -386,7 +403,9 @@ fn assert_compilation_phases(kit: &RecordingKit) {
         .iter()
         .map(String::as_str)
         .filter(|event| {
-            event.ends_with("screen.prepare.roots") || event.ends_with("screen.prepare.proof")
+            event.ends_with("screen.prepare.roots")
+                || event.ends_with("screen.prepare.proof")
+                || event.ends_with("screen.prepare.bind_clauses")
         })
         .collect();
     assert_eq!(
@@ -395,7 +414,9 @@ fn assert_compilation_phases(kit: &RecordingKit) {
             "enter:screen.prepare.roots",
             "leave:screen.prepare.roots",
             "enter:screen.prepare.proof",
-            "leave:screen.prepare.proof"
+            "leave:screen.prepare.proof",
+            "exact:enter:screen.prepare.bind_clauses",
+            "exact:leave:screen.prepare.bind_clauses"
         ]
         .repeat(2)
     );
@@ -680,9 +701,8 @@ impl ScreenEnv for ParityEnv {
     type Clauses = ClausesService<Off>;
     type WitnessRun = WitnessRunService<Off>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, Off>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = Off;
 }
 
@@ -717,9 +737,12 @@ fn new_screen_service() -> ScreenService<ParityEnv> {
         clauses: ClausesService::new(Off),
         witness_run: WitnessRunService::new(Off),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            crate::scan::service_test::test_catalog(),
+            Off,
+        ),
         description: DescriptionService,
-        operators: crate::scan::service_test::test_catalog(),
         instruments: Off,
     })
 }
@@ -1202,8 +1225,7 @@ fn eval_spans_screen_off(
         Off,
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = WorkerFactory::open(&factory, WorkerShare(Count::from(1_usize)));
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,
@@ -1217,8 +1239,7 @@ fn eval_spans_screen_off(
     runner
         .run(plan, emit.node, &mut buffers, &mut inputs, &mut resources)
         .expect("evaluate rule");
-    let NodeRows::Materialized(reader) = ryo_operators::run::service::rows(&buffers, emit.node)
-    else {
+    let NodeRows::Materialized(reader) = WorkerResults::rows(&buffers, emit.node) else {
         return BTreeSet::new();
     };
     let span_col = emit.key.first().copied().expect("span key column");

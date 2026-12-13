@@ -5,6 +5,7 @@ use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
     WitnessProgram,
 };
+use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
 use crate::screen::concepts::evaluate::constants::{
     BITS_PER_WORD, LITERAL_LIST_END, MAX_FACT_BITMASK_KEY,
 };
@@ -14,6 +15,8 @@ use crate::screen::concepts::evaluate::types::{
 };
 use crate::screen::concepts::patterns::service::test_pattern;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
+use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::tag_probe::interface::TagProbe as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown, ScreenCount, ScreenPoint,

@@ -4,9 +4,13 @@ use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
 use crate::screen::concepts::patterns::types::{CompiledPattern, PatternText};
 use rustc_hash::FxHashMap;
-use ryo_operators::{Comparator, InputNumber, PlanNodeId, RuleOrdinal, WholeNumber};
+use ryo_language::SourceWords;
+use ryo_operators::{
+    Comparator, InputNumber, PlanNodeId, PreparedProgram, RuleOrdinal, WholeNumber,
+};
 use ryo_plan::BindingNumber;
 use ryo_relations::Relation;
+use ryo_symbols::FrozenDictionary;
 use ryo_symbols::TextId;
 use ryo_table::{ColumnNumber, Count};
 use ryo_tree::{FieldCode, KindBits, Presence};
@@ -18,15 +22,15 @@ pub(crate) struct ScopeTag(pub u64);
 
 /// Index of a node-domain instruction inside [`WitnessProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct DomainId(pub usize);
+pub struct DomainId(pub usize);
 
 /// Index of a file-need instruction inside [`WitnessProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct NeedId(pub usize);
+pub struct NeedId(pub usize);
 
 /// Index of a fact relation slot inside [`WitnessProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct FactSlot(pub usize);
+pub struct FactSlot(pub usize);
 
 /// Index of a compiled pattern slot inside [`WitnessProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -34,19 +38,19 @@ pub(crate) struct PatternSlot(pub usize);
 
 /// Index of a prepared witness root inside [`WitnessProgram`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct RootIndex(pub usize);
+pub struct RootIndex(pub usize);
 
 /// Canonical domain index representing all tree positions.
 pub(crate) const DOMAIN_ANY: DomainId = DomainId(0_usize);
 
 /// Canonical domain index representing the empty node set.
-pub(crate) const DOMAIN_EMPTY: DomainId = DomainId(1_usize);
+pub const DOMAIN_EMPTY: DomainId = DomainId(1_usize);
 
 /// Canonical need index representing a trivially satisfied requirement.
 pub(crate) const NEED_ANY: NeedId = NeedId(0_usize);
 
 /// Canonical need index representing an unsatisfiable requirement.
-pub(crate) const NEED_EMPTY: NeedId = NeedId(1_usize);
+pub const NEED_EMPTY: NeedId = NeedId(1_usize);
 
 /// Polarity of a predicate test.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -82,7 +86,7 @@ pub(crate) enum ReachMode {
 
 /// Whether a witness fact relation is filled by the target language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum FactAvailability {
+pub enum FactAvailability {
     /// Filled by the language.
     Available,
     /// Not filled by the language.
@@ -311,7 +315,7 @@ pub(crate) struct WitnessEdge {
 
 /// Certified exact-output proof attached to a witness root.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct RootCertificate {
+pub struct RootCertificate {
     /// Root index in `WitnessProgramState::roots`.
     pub root: RootIndex,
     /// Domain producing the exact set of anchor nodes.
@@ -386,7 +390,7 @@ pub(crate) struct GateWitness {
 
 /// Reduced offer metadata for one catalog relation during compilation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TargetOffer {
+pub struct TargetOffer {
     /// Whether the language fills this relation.
     pub available: FactAvailability,
     /// Whether macro expansions are included.
@@ -417,7 +421,7 @@ pub(crate) struct GuardWitness {
 
 /// Intermediate exact-row provenance for one prepared node.
 #[derive(Clone, Debug)]
-pub(crate) struct ExactRowState {
+pub struct ExactRowState {
     /// Node domain equal to this step's exact anchor positions.
     pub nodes: DomainId,
     /// Optional exclusion guard that must fail for this exact set to hold.
@@ -462,7 +466,7 @@ pub(crate) struct CompileInput<'a> {
     /// Loaded programs (provides `FrozenDictionary` spellings).
     pub loaded: &'a ryo_programs::Programs,
     /// Merged prepared program.
-    pub plan: &'a ryo_operators::PreparedProgram,
+    pub plan: &'a PreparedProgram,
     /// Target relation offers.
     pub target: &'a CompileTarget,
 }
@@ -481,4 +485,36 @@ pub(crate) struct CompileState {
     pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
     /// Memoized fault-safe emptiness guards for deferred `Antijoin` RHS subgraphs.
     pub guard_memo: FxHashMap<PlanNodeId, Option<GuardWitness>>,
+}
+
+/// Borrowed immutable inputs for bottom-up rule clause collection.
+#[derive(Clone, Copy)]
+pub(crate) struct ClauseCollectionInput<'a> {
+    /// Prepared rule plan being walked.
+    pub plan: &'a PreparedProgram,
+    /// Dictionary resolving symbol `TextId`s.
+    pub symbols: &'a FrozenDictionary,
+    /// Target relation offers controlling own-tree coverage.
+    pub offers: &'a FxHashMap<Relation, TargetOffer>,
+    /// Language-declared source-word columns.
+    pub source_words: SourceWords,
+}
+
+/// Parameters for projecting an input's [`ExactRowState`] across a `Select` or guarded `Antijoin`.
+#[derive(Debug)]
+pub struct ExactProjectionSpec<'a> {
+    /// Plan node performing the projection.
+    pub node: PlanNodeId,
+    /// Surviving input ordinal supplying projected columns.
+    pub kept_input: InputNumber,
+    /// Upstream exact row state of `kept_input`.
+    pub parent_row: &'a ExactRowState,
+    /// Output node domain proving exact anchor positions.
+    pub out_domain: DomainId,
+    /// Guard need that must evaluate empty for the certificate to hold.
+    pub guard: NeedId,
+    /// Additional catalog fact slots required complete for guarded certification.
+    pub extra_facts: Box<[FactSlot]>,
+    /// Whether output columns must contain a depth-0 node identity column (`LocationColumn::Node`).
+    pub require_node_id: Presence,
 }

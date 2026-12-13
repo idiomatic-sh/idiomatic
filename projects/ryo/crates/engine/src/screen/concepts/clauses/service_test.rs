@@ -7,7 +7,7 @@ use super::types::{
     UnsatisfiableFlag,
 };
 use crate::screen::concepts::compile::types::WitnessProgram;
-use crate::screen::concepts::exact::service::ExactAnalyzer;
+use crate::screen::concepts::exact::service::ExactService;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
@@ -286,7 +286,7 @@ fn prepare_chain(
 
 fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
-    let analyzer = ExactAnalyzer::new(
+    let analyzer = ExactService::new(
         CatalogService,
         ryo_operators::OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         Off,

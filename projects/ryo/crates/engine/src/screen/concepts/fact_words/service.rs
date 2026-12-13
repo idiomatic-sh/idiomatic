@@ -13,6 +13,7 @@ use crate::screen::concepts::probe::service::{
     scan_column_cells,
 };
 use crate::screen::concepts::probe::types::PatternCheck;
+use crate::screen::concepts::tag_probe::interface::TagProbe as _;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{ScreenCount, ScreenPoint, ScreenWord, WordMatch, WordScan};
 use instrumentation::{CountAmount, MeasurementCount};
@@ -435,8 +436,9 @@ impl<I: instrumentation::Instruments> FactWordProbe<I> {
     }
 }
 
-/// Direct matching for the public, unmeasured `Screens::checks` delegation.
-pub(crate) struct DirectFactWords;
+/// Direct matching for the unmeasured witness pass.
+#[derive(Clone, Copy, Debug)]
+pub struct DirectFactWords;
 
 impl MatchFactWords for DirectFactWords {
     /// Search one column, using distinct words cached from prior predicates when available.

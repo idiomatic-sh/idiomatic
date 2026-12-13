@@ -5,6 +5,11 @@ use super::types::{
     BitHit, DistinctWordScan, LiteralPosIndex, SlotVerdict, TagSlotTable, WitnessBitMask,
 };
 use crate::screen::concepts::compile::types::ScopeTag;
+use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
+use crate::screen::concepts::file_cache::interface::FileCache as _;
+use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
+use crate::screen::concepts::position_set::interface::PositionSet as _;
+use crate::screen::concepts::tag_probe::interface::TagProbe as _;
 use ryo_symbols::TextId;
 use ryo_table::{Count, Position};
 

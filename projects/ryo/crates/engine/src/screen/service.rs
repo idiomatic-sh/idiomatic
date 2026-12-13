@@ -10,8 +10,8 @@ use super::concepts::compile::types::{
 use super::concepts::cost::interface::Price;
 use super::concepts::evaluate::constants::BITS_PER_WORD;
 use super::concepts::evaluate::interface::WitnessRun;
-use super::concepts::evaluate::service::run_checks_pass_unmeasured;
 use super::concepts::evaluate::types::BitWord;
+use super::concepts::exact::interface::ExactAnalysis;
 use super::concepts::patterns::types::PatternText;
 use super::concepts::roots::service::{
     AdmittedBinding, ExactCertificates, collect_word_intern_bindings,
@@ -21,12 +21,13 @@ use super::types::{
     Availability, LocatedNodes, NodeSet, Occupancy, ScreenCount, ScreenPoint, ScreenRequirements,
     ScreenScratch, ScreenTarget, Screens, Verdict,
 };
+use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{Compare, OperatorCatalog, RuleOrdinal};
+use ryo_operators::{Compare, RuleOrdinal};
 use ryo_plan::BindingNumber;
 use ryo_programs::{BoundPrograms, Programs, TreeNeed};
-use ryo_relations::{Catalog, Description, Relation};
+use ryo_relations::{Description, Relation};
 use ryo_symbols::{Intern, TextBytes, TextCount};
 use ryo_table::{Count, Position};
 use ryo_tree::{FieldCode, KindBits, Presence};
@@ -46,12 +47,10 @@ pub trait ScreenEnv: Send + Sync {
     type WitnessRun: WitnessRun;
     /// Binds regex and grouped glob comparisons for shared screens.
     type Compare: Compare + Send + Sync + 'static;
-    /// Classifies relation forms, scopes, and tree readings.
-    type Catalog: Catalog + Send + Sync;
+    /// Supplies relation metadata and exact row analysis for the witness compiler.
+    type Exact: ExactAnalysis + Send + Sync;
     /// Classifies relation classes (such as engine vs provider relations).
     type Description: Description + Send + Sync;
-    /// Resolves operator names for exact-certificate propagation.
-    type Operators: OperatorCatalog + Send + Sync;
     /// Measuring adapter for screen points and outcomes.
     type Instruments: Instruments;
 }
@@ -67,12 +66,10 @@ pub struct ScreenParts<E: ScreenEnv> {
     pub witness_run: E::WitnessRun,
     /// Comparison binder for regex and grouped glob patterns.
     pub compare: E::Compare,
-    /// Static relation catalog.
-    pub catalog: E::Catalog,
+    /// Exact analysis bound to the selected catalogs and measuring kit.
+    pub exact: E::Exact,
     /// Static relation description lookup.
     pub description: E::Description,
-    /// Operator catalog resolving operator names.
-    pub operators: E::Operators,
     /// Measuring adapter.
     pub instruments: E::Instruments,
 }
@@ -80,9 +77,8 @@ pub struct ScreenParts<E: ScreenEnv> {
 /// Compiler bound to the screen service's own collaborators.
 type ScreenCompiler<E> = WitnessCompiler<
     <E as ScreenEnv>::Compare,
-    <E as ScreenEnv>::Catalog,
+    <E as ScreenEnv>::Exact,
     <E as ScreenEnv>::Description,
-    <E as ScreenEnv>::Operators,
     <E as ScreenEnv>::Instruments,
 >;
 
@@ -94,7 +90,7 @@ pub struct ScreenService<E: ScreenEnv> {
     clauses: E::Clauses,
     /// Checks-pass strategy.
     witness_run: E::WitnessRun,
-    /// Constructed witness and requirement compiler owning `Compare`, `Catalog`, `Description`, and `Operators`.
+    /// Constructed witness and requirement compiler owning comparison, exact analysis and relation description.
     compiler: ScreenCompiler<E>,
     /// Finalizes and counts the exact root proofs.
     certificates: ExactCertificates<E::Instruments>,
@@ -134,9 +130,8 @@ impl<E: ScreenEnv> ScreenService<E> {
             clauses,
             witness_run,
             compare,
-            catalog,
+            exact,
             description,
-            operators,
             instruments,
         }: ScreenParts<E>,
     ) -> Self {
@@ -147,13 +142,7 @@ impl<E: ScreenEnv> ScreenService<E> {
             price,
             clauses,
             witness_run,
-            compiler: WitnessCompiler::new(
-                compare,
-                catalog,
-                description,
-                operators,
-                instruments.clone(),
-            ),
+            compiler: WitnessCompiler::new(compare, exact, description, instruments.clone()),
             certificates: ExactCertificates::new(instruments.clone()),
             instruments,
             next_scope: AtomicU64::new(initial_scope),
@@ -649,18 +638,5 @@ impl Screens {
         F: ScreenFile,
     {
         run_contents_pass_unmeasured(self, bindings, file, scratch, verdicts);
-    }
-
-    /// Runs the built-in checks pass directly so external `WitnessRun` strategies can delegate to it.
-    pub fn checks<F>(
-        &self,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
-        run_checks_pass_unmeasured(self, bindings, file, scratch, verdicts);
     }
 }

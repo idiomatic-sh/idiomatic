@@ -11,15 +11,21 @@ use super::types::{
     LazyFactIndex, LazyFactWordCache, LiteralPosIndex, NeedMemoAnswer, PosLink, PredicateTag,
     PreparedTagProbe, SlotVerdict, TagSlotTable, TaggedSlot, WitnessBitMask, WitnessEvalState,
 };
+use crate::screen::concepts::combine_precision::interface::CombinePrecision;
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY,
     NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag,
     WitnessEdge, WitnessProgram,
 };
+use crate::screen::concepts::distinct_words::interface::DistinctWords;
+use crate::screen::concepts::evaluate_need::interface::EvaluateNeed;
 use crate::screen::concepts::fact_words::interface::MatchFactWords;
-use crate::screen::concepts::fact_words::service::{DirectFactWords, FactWordProbe};
+use crate::screen::concepts::fact_words::service::FactWordProbe;
+use crate::screen::concepts::file_cache::interface::FileCache;
+use crate::screen::concepts::literal_positions::interface::LiteralPositions;
 use crate::screen::concepts::patterns::service::match_bytes_direct;
 use crate::screen::concepts::patterns::types::{CompiledOutcome, PatternMatch};
+use crate::screen::concepts::position_set::interface::PositionSet;
 use crate::screen::concepts::probe::service::{
     CompiledWordMatcher, RowGuardProbe, eval_fact_column_scalar, eval_fact_domain,
     eval_syntax_matches, evaluate_binding_guard, for_each_position, match_compiled_word_in_cache,
@@ -27,6 +33,8 @@ use crate::screen::concepts::probe::service::{
 };
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::probe::types::{GuardContext, GuardDecision};
+use crate::screen::concepts::tag_probe::interface::TagProbe;
+use crate::screen::concepts::witness_scratch::interface::WitnessScratch;
 use crate::screen::interface::ScreenFile;
 use crate::screen::types::{
     DomainDemand, PositionWords, ProjectionCoverage, ScreenCount, ScreenOutcome, ScreenPoint,
@@ -40,8 +48,19 @@ use ryo_table::{Count, Position};
 use ryo_tree::{Presence, TreeRead as _};
 
 impl WitnessBitMask {
+    /// Pre-allocates zeroed bitset words up to `max_pos` inclusive.
+    #[must_use = "Fill the pre-sized WitnessBitMask with node positions."]
+    pub(crate) fn with_max_position(max_pos: Position) -> Self {
+        let raw = usize::try_from(u32::from(max_pos)).unwrap_or(0_usize);
+        Self {
+            words: vec![BitWord(0_u64); (raw / BITS_PER_WORD).saturating_add(1_usize)],
+        }
+    }
+}
+
+impl PositionSet for WitnessBitMask {
     /// Marks `position` present in the bitset.
-    pub(crate) fn insert_position(&mut self, position: Position) {
+    fn insert_position(&mut self, position: Position) {
         let raw = usize::try_from(u32::from(position)).unwrap_or(0_usize);
         let word_idx = raw / BITS_PER_WORD;
         if self.words.len() <= word_idx {
@@ -53,8 +72,7 @@ impl WitnessBitMask {
     }
 
     /// Tests whether `position` is set in the bitset.
-    #[must_use = "Inspect containment to test membership in a witness node set."]
-    pub(crate) fn contains_position(&self, position: Position) -> BitHit {
+    fn contains_position(&self, position: Position) -> BitHit {
         let raw = usize::try_from(u32::from(position)).unwrap_or(0_usize);
         let hit = self
             .words
@@ -64,8 +82,7 @@ impl WitnessBitMask {
     }
 
     /// Reports whether any position is set in the bitset.
-    #[must_use = "Check occupancy to decide whether a witness domain is empty."]
-    pub(crate) fn has_any(&self) -> BitHit {
+    fn has_any(&self) -> BitHit {
         if self.words.iter().any(|word| word.0 != 0_u64) {
             BitHit::Present
         } else {
@@ -74,25 +91,14 @@ impl WitnessBitMask {
     }
 
     /// Counts the number of set positions in the bitset.
-    #[must_use = "Compare popcounts to choose the cheaper direction for lazy neighbor checks."]
-    pub(crate) fn popcount(&self) -> Count {
+    fn popcount(&self) -> Count {
         Count::from(self.words.iter().fold(0_usize, |acc, word| {
             acc.saturating_add(usize::try_from(word.0.count_ones()).unwrap_or(0_usize))
         }))
     }
 
-    /// Pre-allocates zeroed bitset words up to `max_pos` inclusive.
-    #[must_use = "Fill the pre-sized WitnessBitMask with node positions."]
-    pub(crate) fn with_max_position(max_pos: Position) -> Self {
-        let raw = usize::try_from(u32::from(max_pos)).unwrap_or(0_usize);
-        Self {
-            words: vec![BitWord(0_u64); (raw / BITS_PER_WORD).saturating_add(1_usize)],
-        }
-    }
-
     /// Computes the intersection of two bitsets.
-    #[must_use = "Use the intersected WitnessBitMask as the result of Domain::Both."]
-    pub(crate) fn intersect(&self, other: &Self) -> Self {
+    fn intersect(&self, other: &Self) -> Self {
         Self {
             words: self
                 .words
@@ -104,8 +110,7 @@ impl WitnessBitMask {
     }
 
     /// Computes the union of two bitsets.
-    #[must_use = "Use the unioned WitnessBitMask as the result of Domain::Either."]
-    pub(crate) fn unite(&self, other: &Self) -> Self {
+    fn unite(&self, other: &Self) -> Self {
         let len = self.words.len().max(other.words.len());
         let words = (0_usize..len)
             .map(|idx| {
@@ -119,14 +124,14 @@ impl WitnessBitMask {
     }
 }
 
-impl LazyFactIndex {
+impl FileCache for LazyFactIndex {
     /// Drops all cached value-to-position maps at a file boundary.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.columns.clear();
     }
 
     /// Drops cached column maps and shrinks the outer map when it grew past the soft cap.
-    pub(crate) fn clear_and_shrink(&mut self) {
+    fn clear_and_shrink(&mut self) {
         self.columns.clear();
         if self.columns.capacity() > super::constants::SOFT_CAP_FACT_COLUMNS {
             self.columns
@@ -135,15 +140,15 @@ impl LazyFactIndex {
     }
 }
 
-impl LazyFactWordCache {
+impl FileCache for LazyFactWordCache {
     /// Drops all per-column distinct word caches at a file boundary while keeping scratch capacity.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.columns.clear();
         self.unique_scratch.clear();
     }
 
     /// Clears per-column distinct word caches and shrinks oversized scratch buffers to soft caps.
-    pub(crate) fn clear_and_shrink(&mut self) {
+    fn clear_and_shrink(&mut self) {
         self.clear();
         if self.seen.capacity() > super::constants::SOFT_CAP_DISTINCT_SEEN_WORDS {
             self.seen
@@ -156,16 +161,16 @@ impl LazyFactWordCache {
     }
 }
 
-impl LiteralPosIndex {
+impl FileCache for LiteralPosIndex {
     /// Clears the inverted index and resets the last-file delta at a file boundary.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         self.heads.clear();
         self.previous.clear();
         self.scanned_delta = Count::from(0_usize);
     }
 
     /// Clears the inverted index and shrinks oversized buffers back to soft caps.
-    pub(crate) fn clear_and_shrink(&mut self) {
+    fn clear_and_shrink(&mut self) {
         self.clear();
         if self.heads.capacity() > super::constants::SOFT_CAP_LITERAL_HEADS {
             self.heads
@@ -176,11 +181,12 @@ impl LiteralPosIndex {
                 .shrink_to(super::constants::SOFT_CAP_LITERAL_PREVIOUS);
         }
     }
+}
 
+impl LiteralPositions for LiteralPosIndex {
     /// Indexes any unindexed tail of `words` (skipping sentinel `TextId(0)` internal AST positions)
     /// and returns all tree positions holding `target`.
-    #[must_use = "Use the returned WitnessBitMask as the positions matching this literal."]
-    pub(crate) fn positions_of(&mut self, target: TextId, words: &[TextId]) -> WitnessBitMask {
+    fn positions_of(&mut self, target: TextId, words: &[TextId]) -> WitnessBitMask {
         let end = PosLink(LITERAL_LIST_END);
         let zero = TextId::from(0_u32);
         if target == zero {
@@ -220,9 +226,9 @@ impl LiteralPosIndex {
     }
 }
 
-impl DistinctWordScan {
+impl FileCache for DistinctWordScan {
     /// Resets the distinct-word scan for a new file while keeping allocated capacity.
-    pub(crate) fn clear(&mut self) {
+    fn clear(&mut self) {
         for word in self.unique.drain(..) {
             let raw = usize::try_from(u32::from(word)).unwrap_or(0_usize);
             if let Some(slot) = self.seen.get_mut(raw / BITS_PER_WORD) {
@@ -233,7 +239,7 @@ impl DistinctWordScan {
     }
 
     /// Resets the distinct-word scan and shrinks oversized buffers back to soft caps.
-    pub(crate) fn clear_and_shrink(&mut self) {
+    fn clear_and_shrink(&mut self) {
         self.clear();
         if self.unique.capacity() > super::constants::SOFT_CAP_DISTINCT_UNIQUE {
             self.unique
@@ -245,9 +251,11 @@ impl DistinctWordScan {
                 .shrink_to(super::constants::SOFT_CAP_DISTINCT_SEEN_WORDS);
         }
     }
+}
 
+impl DistinctWords for DistinctWordScan {
     /// Advances the scan until the next unseen `TextId` is discovered.
-    pub(crate) fn next_distinct(&mut self, column: &[TextId]) -> Option<TextId> {
+    fn next_distinct(&mut self, column: &[TextId]) -> Option<TextId> {
         let mut idx = usize::from(self.cursor);
         while let Some(&word) = column.get(idx) {
             idx = idx.saturating_add(1_usize);
@@ -271,8 +279,7 @@ impl DistinctWordScan {
     }
 
     /// Tests whether `target` appears anywhere in `column`, scanning lazily on demand.
-    #[must_use = "Inspect BitHit to determine whether the word occurs in this file."]
-    pub(crate) fn contains_word(&mut self, column: &[TextId], target: TextId) -> BitHit {
+    fn contains_word(&mut self, column: &[TextId], target: TextId) -> BitHit {
         let raw = usize::try_from(u32::from(target)).unwrap_or(0_usize);
         if self
             .seen
@@ -290,10 +297,9 @@ impl DistinctWordScan {
     }
 }
 
-impl DomainPrecision {
+impl CombinePrecision for DomainPrecision {
     /// Combines two precisions; the result is `Exact` only when both operands are `Exact`.
-    #[must_use = "Propagate the combined DomainPrecision to guard exact certification."]
-    pub(crate) const fn combine(self, other: Self) -> Self {
+    fn combine(self, other: Self) -> Self {
         match (self, other) {
             (Self::Exact, Self::Exact) => Self::Exact,
             (Self::Exact | Self::Approximate, Self::Approximate)
@@ -322,9 +328,9 @@ impl DomainMemoAnswer {
     }
 }
 
-impl WitnessEvalState {
+impl WitnessScratch for WitnessEvalState {
     /// Resets all file-local evaluation state while preserving `tag_cache` across files.
-    pub(crate) fn reset_file(&mut self, need_count: Count, domain_count: Count, fact_count: Count) {
+    fn reset_file(&mut self, need_count: Count, domain_count: Count, fact_count: Count) {
         self.fact_index.clear();
         self.fact_words.clear();
         self.literal_positions.clear();
@@ -350,7 +356,7 @@ impl WitnessEvalState {
 
     /// Releases per-file witness indexes and bitsets immediately after file evaluation, shrinking
     /// only buffers that grew past soft caps while preserving `tag_cache` across files.
-    pub(crate) fn end_file_and_shrink(&mut self) {
+    fn end_file_and_shrink(&mut self) {
         self.fact_index.clear_and_shrink();
         self.fact_words.clear_and_shrink();
         self.literal_positions.clear_and_shrink();
@@ -364,11 +370,10 @@ impl WitnessEvalState {
     }
 }
 
-impl TagSlotTable {
+impl TagProbe for TagSlotTable {
     /// Precomputes the scope/predicate hash prefix and ensures slot storage is allocated once
     /// ahead of a word-matching loop.
-    #[must_use = "Pass the PreparedTagProbe into TagSlotTable::probe_prepared inside word loops."]
-    pub(crate) fn prepare(&mut self, scope: ScopeTag, predicate: Count) -> PreparedTagProbe {
+    fn prepare(&mut self, scope: ScopeTag, predicate: Count) -> PreparedTagProbe {
         let Ok(pred_u32) = u32::try_from(usize::from(predicate)) else {
             return PreparedTagProbe {
                 scope,
@@ -398,8 +403,7 @@ impl TagSlotTable {
 
     /// Probes the cache using a precomputed [`PreparedTagProbe`], skipping per-word hash mixing
     /// and allocation checks.
-    #[must_use = "Inspect the SlotVerdict to decide whether the word matched."]
-    pub(crate) fn probe_prepared(
+    fn probe_prepared(
         &mut self,
         prepared: PreparedTagProbe,
         subject: TextId,
@@ -430,8 +434,7 @@ impl TagSlotTable {
     /// Looks up or computes the pattern verdict for `(scope, predicate, subject)`, never caching
     /// `None` (`Unknown`) outcomes.
     #[cfg(test)]
-    #[must_use = "Inspect the SlotVerdict to decide whether the word matched."]
-    pub(crate) fn probe(
+    fn probe(
         &mut self,
         scope: ScopeTag,
         predicate: Count,
@@ -1340,22 +1343,14 @@ struct UncutRootOutcome {
 
 /// Recursively evaluate live roots using the column matcher bound at construction.
 #[derive(Clone, Debug)]
-pub(crate) struct WitnessEvaluator<M> {
+pub struct WitnessEvaluator<M> {
     /// Evaluates word predicates on demand after checking the need cache.
     words: M,
 }
 
-impl<M> WitnessEvaluator<M>
-where
-    M: MatchFactWords,
-{
-    /// Bind a direct or recorded column matcher for the entire checks pass.
-    pub(crate) const fn new(words: M) -> Self {
-        Self { words }
-    }
+impl<M: MatchFactWords> EvaluateNeed for WitnessEvaluator<M> {
     /// Evaluates one [`ScreenNeed`] with per-file memoization and short-circuiting.
-    #[must_use = "Inspect NeedMemoAnswer to decide whether a witness root is proved empty."]
-    pub(crate) fn eval_need<F>(
+    fn eval_need<F>(
         &self,
         program: &WitnessProgram,
         id: NeedId,
@@ -1465,6 +1460,14 @@ where
         }
         answer
     }
+}
+
+impl<M> WitnessEvaluator<M> {
+    /// Bind a direct or recorded column matcher for the entire checks pass.
+    #[must_use = "Bind this evaluator to an unmeasured witness pass."]
+    pub const fn new(words: M) -> Self {
+        Self { words }
+    }
 
     /// Evaluates a cut binding's crossing roots and demanded origin domains.
     fn evaluate_cut_binding<F>(
@@ -1477,6 +1480,7 @@ where
     ) -> CutBindingOutcome
     where
         F: ScreenFile,
+        M: MatchFactWords,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1539,6 +1543,7 @@ where
     ) -> Presence
     where
         F: ScreenFile,
+        M: MatchFactWords,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1601,6 +1606,7 @@ where
     ) -> UncutRootOutcome
     where
         F: ScreenFile,
+        M: MatchFactWords,
     {
         let program = &screens.program;
         let prog_state = program;
@@ -1623,56 +1629,60 @@ where
         }
     }
 }
-/// Executes the pure unmeasured post-fill checks pass for direct `Screens::checks` delegation.
-pub(crate) fn run_checks_pass_unmeasured<F>(
-    screens: &Screens,
-    bindings: &[BindingNumber],
-    file: &F,
-    scratch: &mut ScreenScratch,
-    verdicts: &mut [Verdict],
-) where
-    F: ScreenFile,
-{
-    reset_checks_scratch(screens, scratch);
-    let evaluator = WitnessEvaluator::new(DirectFactWords);
 
-    for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
-        let partials_cow = file.read_in_part();
-        let guard_ctx = GuardContext {
-            partials: partials_cow.as_ref(),
-            parse: file.parse(),
-        };
-        let plan = match evaluate_binding_guard(screens, binding, *verdict, &guard_ctx, scratch) {
-            GuardDecision::Resolved(resolved) => {
-                *verdict = resolved;
+impl<M: MatchFactWords + Send + Sync> WitnessRun for WitnessEvaluator<M> {
+    /// Executes the unmeasured post-fill checks pass with the bound word matcher.
+    fn checks<F>(
+        &self,
+        screens: &Screens,
+        bindings: &[BindingNumber],
+        file: &F,
+        scratch: &mut ScreenScratch,
+        verdicts: &mut [Verdict],
+    ) where
+        F: ScreenFile,
+    {
+        reset_checks_scratch(screens, scratch);
+
+        for (&binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
+            let partials_cow = file.read_in_part();
+            let guard_ctx = GuardContext {
+                partials: partials_cow.as_ref(),
+                parse: file.parse(),
+            };
+            let plan = match evaluate_binding_guard(screens, binding, *verdict, &guard_ctx, scratch)
+            {
+                GuardDecision::Resolved(resolved) => {
+                    *verdict = resolved;
+                    continue;
+                }
+                GuardDecision::Evaluate(plan) => plan,
+            };
+            let prev_pairs = usize::from(scratch.eval.distinct_pairs);
+            scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
+
+            if usize::from(plan.crossing_count) > 0_usize {
+                let outcome = self.evaluate_cut_binding(screens, binding, plan, file, scratch);
+                *verdict = outcome.verdict;
                 continue;
             }
-            GuardDecision::Evaluate(plan) => plan,
-        };
-        let prev_pairs = usize::from(scratch.eval.distinct_pairs);
-        scratch.eval.distinct_pairs = Count::from(prev_pairs.saturating_add(1_usize));
-
-        if usize::from(plan.crossing_count) > 0_usize {
-            let outcome = evaluator.evaluate_cut_binding(screens, binding, plan, file, scratch);
-            *verdict = outcome.verdict;
-            continue;
-        }
-        let outcome = evaluator.evaluate_uncut_roots(screens, plan, file, scratch);
-        if outcome.all_empty == Presence::Present {
-            *verdict = if plan.has_late_reads == Presence::Present {
-                Verdict::DeferredEmpty
+            let outcome = self.evaluate_uncut_roots(screens, plan, file, scratch);
+            if outcome.all_empty == Presence::Present {
+                *verdict = if plan.has_late_reads == Presence::Present {
+                    Verdict::DeferredEmpty
+                } else {
+                    Verdict::Skip
+                };
+                continue;
+            }
+            if exact_preconditions_met(plan, file) == Presence::Present
+                && self.certify_exact_nodes(screens, binding, plan, file, scratch)
+                    == Presence::Present
+            {
+                *verdict = Verdict::ExactCandidate;
             } else {
-                Verdict::Skip
-            };
-            continue;
-        }
-        if exact_preconditions_met(plan, file) == Presence::Present
-            && evaluator.certify_exact_nodes(screens, binding, plan, file, scratch)
-                == Presence::Present
-        {
-            *verdict = Verdict::ExactCandidate;
-        } else {
-            *verdict = Verdict::Run;
+                *verdict = Verdict::Run;
+            }
         }
     }
 }

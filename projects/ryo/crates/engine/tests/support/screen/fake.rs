@@ -2,10 +2,10 @@
 
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
 use crate::subject::{
-    Availability, ClausesService, Completeness, DomainDemand, Facts, Numbering, Offered,
-    ParseRecovery, PositionWords, Presence, PriceService, ProjectionCoverage, RelationOffer,
-    RowsKnown, ScreenEnv, ScreenFile, ScreenLanguage, ScreenParts, ScreenService, ScreenWord,
-    WitnessRunService, WordMatch, WordScan,
+    Availability, ClausesService, Completeness, DomainDemand, ExactService, Facts, Numbering,
+    Offered, ParseRecovery, PositionWords, Presence, PriceService, ProjectionCoverage,
+    RelationOffer, RowsKnown, ScreenEnv, ScreenFile, ScreenLanguage, ScreenParts, ScreenService,
+    ScreenWord, WitnessRunService, WordMatch, WordScan,
 };
 use instrumentation::{Instruments, Off};
 use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
@@ -57,9 +57,8 @@ where
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, I>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = I;
 }
 
@@ -73,9 +72,12 @@ where
         clauses: ClausesService::new(instruments.clone()),
         witness_run: WitnessRunService::new(instruments.clone()),
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact: ExactService::new(
+            CatalogService,
+            OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+            instruments.clone(),
+        ),
         description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments,
     })
 }

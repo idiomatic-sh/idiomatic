@@ -1,10 +1,13 @@
 //! Tests for exact-certificate derivation.
 
-use super::service::{ExactAnalyzer, build_certificate, field_from_kind};
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::interface::{ExactAnalysis as _, ExactRows as _};
+use super::service::ExactService;
+use super::types::{ExactColumn, ExactField, LocationColumn, Proof, RowDerivation, TreeDepth};
+use crate::screen::concepts::column_mapping::interface::ClassifyField as _;
 use crate::screen::concepts::compile::types::{
     DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootIndex, ScreenDomain, WitnessProgram,
 };
+use crate::screen::concepts::rule_clauses::interface::{RuleClauses as _, WordClauses as _};
 use instrumentation::Off;
 use ryo_operators::{
     AntijoinArguments, CountMark, ExpressionColumn, Function, FunctionCall, LiteralText,
@@ -19,25 +22,36 @@ use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, ColumnName, ColumnNumber, Count, Shape, ShapeColumn};
 use ryo_tree::KindBits;
 
+/// Bind the test catalogs for exact-analysis cases.
+fn exact_service() -> ExactService<CatalogService, ryo_operators::OperatorCatalogService<Off>, Off>
+{
+    ExactService::new(
+        CatalogService,
+        crate::scan::service_test::test_catalog(),
+        Off,
+    )
+}
+
 #[test]
 fn field_from_kind_maps_location_columns_and_rejects_scalars() {
+    let analyzer = exact_service();
     assert_eq!(
-        field_from_kind(CellKind::File),
+        analyzer.field_from_kind(CellKind::File),
         ExactField::Location(LocationColumn::File),
         "File kind maps to LocationColumn::File"
     );
     assert_eq!(
-        field_from_kind(CellKind::Node),
+        analyzer.field_from_kind(CellKind::Node),
         ExactField::Location(LocationColumn::Node),
         "Node kind maps to LocationColumn::Node"
     );
     assert_eq!(
-        field_from_kind(CellKind::Span),
+        analyzer.field_from_kind(CellKind::Span),
         ExactField::Location(LocationColumn::Span),
         "Span kind maps to LocationColumn::Span"
     );
     assert_eq!(
-        field_from_kind(CellKind::Symbol),
+        analyzer.field_from_kind(CellKind::Symbol),
         ExactField::Other,
         "Symbol kind is not a location column"
     );
@@ -45,6 +59,7 @@ fn field_from_kind_maps_location_columns_and_rejects_scalars() {
 
 #[test]
 fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
+    let analyzer = exact_service();
     let mut program = WitnessProgram::empty();
     let kind_dom = DomainId(program.domains.len());
     program
@@ -68,7 +83,10 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         derivation: RowDerivation::Pure,
     };
     assert!(
-        build_certificate(&program, RootIndex(0_usize), &uncertified_any).is_none(),
+        matches!(
+            analyzer.build_certificate(&program, RootIndex(0_usize), &uncertified_any),
+            Proof::Unproven
+        ),
         "DOMAIN_ANY must not certify an exact output"
     );
 
@@ -93,12 +111,12 @@ fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
         .into(),
         derivation: RowDerivation::Pure,
     };
-    let cert = build_certificate(&program, RootIndex(0_usize), &certified);
+    let cert = analyzer.build_certificate(&program, RootIndex(0_usize), &certified);
     assert!(
-        cert.is_some(),
+        matches!(cert, Proof::Proven(_)),
         "pure depth-zero File/Node/Span row over a constrained domain must certify"
     );
-    if let Some(proof) = cert {
+    if let Proof::Proven(proof) = cert {
         assert_eq!(
             proof.columns.as_ref(),
             &[
@@ -279,48 +297,46 @@ fn b4_propagate_exact_allows_project_and_rejects_antijoin_difference_and_select(
         derivation: RowDerivation::HasDerived,
     };
 
-    let analyzer = ExactAnalyzer::new(
-        CatalogService,
-        crate::scan::service_test::test_catalog(),
-        Off,
-    );
-    let propagated =
-        analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[Some(&parent_row)]);
+    let analyzer = exact_service();
+    let propagated = analyzer.propagate_exact_row(&plan, n_proj, DomainId(2_usize), &[&parent_row]);
     assert!(
-        propagated.is_some(),
+        matches!(propagated, Proof::Proven(_)),
         "B4: Project must propagate exact row provenance"
     );
     assert_eq!(
-        propagated.map(|row| row.derivation),
+        Option::<ExactRowState>::from(propagated).map(|row| row.derivation),
         Some(RowDerivation::Pure)
     );
 
     assert!(
-        analyzer
-            .propagate_exact_row(
+        matches!(
+            analyzer.propagate_exact_row(
                 &plan,
                 n_anti,
                 DomainId(2_usize),
-                &[Some(&parent_row), Some(&parent_row)]
-            )
-            .is_none(),
+                &[&parent_row, &parent_row]
+            ),
+            Proof::Unproven
+        ),
         "B4: Antijoin must NEVER propagate exact certificates"
     );
     assert!(
-        analyzer
-            .propagate_exact_row(
+        matches!(
+            analyzer.propagate_exact_row(
                 &plan,
                 n_diff,
                 DomainId(2_usize),
-                &[Some(&parent_row), Some(&parent_row)]
-            )
-            .is_none(),
+                &[&parent_row, &parent_row]
+            ),
+            Proof::Unproven
+        ),
         "B4: Difference must NEVER propagate exact certificates"
     );
     assert!(
-        analyzer
-            .propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[Some(&parent_row)])
-            .is_none(),
+        matches!(
+            analyzer.propagate_exact_row(&plan, n_sel, DomainId(2_usize), &[&parent_row]),
+            Proof::Unproven
+        ),
         "B4: filtering Select must NEVER propagate exact certificates"
     );
 }
@@ -471,13 +487,9 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
     use ryo_language::SourceWords;
 
     let (plan, frozen, n_kt, n_field) = build_clause_extraction_plan();
-    let analyzer = ExactAnalyzer::new(
-        CatalogService,
-        crate::scan::service_test::test_catalog(),
-        Off,
-    );
+    let analyzer = exact_service();
     let offers = FxHashMap::default();
-    let ctx = super::service::ClauseCollectionInput {
+    let ctx = crate::screen::concepts::compile::types::ClauseCollectionInput {
         plan: &plan,
         symbols: &frozen,
         offers: &offers,
@@ -524,6 +536,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     use ryo_language::{SegmentSeparator, Spelling};
     use ryo_symbols::Intern as _;
 
+    let analyzer = exact_service();
     let mut dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let _absent = dict.reserve(ryo_symbols::TextBytes::from(b"".as_slice()));
     let pat_star_dot = dict.reserve(ryo_symbols::TextBytes::from(b"*.system".as_slice()));
@@ -538,7 +551,8 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let colon = SegmentSeparator::COLON;
 
     assert_eq!(
-        super::service::plain_spelled_clause(&[pat_star_dot], &frozen, Spelling::LastSegment(dot))
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_star_dot], Spelling::LastSegment(dot))
             .map(|clause| {
                 clause
                     .0
@@ -549,56 +563,69 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["system".to_owned()])
     );
     assert_eq!(
-        super::service::plain_spelled_clause(
-            &[pat_star_colon],
-            &frozen,
-            Spelling::LastSegment(colon)
-        )
-        .map(|clause| {
-            clause
-                .0
-                .iter()
-                .map(|word| word.0.to_string())
-                .collect::<Vec<_>>()
-        }),
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_star_colon], Spelling::LastSegment(colon))
+            .map(|clause| {
+                clause
+                    .0
+                    .iter()
+                    .map(|word| word.0.to_string())
+                    .collect::<Vec<_>>()
+            }),
         Some(vec!["unwrap".to_owned()])
     );
     assert!(
-        super::service::plain_spelled_clause(
-            &[pat_wildcard_last],
-            &frozen,
-            Spelling::LastSegment(dot)
-        )
-        .is_none(),
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_wildcard_last], Spelling::LastSegment(dot))
+            .is_none(),
         "wildcard in final segment must not produce a word clause"
     );
     assert!(
-        super::service::plain_spelled_clause(&[pat_braces], &frozen, Spelling::LastSegment(dot))
+        analyzer
+            .plain_spelled_clause(&frozen, &[pat_braces], Spelling::LastSegment(dot))
             .is_none(),
         "brace alternation in prefix must not produce a word clause"
     );
     assert_eq!(
-        super::service::ends_with_last_segment_clause(&[pat_ends_dot], &frozen, dot).map(
-            |clause| {
+        analyzer
+            .ends_with_last_segment_clause(&frozen, &[pat_ends_dot], dot)
+            .map(|clause| {
                 clause
                     .0
                     .iter()
                     .map(|word| word.0.to_string())
                     .collect::<Vec<_>>()
-            }
-        ),
+            }),
         Some(vec!["popen".to_owned()])
     );
     assert_eq!(
-        super::service::ends_with_last_segment_clause(&[pat_ends_colon], &frozen, colon).map(
-            |clause| {
+        analyzer
+            .ends_with_last_segment_clause(&frozen, &[pat_ends_colon], colon)
+            .map(|clause| {
                 clause
                     .0
                     .iter()
                     .map(|word| word.0.to_string())
                     .collect::<Vec<_>>()
-            }
-        ),
+            }),
         Some(vec!["expect".to_owned()])
     );
+}
+
+#[test]
+fn fact_key_resolves_physical_column_only_for_indexed_relations() {
+    use super::interface::{RelationFacts as _, SourceMetadata as _};
+    use super::types::FactKeyColumn;
+
+    let analyzer = exact_service();
+    let key = |relation| analyzer.key_column_for(relation, analyzer.fact_form(relation));
+    assert_eq!(
+        key(Relation::CallArgument),
+        FactKeyColumn::Indexed(ColumnNumber::from(2_u32))
+    );
+    assert_eq!(
+        key(Relation::FilesystemExecutable),
+        FactKeyColumn::Unindexed
+    );
+    assert_eq!(key(Relation::SyntaxTree), FactKeyColumn::Unindexed);
 }

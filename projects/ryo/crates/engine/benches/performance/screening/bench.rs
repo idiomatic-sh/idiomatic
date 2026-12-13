@@ -2,8 +2,9 @@
 
 use instrumentation::{Instruments, Off};
 use ryo_engine::{
-    Availability, ClausesService, Numbering, Offered, Price, PriceService, RelationOffer,
-    ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram, WitnessRunService,
+    Availability, ClausesService, ExactService, Numbering, Offered, Price, PriceService,
+    RelationOffer, ScreenEnv, ScreenLanguage, ScreenParts, ScreenService, WitnessProgram,
+    WitnessRunService,
 };
 use ryo_language::{IdentifierTest, LanguageNumber, NameText, SourceWords, WordForm};
 use ryo_operators::{
@@ -201,14 +202,30 @@ where
     type Clauses = ClausesService<I>;
     type WitnessRun = WitnessRunService<I>;
     type Compare = CompareService<Off>;
-    type Catalog = CatalogService;
+    type Exact = ExactService<CatalogService, OperatorCatalogService<Off>, I>;
     type Description = DescriptionService;
-    type Operators = OperatorCatalogService<Off>;
     type Instruments = I;
 }
 
+/// Select the catalog-backed policy for every screening workload.
+pub(crate) fn build_exact_service<I>(
+    kit: I,
+) -> ExactService<CatalogService, OperatorCatalogService<Off>, I>
+where
+    I: Instruments,
+{
+    ExactService::new(
+        CatalogService,
+        OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
+        kit,
+    )
+}
+
 /// Builds the production [`ScreenService`] over measuring adapter `kit`.
-pub(crate) fn build_screen_service<I>(kit: I) -> ScreenService<BenchScreenEnv<I>>
+pub(crate) fn build_screen_service<I>(
+    kit: I,
+    exact: <BenchScreenEnv<I> as ScreenEnv>::Exact,
+) -> ScreenService<BenchScreenEnv<I>>
 where
     I: Instruments,
 {
@@ -222,9 +239,8 @@ where
         clauses,
         witness_run: witness,
         compare: CompareService::new(ryo_operators::FunctionItems::all(), Off),
-        catalog: CatalogService,
+        exact,
         description: DescriptionService,
-        operators: OperatorCatalogService::new(ryo_operators::OperatorItems::all(), Off),
         instruments: kit,
     })
 }
