@@ -15,6 +15,7 @@ use crate::cross_file::types::CrossFileCount;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
+use ryo_operators::run::interface::{WorkerResults as _, WorkerTables as _};
 use ryo_operators::{FileBuffers, PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_programs::{ProgramBase, Programs};
 use ryo_relations::{Catalog, RelationsItem as _, filesystem_file::FilesystemFile};
@@ -209,15 +210,15 @@ where
 {
     let mut total = 0_usize;
     for entry in inputs {
-        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        let reader = buffers.read(&entry.table);
         total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
     }
     for entry in project {
-        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        let reader = buffers.read(&entry.table);
         total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
     }
     for entry in hosted {
-        let reader = ryo_operators::run::service::read(buffers, &entry.table);
+        let reader = buffers.read(&entry.table);
         total = total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
     }
     Count::from(total)
@@ -235,8 +236,7 @@ where
     if left.len() == right.len()
         && left.iter().zip(right.iter()).all(|(lhs, rhs)| {
             lhs.number == rhs.number
-                && ryo_operators::run::service::same_rows(buffers, &lhs.table, &rhs.table)
-                    == PopulationEquality::Same
+                && buffers.same_rows(&lhs.table, &rhs.table) == PopulationEquality::Same
         })
     {
         PopulationEquality::Same
@@ -268,8 +268,7 @@ where
         }
         let inputs_match = entry.inputs.iter().zip(inputs.iter()).all(|(left, right)| {
             left.input == right.input
-                && ryo_operators::run::service::same_rows(buffers, &left.table, &right.table)
-                    == PopulationEquality::Same
+                && buffers.same_rows(&left.table, &right.table) == PopulationEquality::Same
         });
         if !inputs_match {
             continue;
@@ -280,8 +279,7 @@ where
             .zip(project.iter())
             .all(|(left, right)| {
                 left.input == right.input
-                    && ryo_operators::run::service::same_rows(buffers, &left.table, &right.table)
-                        == PopulationEquality::Same
+                    && buffers.same_rows(&left.table, &right.table) == PopulationEquality::Same
             });
         if project_match {
             memo.hits = Count::from(usize::from(memo.hits).saturating_add(1_usize));
@@ -405,13 +403,11 @@ pub(crate) fn reuse_remember<S>(
         if disposition == ReuseDisposition::Unreusable {
             continue;
         }
-        let ryo_operators::NodeTable::Materialized(table) =
-            ryo_operators::run::service::table(buffers, candidate.node)
-        else {
+        let ryo_operators::NodeTable::Materialized(table) = buffers.table(candidate.node) else {
             continue;
         };
         let charge = {
-            let reader = ryo_operators::run::service::read(buffers, &table);
+            let reader = buffers.read(&table);
             usize::from(cell_charge(reader.rows(), reader.width()))
         };
         if charge > REUSE_NODE_CELL_LIMIT {

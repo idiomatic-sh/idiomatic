@@ -1,6 +1,7 @@
 //! Keyed probes and demand-driven producer evaluation.
 #![cfg(test)]
-use crate::run::service::{counts, ended, protect, rows};
+
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
 use crate::run::service_test::all_selected;
 use crate::test_tables::TestTable;
 use crate::test_worker as builder;
@@ -100,7 +101,7 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
             panic!("missing anti output");
         };
         assert_eq!(actual.rows_as_words(), expected);
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         assert_eq!(
             work.worker
                 .as_ref()
@@ -110,7 +111,7 @@ fn keyed_antijoin_does_not_make_its_right_whole() {
                 - before,
             1
         );
-        assert_eq!(u64::from(counts(&work.worker).step_runs), 2);
+        assert_eq!(u64::from(work.worker.counts().step_runs), 2);
     }
 }
 
@@ -142,14 +143,14 @@ fn keyed_read_matches_whole() {
         let NodeTable::Materialized(keyed) = builder::execute(&mut work).unwrap() else {
             panic!("no keyed output");
         };
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
-        ended(&mut work.worker);
-        protect(&mut work.worker, &[0.into()]);
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
+        work.worker.ended();
+        work.worker.protect(&[0.into()]);
         let NodeTable::Materialized(whole) = builder::execute(&mut work).unwrap() else {
             panic!("no whole output");
         };
         assert!(matches!(
-            rows(&work.worker, 0.into()),
+            work.worker.rows(0.into()),
             NodeRows::Materialized(_)
         ));
         assert_eq!(keyed.rows_as_words(), whole.rows_as_words());
@@ -163,7 +164,7 @@ fn producer_not_read_is_absent() {
         builder::execute(&mut work).unwrap(),
         NodeTable::Empty
     ));
-    assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+    assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
     assert!(!work.worker.as_ref().fills.contains(&1.into()));
 }
 
@@ -261,10 +262,8 @@ fn paired_rows() {
         let last = u32::try_from(calls.len() - 1).unwrap();
         let whole = paired(&calls, size);
         let mut kept = paired(&calls, size);
-        protect(
-            &mut kept.worker,
-            &(0..last).map(Into::into).collect::<Vec<_>>(),
-        );
+        kept.worker
+            .protect(&(0..last).map(Into::into).collect::<Vec<_>>());
         let mut unprotected = whole;
         let value = output(&mut unprotected, last).unwrap();
         assert_eq!(output(&mut kept, last).unwrap(), value);
@@ -382,9 +381,9 @@ fn ordered_refusals() {
             assert_eq!(first.len(), 14);
         }
         let refusal = output(&mut work, 2).unwrap_err();
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         assert_eq!(
-            matches!(rows(&work.worker, 1.into()), NodeRows::Materialized(_)),
+            matches!(work.worker.rows(1.into()), NodeRows::Materialized(_)),
             !span_fault
         );
         if span_fault {
@@ -394,7 +393,7 @@ fn ordered_refusals() {
         } else {
             crate::cases::check(SOURCE, label, &"[".to_owned(), &bad_regex(refusal));
         }
-        assert!(matches!(rows(&work.worker, 2.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(2.into()), NodeRows::Absent));
         let answer = output(&mut work, 0).unwrap_err();
         assert_eq!(bad_regex(answer), "[");
     }

@@ -1,5 +1,6 @@
 //! Original two-provider delivery order observed through the running file worker.
 #![cfg(test)]
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
 use crate::test_observed::{Observed, Supply};
 use crate::test_streams::project;
 use crate::test_tables::TestTable;
@@ -74,13 +75,11 @@ fn observe(
             &mut observed,
             &mut work.context,
         )
-        .map(
-            |()| match crate::run::service::table(&work.worker, work.node) {
-                NodeTable::Materialized(table) => table.rows_as_words(),
-                NodeTable::Empty => Vec::new(),
-                NodeTable::Absent => panic!("requested output was never made"),
-            },
-        );
+        .map(|()| match work.worker.table(work.node) {
+            NodeTable::Materialized(table) => table.rows_as_words(),
+            NodeTable::Empty => Vec::new(),
+            NodeTable::Absent => panic!("requested output was never made"),
+        });
     assert_eq!(
         observed.external.get(),
         0,
@@ -202,13 +201,12 @@ fn fill_survives_lending_and_width_errors() -> Result<(), OperatorFault> {
     );
     observed.input.tables = vec![valid];
     ask(&mut observed, &mut work.worker)?;
-    let NodeTable::Materialized(answer) = crate::run::service::table(&work.worker, work.node)
-    else {
+    let NodeTable::Materialized(answer) = work.worker.table(work.node) else {
         panic!("the same fill must still supply the repaired table");
     };
     assert_eq!(answer.rows_as_words(), [[0]]);
     assert_eq!(observed.fills, [0]);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     ask(&mut observed, &mut work.worker)?;
     assert_eq!(observed.fills, [0, 0]);
     Ok(())

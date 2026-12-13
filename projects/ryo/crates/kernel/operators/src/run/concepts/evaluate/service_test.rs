@@ -1,7 +1,8 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::service::{cached_recipe, node_lifetime, output_rows, release_temporaries};
 use crate::run::interface::Run as _;
-use crate::run::service::counts;
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
+
 use crate::run::types::{NodeTable, RunPhase};
 use crate::test_operations::workload;
 use crate::{OperatorName, StepScope};
@@ -36,9 +37,9 @@ fn evaluates_demanded_node_and_records_step_counts() {
             &mut work.context,
         )
         .expect("evaluation succeeds");
-    let output = crate::run::service::table(&work.worker, work.node);
+    let output = work.worker.table(work.node);
     assert!(matches!(output, NodeTable::Materialized(_)));
-    assert_eq!(u64::from(counts(&work.worker).step_runs), 1);
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
 }
 
 #[test]
@@ -47,7 +48,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     use crate::operator_catalog::types::OperatorCall;
     use crate::prepare::service as preparing;
     use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
-    use crate::run::service::{protect, rows};
+
     use crate::run::types::NodeRows;
     use crate::test_tables::{Store, TestTable};
     use crate::test_worker::{self, Context, Inputs};
@@ -110,7 +111,7 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         crate::StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut buffers = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
     let mut inputs = Inputs {
         tables: vec![table.clone()],
         hosted: Vec::new(),
@@ -128,19 +129,19 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("chain runs");
     // Final output n2 is retained; single-consumer intermediates n0 and n1 were released!
-    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
-    assert!(matches!(rows(&buffers, n0), NodeRows::Absent));
-    crate::run::service::ended(&mut buffers);
+    assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n1), NodeRows::Absent));
+    assert!(matches!(buffers.rows(n0), NodeRows::Absent));
+    buffers.ended();
 
     // Protecting n0 keeps n0 materialized while still releasing unprotected n1!
-    protect(&mut buffers, &[n0]);
+    buffers.protect(&[n0]);
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("protected chain runs");
-    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
+    assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n1), NodeRows::Absent));
 }
 
 fn prepare_cross_file_chain<K>(
@@ -199,7 +200,6 @@ where
 
 #[test]
 fn releases_cross_file_single_consumer_constants_unless_protected() {
-    use crate::run::service::{protect, request_ended, rows};
     use crate::run::types::NodeRows;
     use crate::test_tables::{Store, TestTable};
     use crate::test_worker::{self, Context, Inputs};
@@ -226,7 +226,7 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         crate::StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let mut buffers = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut buffers = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
     let mut inputs = Inputs {
         tables: vec![small_table],
         hosted: Vec::new(),
@@ -244,37 +244,37 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("small cross-file chain runs");
-    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n1), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
-    request_ended(&mut buffers);
+    assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n1), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
+    buffers.request_ended();
 
     // Larger (> 128 cells) unprotected single-consumer intermediates are released promptly; root n2 stays live!
     inputs.tables = vec![large_table];
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("large cross-file chain runs");
-    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
-    assert!(matches!(rows(&buffers, n0), NodeRows::Absent));
-    request_ended(&mut buffers);
+    assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n1), NodeRows::Absent));
+    assert!(matches!(buffers.rows(n0), NodeRows::Absent));
+    buffers.request_ended();
 
     // Protected (explicitly pinned via protect): n0 stays live while unprotected n1 is released!
-    protect(&mut buffers, &[n0]);
+    buffers.protect(&[n0]);
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("protected cross-file chain runs");
-    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n1), NodeRows::Absent));
-    request_ended(&mut buffers);
+    assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n1), NodeRows::Absent));
+    buffers.request_ended();
 
     // In per-file phase, CrossFile constants must NOT be released (shared across files!).
     inputs.closed = false;
     driver
         .run(&plan, n2, &mut buffers, &mut inputs, &mut context)
         .expect("per-file phase runs");
-    assert!(matches!(rows(&buffers, n2), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n1), NodeRows::Materialized(_)));
-    assert!(matches!(rows(&buffers, n0), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n2), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n1), NodeRows::Materialized(_)));
+    assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
 }

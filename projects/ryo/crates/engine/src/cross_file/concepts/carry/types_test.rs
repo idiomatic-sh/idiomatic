@@ -9,6 +9,7 @@ use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_language::{LanguageNumber, SourcePath};
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_relations::{FileId, ReasonName, UnknownName, UnknownReason};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
@@ -75,7 +76,7 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
 #[test]
 fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
     let factory = Store::default();
-    let mut buf = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buf = factory.open(WorkerShare(Count::from(1_usize)));
     let mut base_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let absent_id = base_dict.reserve(TextBytes::from(&b""[..]));
     let frozen = ryo_symbols::intern::service::freeze(base_dict);
@@ -97,8 +98,8 @@ fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error()
             kind: CellKind::Symbol,
         },
     ]);
-    let prep = ryo_operators::run::service::prepare(&mut buf, &shape);
-    let mut wr = ryo_operators::run::service::write(&mut buf, &prep, RowCount::from(1_usize));
+    let prep = buf.prepare(&shape);
+    let mut wr = buf.write(&prep, RowCount::from(1_usize));
     wr.row(&[CellWord::from(0_u64), CellWord::from(0_u64)]);
     let table = wr.finish();
     let paths = [SourcePath::from("only.txt")];

@@ -30,6 +30,7 @@ use crate::screen::types::{ScreenScratch, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::Coverage;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{BoundSource, PlanNodeId, RelationInput, RuleOrdinal, StepScope, TextCarriage};
 use ryo_plan::{BindingNumber, CrossingBound, NodeDemand, RuleCut, WorkerRule};
 use ryo_programs::{Bind, BindLanguage, BindRequest, InputSource};
@@ -150,13 +151,13 @@ where
         if let Some(mut core) = self.core.take() {
             for group in core.groups.values_mut() {
                 group.fact_cache.release_all(&mut group.buffers);
-                ryo_operators::run::service::ended(&mut group.buffers);
-                ryo_operators::run::service::request_ended(&mut group.buffers);
+                group.buffers.ended();
+                group.buffers.request_ended();
             }
             for (_, group_tables) in core.group_host_tables {
                 for (_, entry) in group_tables {
                     if let Ok(table) = entry {
-                        ryo_operators::run::service::release(&mut core.host_buffers, table);
+                        core.host_buffers.release(table);
                     }
                 }
             }
@@ -450,16 +451,10 @@ where
                     };
                     let res = match entry {
                         Ok(shared_table) => {
-                            let prepared = ryo_operators::run::service::prepare(
-                                &mut core.host_buffers,
-                                &shared_table.shape,
-                            );
-                            ryo_operators::run::service::population(
-                                &mut core.host_buffers,
-                                &prepared,
-                                &[&shared_table.packed],
-                            )
-                            .map_err(FileRefusal::Table)
+                            let prepared = core.host_buffers.prepare(&shared_table.shape);
+                            core.host_buffers
+                                .population(&prepared, &[&shared_table.packed])
+                                .map_err(FileRefusal::Table)
                         }
                         Err(err) => Err(err.clone()),
                     };
@@ -1020,7 +1015,7 @@ where
             );
             for (src, res) in extra {
                 match res {
-                    Ok(table) => ryo_operators::run::service::release(host_buffers, table),
+                    Ok(table) => host_buffers.release(table),
                     Err(err) => {
                         let _entry = host_refusals.entry(src).or_insert(err);
                     }
@@ -1052,7 +1047,7 @@ where
         let rel_count = Count::from(shared.state().catalog.all.len());
         let mut seeded_groups = Vec::with_capacity(shared.state().groups.len());
         for (&key, group) in &shared.state().groups {
-            let buffers = ryo_operators::run::service::open(&self.stores, share);
+            let buffers = self.stores.open(share);
             seeded_groups.push(SeededGroup {
                 key,
                 buffers,
@@ -1062,7 +1057,7 @@ where
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
-        let mut host_buffers = ryo_operators::run::service::open(&self.stores, share);
+        let mut host_buffers = self.stores.open(share);
         let opened_hosts = self.open_worker_host_tables(
             shared,
             rules,
@@ -1120,7 +1115,7 @@ where
         self.instruments.leave(seed_start, &[]);
 
         let host_start = self.instruments.enter(ScanPoint::OpenHostTables.into());
-        let host_buffers = ryo_operators::run::service::open(&self.stores, share);
+        let host_buffers = self.stores.open(share);
         let JobHostMetadata {
             host_sources_by_load,
             host_refusals,
@@ -1136,7 +1131,7 @@ where
         let group_count = frozen.state().groups.len();
         let mut spare_buffers = Vec::with_capacity(group_count);
         for _ in 0_usize..group_count {
-            spare_buffers.push(ryo_operators::run::service::open(&self.stores, share));
+            spare_buffers.push(self.stores.open(share));
         }
         let lazy_opener = LazyGroupOpener {
             spare_buffers,

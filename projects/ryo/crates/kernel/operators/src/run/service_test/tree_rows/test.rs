@@ -1,6 +1,7 @@
 //! Native tree rows decoded against the current file resources.
 #![cfg(test)]
-use crate::run::service::ended;
+
+use crate::run::interface::WorkerFrame as _;
 use crate::test_tables::TestTable;
 use crate::test_worker as builder;
 use crate::{NodeTable, OperatorCall, PlanInput};
@@ -79,7 +80,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
             work.worker.as_ref().lines.is_empty(),
             form != TreeForm::Places
         );
-        ended(&mut work.worker);
+        work.worker.ended();
         work.input.grammar_fields = TestTable::vocabulary([80.into(), 93.into()]);
         work.input.text_policy[1] = TextCarriage::Omitted;
         let NodeTable::Materialized(next) = builder::execute(&mut work).unwrap() else {
@@ -90,7 +91,7 @@ fn kind_and_field_words_come_from_plan_inputs() {
             TreeForm::Elements => assert_eq!(next.rows_as_words()[1][2], empty),
             TreeForm::Places | TreeForm::TokenLinks => assert_eq!(next.rows_as_words(), expected),
         }
-        ended(&mut work.worker);
+        work.worker.ended();
         work.input.extent = NativeExtent::Filled;
         let NodeTable::Materialized(filled) = builder::execute(&mut work).unwrap() else {
             panic!("missing provider override");
@@ -148,7 +149,7 @@ fn places_respect_the_requested_file_extent() -> Result<(), crate::OperatorFault
             panic!("location projection must publish rows");
         };
         assert_eq!(table.rows_as_words(), expected);
-        ended(&mut work.worker);
+        work.worker.ended();
     }
     Ok(())
 }
@@ -227,7 +228,7 @@ fn file_tree_order_and_roots() -> Result<(), crate::OperatorFault> {
             .map(|row| row[0])
             .collect(),
     );
-    ended(&mut work.worker);
+    work.worker.ended();
     work.input.tree = FileTreeFactory::new(Off).empty();
     assert_eq!(test_streams::output(&mut work, 0)?, Vec::<Vec<u64>>::new());
     Ok(())
@@ -321,7 +322,7 @@ fn children_of_the_native_relation() -> Result<(), crate::OperatorFault> {
         &0,
         &posted,
     );
-    ended(&mut work.worker);
+    work.worker.ended();
     work.input.tree = FileTreeFactory::new(Off).empty();
     let mut root = ryo_tree::tree_write::service::writer(&mut work.input.tree, 1.into());
     root.enter_node(0.into(), 0.into(), 0.into());

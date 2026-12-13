@@ -2,6 +2,7 @@
 
 use super::types::{FileFactCache, LazyFillState, RelationSlot, WordSlice};
 use crate::scan::service_test::fake_store::Store;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_relations::{Catalog as _, CatalogService};
 use ryo_symbols::TextId;
 use ryo_table::{CellWord, Count, RowCount, Shape, TableWrite as _, WorkerShare};
@@ -16,14 +17,11 @@ fn word_slice_and_fact_cache_lifecycle() {
     );
 
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut cache = FileFactCache::<TestStore>::new(Count::from(CatalogService.all().len()));
     assert_eq!(cache.lazy_state(), LazyFillState::Clean);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &Shape::from(Vec::new()));
-    let empty =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(0_usize))
-            .finish();
+    let prepared = buffers.prepare(&Shape::from(Vec::new()));
+    let empty = buffers.write(&prepared, RowCount::from(0_usize)).finish();
     let _set = cache
         .slot(Count::from(0_usize))
         .expect("slot 0")

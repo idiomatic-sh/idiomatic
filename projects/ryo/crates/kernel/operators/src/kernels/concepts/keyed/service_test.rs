@@ -1,5 +1,6 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
 use super::service::probe_target;
+use crate::run::interface::WorkerFactory;
 use crate::run::types::RunPhase;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
@@ -169,7 +170,7 @@ fn open_probed_work(
             Off,
         ),
         plan,
-        worker: crate::run::service::open(
+        worker: WorkerFactory::open(
             &crate::test_tables::Store::<false>::default(),
             ryo_table::WorkerShare(1.into()),
         ),
@@ -266,7 +267,7 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = instrumentation::recording::Recorder::default();
     let service = crate::test_worker::kernels(kit.clone());
     let plan = crate::PreparedProgram::default();
-    let buffers = crate::run::service::open(
+    let buffers = WorkerFactory::open(
         &crate::test_tables::Store::<false>::default(),
         ryo_table::WorkerShare(1.into()),
     );

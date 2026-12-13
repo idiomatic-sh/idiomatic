@@ -10,6 +10,7 @@ use crate::scan::types::BindingLayout;
 use rustc_hash::{FxHashMap, FxHashSet};
 #[cfg(test)]
 use ryo_operators::Gate;
+use ryo_operators::run::interface::{WorkerFrame as _, WorkerResults as _, WorkerTables as _};
 use ryo_operators::{
     FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName, PlanInputs, PlanNodeId,
     PreparedProgram, Resources, Run, RunPhase,
@@ -191,9 +192,9 @@ where
                             self.runner.as_of_excluding(
                                 plan, node, &excluded, buffers, inputs, resources,
                             )?;
-                            match ryo_operators::run::service::table(buffers, node) {
+                            match buffers.table(node) {
                                 NodeTable::Materialized(table) => {
-                                    ryo_operators::run::service::seed(buffers, node, table);
+                                    buffers.seed(node, table);
                                 }
                                 NodeTable::Absent | NodeTable::Empty => {
                                     seed_empty_node(buffers, shape, node);
@@ -259,10 +260,10 @@ fn seed_empty_node<S>(buffers: &mut FileBuffers<S>, shape: &Shape, node: PlanNod
 where
     S: Tables,
 {
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let writer = ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
+    let prepared = buffers.prepare(shape);
+    let writer = buffers.write(&prepared, RowCount::from(0_usize));
     let empty = writer.finish();
-    ryo_operators::run::service::seed(buffers, node, empty);
+    buffers.seed(node, empty);
 }
 
 /// Filters a materialized output table to rows whose file/node key is outside `affected_files`.
@@ -274,7 +275,7 @@ fn filter_uncertain_output<S>(
 ) where
     S: Tables,
 {
-    let handle = match ryo_operators::run::service::table(buffers, node) {
+    let handle = match buffers.table(node) {
         NodeTable::Absent | NodeTable::Empty => {
             seed_empty_node(buffers, shape, node);
             return;
@@ -297,7 +298,7 @@ fn filter_uncertain_output<S>(
         return;
     };
     let kept_rows = {
-        let reader = ryo_operators::run::service::read(buffers, &handle);
+        let reader = buffers.read(&handle);
         let row_count = usize::from(reader.rows());
         let key_cursor = reader.column(key_col);
         let mut kept = Vec::with_capacity(row_count);
@@ -321,15 +322,14 @@ fn filter_uncertain_output<S>(
     let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
         .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
         .collect();
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut writer =
-        ryo_operators::run::service::write(buffers, &prepared, RowCount::from(kept_rows.len()));
+    let prepared = buffers.prepare(shape);
+    let mut writer = buffers.write(&prepared, RowCount::from(kept_rows.len()));
     {
-        let reader = ryo_operators::run::service::read(buffers, &handle);
+        let reader = buffers.read(&handle);
         writer.gather(&reader, &kept_rows, &all_cols);
     }
     let filtered = writer.finish();
-    ryo_operators::run::service::seed(buffers, node, filtered);
+    buffers.seed(node, filtered);
 }
 
 /// Computes the set of plan nodes proved empty from independently complete empty bases.

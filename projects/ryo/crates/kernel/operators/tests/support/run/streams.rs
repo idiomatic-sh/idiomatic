@@ -7,6 +7,7 @@ use crate::{
     PlanExpression, PlanInput, Resources as _, RowComparison, RowCondition, SourceAlias,
 };
 use instrumentation::Instruments;
+use ryo_operators::run::interface::WorkerResults as _;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_symbols::{Intern as _, Lookup as _};
 use ryo_table::{CellKind, Shape, ShapeColumn};
@@ -224,10 +225,7 @@ pub(crate) fn three_stages(size: usize) -> (u64, Vec<Vec<u64>>) {
     )
     .unwrap();
     let rows = output(&mut work, 2).unwrap();
-    (
-        u64::from(crate::run::service::counts(&work.worker).step_runs),
-        rows,
-    )
+    (u64::from(work.worker.counts().step_runs), rows)
 }
 
 /// A select whose two inputs match on a named pair; project each requested source column.

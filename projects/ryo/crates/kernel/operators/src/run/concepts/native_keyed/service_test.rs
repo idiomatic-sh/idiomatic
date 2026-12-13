@@ -1,6 +1,7 @@
 //! Match all original native query forms and run projected joins against physical tree data.
 #[cfg(test)]
 mod recognition;
+use crate::run::interface::WorkerResults as _;
 use crate::test_tables::TestTable;
 use crate::{Comparator, TreeForm};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -651,7 +652,7 @@ fn base_wrapped_tree_select_uses_bucket_without_materializing_base() {
     );
     // Node 0 (Base) MUST NOT have been materialized!
     assert!(matches!(
-        crate::run::service::rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         crate::NodeRows::Absent
     ));
     let snap = recorder.snapshot().expect("recorded");
@@ -711,7 +712,7 @@ fn base_wrapped_tree_partner_join_fires_without_materializing_base() {
     };
     assert_eq!(result.rows_as_words(), vec![vec![1, 1, 2], vec![1, 1, 3]]);
     assert!(matches!(
-        crate::run::service::rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         crate::NodeRows::Absent
     ));
     let snap = recorder.snapshot().expect("recorded");
@@ -808,7 +809,7 @@ fn folded_28_leaf_or_over_base_tree_triggers_select_bucket() {
         vec![vec![1, kind_words[5]], vec![3, kind_words[28]]]
     );
     assert!(matches!(
-        crate::run::service::rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         crate::NodeRows::Absent
     ));
     let snap = recorder.snapshot().expect("recorded");

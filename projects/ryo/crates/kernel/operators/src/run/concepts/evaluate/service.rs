@@ -10,7 +10,10 @@ use crate::run::concepts::inputs::service::{
 use crate::run::concepts::prefix::interface::PrefixExecution as _;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::interface::{PlanInputs, Run};
-use crate::run::service::{counted, instruments_of, kernels_of, rows, stops_of, table};
+use crate::run::interface::{WorkerMemo, WorkerResults};
+
+use crate::operator_catalog::concepts::observation::interface::OperationInstruments as _;
+use crate::run::interface::RunBindings as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase, TableHandle};
 use crate::stops::interface::Stops;
 use crate::stops::types::StopAnswer;
@@ -151,7 +154,7 @@ where
         return Err(OperatorFault::NotRun);
     }
     run.driver.install(run.buffers, node, run.output, lifetime);
-    counted(run.buffers, node);
+    WorkerMemo::counted(run.buffers, node);
     Ok(())
 }
 
@@ -247,7 +250,7 @@ fn published_rows<S>(
 where
     S: Tables,
 {
-    match (outcome.is_ok(), rows(buffers, node)) {
+    match (outcome.is_ok(), buffers.rows(node)) {
         (true, NodeRows::Materialized(reader)) => reader.rows(),
         _ => 0.into(),
     }
@@ -257,7 +260,9 @@ where
 macro_rules! evaluate_demanded {
     ($self:expr, $program:expr, $node:expr, $buffers:expr, $inputs:expr, $resources:expr, $excluded:expr) => {{
         let excluded: Option<&[CellWord]> = $excluded;
-        let start = instruments_of($self).enter(crate::run::constants::RUN.into());
+        let start = $self
+            .operation_observer()
+            .enter(crate::run::constants::RUN.into());
         let mark = Count::from($buffers.as_ref().temporaries.len());
         let mut evaluated = false;
         let outcome = (|| -> Result<(), OperatorFault> {
@@ -270,7 +275,9 @@ macro_rules! evaluate_demanded {
             if let Some(fault) = &bound.fault {
                 return Err(fault.clone());
             }
-            if stops_of($self).stopped($program, $node, $buffers, $inputs, $resources)
+            if $self
+                .stops()
+                .stopped($program, $node, $buffers, $inputs, $resources)
                 == StopAnswer::Empty
             {
                 $self.install($buffers, $node, NodeTable::Empty, lifetime);
@@ -281,61 +288,64 @@ macro_rules! evaluate_demanded {
                     $self.try_materialize($program, $node, $buffers, $inputs, $resources)?
             {
                 $self.install($buffers, $node, output, lifetime);
-                counted($buffers, $node);
+                WorkerMemo::counted($buffers, $node);
                 return Ok(());
             }
             let frame_slots = [const { std::cell::OnceCell::new() }; 2];
-            let primary_reader = if let Some(producer) =
-                crate::stops::service::frame_gate($program, $node)
-            {
-                let reader = if let Some(source) =
-                    lent_relation($program, producer, $buffers, &$inputs.phase())
-                {
-                    if $buffers.as_ref().fills.contains(&source.relation) {
-                        read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
+            let primary_reader =
+                if let Some(producer) = crate::stops::service::frame_gate($program, $node) {
+                    let reader = if let Some(source) =
+                        lent_relation($program, producer, $buffers, &$inputs.phase())
+                    {
+                        if $buffers.as_ref().fills.contains(&source.relation) {
+                            read_filled_fact($buffers, $inputs, source, &frame_slots[0])?
+                        } else {
+                            let fill = $self
+                                .operation_observer()
+                                .enter(crate::run::constants::FILL.into());
+                            let filled = fill_and_read_fact(
+                                $buffers,
+                                $inputs,
+                                $resources,
+                                source,
+                                &frame_slots[0],
+                            );
+                            let rows_filled = filled
+                                .as_ref()
+                                .map_or(RowCount::from(0), ryo_table::StoredRead::rows);
+                            $self
+                                .operation_observer()
+                                .leave(fill, &rows_out_count(rows_filled));
+                            filled?
+                        }
                     } else {
-                        let fill = instruments_of($self).enter(crate::run::constants::FILL.into());
-                        let filled = fill_and_read_fact(
-                            $buffers,
-                            $inputs,
-                            $resources,
-                            source,
-                            &frame_slots[0],
-                        );
-                        let rows_filled = filled
-                            .as_ref()
-                            .map_or(RowCount::from(0), ryo_table::StoredRead::rows);
-                        instruments_of($self).leave(fill, &rows_out_count(rows_filled));
-                        filled?
+                        $self.run($program, producer, $buffers, $inputs, $resources)?;
+                        match WorkerResults::table($buffers, producer) {
+                            NodeTable::Empty => {
+                                $self.install($buffers, $node, NodeTable::Empty, lifetime);
+                                WorkerMemo::counted($buffers, $node);
+                                return Ok(());
+                            }
+                            NodeTable::Absent => return Err(OperatorFault::NotRun),
+                            NodeTable::Materialized(tbl) => {
+                                read_held(&$buffers.as_ref().store, &frame_slots[0], tbl)?
+                            }
+                        }
+                    };
+                    if usize::from(reader.rows()) == 0 {
+                        $self.install($buffers, $node, NodeTable::Empty, lifetime);
+                        WorkerMemo::counted($buffers, $node);
+                        return Ok(());
                     }
+                    Some(reader)
                 } else {
-                    $self.run($program, producer, $buffers, $inputs, $resources)?;
-                    match table($buffers, producer) {
-                        NodeTable::Empty => {
-                            $self.install($buffers, $node, NodeTable::Empty, lifetime);
-                            counted($buffers, $node);
-                            return Ok(());
-                        }
-                        NodeTable::Absent => return Err(OperatorFault::NotRun),
-                        NodeTable::Materialized(tbl) => {
-                            read_held(&$buffers.as_ref().store, &frame_slots[0], tbl)?
-                        }
-                    }
+                    None
                 };
-                if usize::from(reader.rows()) == 0 {
-                    $self.install($buffers, $node, NodeTable::Empty, lifetime);
-                    counted($buffers, $node);
-                    return Ok(());
-                }
-                Some(reader)
-            } else {
-                None
-            };
             let step = if let Some(found) = cached_recipe($buffers, $node, bound) {
                 found
             } else {
                 let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
-                let built = kernels_of($self).prepare(
+                let built = $self.kernels().prepare(
                     $program,
                     $node,
                     &shapes,
@@ -344,7 +354,7 @@ macro_rules! evaluate_demanded {
                 )?;
                 store_recipe($buffers, $node, bound, built)?
             };
-            let kernel_start = instruments_of($self).enter(
+            let kernel_start = $self.operation_observer().enter(
                 crate::run::types::OperatorsPoint::Kernel(step.as_ref().as_ref().name).into(),
             );
             let mut run =
@@ -361,10 +371,10 @@ macro_rules! evaluate_demanded {
                     rows_in: 0_u64.into(),
                     output: NodeTable::Absent,
                 });
-            let answer = kernels_of($self).kernel(&step, &mut run);
+            let answer = $self.kernels().kernel(&step, &mut run);
             let run = crate::kernels::types::Evaluation::from(run);
             let rows_out = output_rows(run.buffers, &run.output);
-            instruments_of($self).leave(
+            $self.operation_observer().leave(
                 kernel_start,
                 &[
                     MeasurementCount {
@@ -382,7 +392,9 @@ macro_rules! evaluate_demanded {
             release_single_consumers($program, $node, &phase, $buffers);
         }
         let count = published_rows($buffers, $node, &outcome);
-        instruments_of($self).leave(start, &rows_out_count(count));
+        $self
+            .operation_observer()
+            .leave(start, &rows_out_count(count));
         outcome
     }};
 }

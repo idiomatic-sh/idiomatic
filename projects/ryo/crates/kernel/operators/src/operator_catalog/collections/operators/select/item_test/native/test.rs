@@ -1,5 +1,6 @@
 //! Compare native join answers and actual source reads on the original four-element file.
 #![cfg(test)]
+use crate::run::interface::WorkerResults;
 use crate::{
     NodeTable, OperatorCall, OperatorFault, PlanExpression, PlanInput, RowCondition, TreeForm,
     TreeInput,
@@ -115,8 +116,7 @@ fn span_join_succeeds() -> Result<(), OperatorFault> {
             &mut input,
             &mut work.context,
         )?;
-        let NodeTable::Materialized(rows) = crate::run::service::table(&work.worker, work.node)
-        else {
+        let NodeTable::Materialized(rows) = WorkerResults::table(&work.worker, work.node) else {
             return Err(OperatorFault::NotRun);
         };
         assert_eq!(*input.reads.borrow(), [0]);

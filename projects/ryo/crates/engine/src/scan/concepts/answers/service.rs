@@ -15,6 +15,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::LocatedNodes;
 use core::cmp::Ordering;
 use ryo_language::{SourcePath, ToolMessage};
+use ryo_operators::run::interface::{WorkerResults as _, WorkerTables as _};
 use ryo_operators::{FileBuffers, NodeTable};
 use ryo_relations::{FileId, Flag, Integer};
 use ryo_symbols::{Lookup, TextBytes, TextId};
@@ -391,12 +392,8 @@ pub(crate) fn emit_candidates<S>(
 where
     S: Tables,
 {
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut writer = ryo_operators::run::service::write_answers(
-        buffers,
-        &prepared,
-        RowCount::from(retained.len()),
-    );
+    let prepared = buffers.prepare(shape);
+    let mut writer = buffers.write_answers(&prepared, RowCount::from(retained.len()));
     for candidate in retained {
         let pos = place(candidate.row)?;
         let location = AnswerLocation {
@@ -459,14 +456,14 @@ where
         } = request;
         let shape = ryo_operators::prepare::service::shape(plan, emit.bound.node);
         let columns = ryo_table::table::service::columns(shape);
-        let handle = match ryo_operators::run::service::table(buffers, emit.bound.node) {
+        let handle = match buffers.table(emit.bound.node) {
             NodeTable::Absent | NodeTable::Empty => {
                 return emit_candidates(buffers, shape, Vec::new(), place);
             }
             NodeTable::Materialized(table) => table,
         };
         let candidates = {
-            let reader = ryo_operators::run::service::read(buffers, &handle);
+            let reader = buffers.read(&handle);
             let row_count = usize::from(reader.rows());
             let width = columns.len();
             let subj_idx = usize::try_from(u32::from(emit.bound.subject)).unwrap_or(usize::MAX);

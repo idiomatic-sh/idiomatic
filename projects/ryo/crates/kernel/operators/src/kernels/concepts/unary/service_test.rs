@@ -1,6 +1,8 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
 use super::service::open;
+
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
+use crate::run::interface::WorkerResults as _;
 use crate::test_operations::workload;
 use crate::test_worker::execute;
 use crate::{NodeTable, OperatorName};
@@ -64,10 +66,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
                 execute(&mut work),
                 Err(crate::OperatorFault::SourceNotText)
             ));
-            assert!(matches!(
-                crate::run::service::table(&work.worker, work.node),
-                NodeTable::Absent
-            ));
+            assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
         } else {
             let NodeTable::Materialized(output) = execute(&mut work).unwrap() else {
                 panic!("one input spelling produces three words");

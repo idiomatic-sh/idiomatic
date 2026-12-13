@@ -1,12 +1,16 @@
 //! Verify temporary table writers and empty source allocation.
 use super::service::{empty_source, temporary_writer};
+use crate::run::interface::WorkerFactory;
 use crate::run::types::WriterSlot;
 use crate::test_tables::Store;
 use ryo_table::{CellKind, Shape, ShapeColumn, StoredRead as _, TableWrite as _};
 
 #[test]
 fn allocates_temporary_and_empty_tables() {
-    let mut buffers = crate::run::service::worker(Store::<false>::default());
+    let mut buffers = WorkerFactory::open(
+        &Store::<false>::default(),
+        ryo_table::WorkerShare(1_usize.into()),
+    );
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,
@@ -23,7 +27,10 @@ fn allocates_temporary_and_empty_tables() {
 
 #[test]
 fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
-    let mut buffers = crate::run::service::worker(Store::<false>::default());
+    let mut buffers = WorkerFactory::open(
+        &Store::<false>::default(),
+        ryo_table::WorkerShare(1_usize.into()),
+    );
     let shape_a = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
         kind: CellKind::Node,

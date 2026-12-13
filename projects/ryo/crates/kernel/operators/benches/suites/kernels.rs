@@ -1,6 +1,7 @@
 //! Price and verify actual relational row kernels.
 use crate::{builder, tables::TestTable};
 use instrumentation::{Instruments, Off};
+use ryo_operators::run::interface::{WorkerFactory, WorkerFrame as _};
 use ryo_operators::{self as op, NodeTable};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionaries as _, Dictionary, DictionaryFactory, FrozenDictionary};
@@ -206,7 +207,7 @@ impl SelectGraph {
         let prepared = builder::Work {
             driver: op::RunService::new(kernels, stops, kit),
             plan,
-            worker: op::run::service::open(
+            worker: WorkerFactory::open(
                 &crate::tables::Store::<false>::default(),
                 ryo_table::WorkerShare(1.into()),
             ),
@@ -732,7 +733,7 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
         "registered kernel produced no result"
     );
     drop(check);
-    op::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let wrapped = op::RunService::new(
         crate::suites::DirectKernel(builder::kernels(Off)),
         op::StopsService::new(op::FunctionItems::all(), Off),
@@ -749,11 +750,11 @@ pub(crate) fn measure(bencher: divan::Bencher<'_, '_>, size: u32, kind: op::Oper
         ),
         "wrapped kernel executes",
     );
-    op::run::service::ended(&mut work.worker);
+    work.worker.ended();
     bencher.bench_local(|| {
         let rows = crate::suites::checked(builder::execute(&mut work), "checked kernel executes");
         drop(std::hint::black_box(rows));
-        op::run::service::ended(&mut work.worker);
+        work.worker.ended();
     });
 }
 

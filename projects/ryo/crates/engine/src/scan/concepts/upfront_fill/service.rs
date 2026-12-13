@@ -26,6 +26,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::{BindingLayout, ScanFile};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashSet;
+use ryo_operators::run::interface::{WorkerFills as _, WorkerTables as _};
 use ryo_plan::BindingNumber;
 use ryo_relations::{FactForm, Relation, RelationName, RowScope};
 use ryo_table::{Count, RowCount, Shape, TableWrite as _, Tables};
@@ -232,9 +233,8 @@ fn fill_project_witness<S, P, O, I>(
     };
     let empty_shape = Shape::from(Vec::new());
     let shape = catalog.shape(rel).unwrap_or(&empty_shape);
-    let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, shape);
-    let mut filler =
-        ryo_operators::run::service::write_filled(&mut worker_group.buffers, &prepared);
+    let prepared = worker_group.buffers.prepare(shape);
+    let mut filler = worker_group.buffers.write_filled(&prepared);
     let availability = project_tables.witness(
         rel,
         file.path,
@@ -246,9 +246,9 @@ fn fill_project_witness<S, P, O, I>(
         return;
     }
     let ord = catalog.number_of(rel);
-    let slot_value = match ryo_operators::run::service::filled(&mut worker_group.buffers, filler) {
+    let slot_value = match worker_group.buffers.filled(filler) {
         Ok(validated) => {
-            let table = ryo_operators::run::service::bound(&worker_group.buffers, &validated);
+            let table = worker_group.buffers.bound(&validated);
             RelationSlot::Table(table)
         }
         Err(error) => {
@@ -376,13 +376,11 @@ pub(crate) fn sync_group_fact_cache<S, H, I>(
                     RelationSlot::Table(tbl)
                 }
                 RelationSlot::Absent(_) => {
-                    let prepared = ryo_operators::run::service::prepare(&mut target.buffers, shape);
-                    let empty = ryo_operators::run::service::write(
-                        &mut target.buffers,
-                        &prepared,
-                        RowCount::from(0_usize),
-                    )
-                    .finish();
+                    let prepared = target.buffers.prepare(shape);
+                    let empty = target
+                        .buffers
+                        .write(&prepared, RowCount::from(0_usize))
+                        .finish();
                     RelationSlot::Absent(empty)
                 }
                 RelationSlot::Refused(err) => {

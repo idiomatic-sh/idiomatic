@@ -19,7 +19,7 @@ use crate::run::types::{
 /// struct MissingRunner;
 /// impl<S: ryo_table::Tables> ryo_operators::Run<S> for MissingRunner {}
 /// ```
-pub trait Run<S: ryo_table::Tables>: Sync {
+pub trait Run<S: Tables>: Sync {
     /// Make the requested node with the worker’s current inputs, or return its fault.
     ///
     /// # Errors
@@ -51,7 +51,7 @@ pub trait Run<S: ryo_table::Tables>: Sync {
         Worker: instrumentation::Instruments;
 }
 /// The rows a run reads besides its own nodes', which the engine holds for the open file.
-pub trait PlanInputs<S: ryo_table::Tables> {
+pub trait PlanInputs<S: Tables> {
     /// Measurements selected for this worker’s symbol dictionary.
     type Instruments: instrumentation::Instruments;
     /// Semantic tree borrowed from the file owner.
@@ -91,3 +91,13 @@ pub trait PlanInputs<S: ryo_table::Tables> {
     fn text_kinds(&self) -> &[TextCarriage];
 }
 pub use crate::run::concepts::resources::interface::{RenderRows, Resources};
+
+pub(crate) use crate::run::concepts::publication::interface::Publication;
+pub(crate) use crate::run::concepts::run_bindings::interface::RunBindings;
+pub use crate::run::concepts::worker_factory::interface::WorkerFactory;
+pub use crate::run::concepts::worker_fills::interface::WorkerFills;
+pub use crate::run::concepts::worker_frame::interface::WorkerFrame;
+pub(crate) use crate::run::concepts::worker_memo::interface::WorkerMemo;
+pub use crate::run::concepts::worker_results::interface::WorkerResults;
+pub use crate::run::concepts::worker_tables::interface::WorkerTables;
+use ryo_table::Tables;

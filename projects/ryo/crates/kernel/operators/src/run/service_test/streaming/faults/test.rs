@@ -1,7 +1,8 @@
 //! The historical competing spans and patterns run over their original row cardinalities.
 #![cfg(test)]
+use crate::run::interface::WorkerResults as _;
 use crate::test_streams::{faulting, output};
-use crate::{NodeRows, OperatorFault, run::service::rows};
+use crate::{NodeRows, OperatorFault};
 const SOURCE: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/faults/test.rs";
 #[test]
@@ -31,7 +32,7 @@ fn competing_span_and_pattern() {
             &output(&mut work, 1),
         );
         crate::test_streams::check_pattern_site(2_500, bad_pattern);
-        assert!(matches!(rows(&work.worker, 1.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(1.into()), NodeRows::Absent));
     }
 }
 
@@ -60,7 +61,7 @@ fn refused_filter_has_no_partial_answer() {
         let mut w = crate::test_streams::fault_program(size, usize::MAX, fault, has_tail);
         let tail = u32::from(has_tail) + 1;
         let error = output(&mut w, tail).unwrap_err();
-        assert!(matches!(rows(&w.worker, tail.into()), NodeRows::Absent));
+        assert!(matches!(w.worker.rows(tail.into()), NodeRows::Absent));
         assert!(
             matches!(&error,OperatorFault::InvalidPattern(detail) if detail.pattern.as_ref()=="[" && detail.reason.as_ref().contains("unclosed character class")),
             "{error:?}"
@@ -68,7 +69,7 @@ fn refused_filter_has_no_partial_answer() {
         let source = output(&mut w, 0).unwrap();
         assert_eq!(source.len(), size);
         assert_eq!(crate::test_streams::text(&mut w, source[fault][3]), b"[");
-        assert!(matches!(rows(&w.worker, 1.into()), NodeRows::Absent));
+        assert!(matches!(w.worker.rows(1.into()), NodeRows::Absent));
         crate::cases::check(
             SOURCE,
             case,
@@ -138,7 +139,7 @@ fn malformed_join_precedes_later_work() {
             matches!(&join_fault, OperatorFault::NoColumnNamed(join_detail) if join_detail.name.as_ref()=="missing99"),
             "{join_fault:?}"
         );
-        assert!(matches!(rows(&work.worker, 1.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(1.into()), NodeRows::Absent));
     }
 }
 
@@ -225,7 +226,7 @@ fn unavailable_later_relation_is_unread() {
         panic!("{refusal:?}");
     };
     let pattern = detail.pattern;
-    assert!(matches!(rows(&bad.worker, 0.into()), NodeRows::Absent));
+    assert!(matches!(bad.worker.rows(0.into()), NodeRows::Absent));
     let mut good = file(&calls, &["a"], [("a", 0)], instrumentation::Off).unwrap();
     assert_eq!(output(&mut good, 2).unwrap(), [vec![0]]);
     assert_eq!(output(&mut good, 3), Err(OperatorFault::Withheld(0.into())));

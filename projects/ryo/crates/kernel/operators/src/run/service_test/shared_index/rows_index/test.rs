@@ -1,6 +1,7 @@
 //! Original whole-row differences and the store boundary that replaced the named index pools.
 #![cfg(test)]
-use crate::run::service::{ended, table};
+
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
 use crate::test_probes::{FILES, filter, indexed_inputs, indexed_worker, set};
 use crate::test_streams::{node, output, relation};
 use crate::{Function, NodeTable, OperatorCall};
@@ -43,17 +44,16 @@ fn whole_rows() {
         let mut separate = indexed_worker(&sequential, names, true);
         let mut warm_steps = Vec::new();
         for (target, ids) in [(2, expected), (3, n2)] {
-            let before = u64::from(crate::run::service::counts(&worker.worker).step_runs);
+            let before = u64::from(worker.worker.counts().step_runs);
             let result = output(&mut worker, target).unwrap();
-            warm_steps
-                .push(u64::from(crate::run::service::counts(&worker.worker).step_runs) - before);
+            warm_steps.push(u64::from(worker.worker.counts().step_runs) - before);
             assert_eq!(result.iter().map(|row| row[0]).collect::<Vec<_>>(), ids);
             let cold = output(&mut separate, target).unwrap();
             assert_eq!(result, cold);
             count += result.len();
-            ended(&mut separate.worker);
+            separate.worker.ended();
         }
-        let right = table(&worker.worker, 0.into());
+        let right = worker.worker.table(0.into());
         if index == 0 {
             let NodeTable::Materialized(rhs) = right else {
                 panic!("missing right rows")
@@ -74,7 +74,7 @@ fn whole_rows() {
             assert!(matches!(right, NodeTable::Empty));
         }
         let before = worker.worker.as_ref().store.pooled_tables();
-        ended(&mut worker.worker);
+        worker.worker.ended();
         assert!(worker.worker.as_ref().store.pooled_tables() > before);
     }
     crate::cases::check(
@@ -112,7 +112,7 @@ fn recycled_membership() {
     };
     let room = first_membership(&first, &values);
     drop(first);
-    ended(&mut work.worker);
+    work.worker.ended();
     crate::cases::check(
         INDEX,
         "a_rows_index_is_given_back_to_the_row_set_pool",
@@ -151,7 +151,7 @@ fn recycled_membership() {
         &same_key,
     );
     drop(second);
-    ended(&mut work.worker);
+    work.worker.ended();
     crate::cases::check(
         INDEX,
         "a_keyed_index_is_given_back_to_the_keyed_pool",
@@ -165,7 +165,7 @@ fn recycled_membership() {
         &Ok(Vec::new()),
         &output(&mut work, 0),
     );
-    ended(&mut work.worker);
+    work.worker.ended();
     work.input.tables = vec![physical(&[[7, 10], [7, 11]]), physical(&[[7, 11]])];
     let NodeTable::Materialized(last) = crate::test_worker::execute(&mut work).unwrap() else {
         panic!("last difference missing")

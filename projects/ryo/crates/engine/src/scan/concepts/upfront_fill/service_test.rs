@@ -28,6 +28,7 @@ use ryo_language::{
     FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath,
 };
+use ryo_operators::run::interface::WorkerFactory as _;
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, RuleCut};
 use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
@@ -258,7 +259,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let group = make_group(bound, LanguageWalkSnapshot::default());
     let stores = Store::default();
     let mut worker_group = GroupWorkerState {
-        buffers: ryo_operators::run::service::open(&stores, WorkerShare(Count::from(1_usize))),
+        buffers: stores.open(WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
             &FrozenDictionary::default(),
@@ -331,7 +332,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
 
 fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, instrumentation::Off> {
     GroupWorkerState {
-        buffers: ryo_operators::run::service::open(stores, WorkerShare(Count::from(1_usize))),
+        buffers: stores.open(WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
             &FrozenDictionary::default(),

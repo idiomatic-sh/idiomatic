@@ -1,6 +1,7 @@
 //! Original kind masks and the current file's grammar dictionary through Prepare and Run.
 #![cfg(test)]
 use crate::Resources as _;
+use crate::run::interface::WorkerFrame as _;
 use crate::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, NativeExtent, NodeTable,
     OperatorCall, PlanConstant, PlanExpression, PlanInput, RowComparison, RowCondition,
@@ -95,7 +96,7 @@ fn prepared(condition: PlanExpression, kept: &[&str]) -> test_worker::Work<Off> 
 
 /// Provide the language-specific kind names and the exact original source bytes for a new file.
 fn file(work: &mut test_worker::Work<Off>, names: &[&str], tokens: &[u16]) {
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     work.input.extent = NativeExtent::Whole;
     work.context.bytes = b"abcd".to_vec();
     work.input.tree = FileTreeFactory::new(Off).empty();

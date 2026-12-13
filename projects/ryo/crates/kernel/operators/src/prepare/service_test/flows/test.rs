@@ -2,7 +2,8 @@
 #![cfg(test)]
 use crate::cases::check;
 use crate::prepare::service as preparing;
-use crate::run::service as running;
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
+
 use crate::test_streams::{
     all_selected, defines_shape, file, join, node, output, project, relation,
 };
@@ -129,9 +130,9 @@ fn succeeds() -> Result<(), OperatorFault> {
     {
         let mut work = emitted(&two, &[2, 1])?;
         let first = output(&mut work, 1)?;
-        let before = u64::from(running::counts(&work.worker).step_runs);
+        let before = u64::from(work.worker.counts().step_runs);
         let second = output(&mut work, 2)?;
-        let after = u64::from(running::counts(&work.worker).step_runs);
+        let after = u64::from(work.worker.counts().step_runs);
         check(
             SOURCE,
             "a_node_with_two_readers_is_held",
@@ -152,9 +153,9 @@ fn succeeds() -> Result<(), OperatorFault> {
     }
     {
         let mut work = worker(&unary)?;
-        running::protect(&mut work.worker, &[0.into()]);
+        work.worker.protect(&[0.into()]);
         let tail = output(&mut work, 1)?;
-        let NodeTable::Materialized(held) = running::table(&work.worker, 0.into()) else {
+        let NodeTable::Materialized(held) = work.worker.table(0.into()) else {
             panic!("protected producer is absent")
         };
         check(

@@ -4,14 +4,14 @@ use super::schema::{
     ProbeEligibility, ProbeTarget, RestrictedTarget, SelectedKey,
 };
 use crate::kernels::concepts::keyed::interface::KeyedKernels;
-use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::kernels::concepts::ordered_sets::interface::SetKernels;
 use crate::operator_catalog::collections::operators::antijoin::item::AntijoinArguments;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::select;
 use crate::operator_catalog::concepts::arguments::types::CountMark;
-use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -20,6 +20,7 @@ use crate::prepare::types::{BoundNode, PreparedProgram, Producer, StepScope};
 use crate::run::concepts::writers::service::{
     ensure_output_slot, finish, gather_keys, temporary_writer,
 };
+use crate::run::interface::{WorkerMemo, WorkerResults as _};
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
 use ryo_table::{ColumnNumber, StoredRead as _, TableRead, Tables};
 
@@ -103,7 +104,7 @@ where
         || producer.lifetime != StepScope::PerFile
         || producer.fault.is_some()
         || buffers.as_ref().protected.contains(id)
-        || !matches!(crate::run::service::rows(buffers, *id), NodeRows::Absent)
+        || !matches!(buffers.rows(*id), NodeRows::Absent)
     {
         return Ok(None);
     }
@@ -201,7 +202,7 @@ where
         return Ok(AntiStep::Fallback);
     };
     if usize::from(buffers.as_ref().store.read(&inner_left).rows()) == 0 {
-        crate::run::service::counted(buffers, id);
+        WorkerMemo::counted(buffers, id);
         return Ok(AntiStep::Empty(inner_left));
     }
     stack.push(PendingAnti {
@@ -368,10 +369,7 @@ where
         || producer.fault.is_some()
         || producer.profile.subgraph_may_fault != crate::prepare::types::FaultRisk::Clean
         || buffers.as_ref().protected.contains(&target_id)
-        || !matches!(
-            crate::run::service::rows(buffers, target_id),
-            NodeRows::Absent
-        )
+        || !matches!(buffers.rows(target_id), NodeRows::Absent)
     {
         return Ok(None);
     }
@@ -481,7 +479,7 @@ pub(crate) fn release_pending_pairs<S>(
     }
 }
 
-impl<Owner: OperationInstruments> KeyedKernels for Owner {
+impl<Owner: OperationInstruments + SetKernels> KeyedKernels for Owner {
     fn pair_probe_eligibility<S>(
         &self,
         program: &PreparedProgram,
@@ -654,7 +652,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         };
         buffers.as_mut().store.release(frame.left);
         let table = next?;
-        crate::run::service::counted(buffers, frame.id);
+        WorkerMemo::counted(buffers, frame.id);
         Ok(table)
     }
     /// Complete a restricted union probe and transition into unwind.
@@ -672,7 +670,7 @@ impl<Owner: OperationInstruments> KeyedKernels for Owner {
         let id = target.id;
         let ans = self.finish_restricted_union(buffers, target, mapping, lhs, rhs)?;
         if ans.is_some() {
-            crate::run::service::counted(buffers, id);
+            WorkerMemo::counted(buffers, id);
         }
         Ok(crate::kernels::concepts::execute::schema::AntiPhase::Unwind { current: ans })
     }

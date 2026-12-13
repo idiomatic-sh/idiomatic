@@ -8,6 +8,7 @@ use super::types::{
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
 use rustc_hash::FxHashSet;
+use ryo_operators::run::interface::WorkerTables as _;
 use ryo_plan::{BindingNumber, Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut};
 use ryo_programs::{BoundKey, BoundPrograms};
 use ryo_relations::NodeExtent;
@@ -175,7 +176,7 @@ where
     pub(crate) fn release_owned(self, buffers: &mut ryo_operators::FileBuffers<S>) {
         for item in self.staged {
             if item.ownership == CarryTableOwnership::Owned {
-                ryo_operators::run::service::release(buffers, item.table);
+                buffers.release(item.table);
             }
         }
     }
@@ -213,7 +214,7 @@ pub(crate) fn table_row_count<S>(
 where
     S: Tables,
 {
-    let reader = ryo_operators::run::service::read(buffers, table);
+    let reader = buffers.read(table);
     reader.rows()
 }
 
@@ -423,9 +424,8 @@ where
     let all_cols: Vec<ColumnNumber> = (0_usize..width)
         .filter_map(|idx| column_number_from_index(Count::from(idx)))
         .collect();
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut writer =
-        ryo_operators::run::service::write(buffers, &prepared, RowCount::from(matching.len()));
+    let prepared = buffers.prepare(shape);
+    let mut writer = buffers.write(&prepared, RowCount::from(matching.len()));
     writer.gather(&reader, &matching, &all_cols);
     let filtered_table = writer.finish();
     Some(FilteredCrossing {

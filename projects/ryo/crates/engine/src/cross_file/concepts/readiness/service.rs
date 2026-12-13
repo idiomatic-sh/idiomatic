@@ -26,6 +26,7 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{FilePath, SourcePath, ToolMessage};
+use ryo_operators::run::interface::WorkerTables as _;
 use ryo_operators::{
     FileBuffers, OperatorCall, OperatorCatalog, OperatorName, OperatorWord, PlanNodeId,
     PreparedProgram,
@@ -201,7 +202,7 @@ where
         let columns = ryo_table::table::service::columns(shape);
         let absent_span =
             (u64::from(u32::from(NO_SPAN.start)) << 32_u32) | u64::from(u32::from(NO_SPAN.end));
-        let reader = ryo_operators::run::service::read(buffers, table);
+        let reader = buffers.read(table);
         let row_count = usize::from(reader.rows());
         let subj_idx = usize::try_from(u32::from(emit.subject)).unwrap_or(usize::MAX);
         let subj_kind = columns.get(subj_idx).map(|col| col.kind);

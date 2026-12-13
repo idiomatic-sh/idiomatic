@@ -44,6 +44,7 @@ use ryo_language::{
     Bytes, FilePath, FileProject, LanguageNaming, NoteRequest, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
 };
+use ryo_operators::run::interface::WorkerTables as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
     RuleOrdinal, Run,
@@ -680,9 +681,9 @@ fn carry_failure_is_isolated_and_project_tables_are_keyed_per_group_and_propagat
         .into_iter()
         .map(|key| {
             let wg = core.groups.get_mut(&key).expect("group");
-            let prep = ryo_operators::run::service::prepare(&mut wg.buffers, &shape);
+            let prep = wg.buffers.prepare(&shape);
             let mut w =
-                ryo_operators::run::service::write(&mut wg.buffers, &prep, RowCount::from(1_usize));
+                wg.buffers.write(&prep, RowCount::from(1_usize));
             w.row(&[CellWord::from(1_u64)]);
             batches.entry(key).or_default().stage_entry(
                 crate::scan::concepts::crossing_origins::types::StageCarry {

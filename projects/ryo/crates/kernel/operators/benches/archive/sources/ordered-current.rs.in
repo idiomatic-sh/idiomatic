@@ -86,7 +86,7 @@ pub(super) fn study(study: &Study) -> io::Result<()> {
         }
         let count = usize::from(table.rows());
         drop(std::hint::black_box(answer));
-        ryo_operators::run::service::ended(&mut work.worker);
+        ryo_operators::run::interface::WorkerFrame::ended(&mut work.worker);
         Ok(count)
     };
     let mut work = prepare()?;

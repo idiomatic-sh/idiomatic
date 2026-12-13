@@ -20,6 +20,7 @@ use ryo_language::{
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
 use ryo_operators::RuleOrdinal;
+use ryo_operators::run::interface::{WorkerFactory, WorkerFills as _, WorkerTables as _};
 use ryo_programs::programs;
 use ryo_relations::{
     Catalog, CatalogService, Column, ColumnKeyness, ColumnLookup, DescriptionService, Expansions,
@@ -148,11 +149,10 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         pop.per_file(RuleOrdinal::from(0_u32)),
         ProjectReach::WholeProject
     );
-    let mut buffers =
-        ryo_operators::run::service::open(&*factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = WorkerFactory::open(&*factory, WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::PackageDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut fill = ryo_operators::run::service::write_filled(&mut buffers, &prep);
+    let prep = buffers.prepare(&shape);
+    let mut fill = buffers.write_filled(&prep);
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     assert_eq!(
         pop.witness(
@@ -213,17 +213,13 @@ where
 #[test]
 fn missing_inventory_path_returns_exact_inventory_refusal() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let prep = buffers.prepare(&shape);
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut fills = [buffers.write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
@@ -249,20 +245,16 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
 #[test]
 fn unclaimed_file_counts_one_successful_in_visit_read() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let prep = buffers.prepare(&shape);
     let visit = sample_visit(vec![
         FilePath::from("a.txt".to_owned()),
         FilePath::from("b.txt".to_owned()),
     ]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut fills = [buffers.write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
@@ -283,12 +275,9 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
     assert_eq!(rows, Count::from(0_usize));
     assert_eq!(res.visit_projects, Count::from(1_usize));
     let [filler] = fills;
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("empty valid");
-    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
-    assert_eq!(
-        usize::from(ryo_operators::run::service::read(&mut buffers, &tbl).rows()),
-        0_usize
-    );
+    let validated = buffers.filled(filler).expect("empty valid");
+    let tbl = buffers.bound(&validated);
+    assert_eq!(usize::from(buffers.read(&tbl).rows()), 0_usize);
 }
 
 struct SingleColCatalog;
@@ -353,21 +342,17 @@ impl Catalog for SingleColCatalog {
 #[test]
 fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let custom_shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &custom_shape);
+    let prep = buffers.prepare(&custom_shape);
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&SingleColCatalog));
     let visit = sample_visit(vec![FilePath::from("a.txt".to_owned())]);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut fills = [buffers.write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let notes = Bytes::default();
     let visit_rels = [Relation::SourceDependency];
@@ -388,13 +373,11 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
     // SingleColCatalog has 1 column vs CatalogService's multi-column SourceDependency;
     // validating against the 1-column shape succeeds only when the injected catalog was used.
     let [filler] = fills;
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler)
+    let validated = buffers
+        .filled(filler)
         .expect("matches 1-column injected catalog shape");
-    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
-    assert_eq!(
-        ryo_operators::run::service::read(&mut buffers, &tbl).width(),
-        Count::from(1_usize)
-    );
+    let tbl = buffers.bound(&validated);
+    assert_eq!(buffers.read(&tbl).width(), Count::from(1_usize));
 }
 
 struct PanicOnPerFileProjectEngine;
@@ -531,10 +514,9 @@ impl<I: instrumentation::Instruments> ryo_language::WalkEngine for DummyWalkEngi
 fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counting_visit_projects()
 {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = catalog_shape(&CatalogService, Relation::SourceDependency);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let prep = buffers.prepare(&shape);
     let conn = LanguageConnection::new(
         LanguageName::from("unsupported-lang".to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
@@ -545,10 +527,7 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
     visit.connections.push(conn);
     let obs = EmptyObs(ProjectSearchScope::Undeclared);
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut fills = [buffers.write_filled(&prep)];
     let mut res = ProjectFileRead::default();
     let pop = empty_population(Off, PopulationCatalog::from_catalog(&CatalogService));
     let notes = Bytes::default();
@@ -573,12 +552,9 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
         "unsupported per-file language must not increment visit_projects"
     );
     let [filler] = fills;
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("empty valid");
-    let tbl = ryo_operators::run::service::bound(&buffers, &validated);
-    assert_eq!(
-        usize::from(ryo_operators::run::service::read(&mut buffers, &tbl).rows()),
-        0_usize
-    );
+    let validated = buffers.filled(filler).expect("empty valid");
+    let tbl = buffers.bound(&validated);
+    assert_eq!(usize::from(buffers.read(&tbl).rows()), 0_usize);
 }
 
 struct PerFileNamespaceAndWholeAnalyzedProject;
@@ -754,16 +730,9 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         DummyWalkEngine(std::marker::PhantomData),
         PerFileNamespaceAndWholeAnalyzedProject,
     ));
-    let mut buffers =
-        ryo_operators::run::service::open(&Store::default(), WorkerShare(Count::from(1_usize)));
-    let prep = ryo_operators::run::service::prepare(
-        &mut buffers,
-        &catalog_shape(&CatalogService, relation),
-    );
-    let mut fills = [ryo_operators::run::service::write_filled(
-        &mut buffers,
-        &prep,
-    )];
+    let mut buffers = WorkerFactory::open(&Store::default(), WorkerShare(Count::from(1_usize)));
+    let prep = buffers.prepare(&catalog_shape(&CatalogService, relation));
+    let mut fills = [buffers.write_filled(&prep)];
     let mut result = ProjectFileRead::default();
     let mut words = DictionaryFactory::new(kit.clone()).layer(&FrozenDictionary::default());
     let request = VisitReadRequest {

@@ -1,6 +1,7 @@
 //! Exercise actual per-worker observations, sparse rule identities, and indexed grammar bits.
 #![cfg(test)]
 use crate::cases::check;
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
 use crate::test_streams::{
     all_selected, column, defines_shape, file, literal, output, relation, select,
 };
@@ -226,7 +227,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
     )?;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
         let outcome = work.driver.run(
@@ -238,14 +239,11 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         );
         let calls = PORTS.take().expect("started empty-input trace");
         outcome?;
-        let NodeTable::Materialized(result) = crate::run::service::table(&worker, work.node) else {
+        let NodeTable::Materialized(result) = worker.table(work.node) else {
             panic!("union lost the right source");
         };
         assert_eq!(result.rows_as_words(), [[23], [41]]);
-        assert!(matches!(
-            crate::run::service::table(&worker, 0.into()),
-            NodeTable::Empty
-        ));
+        assert!(matches!(worker.table(0.into()), NodeTable::Empty));
         assert_eq!(
             calls
                 .iter()
@@ -258,7 +256,7 @@ fn empty_producer_reuses_its_shape_and_releases_the_input() -> Result<(), crate:
         }));
         assert_eq!(worker.as_ref().store.pooled_tables(), 1);
         drop(result);
-        crate::run::service::ended(&mut worker);
+        worker.ended();
     }
     Ok(())
 }
@@ -302,7 +300,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
     work.input.tables.push(source);
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
     let _old = PORTS.replace(Some(vec![]));
     let outcome = work.driver.run(
         &work.plan,
@@ -313,10 +311,7 @@ fn select_fault_recycles_the_writer_without_releasing_the_provider()
     );
     let calls = PORTS.take().expect("started failing select trace");
     assert!(matches!(outcome, Err(OperatorFault::InvalidPattern(_))));
-    assert!(matches!(
-        crate::run::service::table(&worker, work.node),
-        NodeTable::Absent
-    ));
+    assert!(matches!(worker.table(work.node), NodeTable::Absent));
     assert!(calls.contains(&PortCall::Read(address)));
     assert!(!calls.contains(&PortCall::Release(address)));
     assert_eq!(

@@ -1,5 +1,6 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
 use crate::prepare::service;
+use crate::run::interface::{WorkerFactory, WorkerFrame as _};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use crate::{NodeTable, OperatorCall, PlanInput, Prepare as _, ProjectArguments};
@@ -95,8 +96,7 @@ fn graph_specific_shared_recipes() {
             }])
         );
         for _worker in 0_i32..6_i32 {
-            work.worker =
-                crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+            work.worker = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
             for _file in 0_i32..2_i32 {
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {
@@ -104,7 +104,7 @@ fn graph_specific_shared_recipes() {
                 };
                 assert_eq!(result.rows_as_words(), [vec![expected]]);
                 assert!(work.worker.as_ref().steps.is_empty());
-                crate::run::service::ended(&mut work.worker);
+                work.worker.ended();
             }
         }
         assert_eq!(recorder.snapshot().unwrap().threads[&std::thread::current().id()].points["operators.prepare.project"].calls,1);

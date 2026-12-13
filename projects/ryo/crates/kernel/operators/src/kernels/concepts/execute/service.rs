@@ -3,15 +3,15 @@ use super::schema::{KernelDispatch, PullKind, PullRequest};
 use crate::kernels::concepts::axis::interface::MaterializedAxis as _;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::execute::interface::StandardKernels;
-use crate::kernels::concepts::ordered_sets::interface::SetKernels as _;
+use crate::kernels::concepts::ordered_sets::interface::SetKernels;
 use crate::kernels::concepts::recipe::types::{PreparedStep, StepRecipe};
 use crate::kernels::concepts::traversal::interface::TraversalKernels as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
 use crate::kernels::concepts::unary::interface::UnaryKernels as _;
 use crate::kernels::concepts::unary::service as unary;
 use crate::operator_catalog::collections::operators::interface::AxisKernel as _;
-use crate::operator_catalog::concepts::columns::interface::StepLookup as _;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::step_lookup::interface::StepLookup as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::service::identity;
@@ -22,7 +22,8 @@ use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::LazyOutput as _;
 use crate::run::concepts::writers::service::{lazy_writer, lazy_writer_from};
 use crate::run::interface::PlanInputs;
-use crate::run::service::{publish, publish_optional};
+use crate::run::interface::Publication;
+
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable};
 use instrumentation::Instruments as _;
 use ryo_table::{RowHit, StoredRead as _, Tables};
@@ -461,7 +462,7 @@ where
     }
 }
 
-impl<Owner: OperationInstruments> StandardKernels for Owner {
+impl<Owner: OperationInstruments + SetKernels> StandardKernels for Owner {
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
     fn publish_axis<'r, D, S, P, R>(
         &self,
@@ -528,7 +529,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
             });
             self.finish_lazy(out, outcome)?
         };
-        publish_optional(run, result);
+        Publication::publish_optional(run, result);
         Ok(())
     }
 
@@ -568,7 +569,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                         &mut ctx, &node.call, step, source, shape, &mut out,
                     )?;
                     let result = ryo_table::TableWrite::finish(out);
-                    publish(run, result);
+                    Publication::publish(run, result);
                     return Ok(());
                 }
                 let result = {
@@ -603,7 +604,7 @@ impl<Owner: OperationInstruments> StandardKernels for Owner {
                     );
                     self.finish_lazy(out, outcome)?
                 };
-                publish_optional(run, result);
+                Publication::publish_optional(run, result);
                 Ok(())
             },
         )

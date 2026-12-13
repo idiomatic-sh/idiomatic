@@ -1,5 +1,6 @@
 //! Verify physical graph reads through real file workers, including wide and reordered partition keys.
 #![cfg(test)]
+use crate::run::interface::{WorkerFactory, WorkerResults as _};
 use crate::{
     EdgeArguments, EdgeKeys, NodeTable, OperatorCall, OperatorFault, PlanInput, Run as _,
     StepInputs, WorklistArguments,
@@ -46,7 +47,7 @@ fn read(
         .map(|index| PlanInput::Relation(index.into()));
     let work = test_worker::restore(operation, sources, &shapes, tables, Off)?;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
-    let mut buffers = crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+    let mut buffers = WorkerFactory::open(&Store::<true>::default(), WorkerShare(1.into()));
     let mut context = work.context;
     let _prior = PORTS.replace(Some(Vec::new()));
     let status = work.driver.run(
@@ -77,7 +78,7 @@ fn read(
             (0..u32::try_from(width).unwrap()).collect::<Vec<_>>()
         );
     }
-    match crate::run::service::table(&buffers, work.node) {
+    match buffers.table(work.node) {
         NodeTable::Materialized(table) => Ok(table.rows_as_words()),
         NodeTable::Empty => Ok(Vec::new()),
         NodeTable::Absent => Err(OperatorFault::NotRun),

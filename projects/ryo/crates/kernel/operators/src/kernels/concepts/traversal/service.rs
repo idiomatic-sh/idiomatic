@@ -8,15 +8,17 @@ use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::ordered_dfs::item::OrderedDfsArguments;
 use crate::operator_catalog::collections::operators::subtree_class::item::SubtreeClassArguments;
 use crate::operator_catalog::collections::operators::worklist::item::WorklistArguments;
+use crate::operator_catalog::concepts::column_cache::interface::ColumnCache as _;
 use crate::operator_catalog::concepts::columns::interface::RowWrite;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnCache as _, PartitionIndex as _, PartitionOutput as _, ReadColumns as _,
-};
+use crate::operator_catalog::concepts::partition_index::interface::PartitionIndex as _;
+use crate::operator_catalog::concepts::partition_output::interface::PartitionOutput as _;
+use crate::operator_catalog::concepts::read_columns::interface::ReadColumns as _;
 use crate::operator_catalog::concepts::tokens::types::SourceOrdinal;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::service::writer;
-use crate::run::service::publish;
+use crate::run::interface::Publication;
+
 use ryo_table::{
     CellWord, ColumnName, ColumnNumber, ColumnRead as _, RowNumber, Shape, StoredRead as _,
     TableColumns, TableWrite as _, Tables, table::service::column_number,
@@ -55,7 +57,7 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
             }
             out.finish()
         };
-        publish(run, result);
+        Publication::publish(run, result);
         Ok(())
     }
 
@@ -92,7 +94,7 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
                     )?;
                     out.finish()
                 };
-                publish(run, result);
+                Publication::publish(run, result);
                 Ok(())
             },
         )
@@ -140,7 +142,7 @@ impl<Owner: OperationInstruments> TraversalKernels for Owner {
             )?;
             out.finish()
         };
-        publish(run, result);
+        Publication::publish(run, result);
         Ok(())
     }
 }

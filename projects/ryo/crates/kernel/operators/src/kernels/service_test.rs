@@ -1,4 +1,5 @@
 //! Run the real dispatch boundary with a foreign prepared item and with one swapped operation.
+use crate::run::interface::WorkerResults as _;
 use crate::{
     KernelPrepare, KernelRun, Kernels, NodeTable, OperatorCall, OperatorFault, OperatorName,
     PlanInputs, PlanNodeId, Prepare as _, PreparedProgram, PreparedStep, Resources, Run as _,
@@ -185,7 +186,7 @@ fn swapped_kernel_answers_its_operator() {
         Err(OperatorFault::WrongBinding)
     );
     assert!(matches!(
-        crate::run::service::table(&work.worker, independent[0]),
+        work.worker.table(independent[0]),
         NodeTable::Absent
     ));
     driver
@@ -197,8 +198,7 @@ fn swapped_kernel_answers_its_operator() {
             &mut work.context,
         )
         .unwrap();
-    let NodeTable::Materialized(result) = crate::run::service::table(&work.worker, independent[1])
-    else {
+    let NodeTable::Materialized(result) = work.worker.table(independent[1]) else {
         panic!("ordinary union lost")
     };
     assert_eq!(result.rows_as_words(), [vec![41], vec![43]]);

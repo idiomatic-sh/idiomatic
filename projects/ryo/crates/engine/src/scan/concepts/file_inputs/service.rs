@@ -24,6 +24,7 @@ use crate::screen::types::{
 };
 use instrumentation::Instruments;
 use ryo_language::{ByteSlice, FactAnswer, FillExtent, SourcePath, UNAVAILABLE_CAPABILITY};
+use ryo_operators::run::interface::{WorkerFills as _, WorkerTables as _};
 use ryo_operators::{
     BoundObservationPlace, CapturePath, Demand, FactRows, FieldWords, FileBuffers, FillMessage,
     FrontierPlace, HeldRows, HostedNumber, InputNumber, NativeExtent, OpenFileBytes, OperatorFault,
@@ -166,7 +167,7 @@ impl<S: Tables> FileFactCache<S> {
     pub(crate) fn release_all(&mut self, buffers: &mut FileBuffers<S>) {
         for cell in &mut self.slots {
             if let Some(RelationSlot::Table(table) | RelationSlot::Absent(table)) = cell.take() {
-                ryo_operators::run::service::release(buffers, table);
+                buffers.release(table);
             }
         }
         self.partial_relations.borrow_mut().clear();
@@ -197,7 +198,7 @@ where
         let _set = slot_cell.set(RelationSlot::Refused(refusal.clone()));
         Err(refusal)
     };
-    let validated = match ryo_operators::run::service::filled(buffers, filler) {
+    let validated = match buffers.filled(filler) {
         Ok(slot) => slot,
         Err(error) => {
             return fail(FileRefusal::Fill {
@@ -236,8 +237,7 @@ fn store_absent_slot<S>(
 ) where
     S: Tables,
 {
-    let empty =
-        ryo_operators::run::service::write(buffers, prepared, RowCount::from(0_usize)).finish();
+    let empty = buffers.write(prepared, RowCount::from(0_usize)).finish();
     let _set = slot_cell.set(RelationSlot::Absent(empty));
 }
 
@@ -269,8 +269,8 @@ where
     }
     let empty_shape = Shape::from(Vec::new());
     let shape = req.catalog.shape(req.relation).unwrap_or(&empty_shape);
-    let prepared = ryo_operators::run::service::prepare(buffers, shape);
-    let mut filler = ryo_operators::run::service::write_filled(buffers, &prepared);
+    let prepared = buffers.prepare(shape);
+    let mut filler = buffers.write_filled(&prepared);
     let safe = safe_whole_demand(req.catalog, req.relation, req.demand);
     let answer = req.provider.facts.borrow_mut().fill(
         req.relation,
@@ -606,7 +606,7 @@ impl<S: Tables, F: FactAccess<I>, I: Instruments> PlanInputs<S> for FileInputs<'
             }
             let empty_shape = Shape::from(Vec::new());
             let shape = self.catalog.shape(rel).unwrap_or(&empty_shape);
-            let prepared = ryo_operators::run::service::prepare(buffers, shape);
+            let prepared = buffers.prepare(shape);
             store_absent_slot(buffers, &prepared, slot_cell);
             return Ok(());
         };

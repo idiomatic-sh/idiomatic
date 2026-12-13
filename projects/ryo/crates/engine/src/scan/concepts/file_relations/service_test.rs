@@ -18,6 +18,7 @@ use ryo_language::{
     WalkError,
 };
 use ryo_operators::HostedNumber;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_relations::{Catalog as _, CatalogService, FileId, LanguageName, Relation, RelationName};
 use ryo_symbols::{Dictionary, FrozenDictionary, Intern as _, Lookup as _, TextBytes, TextId};
 use ryo_table::{
@@ -164,8 +165,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
     );
 
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
         &FrozenDictionary::default(),
@@ -185,7 +185,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             &mut buffers,
             &mut dict,
         );
-        let reader = ryo_operators::run::service::read(&mut buffers, &missing_res.table);
+        let reader = buffers.read(&missing_res.table);
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(reader.rows(), RowCount::from(1_usize));
@@ -214,7 +214,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
             &mut buffers,
             &mut dict,
         );
-        let present_reader = ryo_operators::run::service::read(&mut buffers, &present_res.table);
+        let present_reader = buffers.read(&present_res.table);
         match kind {
             EngineRelationKind::ReadFailure => {
                 assert_eq!(present_reader.rows(), RowCount::from(0_usize));
@@ -237,8 +237,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
     type ExpectedLine = (u64, u32, u32, &'static [u8]);
     let snapshot = CatalogSnapshot::capture(&CatalogService);
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
         &FrozenDictionary::default(),
@@ -296,7 +295,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
             &mut dict,
         );
         assert!(res.partial.is_none());
-        let reader = ryo_operators::run::service::read(&mut buffers, &res.table);
+        let reader = buffers.read(&res.table);
         assert_eq!(reader.rows(), RowCount::from(expected.len()));
         for (row_idx, &(exp_line, exp_start, exp_end, exp_text)) in expected.iter().enumerate() {
             let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
@@ -318,8 +317,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
 #[test]
 fn extent_validation_detects_all_four_provider_faults() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("node".to_owned()),
@@ -334,16 +332,15 @@ fn extent_validation_detects_all_four_provider_faults() {
             kind: CellKind::File,
         },
     ]);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let prepared = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 1_u64),
         CellWord::from((10_u64 << 32_u32) | 5_u64),
         CellWord::from(9_u64),
     ]);
     let table = writer.finish();
-    let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    let reader = buffers.read(&table);
     let bounds = ExtentBounds {
         home: FileId::from(1_u32),
         elements: Count::from(4_usize),
@@ -383,15 +380,14 @@ fn extent_validation_detects_all_four_provider_faults() {
         Some(ProviderFault::FileNotVisited)
     );
 
-    let mut out_of_range =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let mut out_of_range = buffers.write(&prepared, RowCount::from(1_usize));
     out_of_range.row(&[
         CellWord::from((1_u64 << 32_u32) | 0x0063_u64),
         CellWord::from(0_u64),
         CellWord::from(1_u64),
     ]);
     let oor_table = out_of_range.finish();
-    let oor_reader = ryo_operators::run::service::read(&mut buffers, &oor_table);
+    let oor_reader = buffers.read(&oor_table);
     assert_eq!(
         check_column_extent(
             CellKind::Node,
@@ -415,8 +411,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         columns: &COLS,
     };
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut dict = ryo_symbols::Dictionaries::layer(
         &ryo_symbols::DictionaryFactory::new(instrumentation::Off),
         &FrozenDictionary::default(),
@@ -439,7 +434,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     };
     let loaded = fill_job_host_tables(&[good, bad], &suppliers, &mut buffers, &mut dict);
     let good_table = loaded.get(&good).expect("good host").as_ref().expect("ok");
-    let reader = ryo_operators::run::service::read(&mut buffers, good_table);
+    let reader = buffers.read(good_table);
     assert_eq!(reader.rows(), RowCount::from(1_usize));
     let bad_err = loaded
         .get(&bad)

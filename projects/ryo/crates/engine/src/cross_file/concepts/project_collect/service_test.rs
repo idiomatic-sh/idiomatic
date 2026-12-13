@@ -21,6 +21,7 @@ use ryo_language::{
     ObservedEntryState, ProjectAnswer, ProjectEntries, ProjectSearchScope, ProjectToRead, Refused,
     RootPath, SourcePath, SymbolTableService, Symbols, ToolMessage, UnknownReasons,
 };
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerFills as _, WorkerTables as _};
 use ryo_relations::{CatalogService, FileId, KindVocabularies, Relation, RowWriter};
 use ryo_symbols::Dictionaries as _;
 use ryo_symbols::DictionaryFactory;
@@ -124,10 +125,9 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
     let table = writer.finish();
     let packed = pack_whole_table(&mut store, &table, Count::from(2_usize)).expect("pack");
 
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
-    let buf_prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut filler = ryo_operators::run::service::write_filled(&mut buffers, &buf_prep);
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
+    let buf_prep = buffers.prepare(&shape);
+    let mut filler = buffers.write_filled(&buf_prep);
     let mut dst_dict = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let rows = write_packed_slice(
         Some(&packed),
@@ -138,9 +138,9 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
         &mut filler,
     );
     assert_eq!(rows, Count::from(1_usize));
-    let validated = ryo_operators::run::service::filled(&mut buffers, filler).expect("filled");
-    let out_table = ryo_operators::run::service::bound(&buffers, &validated);
-    let reader = ryo_operators::run::service::read(&mut buffers, &out_table);
+    let validated = buffers.filled(filler).expect("filled");
+    let out_table = buffers.bound(&validated);
+    let reader = buffers.read(&out_table);
     assert_eq!(
         reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32)),
         CellWord::from(9_u64)

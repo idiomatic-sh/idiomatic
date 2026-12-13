@@ -4,7 +4,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     ProjectedColumn, SelectArguments, Selection,
 };
 use crate::operator_catalog::concepts::arguments::types::EdgeKeys;
-use crate::operator_catalog::concepts::columns::interface::RowNumbers as _;
+use crate::operator_catalog::concepts::row_numbers::interface::RowNumbers as _;
 use crate::operator_catalog::concepts::select_execution::service::{
     SeedProjection, projected_column, seed_key, seed_projection, seed_residual, seed_terms,
 };
@@ -12,6 +12,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::types::{BoundNode, PreparedProgram};
+use crate::run::interface::{Publication, WorkerResults as _};
 use crate::run::types::{FileBuffers, NodeRows};
 use ryo_table::{ColumnRead as _, Shape, Tables};
 
@@ -48,10 +49,7 @@ where
         .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)?;
     if closure_node.consumers != crate::prepare::types::Consumers::Single
         || buffers.as_ref().protected.contains(closure_id)
-        || !matches!(
-            crate::run::service::rows(buffers, *closure_id),
-            NodeRows::Absent
-        )
+        || !matches!(buffers.rows(*closure_id), NodeRows::Absent)
         || closure_node.fault.is_some()
     {
         return None;
@@ -276,7 +274,7 @@ where
         &mut state.store,
         out,
     )?;
-    crate::run::service::publish(run, table);
+    Publication::publish(run, table);
     Ok(())
 }
 

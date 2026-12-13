@@ -39,6 +39,7 @@ use crate::scan::types::{
 };
 use crate::screen::types::{LocatedNodes, Verdict};
 use instrumentation::Instruments;
+use ryo_operators::run::interface::{WorkerFrame as _, WorkerResults as _};
 use ryo_operators::{FileBuffers, OperatorCatalog, PreparedProgram, Run, StepCount};
 use ryo_plan::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
 use ryo_programs::BoundKey;
@@ -157,7 +158,7 @@ pub(crate) fn flush_buffer_counts<S>(buffers: &FileBuffers<S>, counters: &mut Sc
 where
     S: Tables,
 {
-    let run_counts = ryo_operators::run::service::counts(buffers);
+    let run_counts = buffers.counts();
     counters.step_runs = StepCount::from(
         u64::from(counters.step_runs).saturating_add(u64::from(run_counts.step_runs)),
     );
@@ -690,8 +691,8 @@ where
                     }
                     Err(refusal) => {
                         flush_buffer_counts(&muts.worker_group.buffers, muts.counters);
-                        ryo_operators::run::service::ended(&mut muts.worker_group.buffers);
-                        ryo_operators::run::service::request_ended(&mut muts.worker_group.buffers);
+                        muts.worker_group.buffers.ended();
+                        muts.worker_group.buffers.request_ended();
                         carry_error = Some(refusal);
                         break;
                     }
@@ -728,7 +729,7 @@ where
         if partials.is_empty()
             && cx.eval_ctx.syntax_rejected == Presence::Absent
             && matches!(
-                ryo_operators::run::service::table(&worker_group.buffers, node),
+                worker_group.buffers.table(node),
                 ryo_operators::NodeTable::Empty
             )
         {
@@ -1026,8 +1027,8 @@ where
             }) {
             Err(refusal) => {
                 flush_buffer_counts(&muts.worker_group.buffers, muts.counters);
-                ryo_operators::run::service::ended(&mut muts.worker_group.buffers);
-                ryo_operators::run::service::request_ended(&mut muts.worker_group.buffers);
+                muts.worker_group.buffers.ended();
+                muts.worker_group.buffers.request_ended();
                 inc_rule(&mut muts.counters.refused);
                 self.instruments
                     .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());

@@ -1,6 +1,7 @@
 //! The historical two files with three Defines rows, observed with a recorder and with Off.
 #![cfg(test)]
-use crate::run::service::{counts, ended};
+
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
 use crate::test_streams::{equals, node, output, project, relation, with_definitions};
 use instrumentation::{Instruments, Off, recording::Recorder};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -34,12 +35,12 @@ where
         for ordinal in [0, 1, 2, 3] {
             delivered.push(output(&mut w, ordinal).unwrap().len());
         }
-        let observed = counts(&w.worker);
+        let observed = w.worker.counts();
         *total = (
             u64::from(observed.step_runs),
             u64::from(observed.nodes_made),
         );
-        ended(&mut w.worker);
+        w.worker.ended();
     }
     (per_file, delivered)
 }

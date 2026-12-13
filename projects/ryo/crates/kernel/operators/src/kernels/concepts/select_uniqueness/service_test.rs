@@ -3,6 +3,7 @@ use super::interface::MultiplicityPlanning as _;
 use crate::OperatorName;
 use crate::compare::types::{Comparator, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
+use crate::run::interface::WorkerFactory;
 use crate::test_operations::workload;
 use instrumentation::Off;
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -114,7 +115,7 @@ fn work_from_prepared(
             Off,
         ),
         plan,
-        worker: crate::run::service::open(
+        worker: WorkerFactory::open(
             &crate::test_tables::Store::<false>::default(),
             ryo_table::WorkerShare(1.into()),
         ),

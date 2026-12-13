@@ -7,6 +7,7 @@ use crate::prepare::concepts::demands::service::plan_index;
 use crate::prepare::concepts::steps::types::PlanNodeId;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
+use crate::run::interface::WorkerResults as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use ryo_table::{ColumnNumber, Tables};
 
@@ -63,9 +64,7 @@ where
     }
     let state = buffers.as_ref();
     for &id in &static_entry.subgraph_nodes {
-        if state.protected.contains(&id)
-            || !matches!(crate::run::service::rows(buffers, id), NodeRows::Absent)
-        {
+        if state.protected.contains(&id) || !matches!(buffers.rows(id), NodeRows::Absent) {
             return None;
         }
     }

@@ -1,7 +1,8 @@
 //! The signed worker keeps file outputs until end; the store owns its recycled buffers.
 #![cfg(test)]
 use super::super::test::Host;
-use crate::run::service::{counts, ended, rows, table};
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
+
 use crate::test_streams::{column, file, join, literal, node, output, project, relation, select};
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -40,13 +41,13 @@ fn file_end_releases_only_produced_outputs() {
         .unwrap();
         assert_eq!(output(&mut work, 0).unwrap(), [vec![0, 0, 0, 0, 0, 0, 1]]);
         let before = work.worker.as_ref().store.pooled_tables();
-        ended(&mut work.worker);
+        work.worker.ended();
         let after = work.worker.as_ref().store.pooled_tables();
 
         for place in 0..u32::try_from(calls.len()).unwrap() {
-            assert!(matches!(rows(&work.worker, place.into()), NodeRows::Absent));
+            assert!(matches!(work.worker.rows(place.into()), NodeRows::Absent));
         }
-        ended(&mut work.worker);
+        work.worker.ended();
         releases.push((
             after - before,
             work.worker.as_ref().store.pooled_tables() - after,
@@ -119,12 +120,12 @@ fn real_large_then_small() {
         let at_open = big.worker.as_ref().store.pooled_tables();
         let mut observed = Vec::new();
         for ordinal in [3, 4, 5] {
-            let before = u64::from(counts(&big.worker).step_runs);
+            let before = u64::from(big.worker.counts().step_runs);
             let answers = output(&mut big, ordinal).unwrap();
             assert_eq!(answers, ids);
             observed.push((
                 answers.len(),
-                u64::from(counts(&big.worker).step_runs) - before,
+                u64::from(big.worker.counts().step_runs) - before,
             ));
         }
         for (record, sample) in kept.iter_mut().zip(observed) {
@@ -137,15 +138,15 @@ fn real_large_then_small() {
                 "small file must borrow previously recycled tables"
             );
         }
-        ended(&mut big.worker);
+        big.worker.ended();
         assert!(
             big.worker.as_ref().store.pooled_tables() > before_end,
             "file end must recycle the results it held"
         );
         for place in 0..6 {
-            assert!(matches!(rows(&big.worker, place.into()), NodeRows::Absent));
+            assert!(matches!(big.worker.rows(place.into()), NodeRows::Absent));
         }
-        assert_eq!(u64::from(counts(&big.worker).step_runs), 0);
+        assert_eq!(u64::from(big.worker.counts().step_runs), 0);
     }
     for ((label, step_count), observed) in [
         ("a_big_files_repeats_room_is_not_kept_past_the_cap", 3_u64),
@@ -191,13 +192,13 @@ fn prepared_outputs_reuse_worker_storage() {
         )
         .unwrap();
         assert_eq!(output(&mut w, 1).unwrap(), [vec![0], vec![1], vec![2]]);
-        ended(&mut w.worker);
+        w.worker.ended();
         let pooled = w.worker.as_ref().store.pooled_tables();
         assert!(pooled > 0);
         assert_eq!(output(&mut w, 1).unwrap(), [vec![0], vec![1], vec![2]]);
         // Both files run the same graph. The store has lent a recycled buffer to a live result.
         assert!(w.worker.as_ref().store.pooled_tables() < pooled);
-        ended(&mut w.worker);
+        w.worker.ended();
         crate::cases::check(
             SOURCE,
             label,
@@ -243,10 +244,8 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 calls: Cell::new(0),
                 frontier: HeldRows::Held(provider_table.clone()),
             };
-            let mut worker = crate::run::service::open(
-                &Store::<true>::default(),
-                ryo_table::WorkerShare(1.into()),
-            );
+            let mut worker =
+                WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
             let _old = PORTS.replace(Some(vec![]));
             work.driver.run(
                 &work.plan,
@@ -255,7 +254,7 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 &mut host,
                 &mut work.context,
             )?;
-            match table(&worker, work.node) {
+            match worker.table(work.node) {
                 crate::NodeTable::Materialized(value) => {
                     assert_eq!(values, [&[5_u64][..]]);
                     assert!(std::sync::Arc::ptr_eq(
@@ -266,8 +265,8 @@ fn base_never_returns_provider_tables_to_the_worker_pool() -> Result<(), Operato
                 crate::NodeTable::Empty => assert_eq!(values.len(), 0),
                 crate::NodeTable::Absent => panic!("requested Base was absent"),
             }
-            ended(&mut worker);
-            crate::run::service::request_ended(&mut worker);
+            worker.ended();
+            worker.request_ended();
             let trace = PORTS.take().expect("started table trace");
             assert!(trace.contains(&PortCall::Read(address)));
             assert!(
@@ -297,7 +296,7 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
     work.input.hosted.push(original);
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
     let _old = PORTS.replace(Some(vec![]));
     work.driver.run(
         &work.plan,
@@ -306,9 +305,9 @@ fn base_recycles_a_synthesized_empty_input_once() -> Result<(), OperatorFault> {
         &mut inputs,
         &mut work.context,
     )?;
-    assert!(matches!(table(&worker, work.node), crate::NodeTable::Empty));
-    ended(&mut worker);
-    crate::run::service::request_ended(&mut worker);
+    assert!(matches!(worker.table(work.node), crate::NodeTable::Empty));
+    worker.ended();
+    worker.request_ended();
     let trace = PORTS.take().expect("started table trace");
     let released = trace
         .iter()

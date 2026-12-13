@@ -4,6 +4,9 @@ use super::service::{CompletenessService, EmptinessProof, covered_empty, reachab
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::scan::service_test::fake_store::{Store, TestTable};
 use instrumentation::Off;
+use ryo_operators::run::interface::{
+    WorkerFactory as _, WorkerFrame as _, WorkerResults as _, WorkerTables as _,
+};
 use ryo_operators::{
     AdmittedSubjects, AntijoinArguments, AsOfArguments, AsOfBound, CapturePath, Demand, FactRows,
     FieldWords, FileBuffers, HeldRows, InputNumber, LogicalNode, NativeExtent, NodeTable,
@@ -135,16 +138,12 @@ impl Run<TestStore> for RecordingRunner {
         K: instrumentation::Instruments,
     {
         let shape = ryo_operators::prepare::service::shape(program, node);
-        let prepared = ryo_operators::run::service::prepare(buffers, shape);
-        let mut writer = ryo_operators::run::service::write(
-            buffers,
-            &prepared,
-            RowCount::from(self.run_rows.len()),
-        );
+        let prepared = buffers.prepare(shape);
+        let mut writer = buffers.write(&prepared, RowCount::from(self.run_rows.len()));
         for &(file, val) in &self.run_rows {
             writer.row(&[CellWord::from(file), CellWord::from(val)]);
         }
-        ryo_operators::run::service::seed(buffers, node, writer.finish());
+        buffers.seed(node, writer.finish());
         Ok(())
     }
 
@@ -165,10 +164,9 @@ impl Run<TestStore> for RecordingRunner {
             .expect("lock")
             .extend(excluded_files.iter().copied().map(u64::from));
         let shape = ryo_operators::prepare::service::shape(program, node);
-        let prepared = ryo_operators::run::service::prepare(buffers, shape);
-        let writer =
-            ryo_operators::run::service::write(buffers, &prepared, RowCount::from(0_usize));
-        ryo_operators::run::service::seed(buffers, node, writer.finish());
+        let prepared = buffers.prepare(shape);
+        let writer = buffers.write(&prepared, RowCount::from(0_usize));
+        buffers.seed(node, writer.finish());
         Ok(())
     }
 }
@@ -258,8 +256,7 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let runner = RecordingRunner {
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: vec![(1_u64, 10_u64), (2_u64, 20_u64)],
@@ -295,8 +292,8 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
             &mut resources,
         )
         .expect("file-phase restrict");
-    if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
-        let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    if let NodeTable::Materialized(table) = buffers.table(anti) {
+        let reader = buffers.read(&table);
         assert_eq!(reader.rows(), RowCount::from(0_usize));
     } else {
         panic!("expected materialized empty table");
@@ -317,8 +314,8 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
             &mut resources,
         )
         .expect("cross-file restrict");
-    if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
-        let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    if let NodeTable::Materialized(table) = buffers.table(anti) {
+        let reader = buffers.read(&table);
         assert_eq!(reader.rows(), RowCount::from(1_usize));
         assert_eq!(
             u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),
@@ -367,8 +364,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         &FrozenDictionary::default(),
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let runner = RecordingRunner {
         excluded_seen: Mutex::new(Vec::new()),
         run_rows: Vec::new(),

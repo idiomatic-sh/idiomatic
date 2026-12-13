@@ -1,6 +1,7 @@
 //! Program and input construction for executable worker examples.
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
+use ryo_operators::run::interface::{WorkerFactory, WorkerResults as _};
 use ryo_operators::{self as ops, PlanInputs, Prepare as _, Resources, Run as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellWord, Shape, WorkerShare};
@@ -343,7 +344,7 @@ where
             kit,
         ),
         plan,
-        worker: running::open(&Store::<false>::default(), WorkerShare(1.into())),
+        worker: WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into())),
         input: Inputs {
             tables,
             hosted: Vec::new(),
@@ -408,5 +409,5 @@ where
         &mut work.input,
         &mut work.context,
     )?;
-    Ok(ops::run::service::table(&work.worker, node))
+    Ok(work.worker.table(node))
 }

@@ -21,6 +21,7 @@ use ryo_language::{
     FillExtent, FillerSentence, NamedRequest, PartialRows, RenderOutcome, RenderRequest,
     SourcePath, SyntaxCompleteness, WalkError,
 };
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerResults as _, WorkerTables as _};
 use ryo_operators::{
     FactRows, FieldWords, LogicalNode, NativeExtent, NodeTable, OperatorCall, OperatorFault,
     PlanInput, PlanInputList, PlanInputs, Prepare as _, PrepareService, PreparedProgram,
@@ -165,8 +166,7 @@ impl FactSource for ModeFacts {
 #[test]
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
@@ -349,8 +349,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
 #[test]
 fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
@@ -521,8 +520,7 @@ fn prepare_supply_tree_plan(
 #[test]
 fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut dict = fresh_words();
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -613,9 +611,9 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         )
         .expect("non-certified SyntaxTree rule must read native tree without MissingInput");
 
-    match ryo_operators::run::service::table(&buffers, base_node) {
+    match buffers.table(base_node) {
         NodeTable::Materialized(tbl) => {
-            let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
+            let reader = buffers.read(&tbl);
             assert_eq!(reader.rows(), RowCount::from(2_usize));
         }
         other @ (NodeTable::Absent | NodeTable::Empty) => {
@@ -692,8 +690,7 @@ fn build_embedded_expansion_tree_and_bound(
 #[test]
 fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut dict = fresh_words();
     let absent = dict.reserve(TextBytes::from(&b""[..]));
@@ -785,11 +782,10 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
             &mut resources,
         )
         .expect("SemanticSyntax with expansions runs cleanly");
-    let NodeTable::Materialized(tbl) = ryo_operators::run::service::table(&buffers, base_node)
-    else {
+    let NodeTable::Materialized(tbl) = buffers.table(base_node) else {
         panic!("expected 4 materialized SemanticSyntax rows");
     };
-    let reader = ryo_operators::run::service::read(&mut buffers, &tbl);
+    let reader = buffers.read(&tbl);
     assert_eq!(reader.rows(), RowCount::from(4_usize));
 }
 
@@ -869,8 +865,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         Vec::new(),
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
@@ -948,7 +943,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         panic!("expected cached table");
     };
     assert_eq!(
-        ryo_operators::run::service::read(&mut buffers, &table).rows(),
+        buffers.read(&table).rows(),
         RowCount::from(3_usize),
         "lazy OnceCell fill must use whole-relation demand, never caching key-narrowed rows"
     );
@@ -965,8 +960,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
         Vec::new(),
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(Off));
@@ -1162,8 +1156,7 @@ fn fill_two_rules_with_incoming(
     cols_rule_b: &[ColumnNumber],
 ) -> ([u64; 16], usize, Vec<Demand>) {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut run_words = fresh_words();
     let _reserved_zero = run_words.intern(TextBytes::from(&b"reserved_zero"[..]));
@@ -1250,7 +1243,7 @@ fn fill_two_rules_with_incoming(
     let FactRows::Lent(table) = PlanInputs::facts(&inputs, 1_u32.into()) else {
         panic!("expected cached table");
     };
-    let reader = ryo_operators::run::service::read(&mut buffers, &table);
+    let reader = buffers.read(&table);
     let r0 = RowNumber::from(0_u32);
     let width = usize::from(reader.width());
     let mut row0 = [0_u64; 16];
@@ -1326,8 +1319,7 @@ fn lazy_fill_unions_column_demands_across_rules_and_matches_full_demand() {
 #[test]
 fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut cache = FileFactCache::new(Count::from(1_usize));
     let relation = CatalogService.all()[0];
     cache.record_unavailable(relation);

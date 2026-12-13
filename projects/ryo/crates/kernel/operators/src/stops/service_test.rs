@@ -1,5 +1,6 @@
 //! Compare file-decided stops with the actual prepared worker execution.
 use crate::run::concepts::evaluate::interface::OutputInstallation as _;
+use crate::run::interface::{WorkerFrame as _, WorkerMemo, WorkerResults as _};
 use crate::test_tables::TestTable;
 use crate::test_worker::{self as worker, Work};
 use crate::{
@@ -113,12 +114,9 @@ fn stops_literal_absent_leaf_is_non_filling_and_uses_already_filled_relation() {
         worker::execute(&mut work).unwrap(),
         NodeTable::Empty
     ));
-    assert_eq!(
-        u64::from(crate::run::service::counts(&work.worker).step_runs),
-        1
-    );
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
     assert_eq!(stop(&mut work), StopAnswer::Empty);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     work.input.fail_next_fill = true;
     assert_eq!(stop(&mut work), StopAnswer::Proceed);
     assert!(work.input.fail_next_fill);
@@ -245,7 +243,7 @@ fn stops_kinds_absent() {
     write.enter_node(0.into(), 0.into(), 0.into());
     write.leave_node(1.into());
     let _tree = ryo_tree::tree_write::service::finished(&mut write);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     assert_eq!(stop(&mut work), StopAnswer::Proceed);
 }
 
@@ -456,11 +454,8 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Clearing file memo drops frame entries and resets stop epoch without zeroing run counters.
-    crate::run::service::clear_file_memo(&mut work.worker);
-    assert!(matches!(
-        crate::run::service::table(&work.worker, 0.into()),
-        NodeTable::Absent
-    ));
+    work.worker.clear_file_memo();
+    assert!(matches!(work.worker.table(0.into()), NodeTable::Absent));
 }
 
 #[test]
@@ -531,7 +526,7 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         StopAnswer::Proceed
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
-    crate::run::service::clear_temporary_subgraph(&mut work.worker, &[0.into()]);
+    WorkerMemo::clear_temporary_subgraph(&mut work.worker, &[0.into()]);
     assert_eq!(
         StopsService::new(crate::FunctionItems::all(), Off).stopped(
             &work.plan,
@@ -711,7 +706,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
     write_present.enter_node(1.into(), 0.into(), 0.into());
     write_present.leave_node(1.into());
     let _tree2 = ryo_tree::tree_write::service::finished(&mut write_present);
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,

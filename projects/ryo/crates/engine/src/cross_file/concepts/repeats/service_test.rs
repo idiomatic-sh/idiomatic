@@ -8,6 +8,7 @@ use super::types::{
 use crate::cross_file::concepts::last_reader::types::WorkScope;
 use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::service_test::fake_store::Store;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{HostedNumber, InputNumber, PlanNodeId, RelationInput};
 use ryo_table::{
     CellKind, CellWord, ColumnName, Count, RowCount, Shape, ShapeColumn, TableWrite as _,
@@ -29,8 +30,8 @@ fn make_table(
         })
         .collect();
     let shape = Shape::from(cols);
-    let prep = ryo_operators::run::service::prepare(buffers, &shape);
-    let mut writer = ryo_operators::run::service::write(buffers, &prep, RowCount::from(rows));
+    let prep = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prep, RowCount::from(rows));
     let mut row_buf = Vec::with_capacity(width);
     for row_idx in 0_usize..rows {
         row_buf.clear();
@@ -63,8 +64,7 @@ fn retention_charge_saturates() {
 #[test]
 fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let scope = WorkScope {
         binding: BindingPlace(Count::from(0_usize)),
         inventory: Count::from(0_usize),
@@ -137,8 +137,7 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
 #[test]
 fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let scope = WorkScope {
         binding: BindingPlace(Count::from(0_usize)),
         inventory: Count::from(0_usize),
@@ -243,8 +242,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
 #[test]
 fn node_reuse_memo_seeds_and_retrieves_small_tables() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let scope_a = WorkScope {
         binding: BindingPlace(Count::from(0_usize)),
         inventory: Count::from(1_usize),
@@ -257,7 +255,7 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
     };
     let node = PlanNodeId::from(0_u32);
     let small = make_table(&mut buffers, 2_usize, 4_usize, 7_u64);
-    ryo_operators::run::service::seed(&mut buffers, node, small);
+    buffers.seed(node, small);
 
     let mut reuse = NodeReuseMemo::<TestStore>::new(Count::from(2_usize));
     reuse_remember(
@@ -276,8 +274,7 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
 #[test]
 fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let scope = WorkScope {
         binding: BindingPlace(Count::from(0_usize)),
         inventory: Count::from(0_usize),
@@ -337,7 +334,7 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
 
     // HostScoped node reuse must not collide when host-table contents differ.
     let node = PlanNodeId::from(1_u32);
-    ryo_operators::run::service::seed(&mut buffers, node, out);
+    buffers.seed(node, out);
     let mut reuse = NodeReuseMemo::<TestStore>::new(Count::from(2_usize));
     reuse_remember(
         &mut reuse,

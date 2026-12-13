@@ -4,6 +4,7 @@ use crate::row_allocations::{all_emitted, intervals, keyed, name, sets, shape};
 use crate::{builder, tables::TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
+use ryo_operators::run::interface::{WorkerFactory, WorkerFrame as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use ryo_table::{CellKind, Shape, ShapeColumn};
 use ryo_tree::{FileTreeFactory, FileTrees as _};
@@ -291,7 +292,7 @@ fn build_declared_work<'plan>(
             Off,
         ),
         plan,
-        worker: running::open(
+        worker: WorkerFactory::open(
             &crate::tables::Store::<false>::default(),
             ryo_table::WorkerShare(1_usize.into()),
         ),
@@ -325,7 +326,7 @@ fn measure_declared_run(work: &mut builder::Work<Off>, expected_rows: usize) -> 
     };
     let cold_mid = dhat::HeapStats::get();
     assert_eq!(cold_rows, expected_rows, "cold output row count mismatch");
-    ops::run::service::ended(&mut work.worker);
+    work.worker.ended();
     let cold = ScaleMetrics {
         max_bytes: cold_mid.max_bytes,
         total_bytes: cold_mid.total_bytes - cold_before.total_bytes,
@@ -341,7 +342,7 @@ fn measure_declared_run(work: &mut builder::Work<Off>, expected_rows: usize) -> 
             ops::NodeTable::Absent => panic!("emitted node did not execute on warm round"),
         };
         assert_eq!(warm_rows, expected_rows, "warm output row count mismatch");
-        ops::run::service::ended(&mut work.worker);
+        work.worker.ended();
         let warm_after = dhat::HeapStats::get();
         if round == 1 {
             assert_eq!(

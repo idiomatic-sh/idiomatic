@@ -1,7 +1,10 @@
 //! Exchange real worker handles and probe their posting lists across release and reuse.
 #![cfg(test)]
 use crate::cases::check;
-use crate::run::service::{ended, open, release, rows, write};
+use crate::run::interface::{
+    WorkerFactory, WorkerFrame as _, WorkerResults as _, WorkerTables as _,
+};
+
 use crate::test_dispatch::numeric_shape;
 use crate::test_streams::{all_selected, file, output, relation};
 use crate::test_tables::{Store, TestTable};
@@ -61,20 +64,20 @@ fn file_disposes_materialized_nodes() {
         BUFFER,
         "a_node_never_run_has_no_rows",
         &true,
-        &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
+        &matches!(work.worker.rows(0.into()), NodeRows::Absent),
     );
     assert_eq!(output(&mut work, 0).unwrap().len(), 1);
     assert!(matches!(
-        rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         NodeRows::Materialized(_)
     ));
     let before = work.worker.as_ref().store.pooled_tables();
-    ended(&mut work.worker);
+    work.worker.ended();
     check(
         BUFFER,
         "a_released_node_has_no_rows",
         &true,
-        &matches!(rows(&work.worker, 0.into()), NodeRows::Absent),
+        &matches!(work.worker.rows(0.into()), NodeRows::Absent),
     );
     check(
         BUFFER,
@@ -86,8 +89,8 @@ fn file_disposes_materialized_nodes() {
 
 fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
     let shape = numeric_shape(1);
-    let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
-    let mut before = write(&mut worker, &shape, room.into());
+    let mut worker = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut before = worker.write(&shape, room.into());
     for _ in 0..size {
         before.row(&[1.into()]);
     }
@@ -95,16 +98,16 @@ fn exchange(size: usize, room: usize) -> (usize, usize, usize) {
     assert!(first.first_column_capacity() >= room);
     assert_eq!(first.reader().rows_of(0.into(), 1.into()).0.len(), size);
     let visible = first.clone();
-    release(&mut worker, first);
+    worker.release(first);
     assert_eq!(
         worker.as_ref().store.pooled_tables(),
         0,
         "aliased index must stay attached to original rows"
     );
     assert_eq!(visible.reader().rows_of(0.into(), 1.into()).0.len(), size);
-    release(&mut worker, visible);
+    worker.release(visible);
     assert_eq!(worker.as_ref().store.pooled_tables(), 1);
-    let mut fresh = write(&mut worker, &shape, 1.into());
+    let mut fresh = worker.write(&shape, 1.into());
     fresh.row(&[2.into()]);
     let rebuilt = fresh.finish();
     let prior = rebuilt
@@ -161,13 +164,13 @@ fn reissued_table_rebuilds_its_indices() {
 
 #[test]
 fn simultaneous_index_owners_release_independently() {
-    let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut worker = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
     let shape = numeric_shape(1);
     let kept: Vec<_> = (0..1_000_u64)
         .map(|key| {
             let value = TestTable::from_rows(&shape, &[&[key]]);
             assert_eq!(value.reader().rows_of(0.into(), key.into()).0.len(), 1);
-            release(&mut worker, value.clone());
+            worker.release(value.clone());
             value
         })
         .collect();
@@ -181,7 +184,7 @@ fn simultaneous_index_owners_release_independently() {
                 .rows_of(0.into(), u64::try_from(key).unwrap().into())
                 .0
                 .len();
-            release(&mut worker, value);
+            worker.release(value);
             len
         })
         .sum::<usize>();
@@ -220,8 +223,8 @@ fn whole_chain_and_end() {
                 .zip(0_u64..)
                 .all(|(row, expected)| row.as_slice() == [expected])
         );
-        ended(&mut work.worker);
-        let absent = [0, 1].map(|n| matches!(rows(&work.worker, n.into()), NodeRows::Absent));
+        work.worker.ended();
+        let absent = [0, 1].map(|n| matches!(work.worker.rows(n.into()), NodeRows::Absent));
         check(SCRATCH, label, &[true, true], &absent);
     }
 }
@@ -242,7 +245,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
             (1, 0, 2),
         ),
     ] {
-        let mut worker = open(&Store::<false>::default(), WorkerShare(1.into()));
+        let mut worker = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
         let mut held = Vec::<TestTable>::new();
         let mut formed = 0_usize;
         let mut peak = 0;
@@ -254,7 +257,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
         };
         for &action in actions {
             if action > 0_i32 {
-                let mut out = write(&mut worker, &shape, usize::try_from(action).unwrap().into());
+                let mut out = worker.write(&shape, usize::try_from(action).unwrap().into());
                 for _ in 0_i32..action {
                     out.row(&[1.into()]);
                 }
@@ -265,7 +268,7 @@ fn released_worker_tables_leave_no_phantom_rows() {
                 while dropping > 0 && !held.is_empty() {
                     let value = held.remove(0);
                     dropping = dropping.saturating_sub(usize::from(value.rows()));
-                    release(&mut worker, value);
+                    worker.release(value);
                 }
             }
             peak = peak.max(live(&held));

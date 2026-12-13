@@ -17,6 +17,7 @@ use crate::scan::types::{FileBytes, RequestPlace};
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::FxHashMap;
 use ryo_language::{Bytes, FilePath, SourcePath};
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_operators::{PlanNodeId, PreparedProgram, RuleOrdinal, StepScope};
 use ryo_programs::{
     Admission, AdmittedRule, BoundEmit, HostFiles, HostSlicing, InventoryNeed, LayoutUse,
@@ -135,8 +136,7 @@ fn resolve_admitted_paths_rejects_undeclared_and_duplicate_paths() {
 #[test]
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -151,7 +151,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
             kind: CellKind::Span,
         },
     ]);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
+    let prep = buffers.prepare(&shape);
 
     let emit = BoundEmit {
         node: PlanNodeId::from(0_u32),
@@ -177,8 +177,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     let mut cache = LocateCache::new(LocateService::new(Off), kit.clone());
 
     // Reversed span (start=4, end=2) is rejected.
-    let mut w_rev =
-        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(1_usize));
+    let mut w_rev = buffers.write(&prep, RowCount::from(1_usize));
     w_rev.row(&[
         CellWord::from(0_u64),
         CellWord::from((4_u64 << 32_u32) | 2_u64),
@@ -191,7 +190,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     assert!(matches!(rev_err, Some(FileRefusal::Answer(_))));
 
     // First key span ends beyond bytes (end=100), falls back to second key span at offset 3 (line 2, col 1).
-    let mut w_fb = ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(1_usize));
+    let mut w_fb = buffers.write(&prep, RowCount::from(1_usize));
     w_fb.row(&[
         CellWord::from(0_u64),
         CellWord::from(100_u64),
@@ -210,8 +209,7 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
     kit.assert_counts(&[0, 1]);
 
     // OnDisk file is read lazily once and cached across multiple rows; untouched OnDisk files are never read.
-    let mut w_lazy =
-        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(2_usize));
+    let mut w_lazy = buffers.write(&prep, RowCount::from(2_usize));
     w_lazy.row(&[
         CellWord::from(1_u64),
         CellWord::from((3_u64 << 32_u32) | 5_u64),
@@ -391,8 +389,7 @@ fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
 #[test]
 fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -403,9 +400,8 @@ fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
             kind: CellKind::Span,
         },
     ]);
-    let prep = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prep, RowCount::from(4_usize));
+    let prep = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prep, RowCount::from(4_usize));
     let span_ok = CellWord::from((3_u64 << 32_u32) | 4_u64);
     // Two rows for missing file (FileId 1), then two distinct present files (FileId 2, FileId 3)
     // each 5 bytes long ("ab\ncd") against a 6-byte budget so FileId 3 evicts FileId 2.

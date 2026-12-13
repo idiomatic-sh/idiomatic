@@ -15,6 +15,7 @@ use ryo_language::{
     Bytes, Dictionary, FileProject, LanguageNumber, ManifestText, NoteRequest, NumberedWalk,
     Relation, SourcePath, SymbolTableService, TableFill,
 };
+use ryo_operators::run::interface::WorkerTables as _;
 use ryo_operators::{
     CompareService, FileBuffers, HostedNumber, KernelsService, OperatorCatalogService, RuleOrdinal,
     RunService, StopsService,
@@ -287,7 +288,7 @@ where
     ) -> Result<(), TableError> {
         for item in tables {
             self.carried_blocks += 1_usize;
-            let reader = ryo_operators::run::service::read(buffers, item.table);
+            let reader = buffers.read(item.table);
             self.carried_rows += usize::from(reader.rows());
         }
         Ok(())

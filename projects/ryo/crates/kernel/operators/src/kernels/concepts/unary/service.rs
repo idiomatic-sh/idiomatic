@@ -22,6 +22,7 @@ use crate::operator_catalog::types::OperatorCall as Call;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::service::writer;
 use crate::run::interface::PlanInputs;
+use crate::run::interface::Publication;
 use crate::run::types::RunPhase;
 use instrumentation::Instruments as _;
 use operators::interface::RenderSyntaxKernel as _;
@@ -196,7 +197,7 @@ impl<Owner: OperationInstruments> UnaryKernels for Owner {
             self.render_syntax(args, source, shape, run.resources, &mut out)?;
             out.finish()
         };
-        crate::run::service::publish(run, result);
+        Publication::publish(run, result);
         Ok(())
     }
 

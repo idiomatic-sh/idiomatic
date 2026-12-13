@@ -1,5 +1,6 @@
 //! Exercise literal, row and computed pattern operands through complete prepared worker frames.
 #![cfg(test)]
+use crate::run::interface::WorkerFrame as _;
 use crate::{
     ExpressionPair, Function, FunctionCall, OperatorCall, OperatorFault, PlanExpression, PlanInput,
     ReplaceArguments, cases,
@@ -96,7 +97,7 @@ fn run(
             Err(fault) => return Err(fault),
         };
         results.push(answer);
-        crate::run::service::ended(&mut worker.worker);
+        worker.worker.ended();
     }
     Ok(results)
 }

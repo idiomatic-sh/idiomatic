@@ -1,5 +1,6 @@
 //! Construct a worker driver with its installed kernel and stop services.
 use instrumentation::Off;
+use ryo_operators::run::interface::{WorkerFrame as _, WorkerResults as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: divan::Bencher<'_, '_>, size: u32) {
@@ -39,11 +40,8 @@ pub(crate) fn run_as_of_excluding(bencher: divan::Bencher<'_, '_>, size: u32) {
             ),
             "excluded-file as-of",
         );
-        drop(std::hint::black_box(ops::run::service::table(
-            &work.worker,
-            work.node,
-        )));
-        ops::run::service::ended(&mut work.worker);
+        drop(std::hint::black_box(work.worker.table(work.node)));
+        work.worker.ended();
     });
 }
 

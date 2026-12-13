@@ -1,6 +1,7 @@
 //! Verify frame input resolution supplies relation and producer rows.
 use super::service::lent_relation;
 use crate::run::interface::Run as _;
+use crate::run::interface::WorkerResults as _;
 use crate::run::types::RunPhase;
 use crate::test_operations::workload;
 use crate::{NodeTable, OperatorName};
@@ -33,7 +34,7 @@ fn reads_lent_relation_inputs_for_union() {
             &mut work.context,
         )
         .expect("union executes");
-    let output = crate::run::service::table(&work.worker, work.node);
+    let output = work.worker.table(work.node);
     assert!(matches!(output, NodeTable::Materialized(_)));
 }
 

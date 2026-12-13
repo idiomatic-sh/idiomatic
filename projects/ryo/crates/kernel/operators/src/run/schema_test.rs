@@ -1,7 +1,8 @@
 //! File results shadow the request memo only while the file is open.
 use super::concepts::inputs::service::stored;
-use super::{service, types::NodeTable};
+use super::types::NodeTable;
 use crate::run::concepts::evaluate::interface::OutputInstallation as _;
+use crate::run::interface::{WorkerFactory, WorkerFrame as _};
 use crate::{
     StepScope, test_dispatch,
     test_tables::{Store, TestTable},
@@ -9,7 +10,10 @@ use crate::{
 
 #[test]
 fn file_empty_shadows_a_nonempty_constant_until_ended() {
-    let mut worker = service::worker(Store::<false>::default());
+    let mut worker = WorkerFactory::open(
+        &Store::<false>::default(),
+        ryo_table::WorkerShare(1_usize.into()),
+    );
     let kit = instrumentation::recording::Recorder::default();
     let driver = crate::RunService::new(
         crate::test_worker::kernels(kit.clone()),
@@ -34,11 +38,11 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert_eq!(measured.calls, 3);
     assert_eq!(measured.outcomes["FirstWrite"], 2);
     assert_eq!(measured.outcomes["Overwritten"], 1);
-    service::ended(&mut worker);
+    worker.ended();
     let NodeTable::Materialized(restored) = stored(&worker, node) else {
         panic!("missing constant")
     };
     assert_eq!(restored.as_ref().rows_as_words(), [[7]]);
-    service::request_ended(&mut worker);
+    worker.request_ended();
     assert!(matches!(stored(&worker, node), NodeTable::Absent));
 }

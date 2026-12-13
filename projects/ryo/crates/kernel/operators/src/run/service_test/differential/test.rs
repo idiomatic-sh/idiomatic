@@ -17,7 +17,8 @@ use crate::prepare::interface::Prepare as _;
 use crate::prepare::service::{self as preparing, PrepareService};
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, PlanNodeId, StepScope};
 use crate::run::interface::Run as _;
-use crate::run::service::{self as running, RunService};
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
+use crate::run::service::RunService;
 use crate::stops::service::StopsService;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
@@ -1299,7 +1300,7 @@ fn run_real_plan(
         StopsService::new(crate::FunctionItems::all(), Off),
         Off,
     );
-    let mut worker = running::open(&Store::<false>::default(), WorkerShare(1_usize.into()));
+    let mut worker = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1_usize.into()));
     let mut context = builder::Context {
         rendered: std::collections::BTreeMap::new(),
         dictionary: dict,
@@ -1312,7 +1313,7 @@ fn run_real_plan(
         driver
             .run(&plan, last_id, &mut worker, &mut warm_inputs, &mut context)
             .expect("warmup file round succeeds");
-        running::ended(&mut worker);
+        worker.ended();
     }
 
     let mut target_inputs = make_file_inputs(base_tables, &empty_vocab);
@@ -1325,14 +1326,14 @@ fn run_real_plan(
             &mut context,
         )
         .expect("target file round succeeds");
-    let result = running::table(&worker, last_id);
+    let result = worker.table(last_id);
     let out_shape = preparing::shape(&plan, last_id).clone();
     let out_rows = match result {
         NodeTable::Materialized(tbl) => tbl.rows_as_words(),
         NodeTable::Empty => Vec::new(),
         NodeTable::Absent => panic!("emitted node was never evaluated"),
     };
-    running::ended(&mut worker);
+    worker.ended();
     (out_shape, out_rows, context.dictionary)
 }
 

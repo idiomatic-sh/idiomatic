@@ -1,5 +1,6 @@
 //! The original capture graph, expanding rows and two competing row faults.
 #![cfg(test)]
+use crate::run::interface::WorkerResults as _;
 use crate::test_streams::{
     capture, column, equals, faulting, file, literal, node, output, project, relation, select, text,
 };
@@ -226,10 +227,7 @@ fn short_projection_head() {
         &Err(OperatorFault::ShapeMismatch),
         &output(&mut w, 0),
     );
-    assert!(matches!(
-        crate::run::service::rows(&w.worker, 0.into()),
-        crate::NodeRows::Absent
-    ));
+    assert!(matches!(w.worker.rows(0.into()), crate::NodeRows::Absent));
 }
 #[test]
 fn short_probe_right() {
@@ -264,8 +262,5 @@ fn short_probe_right() {
         &Err(OperatorFault::ShapeMismatch),
         &output(&mut w, 1),
     );
-    assert!(matches!(
-        crate::run::service::rows(&w.worker, 1.into()),
-        crate::NodeRows::Absent
-    ));
+    assert!(matches!(w.worker.rows(1.into()), crate::NodeRows::Absent));
 }

@@ -44,6 +44,7 @@ use ryo_language::{
     RenderRequest, RootPath, SourcePath, SymbolTableService, Symbols, SyntaxCompleteness,
     WalkError,
 };
+use ryo_operators::run::interface::WorkerFactory as _;
 use ryo_operators::{HostedNumber, PreparedProgram, RuleOrdinal};
 use ryo_plan::{BindingNumber, BindingSlice, RuleCut};
 use ryo_programs::{
@@ -294,7 +295,7 @@ fn make_lazy_check_group_and_worker(
         requirement_programs: Count::from(0_usize),
     };
     let worker_group = GroupWorkerState::<Store, Off> {
-        buffers: ryo_operators::run::service::open(factory, WorkerShare(Count::from(1_usize))),
+        buffers: factory.open(WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(Off),
             &FrozenDictionary::default(),

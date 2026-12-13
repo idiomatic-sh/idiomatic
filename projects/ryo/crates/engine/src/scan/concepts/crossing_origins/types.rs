@@ -334,7 +334,7 @@ pub(super) struct CrossingKeySignature {
 /// Whether a staged carried table handle is borrowed from operator buffers or owned by `CarryBatch`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CarryTableOwnership {
-    /// Borrowed from `FileBuffers` node cache; released by `run::service::ended`.
+    /// Borrowed from `FileBuffers` node cache; released by `WorkerFrame::ended`.
     Borrowed,
     /// Newly materialized filtered table; must be released back to `FileBuffers` after carry flush.
     Owned,

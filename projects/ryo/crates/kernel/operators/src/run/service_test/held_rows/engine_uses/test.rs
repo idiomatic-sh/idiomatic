@@ -1,7 +1,8 @@
 //! Two engine borrows or a dependent projection may read the same completed producer.
 #![cfg(test)]
 use crate::NodeRows;
-use crate::run::service::{counts, ended, rows, table};
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
+
 use crate::test_streams::{all_selected, file, node, output, project, relation};
 use instrumentation::Off;
 const SOURCE: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/held_rows/engine_uses/test.rs";
@@ -41,7 +42,7 @@ fn succeeds() {
                 Action::Run(0) => assert_eq!(output(&mut worker, 0).unwrap(), producer),
                 Action::Run(id) => assert_eq!(output(&mut worker, id).unwrap(), [vec![0], vec![1]]),
                 Action::Borrow => {
-                    let crate::NodeTable::Materialized(value) = table(&worker.worker, 0.into())
+                    let crate::NodeTable::Materialized(value) = worker.worker.table(0.into())
                     else {
                         panic!("producer was released before the engine read it")
                     };
@@ -50,13 +51,13 @@ fn succeeds() {
                 }
             }
             assert!(matches!(
-                rows(&worker.worker, 0.into()),
+                worker.worker.rows(0.into()),
                 NodeRows::Materialized(_)
             ));
         }
-        let executions = u64::from(counts(&worker.worker).step_runs);
-        ended(&mut worker.worker);
-        assert!(matches!(rows(&worker.worker, 0.into()), NodeRows::Absent));
+        let executions = u64::from(worker.worker.counts().step_runs);
+        worker.worker.ended();
+        assert!(matches!(worker.worker.rows(0.into()), NodeRows::Absent));
         for handle in readers {
             assert_eq!(handle.rows_as_words(), producer);
         }

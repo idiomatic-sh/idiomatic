@@ -1,5 +1,6 @@
 //! Run and observe the physical operator selected for historical inputs.
 
+use ryo_operators::run::interface::{WorkerFactory, WorkerResults as _};
 /// Run an authored rowset against separately numbered hosted populations.
 pub(crate) fn hosted_rowset(
     call: &crate::OperatorCall,
@@ -175,7 +176,7 @@ where
     use crate::test_tables::{PORTS, PortCall, Store};
     let address = std::sync::Arc::as_ptr(work.input.tables[0].as_ref()).addr();
     let mut buffers =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
     let mut input = crate::test_worker::Inputs::<true>::from(work.input);
     let mut context = work.context;
     let _old = PORTS.replace(Some(Vec::new()));
@@ -196,7 +197,7 @@ where
         !calls.contains(&PortCall::Cell(address)),
         "per-row driver port calls: {calls:?}"
     );
-    Ok(crate::run::service::table(&buffers, work.node))
+    Ok(buffers.table(work.node))
 }
 
 /// Default-independent policy for measuring the decisions made within the frame.

@@ -18,6 +18,7 @@ use ryo_language::{
     FilePath, FileProject, GivenProjectInventory, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, RootPath,
 };
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_operators::{
     HostedNumber, PlanNodeId, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
 };
@@ -80,8 +81,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
         Off,
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("n".to_owned()),
@@ -174,8 +174,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
         Off,
     );
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
         ShapeColumn {
@@ -217,7 +216,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     let table = bound
         .get(&HostedNumber::from(0_u32))
         .expect("hosted table present");
-    let reader = ryo_operators::run::service::read(&mut buffers, table);
+    let reader = buffers.read(table);
     assert_eq!(usize::from(reader.rows()), 2_usize);
     assert_eq!(
         u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),
@@ -532,8 +531,7 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let mut shard_paths = ShardPaths::borrowing(&[], &base_ids);
     let mut words = DictionaryFactory::new(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut table_cache = ShardTableCache::default();
 
     let bound = svc

@@ -23,7 +23,8 @@ use crate::run::concepts::prefix::service::{
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::resources::types::OpenFileBytes;
 use crate::run::interface::{PlanInputs, RenderRows, Run as _};
-use crate::run::service::{RunService, open, table};
+use crate::run::interface::{WorkerFactory as _, WorkerResults as _};
+use crate::run::service::RunService;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -471,7 +472,7 @@ fn assert_multihop_parity_with_instruments(
     let shape = preparing::shape(run.program, run.root);
     let store = Store::<false>::default();
 
-    let mut buf_on = open(&store, WorkerShare(1_usize.into()));
+    let mut buf_on = store.open(WorkerShare(1_usize.into()));
     let mut res_on = MultiResources {
         source: run.source.to_vec(),
         symbols: DictionaryFactory::new(Off).layer(run.base_dict),
@@ -506,9 +507,9 @@ fn assert_multihop_parity_with_instruments(
     );
     let out_on = runner
         .run(run.program, run.root, &mut buf_on, &mut in_on, &mut res_on)
-        .map(|()| extract_canonical_rows(table(&buf_on, run.root), shape, &res_on.symbols));
+        .map(|()| extract_canonical_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
-    let mut buf_off = open(&store, WorkerShare(1_usize.into()));
+    let mut buf_off = store.open(WorkerShare(1_usize.into()));
     let mut res_off = MultiResources {
         source: run.source.to_vec(),
         symbols: DictionaryFactory::new(Off).layer(run.base_dict),
@@ -536,7 +537,7 @@ fn assert_multihop_parity_with_instruments(
             &mut in_off,
             &mut res_off,
         )
-        .map(|()| extract_canonical_rows(table(&buf_off, run.root), shape, &res_off.symbols));
+        .map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));
 
     assert_eq!(
         out_on, out_off,

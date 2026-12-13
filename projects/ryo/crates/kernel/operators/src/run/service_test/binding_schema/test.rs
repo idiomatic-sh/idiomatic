@@ -1,5 +1,6 @@
 //! The original schema gate and row-dependent regex fault are separate observations.
 #![cfg(test)]
+use crate::run::interface::WorkerFrame as _;
 use crate::{
     Function, FunctionCall, NodeTable, OperatorFault, PlanExpression, cases, test_dispatch,
     test_streams, test_tables::TestTable, test_worker,
@@ -54,7 +55,7 @@ fn lazy_bad_patterns() {
             NodeTable::Materialized(table) => assert_eq!(usize::from(table.rows()), 0),
             NodeTable::Absent => panic!("missing empty result"),
         }
-        crate::run::service::ended(&mut work.worker);
+        work.worker.ended();
         let ids = ["word", "["].map(|word| {
             u64::from(u32::from(
                 work.context.dictionary.intern(word.as_bytes().into()),

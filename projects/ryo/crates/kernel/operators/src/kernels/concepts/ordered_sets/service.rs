@@ -7,24 +7,31 @@ use crate::operator_catalog::collections::operators::as_of::item::AsOfArguments;
 use crate::operator_catalog::collections::operators::interface::AntijoinKernel as _;
 use crate::operator_catalog::collections::operators::interface::UnionKernel as _;
 use crate::operator_catalog::collections::operators::ordered_match::item::OrderedMatchArguments;
-use crate::operator_catalog::concepts::columns::interface::ShapeColumns as _;
 use crate::operator_catalog::concepts::columns::schema::ShapedInput;
 use crate::operator_catalog::concepts::observation::interface::OperationInstruments;
+use crate::operator_catalog::concepts::shape_columns::interface::ShapeColumns as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::resources::interface::Resources;
 use crate::run::concepts::writers::interface::LazyOutput as _;
 use crate::run::concepts::writers::service::{lazy_writer, writer};
-use crate::run::service::{publish, publish_optional};
+use crate::run::interface::Publication;
+
 use instrumentation::Instruments as _;
 use operators::interface::{
-    AsOfKernel as _, DifferenceKernel as _, IntersectionKernel as _, OrderedMatchKernel as _,
-    RowsKernel as _,
+    AsOfKernel, DifferenceKernel, IntersectionKernel, OrderedMatchKernel, RowsKernel as _,
 };
 use ryo_table::{TableRead, TableWrite as _, Tables};
 
-impl<Owner: OperationInstruments> SetKernels for Owner {
+impl<Owner> SetKernels for Owner
+where
+    Owner: OperationInstruments
+        + AsOfKernel<Arguments = AsOfArguments>
+        + DifferenceKernel
+        + IntersectionKernel
+        + OrderedMatchKernel<Arguments = OrderedMatchArguments>,
+{
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
     fn run_paired<'a, D, S, P, R>(
         &self,
@@ -110,7 +117,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
                     );
                     self.finish_lazy(out, outcome)?
                 };
-                publish_optional(run, result);
+                Publication::publish_optional(run, result);
                 Ok(())
             },
         )
@@ -149,7 +156,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             );
             self.finish_lazy(out, outcome)?
         };
-        publish_optional(run, result);
+        Publication::publish_optional(run, result);
         Ok(())
     }
 
@@ -170,7 +177,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             self.write_rows(rows, &mut out);
             out.finish()
         };
-        publish(run, result);
+        Publication::publish(run, result);
         Ok(())
     }
 
@@ -197,7 +204,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             };
             self.finish_lazy(out, outcome)?
         };
-        publish_optional(run, result);
+        Publication::publish_optional(run, result);
         Ok(())
     }
 
@@ -236,7 +243,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             columns,
             &mut state.numbers,
         )?;
-        publish(run, result);
+        Publication::publish(run, result);
         Ok(())
     }
     /// Finish an antijoin once both left and right readers are available.
@@ -300,7 +307,7 @@ impl<Owner: OperationInstruments> SetKernels for Owner {
             &mut out,
         );
         let result = self.finish_lazy(out, answer)?;
-        publish_optional(run, result);
+        Publication::publish_optional(run, result);
         Ok(())
     }
 }

@@ -1,6 +1,7 @@
 //! Prepare shared typed nodes over immutable source shapes.
 use divan::Bencher;
 use instrumentation::Off;
+use ryo_operators::run::interface::WorkerFactory;
 use ryo_operators::{self as ops, KernelPrepare as _, Prepare as _};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
 use std::hint::black_box;
@@ -558,8 +559,7 @@ fn compile_prefix(
         &mut dictionary,
     )?;
     let tree = input.tree();
-    let worker =
-        ops::run::service::open(&Store::<false>::default(), ryo_table::WorkerShare(1.into()));
+    let worker = WorkerFactory::open(&Store::<false>::default(), ryo_table::WorkerShare(1.into()));
     let text_policy = input.text_policy();
     Ok(builder::Work {
         driver: ops::RunService::new(

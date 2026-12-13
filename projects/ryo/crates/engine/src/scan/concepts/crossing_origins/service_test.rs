@@ -7,6 +7,7 @@ use super::types::{
 };
 use super::types::{CarriedBlock, CarriedInput, CrossingOutput};
 use crate::scan::service_test::fake_store::Store;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_operators::{ColumnSet, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope};
 use ryo_plan::{BindingNumber, Crossing, CrossingBound, Cut, RuleCut};
 use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
@@ -106,15 +107,13 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
 fn carry_batch_shares_only_unrestricted_registered_outputs() {
     type TestStore = Store;
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Number,
     }]);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let prepared = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
     writer.row(&[CellWord::from(7_u64)]);
     let table = writer.finish();
     let rows = table_row_count(&mut buffers, &table);
@@ -178,8 +177,7 @@ fn carry_batch_shares_only_unrestricted_registered_outputs() {
     // A second group sharing the file-wide monotonic block counter receives non-colliding block 2.
     let mut second_group_batch = CarryBatch::<TestStore>::default();
     let table2 = {
-        let mut second_writer =
-            ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+        let mut second_writer = buffers.write(&prepared, RowCount::from(1_usize));
         second_writer.row(&[CellWord::from(9_u64)]);
         second_writer.finish()
     };

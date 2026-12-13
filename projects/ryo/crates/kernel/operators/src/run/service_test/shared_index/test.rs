@@ -1,7 +1,10 @@
 //! Matcher preparation and reuse across worker and file boundaries.
 #![cfg(test)]
 use crate::Resources as _;
-use crate::run::service::{ended, protect, rows};
+use crate::run::interface::{
+    WorkerFactory, WorkerFrame as _, WorkerResults as _, WorkerTables as _,
+};
+
 use crate::run::service_test::all_selected;
 use crate::test_tables::{self as tables, TestTable};
 use crate::test_worker as builder;
@@ -71,7 +74,7 @@ fn first_ask_records_as_build_139() {
     };
     assert_eq!(prepared(), 1);
     for workers in 1..=6 {
-        work.worker = crate::run::service::open(
+        work.worker = WorkerFactory::open(
             &tables::Store::<false>::default(),
             ryo_table::WorkerShare(1.into()),
         );
@@ -88,7 +91,7 @@ fn first_ask_records_as_build_139() {
                 .into();
             assert_eq!(spelling, b"ash");
             assert_eq!(prepared(), workers + 1);
-            ended(&mut work.worker);
+            work.worker.ended();
         }
     }
 }
@@ -106,7 +109,7 @@ fn bad_pattern_faults_in_the_files_that_reach_the_node() {
         )
     };
     assert_eq!(prepared(), (1, 1));
-    ended(&mut work.worker);
+    work.worker.ended();
     assert_eq!(prepared(), (1, 1));
     for _file in 0_u8..2 {
         assert!(matches!(
@@ -114,7 +117,7 @@ fn bad_pattern_faults_in_the_files_that_reach_the_node() {
             Err(crate::OperatorFault::InvalidPattern(_))
         ));
         assert_eq!(prepared(), (1, 1), "the shared refused literal was rebound");
-        ended(&mut work.worker);
+        work.worker.ended();
     }
 }
 
@@ -127,13 +130,13 @@ fn binds_once_per_worker_at_first_ask() {
     drop(builder::execute(&mut work).unwrap());
     let local = Arc::clone(work.worker.as_ref().steps[0].as_ref().unwrap());
     assert!(!Arc::ptr_eq(&shared, &local));
-    ended(&mut work.worker);
+    work.worker.ended();
     drop(builder::execute(&mut work).unwrap());
     assert!(Arc::ptr_eq(
         &local,
         work.worker.as_ref().steps[0].as_ref().unwrap()
     ));
-    work.worker = crate::run::service::open(
+    work.worker = WorkerFactory::open(
         &tables::Store::<false>::default(),
         ryo_table::WorkerShare(1.into()),
     );
@@ -184,7 +187,7 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
     };
     assert_eq!(count(), 1);
     for expected in 2..=3 {
-        work.worker = crate::run::service::open(
+        work.worker = WorkerFactory::open(
             &tables::Store::<false>::default(),
             ryo_table::WorkerShare(1.into()),
         );
@@ -192,10 +195,10 @@ fn keyed_and_whole_reads_share_one_matcher_per_worker() {
             panic!("keyed anti result")
         };
         assert_eq!(keyed.rows_as_words(), [vec![pine]]);
-        assert!(matches!(rows(&work.worker, 0.into()), NodeRows::Absent));
+        assert!(matches!(work.worker.rows(0.into()), NodeRows::Absent));
         assert_eq!(count(), expected);
-        ended(&mut work.worker);
-        protect(&mut work.worker, &[0.into()]);
+        work.worker.ended();
+        work.worker.protect(&[0.into()]);
         let NodeTable::Materialized(whole) = builder::execute(&mut work).unwrap() else {
             panic!("materialized anti result")
         };
@@ -208,7 +211,6 @@ const ORIGINAL: &str =
     "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/shared_index/test.rs";
 #[test]
 fn three_probes_share_their_right_table() {
-    use crate::run::service::{ended, rows};
     use crate::test_probes::{FILES, indexed_inputs, indexed_worker, join_steps, populated};
     use crate::test_streams::output;
     use crate::{NodeRows, PlanInput};
@@ -224,13 +226,13 @@ fn three_probes_share_their_right_table() {
                 (&mut independent, false),
                 (&mut other, false),
             ] {
-                ended(&mut worker.worker);
+                worker.worker.ended();
                 worker.input.tables = indexed_inputs(names, &shape, shared);
             }
         }
         crate::test_probes::plant_foreign_postings(&other, &shape);
         assert_eq!(populated(&sharing), 0);
-        assert!(matches!(rows(&sharing.worker, 4.into()), NodeRows::Absent));
+        assert!(matches!(sharing.worker.rows(4.into()), NodeRows::Absent));
         let mut all_equal = true;
         let mut last_mismatch = false;
         for ordinal in 2..5_u32 {
@@ -246,17 +248,12 @@ fn three_probes_share_their_right_table() {
                 assert_eq!(misbound, actual);
             }
             if ordinal == 2 {
-                assert!(matches!(
-                    crate::run::service::table(&sharing.worker, 4.into()),
-                    NodeTable::Absent
-                ));
-                protect(&mut sharing.worker, &[4.into()]);
-                let NodeTable::Materialized(prior) =
-                    crate::run::service::table(&sharing.worker, 2.into())
-                else {
+                assert!(matches!(sharing.worker.table(4.into()), NodeTable::Absent));
+                sharing.worker.protect(&[4.into()]);
+                let NodeTable::Materialized(prior) = sharing.worker.table(2.into()) else {
                     panic!("missing first probe")
                 };
-                crate::run::service::release(&mut sharing.worker, prior);
+                sharing.worker.release(prior);
                 assert_eq!(populated(&sharing), 1);
             }
         }

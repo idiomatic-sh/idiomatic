@@ -20,6 +20,9 @@ use crate::screen::types::{ScreenScratch, Screens};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::SourcePath;
+use ryo_operators::run::interface::{
+    WorkerFactory as _, WorkerFrame as _, WorkerResults as _, WorkerTables as _,
+};
 use ryo_operators::{
     AntijoinArguments, LogicalNode, NodeTable, OperatorCall, PlanInput, PlanInputList, PlanNodeId,
     Prepare as _, PrepareService, PreparedProgram, RelationInput, RunService, StepScope,
@@ -55,8 +58,7 @@ fn locate_test_span(locator: &mut LocateService<Off>, raw: &[u8], span: ByteSpan
 #[test]
 fn locate_answer_rows_resolves_span_and_node_columns() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("span".to_owned()),
@@ -67,9 +69,8 @@ fn locate_answer_rows_resolves_span_and_node_columns() {
             kind: CellKind::Node,
         },
     ]);
-    let prepared = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared, RowCount::from(1_usize));
+    let prepared = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
     writer.row(&[
         CellWord::from((2_u64 << 32_u32) | 4_u64),
         CellWord::from(0_u64),
@@ -278,7 +279,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
     let factory = Store::default();
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     let mut worker_group = GroupWorkerState::<TestStore, Off> {
-        buffers: ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize))),
+        buffers: factory.open(WorkerShare(Count::from(1_usize))),
         dictionary: ryo_symbols::Dictionaries::layer(
             &ryo_symbols::DictionaryFactory::new(Off),
             &FrozenDictionary::default(),
@@ -295,20 +296,16 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, &shape);
-    let mut left_w = ryo_operators::run::service::write(
-        &mut worker_group.buffers,
-        &prepared,
-        RowCount::from(1_usize),
-    );
+    let prepared = worker_group.buffers.prepare(&shape);
+    let mut left_w = worker_group
+        .buffers
+        .write(&prepared, RowCount::from(1_usize));
     left_w.row(&[CellWord::from(0_u64)]);
     let left_tbl = left_w.finish();
-    let right_tbl = ryo_operators::run::service::write(
-        &mut worker_group.buffers,
-        &prepared,
-        RowCount::from(0_usize),
-    )
-    .finish();
+    let right_tbl = worker_group
+        .buffers
+        .write(&prepared, RowCount::from(0_usize))
+        .finish();
 
     let named_tables = vec![
         NamedEntry {
@@ -370,10 +367,8 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             &mut no_partials,
             &mut worker_group,
             &mut lent,
-            |bufs, _, _| match ryo_operators::run::service::table(bufs, anti_node) {
-                NodeTable::Materialized(tbl) => {
-                    usize::from(ryo_operators::run::service::read(bufs, &tbl).rows())
-                }
+            |bufs, _, _| match bufs.table(anti_node) {
+                NodeTable::Materialized(tbl) => usize::from(bufs.read(&tbl).rows()),
                 NodeTable::Absent | NodeTable::Empty => 0_usize,
             },
         )
@@ -392,10 +387,8 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
             &mut with_partial,
             &mut worker_group,
             &mut lent,
-            |bufs, _, _| match ryo_operators::run::service::table(bufs, anti_node) {
-                NodeTable::Materialized(tbl) => {
-                    usize::from(ryo_operators::run::service::read(bufs, &tbl).rows())
-                }
+            |bufs, _, _| match bufs.table(anti_node) {
+                NodeTable::Materialized(tbl) => usize::from(bufs.read(&tbl).rows()),
                 NodeTable::Absent | NodeTable::Empty => 0_usize,
             },
         )
@@ -425,7 +418,7 @@ fn b6_antijoin_over_partial_right_read_withholds_uncertain_findings() {
         node: anti_node,
         ctx: &err_ctx,
     };
-    ryo_operators::run::service::ended(&mut worker_group.buffers);
+    worker_group.buffers.ended();
     let err = eval_svc
         .run_node_with_optional_restriction(
             &err_req,

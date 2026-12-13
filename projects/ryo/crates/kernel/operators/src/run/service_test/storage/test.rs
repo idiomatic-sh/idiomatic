@@ -4,6 +4,7 @@ use crate::cases::check;
 use crate::run::concepts::resources::service::membership;
 use crate::run::concepts::row_groups::interface::DistinctProjection as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
 use crate::test_dispatch::{hosted_rowset, numeric_shape};
 use crate::test_streams::{all_selected, column, number, project, select};
 use crate::test_tables::TestTable;
@@ -150,7 +151,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
     let mut work = builder::restore_graph(&[(&project(&["1"]), &[source])], &[shape], vec![], Off)?;
     work.input.tree = crate::test_probes::hierarchy().0;
     let mut inputs = builder::Inputs::<true>::from(work.input);
-    let mut worker = crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+    let mut worker = WorkerFactory::open(&Store::<true>::default(), WorkerShare(1.into()));
     for (extent, prepares) in [(NativeExtent::Own, 2), (NativeExtent::Whole, 0)] {
         inputs.extent = extent;
         let _previous = PORTS.replace(Some(vec![]));
@@ -163,7 +164,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
         );
         let trace = PORTS.take().expect("started physical port trace");
         result?;
-        let NodeTable::Materialized(output) = crate::run::service::table(&worker, work.node) else {
+        let NodeTable::Materialized(output) = worker.table(work.node) else {
             panic!("missing projected children")
         };
         assert_eq!(output.rows_as_words(), [[1], [2], [3]]);
@@ -183,7 +184,7 @@ fn native_projection_prepares_once_and_recycles_its_temporary() -> Result<(), cr
         );
         assert_eq!(worker.as_ref().store.pooled_tables(), 1);
         drop(output);
-        crate::run::service::ended(&mut worker);
+        worker.ended();
     }
     Ok(())
 }
@@ -216,7 +217,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
     work.input.grammar_kinds = TestTable::vocabulary([]);
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
     for prepares in [1, 0] {
         let _old = PORTS.replace(Some(vec![]));
         let outcome = work.driver.run(
@@ -228,10 +229,7 @@ fn failed_native_projection_returns_its_partial_writer() -> Result<(), crate::Op
         );
         let trace = PORTS.take().expect("started table trace");
         assert_eq!(outcome, Err(OperatorFault::Unbound));
-        assert!(matches!(
-            crate::run::service::table(&worker, work.node),
-            NodeTable::Absent
-        ));
+        assert!(matches!(worker.table(work.node), NodeTable::Absent));
         assert_eq!(worker.as_ref().store.pooled_tables(), 1);
         assert_eq!(
             trace
@@ -274,10 +272,8 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
                 instrumentation::Off,
             )?;
             let mut inputs = test_worker::Inputs::<true>::from(work.input);
-            let mut worker = crate::run::service::open(
-                &Store::<true>::default(),
-                ryo_table::WorkerShare(1.into()),
-            );
+            let mut worker =
+                WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
             let _previous = PORTS.replace(Some(Vec::new()));
             let result = if probe_before_frame {
                 work.driver.run(
@@ -303,15 +299,12 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), crate::O
             };
             let trace = PORTS.take().expect("started gated worker trace");
             result?;
-            match crate::run::service::table(&worker, work.node) {
+            match worker.table(work.node) {
                 NodeTable::Empty => assert_eq!(rows.len(), 0),
                 NodeTable::Materialized(output) => assert_eq!(output.rows_as_words(), [[3], [7]]),
                 NodeTable::Absent => panic!("no gated result"),
             }
-            assert!(matches!(
-                crate::run::service::table(&worker, 0.into()),
-                NodeTable::Absent
-            ));
+            assert!(matches!(worker.table(0.into()), NodeTable::Absent));
             assert_eq!(
                 trace
                     .iter()
@@ -361,7 +354,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
     work.input.extent = NativeExtent::Whole;
     let mut inputs = test_worker::Inputs::<true>::from(work.input);
     let mut worker =
-        crate::run::service::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
+        WorkerFactory::open(&Store::<true>::default(), ryo_table::WorkerShare(1.into()));
     let _old = PORTS.replace(Some(vec![]));
     let result = work.driver.run(
         &work.plan,
@@ -372,7 +365,7 @@ fn nested_native_inputs_return_to_their_own_frames() -> Result<(), crate::Operat
     );
     let calls = PORTS.take().expect("opened nested physical trace");
     result?;
-    let NodeTable::Materialized(output) = crate::run::service::table(&worker, work.node) else {
+    let NodeTable::Materialized(output) = worker.table(work.node) else {
         panic!("missing combined edges")
     };
     assert_eq!(output.rows_as_words(), [[0, 1], [0, 2], [1, 3]]);
@@ -415,7 +408,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
     use crate::test_tables::Store;
     use ryo_table::{Count, RowNumber, WorkerShare};
 
-    let mut worker = crate::run::service::open(&Store::<false>::default(), WorkerShare(1.into()));
+    let mut worker = WorkerFactory::open(&Store::<false>::default(), WorkerShare(1.into()));
     {
         let state = worker.as_mut();
         state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));
@@ -437,7 +430,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         );
         state.projected.len = 1_usize;
     }
-    crate::run::service::ended(&mut worker);
+    worker.ended();
     let state = worker.as_ref();
     assert!(state.lines.capacity() <= SOFT_CAP_LINES);
     assert!(state.spelling.0.capacity() <= SOFT_CAP_SPELLING_BYTES);

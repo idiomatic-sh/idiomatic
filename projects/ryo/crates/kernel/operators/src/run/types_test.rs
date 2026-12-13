@@ -1,22 +1,26 @@
 //! Step counts distinguish a new worker materialization from a repeat in another file.
-use super::service;
+
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerMemo, WorkerResults as _};
 use crate::test_tables::Store;
 
 #[test]
 fn per_file_counters_retain_the_workers_prior_made_marks() {
-    let mut worker = service::worker(Store::<false>::default());
+    let mut worker = WorkerFactory::open(
+        &Store::<false>::default(),
+        ryo_table::WorkerShare(1_usize.into()),
+    );
     for ordinal in [5, 5] {
-        service::counted(&mut worker, ordinal.into());
+        WorkerMemo::counted(&mut worker, ordinal.into());
     }
-    let first = service::counts(&worker);
+    let first = worker.counts();
     assert_eq!(
         (u64::from(first.nodes_made), u64::from(first.step_runs)),
         (1, 2)
     );
-    service::ended(&mut worker);
-    service::counted(&mut worker, 5.into());
-    service::counted(&mut worker, 1.into());
-    let second = service::counts(&worker);
+    worker.ended();
+    WorkerMemo::counted(&mut worker, 5.into());
+    WorkerMemo::counted(&mut worker, 1.into());
+    let second = worker.counts();
     assert_eq!(
         (u64::from(second.nodes_made), u64::from(second.step_runs)),
         (1, 2)

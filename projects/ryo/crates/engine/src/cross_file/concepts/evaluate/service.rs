@@ -43,6 +43,7 @@ use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use core::fmt;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::SourcePath;
+use ryo_operators::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
 use ryo_operators::{FileBuffers, NodeTable, OperatorCatalog, Run};
 use ryo_plan::RuleCut;
 use ryo_relations::Catalog;
@@ -224,10 +225,7 @@ where
 
         let mut answers = JobAnswers::new();
         let mut scratch = ShardScratch {
-            buffers: ryo_operators::run::service::open(
-                &*self.stores,
-                WorkerShare(Count::from(step)),
-            ),
+            buffers: WorkerFactory::open(&*self.stores, WorkerShare(Count::from(step))),
             words: self.dictionaries.seeded(data.shared_words),
             paths: ShardPaths::borrowing(&data.joined.paths, &data.joined.path_ids),
             answer_words: AnswerWords::new(),
@@ -347,8 +345,8 @@ where
             partial_presence,
         };
         let eval_result = self.evaluate_ready_entry(&ready_input, scratch, memos);
-        ryo_operators::run::service::request_ended(&mut scratch.buffers);
-        ryo_operators::run::service::ended(&mut scratch.buffers);
+        scratch.buffers.request_ended();
+        scratch.buffers.ended();
 
         let answer = match eval_result {
             Ok(rule_answer) => rule_answer,
@@ -480,7 +478,7 @@ where
                 let hit_tok = self
                     .instruments
                     .enter(CrossFilePoint::EvaluateMemoHit.into());
-                ryo_operators::run::service::seed(&mut scratch.buffers, candidate.node, cached);
+                scratch.buffers.seed(candidate.node, cached);
                 self.instruments.leave(hit_tok, &[]);
             } else {
                 let miss_tok = self
@@ -523,11 +521,7 @@ where
                 }],
             );
             if let Some(cached_table) = hit {
-                ryo_operators::run::service::seed(
-                    &mut scratch.buffers,
-                    framed.emit.node,
-                    cached_table,
-                );
+                scratch.buffers.seed(framed.emit.node, cached_table);
                 return Ok(RepeatSeeded::Reused);
             }
         }
@@ -596,9 +590,7 @@ where
         O: CrossFileSource,
     {
         let shape = ryo_operators::prepare::service::shape(req.plan, req.emit.node);
-        let NodeTable::Materialized(table) =
-            ryo_operators::run::service::table(buffers, req.emit.node)
-        else {
+        let NodeTable::Materialized(table) = buffers.table(req.emit.node) else {
             return Ok(None);
         };
         let located = locate_cache.locate_emit_candidates(

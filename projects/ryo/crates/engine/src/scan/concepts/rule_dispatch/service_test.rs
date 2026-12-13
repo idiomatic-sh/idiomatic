@@ -27,6 +27,7 @@ use ryo_language::{
     FilePath, FileProject, LanguageNaming, ObservedEntries, ObservedEntryState, ProjectSearchScope,
     RootPath, SourcePath,
 };
+use ryo_operators::run::interface::WorkerFactory as _;
 use ryo_operators::{
     FileBuffers, HostedNumber, OperatorFault, PlanInputs, PlanNodeId, PreparedProgram, Resources,
     RuleOrdinal, Run, StepCount,
@@ -189,7 +190,7 @@ fn make_empty_file<'a>(
 #[test]
 fn flush_buffer_counts_accumulates_without_overwriting_prior_totals() {
     let factory = Store::default();
-    let buffers = ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut counters = ScanCounters {
         step_runs: StepCount::from(5_u64),
         nodes_made: StepCount::from(3_u64),

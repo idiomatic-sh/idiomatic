@@ -1,5 +1,6 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
+use crate::run::interface::{WorkerFactory, WorkerFrame as _, WorkerResults as _};
 use crate::{
     Gate, NodeTable, OperatorCatalog as _, OperatorCatalogService, OperatorFault, OperatorName,
     Run as _, RunService, test_operations,
@@ -39,7 +40,7 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
                 &mut other.input,
                 &mut other.context,
             )?;
-            let alternate = published(crate::run::service::table(&other.worker, other.node))?;
+            let alternate = published(other.worker.table(other.node))?;
             assert_eq!(alternate, expected, "{name:?} receiving {count} rows");
         }
     }
@@ -85,7 +86,7 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
                 &mut work.context,
             )?;
             assert_eq!(
-                published(crate::run::service::table(&work.worker, work.node))?,
+                published(work.worker.table(work.node))?,
                 Vec::<Vec<u64>>::new(),
                 "{name:?} input {inputs:?}"
             );
@@ -113,7 +114,7 @@ fn file_buffers_keep_their_tables_on_the_worker() {
         scope
             .spawn(|| {
                 let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
-                work.worker = crate::run::service::open(&factory, WorkerShare(1.into()));
+                work.worker = factory.open(WorkerShare(1.into()));
                 let NodeTable::Materialized(result) = test_worker::execute(&mut work).unwrap()
                 else {
                     panic!("projected rows were not published")
@@ -232,7 +233,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         Off,
     )?;
     // Keep the as-of result visible to the downstream project, exactly as the caller does.
-    let scoped = crate::run::service::with_restricted_frame(&mut work.worker, |buffers| {
+    let scoped = work.worker.with_restricted_frame(|buffers| {
         work.driver.as_of_excluding(
             &work.plan,
             0.into(),
@@ -241,10 +242,7 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
             &mut work.input,
             &mut work.context,
         )?;
-        assert_eq!(
-            published(crate::run::service::table(buffers, 0.into()))?,
-            [[9, 91]]
-        );
+        assert_eq!(published(buffers.table(0.into()))?, [[9, 91]]);
         work.driver.run(
             &work.plan,
             work.node,
@@ -252,13 +250,10 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
             &mut work.input,
             &mut work.context,
         )?;
-        published(crate::run::service::table(buffers, work.node))
+        published(buffers.table(work.node))
     })?;
     assert_eq!(scoped, [[91]]);
-    assert!(matches!(
-        crate::run::service::table(&work.worker, work.node),
-        NodeTable::Absent
-    ));
+    assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
     let mut complete = published(test_worker::execute(&mut work)?)?;
     complete.sort();
     assert_eq!(complete, [[41], [91]]);
@@ -283,8 +278,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                 *input = TestTable::from_rows(&test_operations::schema(), &rows);
                 identities.push(std::sync::Arc::as_ptr(input.as_ref()).addr());
             }
-            let mut buffers =
-                crate::run::service::open(&Store::<true>::default(), WorkerShare(1.into()));
+            let mut buffers = WorkerFactory::open(&Store::<true>::default(), WorkerShare(1.into()));
             let mut inputs = test_worker::Inputs::<true>::from(work.input);
             for first in [true, false] {
                 let _previous = PORTS.replace(Some(Vec::new()));
@@ -297,7 +291,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                 );
                 let crossings = PORTS.take().expect("started table-port trace");
                 result?;
-                let _rows = published(crate::run::service::table(&buffers, work.node))?;
+                let _rows = published(buffers.table(work.node))?;
                 for address in &identities {
                     assert_eq!(
                         crossings
@@ -320,7 +314,7 @@ fn crossings_per_kernel_run() -> Result<(), OperatorFault> {
                     usize::from(first),
                     "{name:?} prepares its output once"
                 );
-                crate::run::service::ended(&mut buffers);
+                buffers.ended();
             }
         }
     }
@@ -337,9 +331,9 @@ fn ending_the_file_releases_its_node_and_keeps_the_returned_table_readable() {
     else {
         panic!("three source rows produce three projected rows");
     };
-    crate::run::service::ended(&mut work.worker);
+    work.worker.ended();
     assert!(matches!(
-        crate::run::service::rows(&work.worker, 0.into()),
+        work.worker.rows(0.into()),
         crate::NodeRows::Absent
     ));
     assert_eq!(output.rows_as_words(), [[0, 0], [0, 1], [1, 2]]);

@@ -6,6 +6,7 @@ use crate::cross_file::constants::NULL_WORD;
 use crate::scan::service_test::fake_store::Store;
 use rustc_hash::FxHashMap;
 use ryo_language::FilePath;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerTables as _};
 use ryo_operators::{
     OperatorFault, PlanInputs as _, RenderContext, RenderOutcome, RenderRequest, RenderRows as _,
     Resources as _, RunPhase,
@@ -88,8 +89,7 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
 #[test]
 fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let mut missing = BTreeSet::new();
     let _ins = missing.insert(FileId::from(1_u32));
 
@@ -106,7 +106,7 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
     )
     .expect("ok");
     {
-        let reader = ryo_operators::run::service::read(&mut buffers, &table);
+        let reader = buffers.read(&table);
         assert_eq!(usize::from(reader.rows()), 2_usize);
         assert_eq!(
             reader.cell(RowNumber::from(0_u32), ryo_table::ColumnNumber::from(0_u32)),
@@ -117,7 +117,7 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
             CellWord::from(2_u64)
         );
     }
-    ryo_operators::run::service::release(&mut buffers, table);
+    buffers.release(table);
 
     let err = build_inventory_table(
         &[],

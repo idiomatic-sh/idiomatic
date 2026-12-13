@@ -1,5 +1,6 @@
 //! The original 10,000/40,000 experiment counts actual stages over identical input mixtures.
 #![cfg(test)]
+use crate::run::interface::{WorkerFrame as _, WorkerResults as _};
 const SOURCE: &str = "crates/ryo/crates/operators/src/inbound/use_cases/run/use_case_test/streaming/combined/test.rs";
 #[test]
 fn stage_visits() {
@@ -18,7 +19,7 @@ fn stage_visits() {
 #[test]
 fn all_original_arms() {
     use crate::PlanInput;
-    use crate::run::service::{ended, protect};
+
     use crate::test_feeds::{ordered, prepared, text_program};
     use crate::test_streams::output;
     let edge = PlanInput::Relation(2.into());
@@ -41,9 +42,9 @@ fn all_original_arms() {
             instrumentation::recording::Recorder::default(),
         );
         for (i, _) in steps.iter().enumerate() {
-            ended(&mut normal.worker);
-            ended(&mut held.worker);
-            protect(&mut held.worker, &holds);
+            normal.worker.ended();
+            held.worker.ended();
+            held.worker.protect(&holds);
             let n = u32::try_from(i).unwrap();
             let real = output(&mut normal, n);
             assert_eq!(real, output(&mut held, n), "original node {n}");
@@ -128,7 +129,6 @@ fn large_file_then_small_file() {
     use crate::{
         ExpressionColumn, ExpressionPair, FactRows, Function, FunctionCall, NodeRows, OperatorCall,
         PlanExpression, PlanInput, PlanInputs as _, RowCondition, SourceAlias,
-        run::service::{ended, rows},
     };
     let names = (0..10_usize).map(|i| format!("n{i}")).collect::<Vec<_>>();
     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
@@ -192,9 +192,9 @@ fn large_file_then_small_file() {
         let original = 10 * u64::try_from(idx).unwrap() + 1;
         assert_eq!(row.as_slice(), [original, original, 1]);
     }
-    ended(&mut w.worker);
+    w.worker.ended();
     for n in 0..3 {
-        assert!(matches!(rows(&w.worker, n.into()), NodeRows::Absent));
+        assert!(matches!(w.worker.rows(n.into()), NodeRows::Absent));
     }
     w.input.hosted[0] = small.clone();
     next.input.hosted.push(small);

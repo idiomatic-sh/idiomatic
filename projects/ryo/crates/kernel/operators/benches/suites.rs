@@ -1,6 +1,7 @@
 //! Restore original ordered cells and execute the actual public evaluation services.
 use crate::{builder, tables::TestTable};
 use instrumentation::Instruments;
+use ryo_operators::run::interface::WorkerFactory;
 use ryo_operators::{self as op, NodeTable, ScalarBindings as _};
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayError};
 use ryo_symbols::{Dictionaries as _, DictionaryFactory};
@@ -599,7 +600,7 @@ pub(crate) fn partition_work(
     Ok(builder::Work {
         driver: op::RunService::new(kernels, stop_policy, kit),
         plan,
-        worker: op::run::service::open(
+        worker: WorkerFactory::open(
             &crate::tables::Store::<false>::default(),
             ryo_table::WorkerShare(1.into()),
         ),

@@ -4,7 +4,8 @@
 use crate::prepare::types::{PlanNodeId, PreparedProgram};
 use crate::run::concepts::prefix::types::PrefixSuspendDepth;
 use crate::run::concepts::prefix_materialize::interface::PrefixTables as _;
-use crate::run::service::open;
+use crate::run::interface::WorkerFactory as _;
+
 use crate::run::types::NativeExtent;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
@@ -15,7 +16,7 @@ use ryo_tree::{FileTreeFactory, FileTrees as _};
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
     let store = Store::<false>::default();
-    let mut buffers = open(&store, WorkerShare(1_usize.into()));
+    let mut buffers = store.open(WorkerShare(1_usize.into()));
     buffers.as_mut().prefix_mut().suspended_depth = PrefixSuspendDepth(1);
     let program = PreparedProgram::default();
     let inputs = builder::Inputs {

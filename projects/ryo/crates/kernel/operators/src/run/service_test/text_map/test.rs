@@ -1,5 +1,6 @@
 //! Execute the historical request against its source bytes and one real worker vocabulary.
 #![cfg(test)]
+use crate::run::interface::WorkerFrame as _;
 use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};
 use crate::{NodeTable, OperatorCall, OperatorFault, OptionalColumn, PlanInput, Resources as _};
@@ -219,7 +220,7 @@ fn worker_pattern() {
             assert!(Arc::ptr_eq(old, current));
         }
         local = Some(Arc::clone(current));
-        crate::run::service::ended(&mut w.worker);
+        w.worker.ended();
     }
     check(
         "a_pattern_is_compiled_once_per_worker_per_node",

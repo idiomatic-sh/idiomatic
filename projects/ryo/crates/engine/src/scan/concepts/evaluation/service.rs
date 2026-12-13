@@ -44,6 +44,7 @@ use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::{Bytes, FileProject, ManifestText, SyntaxCompleteness};
+use ryo_operators::run::interface::{WorkerFills as _, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{
     FileBuffers, NativeExtent, OperatorCatalog, PrefixPassInput, RelationInput, Run,
 };
@@ -89,7 +90,7 @@ fn release_populated_tables<S, L, H, I>(
     for (table_key, rel_entries) in tables {
         if let Some(worker_group) = core.groups.get_mut(&table_key.group) {
             for entry in rel_entries {
-                ryo_operators::run::service::release(&mut worker_group.buffers, entry.value);
+                worker_group.buffers.release(entry.value);
             }
         }
     }
@@ -120,7 +121,7 @@ fn release_named_tables<S, L, H, I>(
     for (key, named_res) in group_named {
         if let Some(worker_group) = core.groups.get_mut(&key) {
             for entry in named_res.tables {
-                ryo_operators::run::service::release(&mut worker_group.buffers, entry.value);
+                worker_group.buffers.release(entry.value);
             }
         }
     }
@@ -141,9 +142,9 @@ where
         let rel_name = catalog
             .name(rel)
             .unwrap_or_else(|| RelationName::from(String::new()));
-        match ryo_operators::run::service::filled(buffers, filler) {
+        match buffers.filled(filler) {
             Ok(validated) => {
-                let table = ryo_operators::run::service::bound(buffers, &validated);
+                let table = buffers.bound(&validated);
                 tables_list.push(NamedEntry {
                     relation: rel_name,
                     value: table,
@@ -151,7 +152,7 @@ where
             }
             Err(error) => {
                 for entry in tables_list {
-                    ryo_operators::run::service::release(buffers, entry.value);
+                    buffers.release(entry.value);
                 }
                 return Err(FileRefusal::Fill {
                     relation: rel_name,
@@ -228,11 +229,8 @@ where
             let Some(shape) = catalog.shape(rel) else {
                 continue;
             };
-            let prepared = ryo_operators::run::service::prepare(&mut worker_group.buffers, shape);
-            fillers.push(ryo_operators::run::service::write_filled(
-                &mut worker_group.buffers,
-                &prepared,
-            ));
+            let prepared = worker_group.buffers.prepare(shape);
+            fillers.push(worker_group.buffers.write_filled(&prepared));
         }
         let read_res = match project_tables.file_tables(FileTablesRequest {
             file: file.file,
@@ -504,13 +502,11 @@ where
                 let entry = group_named.entry(key).or_default();
                 for schema in &demand.absent_named {
                     let shape = named_shape(schema);
-                    let prepared = ryo_operators::run::service::prepare(&mut group.buffers, &shape);
-                    let empty = ryo_operators::run::service::write(
-                        &mut group.buffers,
-                        &prepared,
-                        RowCount::from(0_usize),
-                    )
-                    .finish();
+                    let prepared = group.buffers.prepare(&shape);
+                    let empty = group
+                        .buffers
+                        .write(&prepared, RowCount::from(0_usize))
+                        .finish();
                     entry.tables.push(NamedEntry {
                         relation: RelationName::from(<&str>::from(schema.name).to_owned()),
                         value: empty,
@@ -645,7 +641,7 @@ where
             worker_group.named_word_cache.clear_file();
         }
         worker_group.screen_scratch.end_file_and_shrink();
-        ryo_operators::run::service::ended(&mut worker_group.buffers);
+        worker_group.buffers.ended();
     }
     core.position_words.clear();
     if core.position_words.capacity() > crate::scan::constants::SOFT_CAP_POSITION_WORDS {
@@ -1071,7 +1067,7 @@ fn apply_group_coloring<S, H, I>(
         } else {
             ryo_operators::FrameColoring::Identity
         };
-        ryo_operators::run::service::set_coloring(&mut worker_group.buffers, coloring);
+        worker_group.buffers.set_coloring(coloring);
     }
 }
 
@@ -1215,7 +1211,7 @@ fn release_turns_through<S>(
     if lo < hi
         && let Some(slice) = schedule.nodes.get(lo.0..hi.0)
     {
-        ryo_operators::run::service::release_frame_nodes(buffers, slice);
+        buffers.release_frame_nodes(slice);
     }
 }
 

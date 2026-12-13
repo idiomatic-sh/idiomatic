@@ -25,6 +25,7 @@ use crate::scan::types::{ScanOutcome, ScanPoint};
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
+use ryo_operators::run::interface::{WorkerFrame as _, WorkerResults as _, WorkerTables as _};
 
 use ryo_operators::{
     BoundSource, FieldWords, FileBuffers, NodeTable, OperatorCatalog, OperatorFault, OperatorName,
@@ -107,7 +108,7 @@ where
     S: Tables,
 {
     let columns = ryo_table::table::service::columns(shape);
-    let reader = ryo_operators::run::service::read(buffers, table);
+    let reader = buffers.read(table);
     let row_count = usize::from(reader.rows());
     let loc_cols: Vec<LocationColumnSpec> = columns
         .iter()
@@ -520,7 +521,7 @@ where
                 if late.is_empty() {
                     return Ok(after(buffers, resources.symbols, partials));
                 }
-                ryo_operators::run::service::clear_file_memo(buffers);
+                buffers.clear_file_memo();
                 late
             } else {
                 return Ok(after(buffers, resources.symbols, partials));
@@ -590,7 +591,7 @@ where
     {
         // Note: `with_restricted_frame` runs synchronously inside this method.
         let completeness = &self.completeness;
-        ryo_operators::run::service::with_restricted_frame(buffers, |bufs| {
+        buffers.with_restricted_frame(|bufs| {
             let res = completeness
                 .restrict_uncertain(run.plan, run.node, run.incomplete, bufs, inputs, resources)
                 .and_then(|()| {
@@ -599,7 +600,7 @@ where
                         .run(run.plan, run.node, bufs, inputs, resources)
                 })
                 .map(|()| after(bufs, resources.symbols, partials, inputs));
-            ryo_operators::run::service::request_ended(bufs);
+            bufs.request_ended();
             res
         })
     }
@@ -623,7 +624,7 @@ where
     {
         let node = req.node;
         if partials.is_empty() && req.ctx.syntax_rejected == Presence::Absent {
-            match ryo_operators::run::service::table(&worker_group.buffers, node) {
+            match worker_group.buffers.table(node) {
                 NodeTable::Empty => return Ok(None),
                 NodeTable::Materialized(table) => {
                     let rows = table_row_count(&mut worker_group.buffers, &table);
@@ -633,7 +634,7 @@ where
             }
         }
         self.run_node_with_optional_restriction(req, partials, worker_group, lent, |bufs, _, _| {
-            match ryo_operators::run::service::table(bufs, node) {
+            match bufs.table(node) {
                 NodeTable::Materialized(table) => {
                     let rows = table_row_count(bufs, &table);
                     Some(MaterializedCut { table, rows })
@@ -714,7 +715,7 @@ where
     {
         let loc_start = self.instruments.enter(ScanPoint::RuleLocate.into());
         let shape = ryo_operators::prepare::service::shape(req.plan, req.emit_desc.node);
-        let table_handle = ryo_operators::run::service::table(buffers, req.emit_desc.node);
+        let table_handle = buffers.table(req.emit_desc.node);
         let published = match self.emit_table(table_handle) {
             None => Ok(None),
             Some(table) => {

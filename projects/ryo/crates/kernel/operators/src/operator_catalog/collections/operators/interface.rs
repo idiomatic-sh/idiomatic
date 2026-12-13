@@ -71,9 +71,9 @@ use ryo_table::Shape;
 /// The node view borrows its worker buffers. Returning the view requires an owner that still lives.
 ///
 /// ```compile_fail,E0515
-/// use ryo_operators::{FileBuffers, NodeRows, PlanNodeId, run::service::rows};
+/// use ryo_operators::{FileBuffers, NodeRows, PlanNodeId, run::interface::WorkerResults};
 /// fn detached<'a, S: ryo_table::Tables + 'a>(buffers: FileBuffers<S>, node: PlanNodeId) -> NodeRows<'a, S> {
-///     rows(&buffers, node)
+///     WorkerResults::rows(&buffers, node)
 /// }
 /// ```
 pub(crate) trait OperatorsItem {

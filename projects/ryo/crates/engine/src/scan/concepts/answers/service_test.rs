@@ -16,6 +16,7 @@ use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::types::{LocatedNodes, NodeSet};
 use instrumentation::Off;
 use ryo_language::SourcePath;
+use ryo_operators::run::interface::{WorkerFactory as _, WorkerFrame as _, WorkerTables as _};
 use ryo_operators::{
     InputNumber, LogicalNode, OperatorCall, PlanInput, PlanInputList, Prepare as _, PrepareService,
     PreparedProgram, ProjectArguments, StepScope,
@@ -192,8 +193,7 @@ fn retain_candidates_one_per_key_preserves_source_order() {
 #[test]
 fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -213,9 +213,8 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     let zebra = dict.intern(TextBytes::from(&b"zebra"[..]));
     let apple = dict.intern(TextBytes::from(&b"apple"[..]));
 
-    let prepared_shape = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared_shape, RowCount::from(3_usize));
+    let prepared_shape = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prepared_shape, RowCount::from(3_usize));
     for word in [zebra, apple, absent] {
         writer.row(&[
             CellWord::from(0_u64),
@@ -223,7 +222,7 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
         ]);
     }
     let table = writer.finish();
-    ryo_operators::run::service::seed(&mut buffers, 0_u32.into(), table);
+    buffers.seed(0_u32.into(), table);
 
     let bound = BoundEmit {
         node: 0_u32.into(),
@@ -301,18 +300,16 @@ fn publish_every_row_and_one_per_key_lexicographic_dedup() {
 #[test]
 fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("count".to_owned()),
         kind: CellKind::Number,
     }]);
     let plan = prepared_for_shape(shape.clone());
-    let prepared_shape = ryo_operators::run::service::prepare(&mut buffers, &shape);
-    let mut writer =
-        ryo_operators::run::service::write(&mut buffers, &prepared_shape, RowCount::from(1_usize));
+    let prepared_shape = buffers.prepare(&shape);
+    let mut writer = buffers.write(&prepared_shape, RowCount::from(1_usize));
     writer.row(&[CellWord::from(42_u64)]);
-    ryo_operators::run::service::seed(&mut buffers, 0_u32.into(), writer.finish());
+    buffers.seed(0_u32.into(), writer.finish());
 
     let bound = BoundEmit {
         node: 0_u32.into(),
@@ -353,8 +350,7 @@ fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
 #[test]
 fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let factory = Store::default();
-    let mut buffers =
-        ryo_operators::run::service::open(&factory, WorkerShare(Count::from(1_usize)));
+    let mut buffers = factory.open(WorkerShare(Count::from(1_usize)));
     let kit = instrumentation::recording::Recorder::default();
     let mut tree = ryo_tree::FileTrees::empty(&ryo_tree::FileTreeFactory::new(kit.clone()));
     {
