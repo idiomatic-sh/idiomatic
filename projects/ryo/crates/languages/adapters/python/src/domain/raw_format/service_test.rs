@@ -23,7 +23,7 @@ type Field = (usize, i64, i64, i64);
 
 /// Token extraction and partial field projection cases.
 #[derive(Clone, Copy)]
-enum Input {
+enum Scenario {
     /// A raw string token.
     Token(&'static str),
     /// The five combinations of missing segments and incomplete input.
@@ -31,12 +31,16 @@ enum Input {
 }
 /// Observations from raw-format projection.
 #[derive(Debug, PartialEq, Eq)]
-enum Value {
+enum Projection {
     /// Whether the raw token has a string body and its exact contents.
     Body(Option<&'static str>),
     /// Relation-wide partial reports and all visible field identities in order.
     Fields(usize, Cow<'static, [Field]>),
 }
+/// The raw-format scenario under test.
+type Input = Scenario;
+/// The token or rows expected from the projection.
+type Value = Projection;
 /// Nothing is refused.
 type Failure = ();
 
