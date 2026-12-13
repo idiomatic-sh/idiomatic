@@ -3,7 +3,6 @@
 
 use super::fixtures::{all_columns, fill_with};
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::syntax::interface::{Declarations as _, Syntax as _};
 use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts::walk;
@@ -92,14 +91,13 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
                     && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
                         == Some(&kind_name(kind))
             });
-            let grammar = crate::domain::syntax::service::SyntaxService::new(QuietKit);
-            let fields_ok = grammar.fields().all(|field| {
-                names
-                    .fields
-                    .0
-                    .get(usize::from(u16::from(grammar.field_bits(field))))
-                    == Some(&grammar.field_name(field))
-            });
+            let fields_ok = names
+                .fields
+                .0
+                .iter()
+                .copied()
+                .map(<&str>::from)
+                .eq(include_str!("../../../../tests/fixtures/field_names/expected.txt").lines());
             Ok(kinds_ok && fields_ok)
         }
         Given::NumberedVisit => {

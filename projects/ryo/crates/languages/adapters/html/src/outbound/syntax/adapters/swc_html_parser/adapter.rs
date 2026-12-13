@@ -3,7 +3,7 @@
 
 use super::{
     constants::{HTML_WHITESPACE, NOT_UTF8, SMALL_ATTR_LIMIT},
-    types::{PropertyValue, RecordedToken, Recording, SourceLength},
+    types::{Numbered, PropertyValue, RecordedToken, Recording, SourceLength},
     writer::service::WriteLexical,
 };
 use crate::domain::syntax::service::kind_bits;
@@ -116,14 +116,6 @@ fn end(span: Span) -> Offset {
     Offset::from(span.hi.0.saturating_sub(1_u32))
 }
 
-/// The numbered file tree writer of the walk use case.
-struct Numbered<'b, 't, I, G> {
-    /// Destination of each parser event.
-    tree: &'b mut FileTreeWriter<'t, I>,
-    /// Role assignment from the selected grammar.
-    grammar: &'b G,
-}
-
 impl<I: ryo_language::Instruments, G: Properties> Numbered<'_, '_, I, G> {
     /// Encode the role determined by the node's kind.
     fn field(&self, kind: Kind) -> ryo_language::FieldCode {
@@ -134,6 +126,15 @@ impl<I: ryo_language::Instruments, G: Properties> Numbered<'_, '_, I, G> {
     fn enter(&mut self, kind: Kind, start: Offset) {
         self.tree
             .enter_node(kind_bits(kind), self.field(kind), start);
+    }
+
+    /// Open a parser-implied or source-backed node according to the SWC span.
+    fn enter_span(&mut self, kind: Node, span: Span) {
+        if span.is_dummy() {
+            self.imply(Kind::Node(kind));
+        } else {
+            self.enter(Kind::Node(kind), start(span));
+        }
     }
 
     /// Open a parser-implied node without a span.
@@ -173,18 +174,6 @@ impl<I: ryo_language::Instruments, G: Properties> Numbered<'_, '_, I, G> {
     /// Record a parser diagnostic on this tree.
     fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
         self.tree.diagnose(start, end, message);
-    }
-}
-
-/// Opens a node of `kind` at `span`, or one the parser implied, with no bytes of its own, when the span is the library's dummy.
-fn enter<G>(out: &mut Numbered<'_, '_, impl ryo_language::Instruments, G>, kind: Node, span: Span)
-where
-    G: Properties,
-{
-    if span.is_dummy() {
-        out.imply(Kind::Node(kind));
-    } else {
-        out.enter(Kind::Node(kind), start(span));
     }
 }
 
@@ -253,7 +242,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
         at: &Targeting<'_>,
         url_scratch: &mut UrlBuffer,
     ) {
-        enter(out, Node::Attribute, attribute.span);
+        out.enter_span(Node::Attribute, attribute.span);
         let attribute_namespace = attribute
             .namespace
             .as_ref()
@@ -314,7 +303,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
         at: &Targeting<'_>,
         url_scratch: &mut UrlBuffer,
     ) {
-        enter(out, Node::Element, value.span);
+        out.enter_span(Node::Element, value.span);
         let namespace = NameText::from(value.namespace.as_str());
         let tag_name = NameText::from(value.tag_name.as_ref());
         self.properties(
@@ -354,7 +343,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
             self.child(out, item, at, url_scratch);
         }
         if let Some(fragment) = &value.content {
-            enter(out, Node::DocumentFragment, fragment.span);
+            out.enter_span(Node::DocumentFragment, fragment.span);
             for item in &fragment.children {
                 self.child(out, item, at, url_scratch);
             }
@@ -375,7 +364,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
         match value {
             Child::Element(elem) => self.element(out, elem, at, url_scratch),
             Child::DocumentType(doctype) => {
-                enter(out, kind, doctype.span);
+                out.enter_span(kind, doctype.span);
                 self.properties(
                     out,
                     &[
@@ -396,7 +385,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
                 out.leave(end(doctype.span));
             }
             Child::Text(text) => {
-                enter(out, kind, text.span);
+                out.enter_span(kind, text.span);
                 self.properties(
                     out,
                     &[PropertyValue {
@@ -407,7 +396,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
                 out.leave(end(text.span));
             }
             Child::Comment(comment) => {
-                enter(out, kind, comment.span);
+                out.enter_span(kind, comment.span);
                 self.properties(
                     out,
                     &[PropertyValue {
@@ -452,7 +441,7 @@ impl<I: ryo_language::Instruments, B: Bases, T: Trees, W: WriteLexical, A: Attri
         out.enter(Kind::Node(Node::SourceFile), Offset::from(0_u32));
         match document {
             Ok(document) => {
-                enter(out, Node::Document, document.span);
+                out.enter_span(Node::Document, document.span);
                 self.properties(
                     out,
                     &[PropertyValue {

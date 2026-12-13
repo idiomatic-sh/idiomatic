@@ -258,9 +258,6 @@ impl crate::domain::syntax::interface::Syntax for RecordingDeclarations {
     fn names(&self) -> ryo_language::WalkKinds {
         self.grammar.names()
     }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        [Field::None, Field::Value, Field::Name, Field::Important].into_iter()
-    }
     fn field_name(&self, field: Field) -> ryo_language::NameText<'static> {
         if field == Field::Value {
             "selected-value".into()
@@ -277,13 +274,6 @@ impl crate::domain::syntax::interface::Syntax for RecordingDeclarations {
 }
 
 impl Declarations for RecordingDeclarations {
-    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.grammar.field_bits(match field {
-            Field::Name => Field::Value,
-            Field::Value => Field::Name,
-            Field::None | Field::Important => field,
-        })
-    }
     fn is_important_pair(
         &self,
         bang: DeclarationWord<'_>,
@@ -328,6 +318,13 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
         },
     );
     let names = walk.vocabulary();
+    let expected_kinds = crate::domain::syntax::service::kinds()
+        .map(crate::domain::syntax::service::kind_name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names.kinds.0, expected_kinds,
+        "the selected reader preserves generated kind codes"
+    );
     assert_eq!(
         names.fields.0.get(1).copied(),
         Some("selected-value".into())
@@ -377,4 +374,14 @@ fn selected_declaration_reader_reaches_nested_components_and_buffered_fields() {
             );
         },
     );
+}
+
+impl crate::domain::syntax::interface::FieldCodes for RecordingDeclarations {
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        self.grammar.field_bits(match field {
+            Field::Name => Field::Value,
+            Field::Value => Field::Name,
+            Field::None | Field::Important => field,
+        })
+    }
 }

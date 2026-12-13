@@ -9,7 +9,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, NameText, field_code_from_le_bytes};
 use ryo_language::{FileCompleteness, KindBits, SyntaxCompleteness, TextCarriage};
-use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
@@ -30,9 +29,6 @@ impl<I: ryo_language::Instruments> SyntaxService<I> {
 impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
     fn field_name(&self, field: Field) -> NameText<'static> {
         NameText::from(<&'static str>::from(field))
-    }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
     }
     fn names(&self) -> ryo_language::WalkKinds {
         kind_names(&self.instruments)
@@ -57,7 +53,7 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> Declarations for SyntaxService<I> {
+impl<I: ryo_language::Instruments> super::interface::FieldCodes for SyntaxService<I> {
     fn field_bits(&self, field: Field) -> FieldCode {
         let raw: u16 = match field {
             Field::None => 0_u16,
@@ -67,6 +63,9 @@ impl<I: ryo_language::Instruments> Declarations for SyntaxService<I> {
         };
         field_code_from_le_bytes(raw.to_le_bytes())
     }
+}
+
+impl<I: ryo_language::Instruments> Declarations for SyntaxService<I> {
     fn is_important_pair(&self, bang: Word<'_>, word: Word<'_>) -> Importance {
         let bang_text: &str = bang.spelled.into();
         let word_text: &str = word.decoded.unwrap_or(word.spelled).into();

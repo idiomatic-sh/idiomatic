@@ -4,14 +4,14 @@ use super::super::interface::SyntaxPort;
 use super::super::types::SyntaxSource;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::kind_bits;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::{interface::Properties, types::Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, FileTreeWriter, Offset, SourcePath, TreeWrite as _, WalkError};
+use ryo_language::{FileTreeWriter, Offset, SourcePath, TreeWrite as _, WalkError};
 
 /// What the language's tests stand in for `syntax` with: it reads any text as a file holding one token, the whole text.
-pub(crate) struct SyntaxFake;
+pub(crate) struct SyntaxFake<G>(pub(crate) G);
 
-impl SyntaxPort for SyntaxFake {
+impl<G: Properties + Send + Sync> SyntaxPort for SyntaxFake<G> {
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -20,11 +20,16 @@ impl SyntaxPort for SyntaxFake {
     ) -> Result<(), WalkError> {
         let end = Offset::from(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = Offset::from(0_u32);
-        let no_field = FieldCode::from(0_u16);
-        builder.enter_node(kind_bits(Kind::Node(Node::SourceFile)), no_field, start);
+        let root = Kind::Node(Node::SourceFile);
+        let characters = Kind::Token(Token::Characters);
+        builder.enter_node(
+            kind_bits(root),
+            self.0.field_bits(self.0.field_of_kind(root)),
+            start,
+        );
         builder.token(
-            kind_bits(Kind::Token(Token::Characters)),
-            no_field,
+            kind_bits(characters),
+            self.0.field_bits(self.0.field_of_kind(characters)),
             start,
             end,
         );

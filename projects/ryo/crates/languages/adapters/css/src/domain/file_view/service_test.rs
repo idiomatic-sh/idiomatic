@@ -10,7 +10,7 @@ use crate::domain::relations::collections::relations::comment::item::CommentItem
 use crate::domain::relations::collections::relations::fixtures::contract::check;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::{
-    interface::Declarations as _,
+    interface::FieldCodes as _,
     types::{Field, Kind},
 };
 use crate::fixtures::reading::reading;

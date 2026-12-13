@@ -1,5 +1,4 @@
 //! Compose the stylesheet writer with the same grammar and kit as the walk.
-use super::adapters::cssparser::writer::service::SheetWriterService;
 use super::interface::SyntaxPort;
 use crate::domain::file_view::interface::FileView;
 use crate::domain::syntax::interface::Declarations;
@@ -17,6 +16,12 @@ pub(crate) fn build_parser<I>(
 where
     I: ryo_language::Instruments,
 {
-    let writer = SheetWriterService::new(instruments.clone(), view, resolver, trees, grammar);
+    let writer = super::adapters::cssparser::writer::service::SheetWriterService::new(
+        instruments.clone(),
+        view,
+        resolver,
+        trees,
+        grammar,
+    );
     super::factory::cssparser(instruments, writer)
 }

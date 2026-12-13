@@ -352,9 +352,6 @@ impl crate::domain::syntax::interface::Syntax for CustomLinks {
     fn names(&self) -> ryo_language::WalkKinds {
         self.grammar.names()
     }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        self.grammar.fields().map(swap_name_and_namespace)
-    }
     fn field_name(&self, field: Field) -> NameText<'static> {
         if field == Field::Value {
             "selected-value".into()
@@ -371,9 +368,6 @@ impl crate::domain::syntax::interface::Syntax for CustomLinks {
 }
 
 impl crate::domain::syntax::interface::Properties for CustomLinks {
-    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
-        self.grammar.field_bits(swap_name_and_namespace(field))
-    }
     fn property_id(&self, property: Property) -> ryo_language::PropertyId {
         // Swap the two DOM names to catch a writer or a reader using the default IDs.
         self.grammar.property_id(match property {
@@ -435,10 +429,18 @@ fn selected_attributes_control_both_dom_targets_and_reference_rows() {
         grammar,
     );
     let names = walk.vocabulary();
+    let expected_kinds = crate::domain::syntax::service::kinds()
+        .map(crate::domain::syntax::service::kind_name)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names.kinds.0, expected_kinds,
+        "the selected reader preserves generated kind codes"
+    );
     assert_eq!(
         names.fields.0.get(5).copied(),
         Some("selected-value".into())
     );
+    assert_eq!(names.fields.0.get(3).copied(), Some("name".into()));
     assert_eq!(names.fixed.0.len(), 0);
     let summary = FillProbe::new(&walk, QuietKit)
         .fill(
@@ -487,4 +489,10 @@ fn selected_dom_encoding_controls_keys_nodes_and_roles() {
         );
     })
     .expect("parse custom properties");
+}
+
+impl crate::domain::syntax::interface::FieldCodes for CustomLinks {
+    fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
+        self.grammar.field_bits(swap_name_and_namespace(field))
+    }
 }

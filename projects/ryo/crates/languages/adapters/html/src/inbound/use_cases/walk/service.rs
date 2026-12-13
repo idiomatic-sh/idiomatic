@@ -12,6 +12,8 @@ use crate::domain::relations::collections::relations::{
     syntax_error::item::SyntaxErrorItem,
 };
 use crate::domain::syntax::interface::{Syntax, WalkNames};
+use crate::domain::syntax::types::Field;
+use strum::{EnumCount as _, IntoEnumIterator as _};
 
 use ryo_language::{
     AbsenceCause, Coverage, Demand, Dictionary, FieldNames, FileCompleteness, Fill,
@@ -48,15 +50,26 @@ impl<I: ryo_language::Instruments, G: Syntax> WalkNames for HtmlVocabularyServic
     fn vocabulary(&self) -> WalkVocabulary {
         self.instruments.measure(
             concat!(module_path!(), stringify!(::vocabulary)).into(),
-            || WalkVocabulary {
-                kinds: self.syntax.names(),
-                fields: FieldNames(
-                    self.syntax
-                        .fields()
-                        .map(|field| self.syntax.field_name(field))
-                        .collect(),
-                ),
-                fixed: FixedNames(Vec::<NameText<'static>>::new()),
+            || {
+                // Declaration order is independent of the codes assigned by the selected grammar.
+                let mut names = [None; Field::COUNT];
+                for field in Field::iter() {
+                    let index = usize::from(u16::from(self.syntax.field_bits(field)));
+                    if let Some(slot) = names.get_mut(index) {
+                        *slot = Some(self.syntax.field_name(field));
+                    }
+                }
+                let fields = FieldNames(names.into_iter().flatten().collect());
+                assert_eq!(
+                    fields.0.len(),
+                    Field::COUNT,
+                    "field codes must be dense and unique"
+                );
+                WalkVocabulary {
+                    kinds: self.syntax.names(),
+                    fields,
+                    fixed: FixedNames(Vec::<NameText<'static>>::new()),
+                }
             },
         )
     }

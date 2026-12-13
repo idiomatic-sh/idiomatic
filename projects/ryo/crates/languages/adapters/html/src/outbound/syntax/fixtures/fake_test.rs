@@ -5,5 +5,7 @@ use super::SyntaxFake;
 
 #[test]
 fn succeeds() {
-    check(&SyntaxFake);
+    check(&SyntaxFake(crate::SyntaxService::new(
+        crate::fixtures::contract::QuietKit,
+    )));
 }

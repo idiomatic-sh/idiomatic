@@ -34,3 +34,11 @@ pub(super) struct PropertyValue<'a> {
 /// The number of source bytes consumed.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SourceLength(pub usize);
+
+/// The numbered file tree writer of the walk use case.
+pub(super) struct Numbered<'b, 't, I, G> {
+    /// Destination of each parser event.
+    pub(super) tree: &'b mut ryo_language::FileTreeWriter<'t, I>,
+    /// Role assignment from the selected grammar.
+    pub(super) grammar: &'b G,
+}

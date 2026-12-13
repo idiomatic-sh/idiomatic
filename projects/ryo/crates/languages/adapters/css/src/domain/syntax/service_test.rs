@@ -2,17 +2,23 @@
 
 use super::service::{kind_bits, kind_name, kind_of, kinds};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::syntax::interface::FieldCodes as _;
 use crate::domain::syntax::interface::{Declarations as _, Syntax as _};
+use crate::domain::syntax::types::Field;
+use strum::IntoEnumIterator as _;
 
 /// Vocabulary and declaration reading scenarios.
 #[derive(Clone, Copy)]
-enum Input {
+enum Question {
     /// Every kind and role is numbered in order.
     Vocabulary,
     /// Only a delimiter followed by the decoded keyword is important.
     Important,
 }
-/// Whether every kind's number names it again, and how many kinds there are.
+
+/// A question about the CSS grammar.
+type Input = Question;
+/// Whether all answers agree with the grammar and the number checked.
 type Value = (bool, usize);
 /// Infallible unit test.
 type Failure = ();
@@ -22,27 +28,27 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("every_kind_is_found_by_its_number_and_has_a_name"),
         word: Word::Succeeds,
-        input: || Input::Vocabulary,
+        input: || Question::Vocabulary,
         expect: Expect::Value((true, 34)),
     },
     Case {
         name: CaseName("important_requires_a_bang_and_decoded_identifier"),
         word: Word::Succeeds,
-        input: || Input::Important,
+        input: || Question::Important,
         expect: Expect::Value((true, 3)),
     },
 ];
 
 /// Checks kind and field round-trip numbering and non-empty names.
 fn subject(input: Input) -> Value {
-    if matches!(input, Input::Important) {
+    if matches!(input, Question::Important) {
         return important_pairs();
     }
     let round = kinds()
         .all(|kind| kind_of(kind_bits(kind)) == kind && !<&str>::from(kind_name(kind)).is_empty());
     let grammar =
         crate::domain::syntax::service::SyntaxService::new(crate::fixtures::contract::QuietKit);
-    let fields_ok = grammar.fields().enumerate().all(|(idx, field)| {
+    let fields_ok = Field::iter().enumerate().all(|(idx, field)| {
         usize::from(u16::from(grammar.field_bits(field))) == idx
             && !<&str>::from(grammar.field_name(field)).is_empty()
     });

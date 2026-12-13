@@ -9,7 +9,6 @@ use super::fixtures::{
 use crate::cases::{Case, CaseName, Expect, Matched, Word, run, selects};
 use crate::domain::file_view::types::HtmlScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::{Properties as _, Syntax as _};
 use crate::domain::syntax::service::{kind_bits, kind_name, kind_of, kinds};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -272,14 +271,13 @@ where
         kind_of(kind_bits(kind)) == kind
             && vocab.kinds.0.get(usize::from(u16::from(kind_bits(kind)))) == Some(&kind_name(kind))
     });
-    let grammar = crate::domain::syntax::service::SyntaxService::new(QuietKit);
-    let fields_ok = grammar.fields().all(|field| {
-        vocab
-            .fields
-            .0
-            .get(usize::from(u16::from(grammar.field_bits(field))))
-            == Some(&grammar.field_name(field))
-    });
+    let fields_ok = vocab
+        .fields
+        .0
+        .iter()
+        .copied()
+        .map(<&str>::from)
+        .eq(include_str!("../../../../tests/fixtures/field_names/expected.txt").lines());
     if kinds_ok && fields_ok {
         "aligned"
     } else {

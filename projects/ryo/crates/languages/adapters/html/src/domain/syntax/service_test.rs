@@ -5,7 +5,10 @@ use super::service::{kind_bits, kind_name, kind_of, kinds};
 use super::types::{Kind, Property};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
+use crate::domain::syntax::interface::FieldCodes as _;
 use crate::domain::syntax::interface::{Properties as _, Syntax as _};
+use crate::domain::syntax::types::Field;
+use strum::IntoEnumIterator as _;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
@@ -92,12 +95,10 @@ fn subject(question: Input) -> Value {
             let grammar = crate::domain::syntax::service::SyntaxService::new(
                 crate::fixtures::contract::QuietKit,
             );
-            let numbered = grammar
-                .fields()
+            let numbered = Field::iter()
                 .enumerate()
                 .all(|(place, field)| usize::from(u16::from(grammar.field_bits(field))) == place);
-            let names = grammar
-                .fields()
+            let names = Field::iter()
                 .map(|field| <&str>::from(grammar.field_name(field)))
                 .collect::<Vec<_>>()
                 .join("|");

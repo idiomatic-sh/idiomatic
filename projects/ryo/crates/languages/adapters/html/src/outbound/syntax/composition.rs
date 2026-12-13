@@ -1,5 +1,4 @@
 //! Compose the HTML parser and its lexical projection.
-use super::adapters::swc_html_parser::writer::service::LexicalWriterService;
 use super::interface::SyntaxPort;
 use crate::domain::bases::service::BasesService;
 use crate::domain::syntax::interface::{Attributes, Properties};
@@ -15,7 +14,9 @@ pub(crate) fn build_syntax<I>(
 where
     I: Instruments,
 {
-    let writer = LexicalWriterService::new(instruments.clone());
+    let writer = super::adapters::swc_html_parser::writer::service::LexicalWriterService::new(
+        instruments.clone(),
+    );
     super::factory::swc_html_parser(
         instruments.clone(),
         writer,

@@ -13,7 +13,6 @@ use ryo_language::{
     FieldCode, NameText, PropertyId, field_code_from_le_bytes, property_id_from_le_bytes,
 };
 use ryo_language::{FileCompleteness, KindBits, SyntaxCompleteness, TextCarriage};
-use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(pub(crate) Kind { Node(Node), Token(Token), Extra(Extra) } unknown Kind::Extra(Extra::Error));
 
@@ -35,9 +34,6 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
     fn field_name(&self, field: Field) -> NameText<'static> {
         let name: &'static str = field.into();
         NameText::from(name)
-    }
-    fn fields(&self) -> impl Iterator<Item = Field> {
-        Field::iter()
     }
     fn names(&self) -> ryo_language::WalkKinds {
         kind_names(&self.instruments)
@@ -112,7 +108,7 @@ impl<I: ryo_language::Instruments> Attributes for SyntaxService<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> Properties for SyntaxService<I> {
+impl<I: ryo_language::Instruments> super::interface::FieldCodes for SyntaxService<I> {
     fn field_bits(&self, field: Field) -> FieldCode {
         let raw: u16 = match field {
             Field::None => 0,
@@ -127,6 +123,9 @@ impl<I: ryo_language::Instruments> Properties for SyntaxService<I> {
         };
         field_code_from_le_bytes(raw.to_le_bytes())
     }
+}
+
+impl<I: ryo_language::Instruments> Properties for SyntaxService<I> {
     fn property_id(&self, property: Property) -> PropertyId {
         let raw: u16 = match property {
             Property::Name => 1,
