@@ -49,6 +49,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `key_slots` scenario.
 fn subject(scenario: Input) -> Value {
+    let slots = KeySlotsService::new(crate::fixtures::contract::QuietKit);
     match scenario {
         Scenario::ClearsSlots => {
             let mut map = HashMap::new();
@@ -56,36 +57,34 @@ fn subject(scenario: Input) -> Value {
                 let part = Position::from(index);
                 let key = ChildKey {
                     owner: part,
-                    key: KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("child")),
+                    key: slots.hashed(KeyDigestKind::Standard, KeyText("child")),
                     probe: KeyProbe(0),
                 };
-                KeySlotsService.put(&mut map, KeySlot { key, child: None }, part, Child::Value);
+                slots.put(&mut map, KeySlot { key, child: None }, part, Child::Value);
             }
             assert_eq!(map.len(), 3);
             let before = map.capacity();
-            KeySlotsService
-                .reset(&crate::fixtures::contract::QuietKit)
-                .clear(&mut map);
+            slots.clear(&mut map);
             map.is_empty() && map.capacity() == before
         }
         Scenario::DeterministicHash => {
-            let first = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("package"));
-            let second = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("package"));
-            let other = KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("dependencies"));
+            let first = slots.hashed(KeyDigestKind::Standard, KeyText("package"));
+            let second = slots.hashed(KeyDigestKind::Standard, KeyText("package"));
+            let other = slots.hashed(KeyDigestKind::Standard, KeyText("dependencies"));
             first == second && first != other
         }
         Scenario::PreservesFirstPosition => {
             let mut map: HashMap<ChildKey, NamedKey> = HashMap::new();
             let key = ChildKey {
                 owner: Position::from(0_u32),
-                key: KeySlotsService.hashed(KeyDigestKind::Standard, KeyText("a")),
+                key: slots.hashed(KeyDigestKind::Standard, KeyText("a")),
                 probe: KeyProbe(0),
             };
             let slot = KeySlot { key, child: None };
             let first = Position::from(3_u32);
             let second = Position::from(9_u32);
-            KeySlotsService.put(&mut map, slot, first, Child::Table(first));
-            KeySlotsService.put(&mut map, slot, second, Child::Value);
+            slots.put(&mut map, slot, first, Child::Table(first));
+            slots.put(&mut map, slot, second, Child::Value);
             map.get(&key)
                 == Some(&NamedKey {
                     at: first,

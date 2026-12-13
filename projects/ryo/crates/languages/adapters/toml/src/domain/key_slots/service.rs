@@ -4,25 +4,26 @@
 
 use super::constants::{OCCUPIED_SLOTS, REMAINING_SLOTS};
 use super::interface::{ClearSlots, KeySlots};
-use super::types::SlotReset;
 use super::types::{Child, ChildKey, KeyDigestKind, KeyId, KeySlot, KeyText, NamedKey};
 use ryo_language::{CountName, Instruments, MeasurementCount, PointName, Position};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
-/// Stateless service implementing `KeySlots`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct KeySlotsService;
+/// Maintains the document key index and measures its reuse.
+#[derive(Clone, Debug)]
+pub(crate) struct KeySlotsService<I> {
+    /// The provider's kit.
+    instruments: I,
+}
 
-impl KeySlots for KeySlotsService {
-    type Reset<'i, I: Instruments + 'i> = SlotReset<'i, I>;
-    fn reset<'i, I>(&self, instruments: &'i I) -> Self::Reset<'i, I>
-    where
-        I: Instruments,
-    {
-        SlotReset { instruments }
+impl<I: Instruments> KeySlotsService<I> {
+    /// Bind shared dependencies once at the provider.
+    pub(crate) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
 
+impl<I: Instruments> KeySlots for KeySlotsService<I> {
     fn hashed(&self, how: KeyDigestKind, text: KeyText<'_>) -> KeyId {
         match how {
             KeyDigestKind::Standard => {
@@ -46,7 +47,7 @@ impl KeySlots for KeySlotsService {
     }
 }
 
-impl<I: Instruments> ClearSlots for SlotReset<'_, I> {
+impl<I: Instruments> ClearSlots for KeySlotsService<I> {
     fn clear(&self, children: &mut HashMap<ChildKey, NamedKey>) {
         if children.is_empty() {
             return;

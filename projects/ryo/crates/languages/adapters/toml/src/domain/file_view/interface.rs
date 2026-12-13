@@ -6,14 +6,6 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Offset, Position, Sym
 
 /// Operations over a walked TOML file view.
 pub(crate) trait FileView {
-    /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
-
-    /// Bind a handle for opening files throughout the linked provider's lifetime.
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments;
-
     /// The kind of the element `at`.
     fn kind(&self, syntax: &TomlSyntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind;
 
@@ -76,17 +68,27 @@ pub(crate) trait FileView {
         text: NameText<'_>,
     ) -> Symbol;
 
+    /// The decoded key or its original spelling when no decoding is available.
+    fn key_text<'a>(
+        &self,
+        tree: &TomlSyntax<'a, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> crate::domain::key_slots::types::KeyText<'a>;
+}
+
+/// Retain token decodings while writing the syntax tree.
+pub(crate) trait RecordDecoded {
     /// Keeps what the library decoded of the token over `start..end`.
     fn record(&self, decodings: &mut Decodings, start: Offset, end: Offset, text: DecodedSlice<'_>);
 }
 
 /// Opens a borrowed file view once syntax writing is complete.
-pub(crate) trait OpenFile<I: ryo_language::Instruments>: Sized {
+pub(crate) trait OpenFile<I: ryo_language::Instruments> {
     /// Commit the syntax tree and bind the file's reusable side tables.
     fn open<'f>(
-        &'f self,
+        &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut TomlScratch,
-    ) -> TomlFile<'f, Self, I>;
+    ) -> TomlFile<'f, I>;
 }

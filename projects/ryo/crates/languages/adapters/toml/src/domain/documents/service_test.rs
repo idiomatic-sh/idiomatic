@@ -61,7 +61,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Classify one key or collect a document's resolved entries.
 fn subject(kind: Input) -> Value {
     match kind {
-        Input::Key(of) => Value::Key(DocumentsService.keyness(of)),
+        Input::Key(of) => Value::Key(
+            DocumentsService::new(
+                crate::fixtures::contract::QuietKit,
+                crate::fixtures::contracts::view(),
+            )
+            .keyness(of),
+        ),
         Input::Blocks => document_blocks(),
     }
 }
@@ -104,17 +110,19 @@ fn document_blocks() -> Value {
         text: ByteSlice::from(&b""[..]),
     };
     let mut pairs = Vec::new();
-    DocumentsService
-        .reader(&crate::fixtures::contract::QuietKit)
-        .visit_document(
-            &syntax,
-            Position::from(0_u32),
-            &mut pairs,
-            |_, header| match header {
-                Header::Table(_) => None,
-                Header::Member(at) => Some(at),
-            },
-            |seen, owner, at| seen.push((u32::from(owner), u32::from(at))),
-        );
+    DocumentsService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::fixtures::contracts::view(),
+    )
+    .visit_document(
+        &syntax,
+        Position::from(0_u32),
+        &mut pairs,
+        |_, header| match header {
+            Header::Table(_) => None,
+            Header::Member(at) => Some(at),
+        },
+        |seen, owner, at| seen.push((u32::from(owner), u32::from(at))),
+    );
     Value::Pairs(std::borrow::Cow::Owned(pairs))
 }

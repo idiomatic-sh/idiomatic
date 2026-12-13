@@ -76,7 +76,13 @@ fn subject((): Input) -> Value {
         ]
     };
     let before = capacities(&model);
-    ModelService::new(crate::fixtures::contract::QuietKit).clear(&mut model);
+    ModelService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::key_slots::service::KeySlotsService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
+    )
+    .clear(&mut model);
     model.mappings.is_empty()
         && model.entries.is_empty()
         && model.elements.is_empty()

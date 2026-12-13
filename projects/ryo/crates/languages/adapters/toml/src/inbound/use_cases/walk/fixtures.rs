@@ -1,11 +1,10 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`
 //! and helper visitors for exercising `WalkUseCase::walk`.
 
-use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::{Decodings, ParserScratch, TomlWalk};
+use crate::domain::file_view::types::{Decodings, ParserScratch, TomlScratch};
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use crate::inbound::use_cases::walk::use_case::WalkPorts;
+
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::SyntaxSource;
 use ryo_language::FileSources as _;
@@ -61,32 +60,19 @@ impl<I: Instruments> SyntaxPort<I> for FailingSyntax {
 #[must_use = "constructs a walk wired with a failing syntax double and measuring kit"]
 pub(crate) fn failing_walk_with<I>(
     instruments: I,
-) -> TomlWalk<WalkPorts<FailingSyntax, I>, I, crate::ProviderFills<I>>
+) -> impl WalkUseCase<Instruments = I, Scratch = TomlScratch>
 where
     I: Instruments,
 {
-    TomlWalk {
-        fills: ryo_language::FillService::with_readers(
-            ryo_language::CatalogService,
-            instruments.clone(),
-            ryo_language::DiagnosticRowsService::new(
-                ryo_language::CellsService,
-                instruments.clone(),
-            ),
-        ),
-        views: FileViewService.opener(instruments.clone()),
-        ports: WalkPorts {
-            language: crate::domain::language::service::LanguageService::new(instruments.clone()),
-            syntax: FailingSyntax,
-            instruments,
-        },
-    }
+    let view = FileViewService::new(instruments.clone(), ryo_language::CellsService);
+    let documents =
+        crate::domain::documents::service::DocumentsService::new(instruments.clone(), view.clone());
+    crate::compose_walk(instruments, view, documents, FailingSyntax)
 }
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "constructs a walk wired with a failing syntax double for unit tests"]
-pub(crate) fn failing_walk()
--> TomlWalk<WalkPorts<FailingSyntax, QuietKit>, QuietKit, crate::ProviderFills<QuietKit>> {
+pub(crate) fn failing_walk() -> impl WalkUseCase<Instruments = QuietKit, Scratch = TomlScratch> {
     failing_walk_with(QuietKit)
 }
 

@@ -5,7 +5,7 @@ use super::walked;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::syntax::service::{kind_name, kind_of};
 use crate::fixtures::contract::{Leafness, Walked};
-use crate::outbound::syntax::factory::toml_parser;
+use crate::fixtures::contracts::parser;
 use crate::outbound::syntax::fixtures::contract::tree_of;
 use ryo_language::{FileTree, Position, TreeRead as _};
 use std::borrow::Cow;
@@ -97,10 +97,7 @@ fn tree_piece(tree: &FileTree<crate::fixtures::contract::QuietKit>, at: Position
 
 /// The adapter's tree of `text`.
 fn adapter_tree(text: &str) -> Walked {
-    let tree = tree_of(
-        &toml_parser(crate::fixtures::contract::QuietKit),
-        text.as_bytes(),
-    );
+    let tree = tree_of(&parser(), text.as_bytes());
     tree_piece(&tree, Position::from(0_u32))
 }
 

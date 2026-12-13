@@ -3,19 +3,18 @@
 //! entry, and the restated key stays in `syntax_tree` as written. A key-value whose value TOML cannot read keeps its entry, and the
 //! relation says the value is read in part.
 
-use crate::domain::file_view::types::{FileViews, TomlFile};
+use crate::domain::file_view::types::TomlFile;
+use crate::domain::relations::interface::ReadFile;
 use crate::domain::walked_documents::interface::WalkedDocuments as _;
-use crate::domain::walked_documents::service::WalkedDocumentsService;
 use crate::domain::walked_values::interface::WalkedValues as _;
-use crate::domain::walked_values::service::WalkedValuesService;
 use ryo_language::Entry;
 
 /// The filler of the `entry` relation, which reads its rows from a file's tree.
 pub(crate) struct EntryItem<I>(std::marker::PhantomData<I>);
 
 ryo_language::fills! {
-    EntryItem<I> => Entry, file('f, TomlFile<'f, FileViews<I>, I>) |file, words, rows, kit| {
-        let document = WalkedDocumentsService.modelled(file);
-        WalkedValuesService::new(kit).entry_rows(document, words, rows);
+    EntryItem<I> => Entry, file('f, TomlFile<'f, I>) readers(readers: ReadFile) |file, words, rows| {
+        let document = readers.documents().modelled(file);
+        readers.values().entry_rows(document, words, rows);
     }
 }

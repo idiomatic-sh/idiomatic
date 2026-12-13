@@ -1,35 +1,36 @@
 //! Implementation of `FileView`: reading a walked TOML file's syntax and decoded tokens.
 
-use super::interface::{FileView, OpenFile};
+use super::interface::{FileView, OpenFile, RecordDecoded};
 use super::types::{
-    DecodedSlice, Decodings, FileViews, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax,
-    WrittenSlice,
+    DecodedSlice, Decodings, Modelled, TextSlice, TomlFile, TomlScratch, TomlSyntax, WrittenSlice,
 };
+use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::service::kind_of;
 use crate::domain::syntax::types::Kind;
+use crate::domain::tokens::types::Token;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Count, Dictionary, Intern as _, NameText, NodeId, Offset,
+    ByteSpan, Cells, Count, Dictionary, Instruments, Intern as _, NameText, NodeId, Offset,
     Position, Symbol, TextBytes, TreeRead as _,
 };
 
-/// Stateless service implementing `FileView`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+/// Opens and reads files with the provider's cells and measuring kit.
+#[derive(Clone, Debug)]
+pub(crate) struct FileViewService<I, C> {
+    /// Kit used when committing each file.
+    instruments: I,
+    /// Node identifiers in the selected row format.
+    cells: C,
+}
 
-impl FileView for FileViewService {
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews {
-            model: crate::domain::model::service::ModelService::new(instruments.clone()),
-            instruments,
-        }
+impl<I: Instruments, C: Cells> FileViewService<I, C> {
+    /// Bind the kit and cell encoder once per provider.
+    pub(crate) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
     }
+}
 
-    fn kind(&self, syntax: &TomlSyntax<'_, impl ryo_language::Instruments>, at: Position) -> Kind {
+impl<I: Instruments, C: Cells> FileView for FileViewService<I, C> {
+    fn kind(&self, syntax: &TomlSyntax<'_, impl Instruments>, at: Position) -> Kind {
         kind_of(syntax.table.kind_of(at))
     }
 
@@ -37,25 +38,21 @@ impl FileView for FileViewService {
         &self,
         syntax: &TomlSyntax<'f, K>,
         at: Position,
-    ) -> impl Iterator<Item = Position> + use<'f, K>
+    ) -> impl Iterator<Item = Position> + use<'f, K, I, C>
     where
-        K: ryo_language::Instruments,
+        K: Instruments,
     {
         let table = syntax.table;
         table.children_of(at).iter().copied()
     }
 
-    fn parent(
-        &self,
-        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> Position {
+    fn parent(&self, syntax: &TomlSyntax<'_, impl Instruments>, at: Position) -> Position {
         syntax.table.parent_of(at)
     }
 
     fn between<'f>(
         &self,
-        syntax: &TomlSyntax<'f, impl ryo_language::Instruments>,
+        syntax: &TomlSyntax<'f, impl Instruments>,
         start: Offset,
         end: Offset,
     ) -> WrittenSlice<'f> {
@@ -64,7 +61,7 @@ impl FileView for FileViewService {
 
     fn written<'f>(
         &self,
-        syntax: &TomlSyntax<'f, impl ryo_language::Instruments>,
+        syntax: &TomlSyntax<'f, impl Instruments>,
         at: Position,
     ) -> WrittenSlice<'f> {
         let span = syntax.table.span_of(at);
@@ -73,7 +70,7 @@ impl FileView for FileViewService {
 
     fn decoded<'f>(
         &self,
-        syntax: &TomlSyntax<'f, impl ryo_language::Instruments>,
+        syntax: &TomlSyntax<'f, impl Instruments>,
         at: Position,
     ) -> Option<DecodedSlice<'f>> {
         let span = syntax.table.span_of(at);
@@ -86,32 +83,31 @@ impl FileView for FileViewService {
             .map(DecodedSlice)
     }
 
-    fn span_at(
-        &self,
-        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> ByteSpan {
+    fn span_at(&self, syntax: &TomlSyntax<'_, impl Instruments>, at: Position) -> ByteSpan {
         syntax.table.span_of(at)
     }
 
-    fn node_cell(
-        &self,
-        syntax: &TomlSyntax<'_, impl ryo_language::Instruments>,
-        at: Position,
-    ) -> NodeId {
-        CellsService.node_id(syntax.file, at)
+    fn node_cell(&self, syntax: &TomlSyntax<'_, impl Instruments>, at: Position) -> NodeId {
+        self.cells.node_id(syntax.file, at)
     }
 
-    fn word(
-        &self,
-        words: &mut Dictionary<impl ryo_language::Instruments>,
-        text: NameText<'_>,
-    ) -> Symbol {
+    fn word(&self, words: &mut Dictionary<impl Instruments>, text: NameText<'_>) -> Symbol {
         let raw: &str = text.into();
         let id = words.intern(TextBytes::from(raw.as_bytes()));
         Symbol::from(u32::from(id))
     }
 
+    fn key_text<'a>(&self, tree: &TomlSyntax<'a, impl Instruments>, at: Position) -> KeyText<'a> {
+        KeyText(if self.kind(tree, at) == Kind::Token(Token::UnquotedKey) {
+            self.written(tree, at).0
+        } else {
+            self.decoded(tree, at)
+                .map_or_else(|| self.written(tree, at).0, |slice| slice.0)
+        })
+    }
+}
+
+impl<I: Instruments, C: Cells> RecordDecoded for FileViewService<I, C> {
     fn record(
         &self,
         decodings: &mut Decodings,
@@ -132,19 +128,18 @@ impl FileView for FileViewService {
     }
 }
 
-impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
+impl<I: Instruments, C: Cells> OpenFile<I> for FileViewService<I, C> {
     fn open<'f>(
-        &'f self,
+        &self,
         writer: &'f mut ryo_language::FileTreeWriter<'_, I>,
         request: &ryo_language::WalkRequest<'f>,
         scratch: &'f mut TomlScratch,
-    ) -> TomlFile<'f, Self, I> {
+    ) -> TomlFile<'f, I> {
         let start = self.instruments.enter(ryo_language::PointName::from(
             crate::types::TomlPoint::WalkFinished,
         ));
         let finished_tree = ryo_language::finished(writer);
         let view = TomlFile {
-            views: self,
             syntax: TomlSyntax {
                 table: finished_tree,
                 text: request.source,

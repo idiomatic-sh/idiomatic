@@ -7,13 +7,6 @@ use ryo_language::Position;
 
 /// Operations classifying document key parts.
 pub(crate) trait Documents {
-    /// The file-wide operation bound to a worker.
-    type Reader<'i, I: ryo_language::Instruments + 'i>: VisitDocument;
-    /// Borrow the requesting worker's kit for one document.
-    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Whether an element of `kind` can be a part of a key.
     fn keyness(&self, kind: Kind) -> Keyness;
 }

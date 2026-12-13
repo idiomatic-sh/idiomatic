@@ -11,8 +11,8 @@ use std::collections::HashMap;
 pub(crate) struct TomlWalk<P, I, D> {
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
-    /// Bound file operations shared across visits.
-    pub(crate) views: FileViews<I>,
+    /// The provider's measuring kit.
+    pub(crate) instruments: I,
     /// The ports the walk calls.
     pub(crate) ports: P,
 }
@@ -38,9 +38,7 @@ impl<I> Clone for TomlSyntax<'_, I> {
 
 /// One walked file as the fillers read it: its syntax in place, its model, and reusable line-start offsets.
 #[derive(Debug)]
-pub(crate) struct TomlFile<'f, V, I> {
-    /// Borrowed file operations for computing the model on first demand.
-    pub(crate) views: &'f V,
+pub(crate) struct TomlFile<'f, I> {
     /// The file tree and the text.
     pub(crate) syntax: TomlSyntax<'f, I>,
     /// The model, lent from the worker's buffers.
@@ -152,13 +150,4 @@ pub(crate) struct Decodings {
     pub(crate) places: HashMap<ByteSpan, TextSlice>,
     /// The decoded texts, one after another.
     pub(crate) text: DecodedArena,
-}
-
-/// Bound file-opening handle, created once for a linked provider.
-#[derive(Debug)]
-pub(crate) struct FileViews<I> {
-    /// Reset the previous file's tables before building a document.
-    pub(crate) model: crate::domain::model::service::ModelService<I>,
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
 }

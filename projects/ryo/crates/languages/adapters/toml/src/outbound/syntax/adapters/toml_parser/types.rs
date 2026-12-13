@@ -92,7 +92,9 @@ pub(super) struct ParsedEvents<T> {
 
 /// Whole-file TOML passes sharing the kit selected at provider construction.
 #[derive(Debug)]
-pub(crate) struct TomlPasses<I> {
+pub(crate) struct TomlPasses<I, T> {
+    /// Source text reader bound at provider construction.
+    pub(crate) source: T,
     /// Injected measuring kit.
     pub(crate) instruments: I,
 }

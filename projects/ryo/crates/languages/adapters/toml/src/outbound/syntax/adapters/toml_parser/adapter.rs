@@ -29,9 +29,11 @@ use toml_parser::{ErrorSink, Span};
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
-pub(crate) struct SyntaxTomlParserAdapter<I> {
+pub(crate) struct SyntaxTomlParserAdapter<I, R, U> {
+    /// Retains decoded tokens for the relation readers.
+    pub(crate) recorder: R,
     /// The instrument kit supplied by the language composition root.
-    pub(crate) passes: TomlPasses<I>,
+    pub(crate) passes: TomlPasses<I, U>,
 }
 
 impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
@@ -179,7 +181,12 @@ impl<T: TreeSink> EventReceiver for EventWriter<'_, '_, T> {
     }
 }
 
-impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxTomlParserAdapter<I> {
+impl<
+    I: ryo_language::Instruments,
+    R: crate::domain::file_view::interface::RecordDecoded + Send + Sync,
+    U: ryo_language::Trees + Send + Sync,
+> SyntaxPort<I> for SyntaxTomlParserAdapter<I, R, U>
+{
     fn read(
         &self,
         text: SyntaxSource<'_>,
@@ -201,7 +208,12 @@ impl<I: ryo_language::Instruments> SyntaxPort<I> for SyntaxTomlParserAdapter<I> 
             Offset::from(0_u32),
         );
         let parsed = self.passes.parse_events(
-            Numbered::new(builder, decodings, &mut scratch.numbered_open),
+            Numbered::new(
+                &self.recorder,
+                builder,
+                decodings,
+                &mut scratch.numbered_open,
+            ),
             text,
             &mut scratch.writer_open,
             &mut scratch.held,

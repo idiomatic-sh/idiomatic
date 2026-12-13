@@ -1,30 +1,31 @@
 //! Implementation of `Documents`: classifying TOML key-part element kinds.
 
 use super::interface::{Documents, VisitDocument};
-use super::types::DocumentReader;
 use super::types::Header;
 use super::types::Keyness;
-use crate::domain::file_view::{
-    interface::FileView as _, service::FileViewService, types::TomlSyntax,
-};
+use crate::domain::file_view::{interface::FileView, types::TomlSyntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ryo_language::{Instruments, PointName, Position};
 
-/// Stateless service implementing `Documents`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DocumentsService;
+/// Classifies keys and traverses documents with the selected syntax reader.
+#[derive(Clone, Debug)]
+pub(crate) struct DocumentsService<I, V> {
+    /// The provider's kit.
+    instruments: I,
+    /// Syntax access for document traversal.
+    view: V,
+}
 
-impl Documents for DocumentsService {
-    type Reader<'i, I: Instruments + 'i> = DocumentReader<'i, I>;
-    fn reader<'i, I>(&self, instruments: &'i I) -> Self::Reader<'i, I>
-    where
-        I: Instruments,
-    {
-        DocumentReader { instruments }
+impl<I: Instruments, V: FileView> DocumentsService<I, V> {
+    /// Bind shared dependencies once at the provider.
+    pub(crate) const fn new(instruments: I, view: V) -> Self {
+        Self { instruments, view }
     }
+}
 
+impl<I: Instruments, V: FileView> Documents for DocumentsService<I, V> {
     fn keyness(&self, kind: Kind) -> Keyness {
         if matches!(
             kind,
@@ -37,7 +38,7 @@ impl Documents for DocumentsService {
     }
 }
 
-impl<I: Instruments> VisitDocument for DocumentReader<'_, I> {
+impl<I: Instruments, V: FileView> VisitDocument for DocumentsService<I, V> {
     fn visit_document<D>(
         &self,
         tree: &TomlSyntax<'_, impl Instruments>,
@@ -52,8 +53,8 @@ impl<I: Instruments> VisitDocument for DocumentReader<'_, I> {
             stringify!(DocumentReader.visit_document)
         )));
         let mut within = Some(root);
-        for each in FileViewService.children(tree, root) {
-            let found = FileViewService.kind(tree, each);
+        for each in self.view.children(tree, root) {
+            let found = self.view.kind(tree, each);
             if found == Kind::Node(Node::Keyval) {
                 if let Some(owner) = within {
                     pair(document, owner, each);
@@ -69,8 +70,8 @@ impl<I: Instruments> VisitDocument for DocumentReader<'_, I> {
             if let Some(owner) = within
                 && found != Kind::Node(Node::Keyval)
             {
-                for below in FileViewService.children(tree, each) {
-                    if FileViewService.kind(tree, below) == Kind::Node(Node::Keyval) {
+                for below in self.view.children(tree, each) {
+                    if self.view.kind(tree, below) == Kind::Node(Node::Keyval) {
                         pair(document, owner, below);
                     }
                 }

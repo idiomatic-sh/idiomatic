@@ -3,11 +3,11 @@
 //! the file over the language's fillers while the parse lives.
 
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::interface::OpenFile as _;
+use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::types::{TomlScratch, TomlWalk};
 use crate::domain::language::constants::SKIPS;
-use crate::domain::language::{interface::Language as _, service::LanguageService};
-use crate::domain::model::interface::Model as _;
+use crate::domain::language::interface::Language;
+use crate::domain::model::interface::Model;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::tokens::types::Token;
@@ -24,16 +24,15 @@ use strum::EnumCount as _;
 
 /// Collaborators injected into the TOML walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, I>
-where
-    I: Instruments,
-{
+pub(crate) struct WalkPorts<S, L, V, M> {
     /// Native file recognition, bound at provider construction.
-    pub(crate) language: LanguageService<I>,
+    pub(crate) language: L,
+    /// File completion.
+    pub(crate) view: V,
+    /// Releases document storage at the end of a visit.
+    pub(crate) model: M,
     /// Syntax parser adapter.
     pub(crate) syntax: S,
-    /// Measuring kit injected at link time.
-    pub(crate) instruments: I,
 }
 
 /// Maximum decoded-token map and model capacity retained in `TomlScratch` across files.
@@ -97,16 +96,15 @@ impl WalkScratch for TomlScratch {
     }
 }
 
-impl<S, I, D> WalkUseCase for TomlWalk<WalkPorts<S, I>, I, D>
+impl<S, L, V, M, I, D> WalkUseCase for TomlWalk<WalkPorts<S, L, V, M>, I, D>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,
-            File<'f> = crate::domain::file_view::types::TomlFile<
-                'f,
-                crate::domain::file_view::types::FileViews<I>,
-                I,
-            >,
+            File<'f> = crate::domain::file_view::types::TomlFile<'f, I>,
         >,
+    V: OpenFile<I> + 'static,
+    L: Language + 'static,
+    M: Model + 'static,
     S: SyntaxPort<I> + 'static,
     I: Instruments,
 {
@@ -248,7 +246,6 @@ where
         scratch.decodings.text.0.clear();
         {
             let start = self
-                .ports
                 .instruments
                 .enter(PointName::from(TomlPoint::WalkSyntax));
             let syntax_result = self.ports.syntax.read(
@@ -257,11 +254,11 @@ where
                 &mut scratch.parser,
                 tree,
             );
-            self.ports.instruments.leave(start, &[]);
+            self.instruments.leave(start, &[]);
             syntax_result?;
         }
         {
-            let mut file = self.views.open(tree, &request, scratch);
+            let mut file = self.ports.view.open(tree, &request, scratch);
             let finished_tree = file.syntax.table;
             visit.visit(ParsedFile {
                 tree: finished_tree,
@@ -272,7 +269,7 @@ where
             });
         }
         // Release the document after the final fill, before the reader trims oversized buffers.
-        self.views.model.clear(&mut scratch.model);
+        self.ports.model.clear(&mut scratch.model);
         Ok(())
     }
 }

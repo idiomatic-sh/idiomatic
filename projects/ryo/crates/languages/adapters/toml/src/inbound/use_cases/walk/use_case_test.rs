@@ -339,3 +339,26 @@ fn succeeds() {
 fn refuses() {
     run(CASES, Word::Refuses, subject);
 }
+
+#[test]
+fn entry_fill_reaches_the_selected_document_reader() -> Result<(), WalkError> {
+    use crate::fixtures::contract::QuietKit;
+    use crate::fixtures::contracts::{CountedReader, view};
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let documents = CountedReader {
+        reader: crate::domain::documents::service::DocumentsService::new(QuietKit, view()),
+        calls: std::sync::Arc::clone(&calls),
+    };
+    let syntax = crate::fixtures::contracts::parser();
+    let instance = crate::compose_walk(QuietKit, view(), documents, syntax);
+    let summary = FillProbe::new(&instance, QuietKit).fill(
+        SourcePath::from("sample.toml"),
+        SyntaxSource(b"alpha = 1\nbeta = 2\n"),
+        Relation::Entry,
+        all_columns(Count::from(14_usize)),
+    )?;
+    assert_eq!(summary.answer, FactAnswer::Answered(FillExtent::Asked));
+    assert_eq!(usize::from(summary.rows), 2);
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    Ok(())
+}

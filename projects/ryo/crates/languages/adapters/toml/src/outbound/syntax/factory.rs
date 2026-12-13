@@ -8,11 +8,19 @@ use super::interface::SyntaxPort;
 
 /// The `toml_parser` syntax adapter: the parser of the `toml` crate.
 #[must_use = "constructs the toml_parser syntax adapter"]
-pub(crate) fn toml_parser<I>(instruments: I) -> impl SyntaxPort<I>
+pub(crate) fn toml_parser<I>(
+    instruments: I,
+    recorder: impl crate::domain::file_view::interface::RecordDecoded + Send + Sync + 'static,
+    source: impl ryo_language::Trees + Send + Sync + 'static,
+) -> impl SyntaxPort<I>
 where
     I: ryo_language::Instruments,
 {
     SyntaxTomlParserAdapter {
-        passes: TomlPasses { instruments },
+        recorder,
+        passes: TomlPasses {
+            source,
+            instruments,
+        },
     }
 }

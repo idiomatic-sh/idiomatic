@@ -3,8 +3,9 @@
 use super::interface::WalkedValues as _;
 use super::service::WalkedValuesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::RecordDecoded as _;
+use crate::fixtures::contracts::view;
+
 use crate::domain::file_view::types::{DecodedSlice, Decodings, TomlSyntax};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
@@ -68,7 +69,7 @@ fn subject((token, raw, decoded): Input) -> Value {
     writer.leave_node(end);
     let table = ryo_language::finished(&mut writer);
     let mut decodings = Decodings::default();
-    FileViewService.record(
+    view().record(
         &mut decodings,
         Offset::from(0_u32),
         end,
@@ -80,7 +81,7 @@ fn subject((token, raw, decoded): Input) -> Value {
         file: FileId::from(0_u32),
         decodings: &decodings,
     };
-    let values = WalkedValuesService::new(&crate::fixtures::contract::QuietKit);
+    let values = WalkedValuesService::new(crate::fixtures::contract::QuietKit, view());
     let pos = Some(Position::from(1_u32));
     (
         i64::from(values.integer(&syntax, pos)),

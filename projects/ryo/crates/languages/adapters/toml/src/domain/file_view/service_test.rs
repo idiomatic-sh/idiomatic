@@ -1,13 +1,14 @@
 //! Unit cases for `FileViewService`.
 
 use super::interface::FileView as _;
-use super::service::FileViewService;
 use super::types::{DecodedSlice, Decodings, TomlSyntax, WrittenSlice};
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::file_view::interface::RecordDecoded as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::service::{field_bits, kind_bits};
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contracts::view;
 use ryo_language::{
     ByteSlice, Count, FileId, FrozenDictionary, NameText, Offset, Position, TreeWrite as _,
 };
@@ -66,7 +67,7 @@ fn subject(scenario: Input) -> Value {
             writer.leave_node(Offset::from(6_u32));
             let table = ryo_language::finished(&mut writer);
             let mut decodings = Decodings::default();
-            FileViewService.record(
+            view().record(
                 &mut decodings,
                 Offset::from(0_u32),
                 Offset::from(6_u32),
@@ -79,18 +80,18 @@ fn subject(scenario: Input) -> Value {
                 decodings: &decodings,
             };
             let pos = Position::from(1_u32);
-            FileViewService.decoded(&syntax, pos) == Some(DecodedSlice("a\nb"))
-                && FileViewService.written(&syntax, pos) == WrittenSlice("\"a\\nb\"")
-                && FileViewService.kind(&syntax, pos) == Kind::Token(Token::BasicString)
+            view().decoded(&syntax, pos) == Some(DecodedSlice("a\nb"))
+                && view().written(&syntax, pos) == WrittenSlice("\"a\\nb\"")
+                && view().kind(&syntax, pos) == Kind::Token(Token::BasicString)
         }
         Scenario::WordInterning => {
             let mut words = ryo_language::Dictionaries::layer(
                 &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
                 &FrozenDictionary::default(),
             );
-            let first = FileViewService.word(&mut words, NameText::from("package"));
-            let second = FileViewService.word(&mut words, NameText::from("package"));
-            let other = FileViewService.word(&mut words, NameText::from("version"));
+            let first = view().word(&mut words, NameText::from("package"));
+            let second = view().word(&mut words, NameText::from("package"));
+            let other = view().word(&mut words, NameText::from("version"));
             first == second && first != other
         }
     }
