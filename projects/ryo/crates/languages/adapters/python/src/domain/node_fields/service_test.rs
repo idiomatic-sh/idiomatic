@@ -63,7 +63,13 @@ fn subject((source, target): Input) -> Result<Value, Failure> {
         Subject::Statement => AnyNodeRef::from(parsed.syntax().body.first().ok_or(())?),
     };
     let mut fields = Vec::new();
-    NodeFieldsService::new(&crate::fixtures::contract::QuietKit).child_fields(
+    NodeFieldsService::new(
+        crate::fixtures::contract::QuietKit,
+        crate::domain::expression_fields::service::ExpressionFieldsService::new(
+            crate::fixtures::contract::QuietKit,
+        ),
+    )
+    .child_fields(
         Placed {
             node,
             field: Field::Body,

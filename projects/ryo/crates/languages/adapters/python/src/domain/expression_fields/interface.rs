@@ -5,14 +5,7 @@ use crate::domain::node::types::ChildField;
 use ruff_python_ast::{AnyNodeRef, Expr};
 
 /// The `expression_fields` concept interface.
-pub(crate) trait ExpressionFields {
-    /// A writer borrowing the current parser worker.
-    type Writer<'i, I: ryo_language::Instruments + 'i>: ProjectExpressions;
-    /// Borrow this worker's instruments for expression projections.
-    fn writer<'i, I>(&self, instruments: &'i I) -> Self::Writer<'i, I>
-    where
-        I: ryo_language::Instruments;
-
+pub(crate) trait ExpressionFields: ProjectExpressions {
     /// Adds a child and the field it fills.
     fn put<'t>(
         &self,

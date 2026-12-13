@@ -111,7 +111,7 @@ pub(crate) fn walk() -> PythonWalk<
             builder,
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             settings,
-            syntax: ruff_python_parser(settings, QuietKit),
+            syntax: ruff_python_parser(settings, QuietKit, crate::node_fields(QuietKit)),
             notes: WalkNotes {
                 facts: FactNotesService::new(QuietKit),
                 codec: postcard(QuietKit),

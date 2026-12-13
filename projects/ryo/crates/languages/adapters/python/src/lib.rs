@@ -95,6 +95,17 @@ impl<I: Instruments> ReaderFactory for PythonReaderFactory<I> {
     }
 }
 
+/// Compose the same field projections for the normal walk and the replay walk.
+fn node_fields<I>(instruments: I) -> impl domain::node_fields::interface::NodeFields + Send + Sync
+where
+    I: Instruments,
+{
+    domain::node_fields::service::NodeFieldsService::new(
+        instruments.clone(),
+        domain::expression_fields::service::ExpressionFieldsService::new(instruments),
+    )
+}
+
 /// Links Python with default (`Latest`) parser settings and the caller's measuring kit.
 ///
 /// # Errors
@@ -149,7 +160,11 @@ where
             builder,
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
-            syntax: ruff_python_parser(settings, instruments.clone()),
+            syntax: ruff_python_parser(
+                settings,
+                instruments.clone(),
+                node_fields(instruments.clone()),
+            ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone()),
                 codec: postcard(instruments.clone()),
@@ -252,7 +267,11 @@ where
             builder,
             language: domain::language::service::LanguageService::new(instruments.clone()),
             settings,
-            syntax: ruff_python_parser(settings, instruments.clone()),
+            syntax: ruff_python_parser(
+                settings,
+                instruments.clone(),
+                node_fields(instruments.clone()),
+            ),
             notes: WalkNotes {
                 facts: FactNotesService::new(instruments.clone()),
                 codec: postcard(instruments.clone()),
