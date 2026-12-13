@@ -2,6 +2,8 @@
 
 ## 0.1.7
 
+Reserve constructor injection for receiverless functions. Check consuming and typed receivers even when they return their own type or a wrapper containing the collaborator.
+
 Follow a returned trait object alias through its associated type bindings. A parameter used only for resolved bindings exposes a collaborator when an accessor or callback exposes a bound slot. Keep reporting unresolved uses, mixed uses with an exposed slot, and independent accessors.
 
 ## 0.1.6

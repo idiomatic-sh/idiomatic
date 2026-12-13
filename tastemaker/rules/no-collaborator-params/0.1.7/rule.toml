@@ -1,5 +1,5 @@
 description = "No non-constructor function takes an injected collaborator trait through a direct or wrapped parameter, a generic bound or a where clause, nor smuggles `&self` collaborators into free functions via closures."
-why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. For bare and `self::` parameter names, require an unconditional data struct declaration directly in the same module as the function, trait or implementation. The check conservatively keeps imported names, nested functions in blocks, enums and aliases unresolved. An explicit `crate::` or sibling path to a local data struct also identifies a data parameter. For all of these paths exclude structs gated by `cfg` or a nested `cfg` predicate inside `cfg_attr`. Conditional derives alone leave the declaration available. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Constructors and builders are recognised purely structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) — NEVER when taking `&self`/`&mut self`, NEVER by function name prefix, and NEVER via a blanket `impl Trait` return exemption. Generic constructor/combinator functions taking no `&self`/`&mut self` that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Self, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
+why = "Capability and service collaborators — traits bound on stored associated types of `*Env` traits (referenced in non-`PhantomData` fields of production structs via a matching `*Env`-bounded type parameter or `<_ as SomeEnv>::Assoc` anchor), `*Env` traits themselves, traits bound on generic type parameters stored directly (through transparent wrappers `&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `Option`, `Box`, `Arc`, `Rc`, `Vec`, `Cell`, `RefCell`, `OnceCell`, `Mutex`, `RwLock`) or transitively through same-package wrapper structs in service structs (`**/service.rs`, `**/use_case.rs`), and same-package facade/mirror traits implemented by collaborator-holding structs across `src/**/*.rs` — belong on a constructed service struct (`Service::new(...)`) and are read from `&self`, rather than drilled through free-function parameters, facade traits, or `self`-capturing closures passed to free helper functions. Per-call data/storage handle traits (even when declared in their own `interface.rs`, implemented cross-package by an adapter holding collaborators, named as an unstored `*Env` associated type whose name collides with a non-`*Env` trait's associated type such as `<E::Scan as ScanWorkers>::Project`, carried only in `PhantomData<T>`, or threaded only inside external/cross-package nominal containers such as `FileBuffers<S>` or `BTreeMap<K, GroupWorkerState<S>>`) remain allowed as parameters. For bare and `self::` parameter names, require an unconditional data struct declaration directly in the same module as the function, trait or implementation. The check conservatively keeps imported names, nested functions in blocks, enums and aliases unresolved. An explicit `crate::` or sibling path to a local data struct also identifies a data parameter. For all of these paths exclude structs gated by `cfg` or a nested `cfg` predicate inside `cfg_attr`. Conditional derives alone leave the declaration available. Parameter types are inspected structurally through transparent wrappers (`&T`/`&mut T`, parentheses, tuples, slices, arrays, raw pointers, `for<'a>`, `impl Trait`, `dyn Trait`, `Option`, `Box`, `Arc`, `Rc`) rather than arbitrary descendants, so per-call nominal containers parameterized by impl type parameters (such as `&mut Scratch<E::Store, L, I>`) and `<T as Trait>::Assoc` qualified-path projections pass. Method `where` bounds constraining only `self`'s own enclosing `impl` type parameter (such as `where R: Run<S>` on `&self`) pass, while bounds on direct parameter types are checked. For a helper's own type parameter, inspect both parameter types and bounds declared inline or in a where clause. Skip a bound only when these uses exist and all are associated type equalities or type arguments in proven data positions. Treat unrecognised field and return wrappers as potentially exposing their type arguments. Match type arguments by position, ignoring lifetimes. Treat a stored type argument as exposed through same-package structs, variants and aliases, including transitive wrapper storage. Resolve nominal holders and supertraits in their own package, by dependency binding or via an explicit public library reexport. For a known trait argument, require a method input use, no return or callback exposing that slot, and no unproved generic supertrait. A cross-package worker in types.rs keeps a stored type argument private only when neither public fields nor production methods expose that slot. Follow public fields and production accessors transitively, including associated implementation aliases, inherited trait returns and callback inputs declared inline or through generic bounds. Track projected slots on Self separately from projections on other type parameters. Returning a constrained reader gives access to the selected type only if that reader exposes it. Direct and transparent arguments still trigger the bound even beside a data argument. Receiverless constructors are recognised structurally by return type (`Self`, `Result<Self, _>`, `Option<Self>`, or the enclosing `impl`'s own nominal type and its `Result`/`Option` wrappers) without a name prefix or blanket `impl Trait` return exemption. Every method with a receiver, including one that consumes its owner, is an operation. Receiverless generic constructors that move a collaborator type parameter `X` by value (not `&X`/`&mut X`) into a nominal wrapper return type mentioning `X` as a type argument (e.g. `Swapped<Base, X>`, `Service<X>`, `Result<Service<X>, E>`) are allowed for that moved parameter. On trait declarations and implementations, check method and inherited bounds only for direct parameters, including transparent wrappers and stored environment projections. Generic arguments nested in nominal request types do not count as direct parameters. Crate-root composition entry points (`src/lib.rs`, `src/main.rs`), factories, compositions, tests, benches, and fixtures are excluded."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -26,7 +26,6 @@ let param-nodes = select * from tree-nodes where kind = "param";
 let self-param-nodes = select * from tree-nodes where kind = "self-param";
 let type-anchors = select * from tree-nodes where kind = "type-anchor";
 let type-nodes = select * from tree-nodes where glob_any(kind, "{path-type,ref-type,paren-type,tuple-type,slice-type,array-type,impl-trait-type,dyn-trait-type,ptr-type,for-type}");
-let amp-tokens = select * from tree-tokens where kind = "amp";
 let as-kws = select * from tree-tokens where kind = "as-kw";
 let ptype-child-edges = select l."id" as "ptype", r."child" as "child" from path-types as l join "syntax-child" as r on l."id" = r."parent";
 let ptype-paths = select l."ptype" as "ptype", r."id" as "path" from ptype-child-edges as l join paths as r on l."child" = r."id";
@@ -344,12 +343,10 @@ let fn-named = select l."fn" as "fn", l."file" as "file", l."span" as "span", r.
 let fn-plists = select l."fn" as "fn", r."id" as "plist" from fn-children as l join param-lists as r on l."child" = r."id";
 let fn-plist-children = select l."fn" as "fn", r."child" as "child" from fn-plists as l join "syntax-child" as r on l."plist" = r."parent";
 let fn-self-params = select l."fn" as "fn", r."id" as "sp" from fn-plist-children as l join self-param-nodes as r on l."child" = r."id";
-let fn-sp-children = select l."fn" as "fn", r."child" as "child" from fn-self-params as l join "syntax-child" as r on l."sp" = r."parent";
-let borrowed-self-fns = select l."fn" as "fn" from fn-sp-children as l join amp-tokens as r on l."child" = r."id";
-let non-borrowed-self-fns = antijoin(left=fn-named, right=borrowed-self-fns, left-on=["fn"], right-on=["fn"]);
+let receiverless-fns = antijoin(left=fn-named, right=fn-self-params, left-on=["fn"], right-on=["fn"]);
 let fn-rets = select l."fn" as "fn", r."id" as "ret" from fn-children as l join ret-types as r on l."child" = r."id";
-let non-borrowed-rets = select l."fn" as "fn", r."ret" as "ret" from non-borrowed-self-fns as l join fn-rets as r on l."fn" = r."fn";
-let ret-children = select l."fn" as "fn", r."child" as "child" from non-borrowed-rets as l join "syntax-child" as r on l."ret" = r."parent";
+let receiverless-rets = select l."fn" as "fn", r."ret" as "ret" from receiverless-fns as l join fn-rets as r on l."fn" = r."fn";
+let ret-children = select l."fn" as "fn", r."child" as "child" from receiverless-rets as l join "syntax-child" as r on l."ret" = r."parent";
 let ret-named = select l."fn" as "fn", r."seg" as "seg", r."tname" as "tname" from ret-children as l join ptype-names as r on l."child" = r."ptype";
 let ret-leaf = select l."fn" as "fn", r."leaf_name" as "leaf_name" from ret-children as l join ptype-leaf as r on l."child" = r."ptype";
 let ret-self-rows = select * from ret-named where tname = "Self";
@@ -377,13 +374,13 @@ let ret-excl-c = union(left=ret-own-direct, right=ret-own-wrap);
 let ret-excl = union(left=ret-excl-a, right=ret-excl-c);
 let candidate-fns = antijoin(left=fn-named, right=ret-excl, left-on=["fn"], right-on=["fn"]);
 let cand-children = select l."fn" as "fn", l."file" as "file", l."span" as "span", l."fn_name" as "fn_name", r."child" as "child" from candidate-fns as l join "syntax-child" as r on l."fn" = r."parent";
-let cand-non-borrowed = antijoin(left=candidate-fns, right=borrowed-self-fns, left-on=["fn"], right-on=["fn"]);
-let cand-nb-plists = select l."fn" as "fn", r."plist" as "plist" from cand-non-borrowed as l join fn-plists as r on l."fn" = r."fn";
-let cand-param-edges = select l."fn" as "fn", r."child" as "child" from cand-nb-plists as l join "syntax-child" as r on l."plist" = r."parent";
+let receiverless-candidates = antijoin(left=candidate-fns, right=fn-self-params, left-on=["fn"], right-on=["fn"]);
+let receiverless-plists = select l."fn" as "fn", r."plist" as "plist" from receiverless-candidates as l join fn-plists as r on l."fn" = r."fn";
+let cand-param-edges = select l."fn" as "fn", r."child" as "child" from receiverless-plists as l join "syntax-child" as r on l."plist" = r."parent";
 let cand-params = select l."fn" as "fn", r."id" as "param" from cand-param-edges as l join param-nodes as r on l."child" = r."id";
 let cand-param-children = select l."fn" as "fn", r."child" as "child" from cand-params as l join "syntax-child" as r on l."param" = r."parent";
 let by-value-params = select l."fn" as "fn", r."target" as "param_name" from cand-param-children as l join ptype-refs as r on l."child" = r."ptype";
-let cand-rets = select l."fn" as "fn", r."ret" as "ret" from cand-non-borrowed as l join fn-rets as r on l."fn" = r."fn";
+let cand-rets = select l."fn" as "fn", r."ret" as "ret" from receiverless-candidates as l join fn-rets as r on l."fn" = r."fn";
 let ret-roots = select l."ret" as "id" from cand-rets as l;
 let ret-desc = axis(from=ret-roots, relation="syntax-child", direction=descendant, domain=tree-nodes);
 let ret-nodes = select l."fn" as "fn", r."related" as "node" from cand-rets as l join ret-desc as r on l."ret" = r."id";
@@ -873,7 +870,7 @@ impl<P: ColumnPool, T: Tables, I: Instruments> Store<P, T, I> {
 
 [[scenarios]]
 id = 'constructors-and-builders'
-scenario = 'Constructors and consuming builders (no &self/&mut self) detected structurally by return type may take collaborators.'
+scenario = 'Receiverless constructors may take collaborators. Replacing instruments on a consuming receiver is an operation.'
 given.files.'src/query/service.rs' = '''
 use crate::instruments::interface::Instruments;
 use crate::pool::interface::ColumnPool;
@@ -908,6 +905,7 @@ impl<P: ColumnPool, I: Instruments> QueryService<P, I> {
     }
 }
 '''
+then.findings = [{ path = 'src/query/service.rs', line = 14 }]
 
 [[scenarios]]
 id = 'borrowed-self-returning-own-type-and-impl-trait-return-flagged'
@@ -1024,8 +1022,8 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = 'constructor-combinator-by-value-into-wrapper-allowed'
-scenario = 'A generic constructor/combinator that takes a collaborator by value and moves it into a nominal wrapper return type mentioning that type parameter passes.'
+id = 'receiverless-wrapper-constructor'
+scenario = 'A receiverless constructor may store a collaborator in a wrapper. A method consuming its receiver cannot add a new collaborator.'
 given.files.'src/query/service.rs' = '''
 use crate::pool::interface::ColumnPool;
 
@@ -1052,6 +1050,7 @@ pub fn wrap<P: ColumnPool>(pool: P) -> Result<Swapped<Base, P>, ()> {
     })
 }
 '''
+then.findings = [{ path = 'src/query/service.rs', line = 11 }]
 
 [[scenarios]]
 id = 'borrowed-collaborator-with-generic-return-still-flagged'
@@ -2858,4 +2857,21 @@ then.findings = [
   { path = 'src/work/service.rs', line = 12 },
   { path = 'src/work/service.rs', line = 15 },
   { path = 'src/work/service.rs', line = 18 },
+]
+
+[[scenarios]]
+id = 'consuming-operations'
+scenario = 'Owned and typed receivers cannot supply collaborators even when returning Self or a fallible result. Ordinary data remains a valid input.'
+given.files.'src/transform.rs' = '''
+use crate::pool::interface::ColumnPool;
+struct Transform;
+impl Transform {
+    fn reset<P: ColumnPool>(mut self, pool: P) -> Self { self }
+    fn switch<P: ColumnPool>(self: Box<Self>, pool: P) -> Option<Self> { Some(*self) }
+    fn advance(self, rows: usize) -> Result<Self, ()> { Ok(self) }
+}
+'''
+then.findings = [
+  { path = 'src/transform.rs', line = 4 },
+  { path = 'src/transform.rs', line = 5 },
 ]
