@@ -314,3 +314,37 @@ fn source_locations_report_the_html_fragment_file() {
     };
     assert_eq!(AsRef::<str>::as_ref(path), "sample.html");
 }
+
+/// A provider's standalone and CLI entry points must expose the same pair of engines.
+#[test]
+fn standalone_links_match_the_registered_walk_and_project_for_every_provider() {
+    let registry = LanguageRegistry::new(Off)
+        .connect()
+        .expect("CLI language registry");
+    let direct = crate::languages::standalone_links().expect("standalone languages");
+    assert!(
+        !direct.is_empty(),
+        "expected at least one discovered provider"
+    );
+    assert_eq!(direct.len(), registry.languages.0.len());
+    for (standalone, registered) in direct.iter().zip(&registry.languages.0) {
+        let name = standalone.name();
+        assert_eq!(name, registered.name());
+        assert_eq!(standalone.build(), registered.build(), "{name:?}");
+        let walk = standalone.walk();
+        let cli = registered.walk();
+        assert_eq!(
+            walk.configuration_identity(),
+            cli.configuration_identity(),
+            "{name:?}"
+        );
+        assert_eq!(walk.kind_count(), cli.kind_count(), "{name:?}");
+        assert_eq!(walk.projections(), cli.projections(), "{name:?}");
+        assert_eq!(walk.uses_project(), cli.uses_project(), "{name:?}");
+        assert_eq!(
+            standalone.project().manifest_names(),
+            registered.project().manifest_names(),
+            "{name:?}"
+        );
+    }
+}

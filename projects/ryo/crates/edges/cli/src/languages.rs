@@ -102,3 +102,20 @@ impl<I: Instruments> LanguageRegistry<I> {
         })
     }
 }
+
+/// Standalone links in the same discovery order as the production registry.
+#[cfg(test)]
+pub(crate) fn standalone_links()
+-> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {
+    Ok(vec![
+        ryo_css::linked(instrumentation::Off)?,
+        ryo_go::linked(instrumentation::Off)?,
+        ryo_html::linked(instrumentation::Off)?,
+        ryo_json::linked(instrumentation::Off)?,
+        ryo_markdown::linked(instrumentation::Off)?,
+        ryo_python::linked(instrumentation::Off)?,
+        ryo_rust::linked(instrumentation::Off)?,
+        ryo_toml::linked(instrumentation::Off)?,
+        ryo_typescript::linked(instrumentation::Off)?,
+    ])
+}
