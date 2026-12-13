@@ -103,19 +103,20 @@ impl<I: Instruments> LanguageRegistry<I> {
     }
 }
 
-/// Standalone links from the same provider list as the production registry.
 #[cfg(test)]
-pub(crate) fn standalone_links()
--> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {
-    Ok(vec![
-        ryo_css::linked(instrumentation::Off)?,
-        ryo_go::linked(instrumentation::Off)?,
-        ryo_html::linked(instrumentation::Off)?,
-        ryo_json::linked(instrumentation::Off)?,
-        ryo_markdown::linked(instrumentation::Off)?,
-        ryo_python::linked(instrumentation::Off)?,
-        ryo_rust::linked(instrumentation::Off)?,
-        ryo_toml::linked(instrumentation::Off)?,
-        ryo_typescript::linked(instrumentation::Off)?,
-    ])
+impl<I: Instruments> LanguageRegistry<I> {
+    /// Standalone links from the same provider list as the production registry.
+    pub(crate) fn standalone_links(&self) -> Result<Vec<LanguageConnection<I>>, FixedNamesError> {
+        Ok(vec![
+            ryo_css::linked(self.kit.clone())?,
+            ryo_go::linked(self.kit.clone())?,
+            ryo_html::linked(self.kit.clone())?,
+            ryo_json::linked(self.kit.clone())?,
+            ryo_markdown::linked(self.kit.clone())?,
+            ryo_python::linked(self.kit.clone())?,
+            ryo_rust::linked(self.kit.clone())?,
+            ryo_toml::linked(self.kit.clone())?,
+            ryo_typescript::linked(self.kit.clone())?,
+        ])
+    }
 }

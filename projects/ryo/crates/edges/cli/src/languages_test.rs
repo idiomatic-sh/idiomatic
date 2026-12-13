@@ -321,10 +321,9 @@ fn source_locations_report_the_html_fragment_file() {
 /// the bindings passed to `link!`. Matching metadata alone cannot establish that wiring.
 #[test]
 fn standalone_and_cli_agree_on_provider_order_and_selected_metadata_with_recording_off() {
-    let registry = LanguageRegistry::new(Off)
-        .connect()
-        .expect("CLI language registry");
-    let direct = crate::languages::standalone_links().expect("standalone languages");
+    let root = LanguageRegistry::new(Off);
+    let direct = root.standalone_links().expect("standalone languages");
+    let registry = root.connect().expect("CLI language registry");
     assert!(
         !direct.is_empty(),
         "expected at least one discovered provider"
