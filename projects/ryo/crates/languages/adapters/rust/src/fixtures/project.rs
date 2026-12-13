@@ -398,6 +398,14 @@ pub(crate) fn with_request<R>(
 pub(crate) fn use_case(
     held: Vec<(&'static str, &'static str)>,
 ) -> ProjectContract<impl ProjectPorts, impl crate::domain::link_state::interface::LinkState> {
+    ProjectContract::new(
+        project_ports(held),
+        crate::domain::link_state::service::LinkStateService::new(QuietKit),
+    )
+}
+
+/// Supply the same repository and selected domain workers to alternative numbering policies.
+pub(crate) fn project_ports(held: Vec<(&'static str, &'static str)>) -> impl ProjectPorts {
     let mut files: Vec<(String, String)> = held
         .into_iter()
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
@@ -405,26 +413,23 @@ pub(crate) fn use_case(
     for source in ["a/src/lib.rs", "a/src/b.rs", "a/src/c.rs"] {
         files.push((source.to_owned(), String::new()));
     }
-    ProjectContract::new(
-        FakeProjectPorts {
-            indexer: crate::package_index(QuietKit),
-            selector: crate::CargoSelection::new(QuietKit),
-            paths: PathsService,
-            links: LinksService,
-            platforms: crate::platform_batch(QuietKit),
-            context: ProjectContextService,
-            package_reader: crate::package_reader(QuietKit),
-            merger: crate::link_merger(QuietKit),
-            manifest: toml(QuietKit),
-            files,
-            matching: globset(QuietKit),
-            scheduler: JobSchedulingFake,
-            conditions: cargo_platform(QuietKit),
-            notes: postcard(QuietKit),
-            instruments: QuietKit,
-        },
-        crate::domain::link_state::service::LinkStateService::new(QuietKit),
-    )
+    FakeProjectPorts {
+        indexer: crate::package_index(QuietKit),
+        selector: crate::CargoSelection::new(QuietKit),
+        paths: PathsService,
+        links: LinksService,
+        platforms: crate::platform_batch(QuietKit),
+        context: ProjectContextService,
+        package_reader: crate::package_reader(QuietKit),
+        merger: crate::link_merger(QuietKit),
+        manifest: toml(QuietKit),
+        files,
+        matching: globset(QuietKit),
+        scheduler: JobSchedulingFake,
+        conditions: cargo_platform(QuietKit),
+        notes: postcard(QuietKit),
+        instruments: QuietKit,
+    }
 }
 
 /// Repository supplied to a single project item reader.

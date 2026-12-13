@@ -493,6 +493,23 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
                 .listed
                 .expect("manifest numbering");
             assert!(!listed.is_empty());
+            let alternate = super::use_case::ProjectContract::new(
+                crate::fixtures::project::project_ports(input.held.clone()),
+                OffsetListing,
+            );
+            let numbered = alternate
+                .resolve(request)?
+                .derived
+                .located
+                .expect("the workspace was read")
+                .listed
+                .expect("custom numbering");
+            assert!(numbered.keys().eq(listed.keys()));
+            assert_ne!(listed, numbered);
+            assert_eq!(
+                numbered.values().next().copied(),
+                Some(ryo_language::FileId::from(9_000_u32))
+            );
             let links = project
                 .resolve(&ryo_language::ProjectRequest {
                     wanted: &[Relation::SourceDependency],
@@ -532,4 +549,24 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
             Ok(())
         },
     )
+}
+
+/// Start manifest numbers outside the small fixture's inventory so the selected worker is observable.
+struct OffsetListing;
+impl crate::domain::link_state::interface::LinkState for OffsetListing {
+    fn located_of(
+        &self,
+        _: &[ryo_language::FilePath],
+        names: std::collections::BTreeSet<crate::domain::paths::types::RepoPath>,
+        packages: crate::domain::packages::types::Packages,
+    ) -> crate::domain::packages::types::Located {
+        let listed = names
+            .into_iter()
+            .zip((9_000_u32..).map(ryo_language::FileId::from))
+            .collect();
+        crate::domain::packages::types::Located {
+            packages,
+            listed: Some(listed),
+        }
+    }
 }

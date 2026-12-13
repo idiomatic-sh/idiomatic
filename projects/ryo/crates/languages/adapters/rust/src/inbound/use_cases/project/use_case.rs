@@ -556,6 +556,8 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
             .wanted
             .contains(&ryo_language::Relation::FilePackage);
         let mut derived = Linked::default();
+        // The PackageIndexBuilder.build measurement covers both consumers. A joint request
+        // borrows the index for linking before handing it to placement, so it records one build.
         if link || place {
             let index = self
                 .env
@@ -568,6 +570,9 @@ impl<E: ProjectPorts, L: LinkState> ProjectUseCase for ProjectContract<E, L> {
                 derived.placement = self.env.merger().packaged_in(request.files, index);
             }
         }
+        // Every resolution needs the unlisted suffix. Gather its names once under project
+        // resolution. LinkStateService.located_of measures only numbering and runs once per
+        // request that needs IDs, regardless of how many relation readers consume them.
         let names = self.env.package_reader().named_manifests(&packages);
         // Keep the suffix in path order, matching the numbers assigned by the listing worker.
         let unlisted = names
