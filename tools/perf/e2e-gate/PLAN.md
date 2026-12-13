@@ -52,6 +52,18 @@ The Python walk root selects the projection once. Module syntax and embedded ann
 | Review | Claude Opus passed this implementation. The measurement label retains its historical name for replay compatibility. Clones of the configured instrument must share their recording sink. |
 | Remote | Verify this head separately from #789 and from the integration branch. |
 
+### Rust project and walk composition
+
+The Rust provider at `0afb5a03d` selects Cargo discovery, target, path and note services at the provider root. A combined request shares the package index and manifest numbering. Listing-only and mixed requests have independent tests, including a substitute listing with different IDs.
+
+| Evidence | Result |
+|---|---|
+| Full local Tastemaker against #790 | 5,441 to 5,211 workspace findings and 571 to 341 in Rust. The comparison removed 230 with zero additions. |
+| Removed by rule | 173 component construction, 20 collaborator parameters, 20 operation dependency parameters, 9 role construction and 8 kit constructors. |
+| Local verification | Formatting, strict all-target Rust Clippy, 101 unit tests, eight measurement tests, conformance, numbered and route tests, six compiled contracts and 83 component replays passed. |
+| Opus review | Revision requested. Fixed duplicate listing, numbering scope and mixed-request tests. Remaining work includes shared borrowed file, shape, table and expansion services, the split between library and alias naming, and more project port substitution tests. |
+| Remote | #787 through #790 failed architecture checks. #788 through #790 also failed timing. This issue needs its own remote result. |
+
 ## Evidence and next actions
 
 | Workstream | Evidence | Next action and exit condition |
