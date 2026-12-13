@@ -154,6 +154,14 @@ fn main() -> Result<(), String> {
         .map_err(|error| error.to_string())?;
     }
     text.push_str(TAIL);
+    text.push_str(
+        "\n/// Standalone links in the same discovery order as the production registry.\n#[cfg(test)]\npub(crate) fn standalone_links()\n-> Result<Vec<LanguageConnection<instrumentation::Off>>, FixedNamesError> {\n    Ok(vec![\n",
+    );
+    for name in &names {
+        writeln!(text, "        ryo_{name}::linked(instrumentation::Off)?,")
+            .map_err(|error| error.to_string())?;
+    }
+    text.push_str("    ])\n}\n");
     let file = crate_dir.join("src/languages.rs");
     let written = match std::fs::read_to_string(&file) {
         Ok(written) => Some(written),
