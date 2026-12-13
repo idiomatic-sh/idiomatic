@@ -1,4 +1,6 @@
 //! Attach a recorder to a Ryo workload and keep its unmodified application result.
+#[cfg(feature = "heap")]
+pub mod heap;
 #[cfg(test)]
 mod profile_test;
 use instrumentation::recording::{Recorder, RecordingError, Snapshot};
