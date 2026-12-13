@@ -1,0 +1,115 @@
+description = "Linking and registration share the same builders for the walk and project use cases."
+why = "A provider must supply the same implementations to direct callers, replays and registrars. Copying construction across entry points lets one path miss a dependency."
+query = '''
+let files = select file, span from "syntax-tree" where kind = "source-file";
+let functions = project(from="function", columns=["id","name","file","span"]);
+let builders = select * from functions where name = "build_walk" or name = "build_project";
+let sites = project(from="static-call", columns=["occurrence","owner","file","target"]);
+let local-calls = select s.occurrence as occurrence, s.owner as owner, s.file as file, s.target as target from sites as s join builders as b on s.file = b.file and s.target = b.name;
+let counts = group-count(from=local-calls, keys=["owner","target"], count="calls", distinct="occurrence");
+let walk = select owner from counts where target = "build_walk" and calls = 1;
+let project = select owner from counts where target = "build_project" and calls = 1;
+let tree = project(from="syntax-tree", columns=["id","kind","text"]);
+let edges = project(from="syntax-child", columns=["parent","child"]);
+let lets = select id from tree where kind = "let-stmt";
+let parts = select l.id as stmt, e.child as node from lets as l join edges as e on l.id = e.parent;
+let patterns = select p.stmt as stmt, p.node as id from parts as p join tree as t on p.node = t.id where t.kind = "ident-pat";
+let ids = select id, text from tree where kind = "ident";
+let bindings = axis(from=patterns, relation="syntax-child", direction=descendant, domain=ids);
+let symbols = select p.stmt as stmt, b.related as node from patterns as p join bindings as b on p.id = b.id;
+let names = select s.stmt as stmt, t.text as name from symbols as s join ids as t on s.node = t.id;
+let expressions = select p.stmt as stmt, p.node as id from parts as p join tree as t on p.node = t.id where t.kind = "call-expr";
+let callees = select x.stmt as stmt, e.child as node from expressions as x join edges as e on x.id = e.parent;
+let direct = select c.stmt as stmt, s.owner as owner, s.target as target from callees as c join local-calls as s on c.node = s.occurrence;
+let bound = select d.owner as owner, d.target as target, n.name as name from direct as d join names as n on d.stmt = n.stmt;
+let walk-bound = select b.owner as owner from bound as b join walk as w on b.owner = w.owner where b.name = "walk" and b.target = "build_walk";
+let project-bound = select b.owner as owner from bound as b join project as p on b.owner = p.owner where b.name = "project" and b.target = "build_project";
+let both = select w.owner as owner from walk-bound as w join project-bound as p on w.owner = p.owner;
+let roots = select f.file as file, f.name as name from functions as f join both as b on f.id = b.owner;
+let delegates = select f.file as file, f.name as name, s.target as target from functions as f join sites as s on f.id = s.owner where (f.name = "linked" and s.target = "linked_with_settings") or (f.name = "register" and s.target = "register_with_settings");
+let configured = select d.file as file, d.name as name from delegates as d join roots as r on d.file = r.file and d.target = r.name;
+let valid = union(left=roots, right=configured);
+let linked = select file from valid where name = "linked";
+let registered = select file from valid where name = "register";
+let no-link = antijoin(left=files, right=linked, left-on=["file"], right-on=["file"]);
+let no-register = antijoin(left=files, right=registered, left-on=["file"], right-on=["file"]);
+let bad-link = extend(from=no-link, values={"entry":"linked"});
+let bad-register = extend(from=no-register, values={"entry":"register"});
+let findings = union(left=bad-link, right=bad-register);
+emit findings subject "file" key("span", "entry");
+'''
+
+[diagnostic]
+primary = "span"
+message = "provider `{entry}` must use both shared use-case builders"
+help = "Compose WalkUseCase in build_walk and ProjectUseCase in build_project. Call each once from this entry point or its settings-aware delegate."
+
+[given]
+include = ["**/src/lib.rs"]
+
+[[scenarios]]
+id = 'shared'
+scenario = 'Two entry points share one constructor per use case.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); }
+fn register() { let walk = build_walk(); let project = build_project(); }
+'''
+
+[[scenarios]]
+id = 'settings'
+scenario = 'Default entry points delegate to the same builders through their explicitly configured forms.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { linked_with_settings(); }
+fn register() { register_with_settings(); }
+fn linked_with_settings() { let walk = build_walk(); let project = build_project(); }
+fn register_with_settings() { let walk = build_walk(); let project = build_project(); }
+'''
+
+[[scenarios]]
+id = 'missing-project'
+scenario = 'A direct project constructor bypasses the project builder.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); ProjectContract::new(); }
+fn register() { let walk = build_walk(); let project = build_project(); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'missing-walk'
+scenario = 'A settings delegate that omits the walk builder is reported.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); }
+fn register() { register_with_settings(); }
+fn register_with_settings() { let project = build_project(); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'duplicate'
+scenario = 'Calling a builder twice is a separate violation from a missing builder.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let walk = build_walk(); let project = build_project(); }
+fn register() { let walk = build_walk(); let project = build_project(); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]
+
+[[scenarios]]
+id = 'ignored-builders'
+scenario = 'A discarded call cannot cover for assembling the real walk elsewhere.'
+given.files.'demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { build_walk(); let walk = Other::new(); let project = build_project(); }
+fn register() { let walk = build_walk(); let project = build_project(); }
+'''
+then.findings = [{ path = "demo/src/lib.rs", line = 1 }]

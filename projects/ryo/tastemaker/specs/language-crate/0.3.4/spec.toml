@@ -3,13 +3,14 @@ why = "Every language provider under `crates/languages/adapters/{lang}` has iden
 closed = false
 specs = [
   { spec = "idiomatic.ryo/injected-components@0.1.2", include = ["."], description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The composition root chooses implementations." },
-  { spec = "idiomatic.ryo/language@0.5.14", include = ["."], params = { lang = { param = "lang" } }, description = "Language provider layout, contracts, fixtures, and benchmark rules." },
+  { spec = "idiomatic.ryo/language@0.5.15", include = ["."], params = { lang = { param = "lang" } }, description = "Language provider layout, contracts, fixtures, and benchmark rules." },
   { spec = "idiomatic.arch/provider-package@0.2.0", include = ["."], description = "Provider crate package layout." },
   { alias = "provider-imports-src", spec = "idiomatic.ryo/provider-imports@0.2.0", include = ["src"], imports = { default = "deny", allow = ["benchmark::*", "ryo_language::*", "crate::*", "self::*", "super::*", "std::sync::Arc", "std::sync::atomic::*", "std::cell::Ref", "std::cell::RefCell", "std::collections::*", "std::hash::*", "std::fmt::*", "std::str::*", "std::string::*", "std::ops::*", "std::iter::*", "std::cmp::*", "std::convert::*", "std::mem::*", "std::borrow::*", "std::path::*", "std::error::*", "std::marker::*", "std::num::*", "std::slice::*", "std::vec::*", "std::option::*", "std::result::*", "std::char::*", "core::*", "thiserror::*", "strum::*"] }, description = "Provider source import boundary." },
   { alias = "provider-imports-tests", spec = "idiomatic.ryo/provider-imports@0.2.0", include = ["tests"], imports = { default = "deny", allow = ["ryo_replay::*", "benchmark::*", "ryo_language::*", "ryo_css::*", "ryo_go::*", "ryo_html::*", "ryo_json::*", "ryo_markdown::*", "ryo_python::*", "ryo_rust::*", "ryo_toml::*", "ryo_typescript::*", "dhat::*", "divan::*", "sha2::*", "serde_json::*", "tempfile::*", "crate::*", "self::*", "super::*", "std::*", "core::*"] }, description = "Provider test import boundary." },
   { alias = "provider-imports-bench", spec = "idiomatic.ryo/provider-imports@0.2.0", include = ["benchmarks/provider"], imports = { default = "deny", allow = ["ryo_replay::*", "benchmark::*", "divan::*", "ryo_language::*", "ryo_css::*", "ryo_go::*", "ryo_html::*", "ryo_json::*", "ryo_markdown::*", "ryo_python::*", "ryo_rust::*", "ryo_toml::*", "ryo_typescript::*", "crate::*", "self::*", "super::*", "std::sync::Arc", "std::sync::atomic::*", "std::cell::Ref", "std::cell::RefCell", "std::collections::*", "std::hash::*", "std::fmt::*", "std::str::*", "std::string::*", "std::ops::*", "std::iter::*", "std::cmp::*", "std::convert::*", "std::mem::*", "std::borrow::*", "std::path::*", "std::error::*", "std::marker::*", "std::num::*", "std::slice::*", "std::vec::*", "std::option::*", "std::result::*", "std::char::*", "core::*", "thiserror::*", "strum::*"] }, description = "Provider benchmark import boundary." },
 ]
 rules = [
+  { rule = "idiomatic.ryo/provider-composition@0.1.0", include = ["src/lib.rs"], description = "Share the same walk and project builders between ordinary linking and registration." },
   { rule = "idiomatic.arch/port-layout@0.1.0", include = ["src/outbound/**/*.rs"], description = "Require complete outbound ports and adapter members from their modules and sources." },
   { rule = "idiomatic.arch/port-contract-test@0.1.0", include = ["src/outbound/*/adapters/*/adapter.rs", "src/outbound/*/adapters/*/adapter_test.rs"], description = "Discover every outbound adapter and require the port checker in an active sibling test." },
   { rule = "idiomatic.ryo/provider-fill-replays@0.1.0", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], description = "Ordinary and specialized keyed fills in one item each have a separately selected replay." },
@@ -358,3 +359,16 @@ impl<I: Instruments> Syntax for SyntaxService<I> { fn classify(&self) {} }
 '''
 then.only = ["idiomatic.ryo/language/language-domain-syntax-interface#count", "idiomatic.ryo/language/service-shape", "idiomatic.arch/concrete-service-implementation", "idiomatic.ryo/service-constructor-kit"]
 then.findings = []
+
+
+[[scenarios]]
+id = 'provider-registration-bypasses-shared-walk'
+scenario = 'A new language directory automatically receives the shared composition check.'
+given.files.'adapters/demo/src/lib.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+fn linked() { let walk = build_walk(); let project = build_project(); }
+fn register() { let project = build_project(); }
+'''
+then.only = ["idiomatic.ryo/provider-composition"]
+then.findings = [{ rule = "idiomatic.ryo/provider-composition", path = "adapters/demo/src/lib.rs", line = 1 }]

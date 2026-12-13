@@ -181,3 +181,73 @@ fn succeeds() {
     );
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+/// Only the expanded annotation contains an attribute. A direct implementation in
+/// either walker would bypass the corresponding observation.
+#[test]
+fn module_and_embedded_annotation_use_the_selected_field_projection() {
+    use crate::domain::extras::types::Extra;
+    use crate::domain::node::types::{ChildField, Placed, WalkBuffers, Walked};
+    use crate::domain::node_fields::interface::NodeFields;
+    use crate::domain::nodes::types::Node;
+    use crate::domain::tokens::types::Token;
+    use crate::fixtures::contract::QuietKit;
+    use crate::outbound::syntax::interface::SyntaxPort as _;
+    use crate::outbound::syntax::types::{PythonSourceKind, SyntaxSource, WalkOptions};
+    use ruff_python_ast::AnyNodeRef;
+    use ryo_language::{Count, FieldRequest, FileTreeFactory, FileTrees as _, writer};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use strum::EnumCount as _;
+
+    struct Projection {
+        modules: AtomicUsize,
+        attributes: AtomicUsize,
+    }
+
+    impl NodeFields for &Projection {
+        fn module_body<'t>(
+            &self,
+            _module: &'t ruff_python_ast::ModModule,
+            _out: &mut Vec<ChildField<'t>>,
+        ) {
+            let _previous = self.modules.fetch_add(1, Ordering::Relaxed);
+        }
+
+        fn child_fields<'t>(&self, placed: Placed<'t>, out: &mut Vec<ChildField<'t>>) {
+            if let AnyNodeRef::ModModule(module) = placed.node {
+                self.module_body(module, out);
+            }
+            if let AnyNodeRef::ExprAttribute(_) = placed.node {
+                let _previous = self.attributes.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+
+    let fields = Projection {
+        modules: AtomicUsize::new(0),
+        attributes: AtomicUsize::new(0),
+    };
+    let parser =
+        SyntaxRuffPythonParserAdapter::new(PythonParserSettings::default(), QuietKit, &fields);
+    let mut tree = FileTreeFactory::new(QuietKit).empty();
+    let mut builder = writer(
+        &mut tree,
+        Count::from(Node::COUNT + Token::COUNT + Extra::COUNT),
+    );
+    let _buffers = parser.read(
+        SyntaxSource(b"value: 'pkg.Type'\n"),
+        WalkOptions {
+            source_kind: PythonSourceKind::Python,
+            emit_fields: FieldRequest::Wanted,
+        },
+        &mut builder,
+        WalkBuffers::default(),
+        &mut |walked, hosts| {
+            if let Walked::Strings(walked_tree) = walked {
+                hosts.extend(walked_tree.strings.iter().map(|site| site.at));
+            }
+        },
+    );
+    assert_eq!(fields.modules.load(Ordering::Relaxed), 1);
+    assert_eq!(fields.attributes.load(Ordering::Relaxed), 1);
+}

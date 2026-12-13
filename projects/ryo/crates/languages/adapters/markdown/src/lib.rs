@@ -31,6 +31,11 @@ where
     }
 }
 
+/// Bind the project use case for both linking and registration.
+const fn build_project<I>(instruments: I) -> ProjectContract<I> {
+    ProjectContract::new(instruments)
+}
+
 /// The Markdown language, composed over its syntax port: what an edge links to read Markdown.
 ///
 /// # Errors
@@ -41,7 +46,7 @@ where
     I: Instruments,
 {
     let walk = build_walk(instruments.clone());
-    let project = ProjectContract::new(instruments.clone());
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
@@ -66,7 +71,7 @@ where
     R: LanguageRegistration<I>,
 {
     let walk = build_walk(instruments.clone());
-    let project = ProjectContract::new(instruments.clone());
+    let project = build_project(instruments.clone());
     ryo_language::link!(
         domain::language::constants::NAME,
         walk: walk,
