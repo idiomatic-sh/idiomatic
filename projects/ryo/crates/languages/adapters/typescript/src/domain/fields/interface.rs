@@ -5,13 +5,6 @@ use ryo_language::{FieldCode, NameText};
 
 /// Operations computing field codes and names for TypeScript grammar roles.
 pub(crate) trait Fields {
-    /// Builds the field vocabulary for one walk.
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i>: OrderedFieldNames;
-    /// Borrow the registering walk's kit.
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Numeric field code stored in the file tree for `field`.
     fn field_bits(&self, field: Field) -> FieldCode;
 

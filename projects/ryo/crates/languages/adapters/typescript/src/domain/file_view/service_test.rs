@@ -30,9 +30,12 @@ fn subject(scenario: Scenario) -> bool {
                 &ryo_language::DictionaryFactory::new(crate::fixtures::contract::QuietKit),
                 &FrozenDictionary::default(),
             );
-            let first = FileViewService.word(&mut words, NameText::from("alpha"));
-            let second = FileViewService.word(&mut words, NameText::from("alpha"));
-            let third = FileViewService.word(&mut words, NameText::from("beta"));
+            let first = FileViewService::new(ryo_language::CellsService)
+                .word(&mut words, NameText::from("alpha"));
+            let second = FileViewService::new(ryo_language::CellsService)
+                .word(&mut words, NameText::from("alpha"));
+            let third = FileViewService::new(ryo_language::CellsService)
+                .word(&mut words, NameText::from("beta"));
             first == second && first != third
         }
     }

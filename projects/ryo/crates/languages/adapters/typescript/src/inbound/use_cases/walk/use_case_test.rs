@@ -4,12 +4,13 @@ use super::fixtures::{TokenChildrenOnly, fake_walk};
 use super::use_case::{EmbeddedReaders, TypeScriptScratch, WalkPorts};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::{FileView as _, OpenFile};
+use crate::domain::file_view::interface::OpenFile;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::{
     FlowFacts, OpenedTree, PatternFacts, SemanticFacts, TokenSpellings, TypeScriptWalk,
 };
 use crate::domain::syntax::types::{Dialect, Stretch};
+use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::inbound::use_cases::walk::use_case::WalkNotes;
 use crate::outbound::notes::factory::postcard;
@@ -41,6 +42,8 @@ enum Given {
     LazyProbe(&'static str, &'static [Relation]),
     /// Compare parameters and import notes with and without child nodes in the name reader.
     SelectedNames,
+    /// Swap the syntax reader while keeping the same name reader.
+    SelectedSyntax,
     /// Verifies every declared `SourceWords` column's emitted identifiers appear in TypeScript's token words.
     SourceWordsDeclaredColumns,
 }
@@ -67,6 +70,8 @@ enum Outcome {
     },
     /// Parameter row counts with normal and token-only child traversal.
     ParameterCounts(usize, usize),
+    /// Directive counts before and after filtering AST children.
+    DirectiveCounts(usize, usize),
     /// Every declared `SourceWords` column's emitted identifiers matched raw token words.
     SourceWordsVerified,
 }
@@ -88,6 +93,12 @@ type Value = Outcome;
 type Failure = WalkError;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: CaseName("directive_rows_follow_the_registered_syntax_reader"),
+        word: Word::Succeeds,
+        input: || Given::SelectedSyntax,
+        expect: Expect::Value(Outcome::DirectiveCounts(1, 0)),
+    },
     Case {
         name: CaseName("parameter_rows_follow_the_registered_name_reader"),
         word: Word::Succeeds,
@@ -343,6 +354,36 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+/// Check that directive projection observes the selected syntax traversal independently of names.
+fn selected_syntax() -> Result<Value, Failure> {
+    let source = "'use strict'; function identity(value: string) { return value; }";
+    let relations = &[Relation::Directive, Relation::Parameter];
+    let names = crate::name_facts(QuietKit);
+    let (_, normal) = probe_lazy_walk(
+        source,
+        relations,
+        names.clone(),
+        SyntaxReadingService,
+        NoteRequest::Unwanted,
+    )?;
+    let (_, filtered) = probe_lazy_walk(
+        source,
+        relations,
+        names,
+        TokenChildrenOnly,
+        NoteRequest::Unwanted,
+    )?;
+    let ([normal_directives, 1], [filtered_directives, 1]) =
+        (normal.counts.as_slice(), filtered.counts.as_slice())
+    else {
+        panic!("both walks must retain the independently selected parameter reader")
+    };
+    Ok(Outcome::DirectiveCounts(
+        *normal_directives,
+        *filtered_directives,
+    ))
+}
+
 /// Runs one `walk` use-case row.
 fn subject(given: Input) -> Result<Value, Failure> {
     let walk = fake_walk();
@@ -381,9 +422,11 @@ fn subject(given: Input) -> Result<Value, Failure> {
             source,
             relations,
             crate::name_facts(QuietKit),
+            SyntaxReadingService,
             NoteRequest::Unwanted,
         )
         .map(|(outcome, _)| outcome),
+        Given::SelectedSyntax => selected_syntax(),
         Given::SelectedNames => {
             let source = "import './module'; require('dep'); const text = 'plain'; function identity(value: string) { return value; }";
             let relations = &[Relation::Parameter, Relation::StringLiteral];
@@ -391,15 +434,22 @@ fn subject(given: Input) -> Result<Value, Failure> {
                 source,
                 relations,
                 crate::name_facts(QuietKit),
+                SyntaxReadingService,
                 NoteRequest::Wanted,
             )?;
             let names = crate::domain::name_facts::service::NameFactsService::new(
                 TokenChildrenOnly,
-                FileViewService,
+                FileViewService::new(ryo_language::CellsService),
                 ryo_language::TermsService,
                 QuietKit,
             );
-            let (_, substituted) = probe_lazy_walk(source, relations, names, NoteRequest::Wanted)?;
+            let (_, substituted) = probe_lazy_walk(
+                source,
+                relations,
+                names,
+                SyntaxReadingService,
+                NoteRequest::Wanted,
+            )?;
             let ([normal_parameters, 3], [substituted_parameters, 3]) =
                 (normal.counts.as_slice(), substituted.counts.as_slice())
             else {
@@ -625,6 +675,11 @@ fn probe_lazy_walk<'a>(
     source: &str,
     relations: &'a [Relation],
     names: impl crate::domain::name_facts::interface::NameFacts + Clone + Send + Sync + 'static,
+    traversal: impl crate::domain::syntax_reading::interface::SyntaxReading
+    + Clone
+    + Send
+    + Sync
+    + 'static,
     notes: NoteRequest,
 ) -> Result<(Outcome, FillListVisit<'a>), WalkError> {
     let syntax = CountingSyntax {
@@ -644,17 +699,27 @@ fn probe_lazy_walk<'a>(
     };
     let walk = TypeScriptWalk {
         ports: WalkPorts {
-            fills: ryo_language::FillService::with_readers(CatalogService, QuietKit, names.clone()),
+            fields: crate::domain::fields::types::OrderedFields {
+                instruments: QuietKit,
+                fields: crate::domain::fields::service::FieldsService,
+            },
+            fills: ryo_language::FillService::with_readers(
+                CatalogService,
+                QuietKit,
+                crate::relation_readers(QuietKit, names.clone(), traversal.clone()),
+            ),
             language: crate::domain::language::service::LanguageService::new(QuietKit),
             views: CountingOpener {
-                inner: FileViewService.opener(QuietKit),
+                inner: crate::domain::file_view::types::FileViews {
+                    instruments: QuietKit,
+                },
                 calls: AtomicUsize::new(0),
             },
             model: crate::domain::model::service::ModelService,
             syntax,
             embedded: NoEmbedded,
             notes: WalkNotes {
-                facts: FactNotesService::new(names, QuietKit),
+                facts: FactNotesService::new(QuietKit, names, traversal),
                 codec: postcard(QuietKit),
             },
             instruments: QuietKit,

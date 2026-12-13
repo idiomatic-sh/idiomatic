@@ -2,8 +2,7 @@
 
 use super::use_case::{EmbeddedReaders, WalkPorts};
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::types::FileViews;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::model::types::WordBuffer;
@@ -60,20 +59,31 @@ pub(crate) fn fake_walk()
 -> impl ryo_language::walk::interface::WalkUseCase<Instruments = WalkQuietInstruments> {
     TypeScriptWalk {
         ports: WalkPorts {
+            fields: crate::domain::fields::types::OrderedFields {
+                instruments: WalkQuietInstruments,
+                fields: crate::domain::fields::service::FieldsService,
+            },
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 WalkQuietInstruments,
-                crate::name_facts(WalkQuietInstruments),
+                crate::relation_readers(
+                    WalkQuietInstruments,
+                    crate::name_facts(WalkQuietInstruments),
+                    SyntaxReadingService,
+                ),
             ),
             language: crate::domain::language::service::LanguageService::new(WalkQuietInstruments),
-            views: FileViewService.opener(WalkQuietInstruments),
+            views: FileViews {
+                instruments: WalkQuietInstruments,
+            },
             model: crate::domain::model::service::ModelService,
             syntax: SyntaxFake,
             embedded: EmptyEmbeddedReaders,
             notes: WalkNotes {
                 facts: FactNotesService::new(
-                    crate::name_facts(WalkQuietInstruments),
                     WalkQuietInstruments,
+                    crate::name_facts(WalkQuietInstruments),
+                    SyntaxReadingService,
                 ),
                 codec: NotesFake,
             },
@@ -87,14 +97,6 @@ pub(crate) fn fake_walk()
 pub(crate) struct TokenChildrenOnly;
 
 impl SyntaxReading for TokenChildrenOnly {
-    type Numbers<'i, I: Instruments + 'i> = <SyntaxReadingService as SyntaxReading>::Numbers<'i, I>;
-    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
-    where
-        I: Instruments,
-    {
-        SyntaxReadingService.numbers(instruments)
-    }
-
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,

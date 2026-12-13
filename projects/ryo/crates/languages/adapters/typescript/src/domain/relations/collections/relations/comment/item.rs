@@ -2,9 +2,9 @@
 
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts;
+use crate::domain::name_facts::interface::NameFacts as _;
+use crate::domain::relations::interface::CommentReaders;
 use crate::domain::syntax::service::documentation_of;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
@@ -15,10 +15,10 @@ pub(crate) struct CommentItem<I>(core::marker::PhantomData<I>);
 // The engine fills `comment` from the walked file: every row of the file, once.
 ryo_language::fills! {
     CommentItem<I> => ryo_language::Comment, file('f, TypeScriptFile<'f, I>)
-    readers(names: NameFacts) |file, words, rows| {
+    readers(readers: CommentReaders) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Comment as ryo_language::RelationsItem>::Row;
-        for at in FileViewService.of_kinds(
+        for at in readers.views().of_kinds(
             file,
             &[
                 Kind::Token(Token::Line),
@@ -26,12 +26,12 @@ ryo_language::fills! {
                 Kind::Extra(Extra::Hashbang),
             ],
         ) {
-            let raw = FileViewService.written(file, at);
+            let raw = readers.views().written(file, at);
             rows.write(Row {
-                id: FileViewService.node_cell(file, at),
-                text: FileViewService.word(words, names.comment_content(raw)),
+                id: readers.views().node_cell(file, at),
+                text: readers.views().word(words, readers.names().comment_content(raw)),
                 file: file.file,
-                span: FileViewService.span_at(file, at),
+                span: readers.views().span_at(file, at),
                 doc: documentation_of(raw),
             });
         }

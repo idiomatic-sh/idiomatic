@@ -1,12 +1,12 @@
 //! Unit cases for `ImportsService`.
 
 use super::interface::Imports as _;
-use super::service::ImportsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::{ReadIndexes, WordBuffer};
 use crate::domain::nodes::types::Node;
+use crate::domain::relations::interface::ReadImports as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -60,12 +60,10 @@ fn subject((): ()) -> bool {
     );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    ImportsService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .import_source(&file, &mut sink, Position::from(0_u32))
-    .is_none()
+    crate::fixtures::quiet_readers()
+        .imports()
+        .import_source(&file, &mut sink, Position::from(0_u32))
+        .is_none()
 }
 
 #[test]

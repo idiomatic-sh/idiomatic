@@ -153,14 +153,6 @@ impl FieldPlacing for FieldPlacingService {
             .unwrap_or(Field::None)
     }
 
-    type Finder<'i, I: ryo_language::Instruments + 'i> = super::types::OperatorFinder<'i, I>;
-    fn operators<'i, I>(&self, instruments: &'i I) -> Self::Finder<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OperatorFinder { instruments }
-    }
-
     fn returning(&self, holder: Node) -> Returning {
         if matches!(
             holder,
@@ -233,7 +225,7 @@ fn operator_token(family: &ChildFamily<'_>, operands: Operands) -> Option<ChildI
 }
 
 impl<I: ryo_language::Instruments> super::interface::FindOperators
-    for super::types::OperatorFinder<'_, I>
+    for super::types::OperatorFinder<I>
 {
     fn operator_of(&self, family: &ChildFamily<'_>) -> Option<ChildIndex> {
         let operands = if matches!(

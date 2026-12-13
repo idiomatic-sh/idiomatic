@@ -1,13 +1,13 @@
 //! Unit cases for `ExpressionShapesService`.
 
 use super::interface::ExpressionShapes as _;
-use super::service::ExpressionShapesService;
 use super::types::{KeyCompleteness, ShapeKeyBuffer};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::{ReadIndexes, ShapeTable, WordBuffer};
 use crate::domain::nodes::types::Node;
+use crate::domain::relations::interface::ReadShapes as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
@@ -67,12 +67,10 @@ fn subject((): ()) -> bool {
         classes: &shapes.classes,
         completeness: KeyCompleteness::Whole,
     };
-    ExpressionShapesService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
-    .is_some()
+    crate::fixtures::quiet_readers()
+        .shapes()
+        .words(&file, Position::from(0_u32), &mut sink, &mut key_buf)
+        .is_some()
         && key_buf.completeness == KeyCompleteness::Whole
 }
 

@@ -1,10 +1,10 @@
 //! Lexical scopes exclude ordinary value expressions.
 
 use super::interface::Scopes as _;
-use super::service::ScopesService;
 use super::types::LexicalScope;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::nodes::types::Node;
+use crate::domain::relations::interface::ReadScopes as _;
 use crate::domain::syntax::types::Kind;
 
 type Input = Kind;
@@ -34,11 +34,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Whether the row's kind opens a scope.
 fn subject(input: Input) -> Value {
-    ScopesService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .opens(input)
+    crate::fixtures::quiet_readers().scopes().opens(input)
 }
 
 #[test]

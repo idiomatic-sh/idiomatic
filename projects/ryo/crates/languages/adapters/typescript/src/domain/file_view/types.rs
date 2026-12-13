@@ -7,6 +7,17 @@ use ryo_language::{
     FlowMemberFact, FlowStepFact, Integer, NameText, Offset, Position,
 };
 
+/// Operations shared by projections that interpret a named syntax tree.
+#[derive(Clone, Debug)]
+pub(crate) struct SyntaxReaders<N, S, V> {
+    /// Names and syntactic roles.
+    pub(crate) names: N,
+    /// Tree traversal and word interning.
+    pub(crate) syntax: S,
+    /// File coordinates and node identities.
+    pub(crate) views: V,
+}
+
 /// TypeScript walk whose registered ports include the relation dispatcher.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TypeScriptWalk<P> {
@@ -278,7 +289,11 @@ pub(crate) struct OpenedTree<'f, I> {
 
 /// Whole-file syntax error projection.
 #[derive(Debug)]
-pub(crate) struct DiagnosticWriter<'i, I> {
+pub(crate) struct DiagnosticWriter<I, C, D> {
     /// Worker kit chosen by the provider's caller.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
+    /// Diagnostic identifiers.
+    pub(crate) cells: C,
+    /// Parser diagnostics from the shared tree.
+    pub(crate) diagnostics: D,
 }

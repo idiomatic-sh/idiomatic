@@ -23,12 +23,6 @@ pub(crate) trait FieldPlacing {
     fn sharing(&self, family: &ChildFamily<'_>, at: ChildIndex) -> Sharing;
     /// Role at `ordinal` in `roles`, clamping to the last entry.
     fn nth(&self, roles: &[Field], ordinal: Ordinal) -> Field;
-    /// Operator lookup bound to the current walk.
-    type Finder<'i, I: ryo_language::Instruments + 'i>: FindOperators;
-    /// Borrow the numbered writer's kit.
-    fn operators<'i, I>(&self, instruments: &'i I) -> Self::Finder<'i, I>
-    where
-        I: ryo_language::Instruments;
     /// Whether a type annotation under `holder` is a return type or held type.
     fn returning(&self, holder: Node) -> Returning;
     /// Pairs a child `Node` kind with its role.

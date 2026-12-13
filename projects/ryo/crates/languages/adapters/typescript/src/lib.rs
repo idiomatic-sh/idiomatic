@@ -24,14 +24,16 @@ use crate::domain::catalogs::{
     types::{CatalogResolver, RequirementReader},
 };
 use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::file_view::interface::FileView as _;
 use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptWalk;
 use crate::domain::language::constants::{NAME, TYPESCRIPT_MANIFESTS};
 use crate::domain::packages::constants::SEPARATOR;
 use crate::domain::packages::types::{Fact, ManifestPath, PackageAssembler};
 use crate::domain::packages::{interface::Packages, service::PackagesService};
+use crate::domain::relations::interface::RelationReaders;
 use crate::domain::syntax::types::Stretch;
+use crate::domain::syntax_reading::interface::SyntaxReading;
+use crate::domain::syntax_reading::service::SyntaxReadingService;
 use crate::inbound::use_cases::project::use_case::{
     ManifestReaders, ProjectContract, ProjectPorts,
 };
@@ -191,7 +193,12 @@ where
     let placing = domain::field_placing::service::FieldPlacingService;
     let holding =
         domain::field_holding::service::FieldHoldingService::new(instruments.clone(), placing);
-    domain::numbered_fields::service::NumberedFieldsService::new(instruments, placing, holding)
+    domain::numbered_fields::service::NumberedFieldsService::new(
+        instruments.clone(),
+        placing,
+        holding,
+        domain::field_placing::types::OperatorFinder { instruments },
+    )
 }
 
 /// Bind the name reader shared by project notes and relation filling.
@@ -200,11 +207,92 @@ where
     I: Instruments,
 {
     domain::name_facts::service::NameFactsService::new(
-        domain::syntax_reading::service::SyntaxReadingService,
-        FileViewService,
+        SyntaxReadingService,
+        FileViewService::new(ryo_language::CellsService),
         ryo_language::TermsService,
         instruments,
     )
+}
+
+/// Compose the relation readers once for the lifetime of the linked walk.
+fn relation_readers<I, N, S>(instruments: I, names: N, syntax: S) -> impl RelationReaders
+where
+    I: Instruments,
+    N: domain::name_facts::interface::NameFacts + Clone + Send + Sync,
+    S: SyntaxReading + Clone + Send + Sync,
+{
+    let views = FileViewService::new(ryo_language::CellsService);
+    let readers = domain::file_view::types::SyntaxReaders {
+        names: names.clone(),
+        syntax: syntax.clone(),
+        views,
+    };
+    let scopes = domain::scopes::service::ScopesService::new(instruments.clone(), readers.clone());
+    let bindings = domain::bindings::service::BindingsService::new(
+        instruments.clone(),
+        names.clone(),
+        syntax.clone(),
+        scopes.clone(),
+    );
+    domain::relations::interface::RelationParts {
+        decorations: domain::decorations::service::DecorationsService::new(
+            instruments.clone(),
+            readers.clone(),
+        ),
+        imports: domain::imports::service::ImportsService::new(
+            instruments.clone(),
+            readers.clone(),
+            scopes.clone(),
+        ),
+        patterns: domain::patterns::service::PatternsService::new(
+            instruments.clone(),
+            syntax.clone(),
+            views,
+        ),
+        prologues: domain::prologues::service::ProloguesService::new(
+            instruments.clone(),
+            readers.clone(),
+        ),
+        resolutions: domain::resolutions::service::ResolutionsService::new(
+            instruments.clone(),
+            readers.clone(),
+            bindings.clone(),
+        ),
+        visibilities: domain::visibilities::service::VisibilitiesService::new(
+            instruments.clone(),
+            readers.clone(),
+        ),
+        arguments: domain::call_argument_reader::service::CallArgumentReaderService::new(
+            instruments.clone(),
+            readers.clone(),
+        ),
+        shapes: domain::expression_shapes::service::ExpressionShapesService::new(
+            instruments.clone(),
+            readers,
+            domain::model::service::ModelService,
+            ryo_language::KeyBatchService::new(ryo_language::KeysService, instruments.clone()),
+        ),
+        numbers: domain::syntax_reading::types::NumericWriter {
+            instruments: instruments.clone(),
+            views,
+        },
+        diagnostics: domain::file_view::types::DiagnosticWriter {
+            instruments: instruments.clone(),
+            cells: ryo_language::CellsService,
+            diagnostics: ryo_language::DiagnosticRowsService::owned(instruments.clone()),
+        },
+        flow: ryo_language::author::concepts::flow::service::FlowWordsService::new(
+            ryo_language::FlowService,
+            instruments.clone(),
+        ),
+        model: domain::model::service::ModelService,
+        lines: domain::model::types::LineIndexer { instruments },
+        scopes,
+        bindings,
+        names,
+        syntax,
+        views,
+    }
 }
 
 /// Builds the concrete TypeScript walk wired with Oxc, embedded adapters, notes codec, and kit.
@@ -220,11 +308,8 @@ fn build_walk<I>(
         impl domain::file_view::interface::OpenFile<I>,
         impl domain::fact_notes::interface::FactNotes,
         impl domain::model::interface::Model,
-        ryo_language::FillService<
-            I,
-            ryo_language::CatalogService,
-            impl domain::name_facts::interface::NameFacts,
-        >,
+        ryo_language::FillService<I, ryo_language::CatalogService, impl RelationReaders>,
+        impl domain::fields::interface::OrderedFieldNames,
     >,
 >
 where
@@ -236,13 +321,19 @@ where
     let names = name_facts(instruments.clone());
     TypeScriptWalk {
         ports: WalkPorts {
+            fields: domain::fields::types::OrderedFields {
+                instruments: instruments.clone(),
+                fields: domain::fields::service::FieldsService,
+            },
             fills: ryo_language::FillService::with_readers(
                 ryo_language::CatalogService,
                 instruments.clone(),
-                names.clone(),
+                relation_readers(instruments.clone(), names.clone(), SyntaxReadingService),
             ),
             language: domain::language::service::LanguageService::new(instruments.clone()),
-            views: FileViewService.opener(instruments.clone()),
+            views: domain::file_view::types::FileViews {
+                instruments: instruments.clone(),
+            },
             model: domain::model::service::ModelService,
             syntax: oxc_parser(
                 instruments.clone(),
@@ -257,7 +348,7 @@ where
                 svelte: svelte(instruments.clone()),
             },
             notes: WalkNotes {
-                facts: FactNotesService::new(names, instruments.clone()),
+                facts: FactNotesService::new(instruments.clone(), names, SyntaxReadingService),
                 codec: postcard(instruments.clone()),
             },
             instruments,

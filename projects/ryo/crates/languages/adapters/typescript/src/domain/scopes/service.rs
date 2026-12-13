@@ -1,38 +1,43 @@
 //! Implementation of `Scopes`: lexical environments and declared function names in TypeScript trees.
 
 use super::interface::Scopes;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileView;
 
 use super::types::{Declaredness, LexicalScope};
-use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::file_view::types::{SyntaxReaders, TypeScriptFile};
 use crate::domain::name_facts::constants::{OPEN_COMPUTED, OPEN_PARAMETERS, PROPERTY_SEPARATOR};
 use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::name_facts::types::TokenSpelling;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::types::WordSink;
-use ryo_language::{Cells as _, CellsService, NodeId, Position, Symbol};
+use ryo_language::{NodeId, Position, Symbol};
 
 /// Scope ownership and callable names for the selected worker.
-#[derive(Debug)]
-pub(crate) struct ScopesService<'i, I, N> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-    /// Name operations selected at the provider root.
-    names: &'i N,
+#[derive(Clone, Debug)]
+pub(crate) struct ScopesService<I, N, S, V> {
+    /// Worker recorder.
+    instruments: I,
+    /// Name, syntax and file operations selected together at link time.
+    readers: SyntaxReaders<N, S, V>,
 }
 
-impl<'i, I: ryo_language::Instruments, N: NameFacts> ScopesService<'i, I, N> {
-    /// Bind the scope writer to the worker.
-    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
-        Self { instruments, names }
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, V: FileView>
+    ScopesService<I, N, S, V>
+{
+    /// Bind the reader to the selected worker and its dependencies.
+    pub(crate) const fn new(instruments: I, readers: SyntaxReaders<N, S, V>) -> Self {
+        Self {
+            instruments,
+            readers,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NameFacts> Scopes for ScopesService<'_, I, N> {
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, V: FileView> Scopes
+    for ScopesService<I, N, S, V>
+{
     fn opens(&self, kind: Kind) -> LexicalScope {
         if matches!(
             kind,
@@ -66,11 +71,11 @@ impl<I: ryo_language::Instruments, N: NameFacts> Scopes for ScopesService<'_, I,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Position {
-        let mut above = SyntaxReadingService.parent(tree, at);
-        while above != SyntaxReadingService.parent(tree, above)
-            && self.opens(SyntaxReadingService.kind(tree, above)) == LexicalScope::Continues
+        let mut above = self.readers.syntax.parent(tree, at);
+        while above != self.readers.syntax.parent(tree, above)
+            && self.opens(self.readers.syntax.kind(tree, above)) == LexicalScope::Continues
         {
-            above = SyntaxReadingService.parent(tree, above);
+            above = self.readers.syntax.parent(tree, above);
         }
         above
     }
@@ -80,7 +85,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> Scopes for ScopesService<'_, I,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> NodeId {
-        CellsService.node_id(tree.file, self.enclosing(tree, at))
+        self.readers.views.node_cell(tree, self.enclosing(tree, at))
     }
 
     fn function_form(
@@ -88,15 +93,16 @@ impl<I: ryo_language::Instruments, N: NameFacts> Scopes for ScopesService<'_, I,
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Declaredness {
-        match SyntaxReadingService.kind(tree, at) {
+        match self.readers.syntax.kind(tree, at) {
             Kind::Node(Node::FunctionDeclaration | Node::TSDeclareFunction) => {
                 Declaredness::Function
             }
             Kind::Node(Node::FunctionExpression | Node::TSEmptyBodyFunctionExpression) => {
-                let holder = SyntaxReadingService.parent(tree, at);
-                let method = match SyntaxReadingService.kind(tree, holder) {
+                let holder = self.readers.syntax.parent(tree, at);
+                let method = match self.readers.syntax.kind(tree, holder) {
                     Kind::Node(Node::MethodDefinition | Node::TSAbstractMethodDefinition) => true,
                     Kind::Node(Node::Property) => self
+                        .readers
                         .names
                         .token(tree, holder, TokenSpelling(PROPERTY_SEPARATOR))
                         .is_none(),
@@ -105,12 +111,13 @@ impl<I: ryo_language::Instruments, N: NameFacts> Scopes for ScopesService<'_, I,
                 if !method {
                     return Declaredness::Expression;
                 }
-                let key = self.names.nodes(tree, holder).next().filter(|key| {
-                    self.names
+                let key = self.readers.names.nodes(tree, holder).next().filter(|key| {
+                    self.readers
+                        .names
                         .token(tree, holder, TokenSpelling(OPEN_COMPUTED))
                         .is_none()
                         && matches!(
-                            SyntaxReadingService.kind(tree, *key),
+                            self.readers.syntax.kind(tree, *key),
                             Kind::Node(Node::Identifier | Node::PrivateIdentifier)
                         )
                 });
@@ -130,27 +137,30 @@ impl<I: ryo_language::Instruments, N: NameFacts> Scopes for ScopesService<'_, I,
     ) -> Symbol {
         match self.function_form(tree, at) {
             Declaredness::Method(key) => key.map_or_else(
-                || self.names.unknown(),
-                |key| self.names.identifier(tree, symbols, key),
+                || self.readers.names.unknown(),
+                |key| self.readers.names.identifier(tree, symbols, key),
             ),
-            Declaredness::Expression => self.names.unknown(),
+            Declaredness::Expression => self.readers.names.unknown(),
             Declaredness::Function => self
+                .readers
                 .names
                 .name_before(
                     tree,
                     at,
-                    self.names.token(tree, at, TokenSpelling(OPEN_PARAMETERS)),
+                    self.readers
+                        .names
+                        .token(tree, at, TokenSpelling(OPEN_PARAMETERS)),
                 )
                 .map_or_else(
-                    || self.names.unknown(),
-                    |name| self.names.identifier(tree, symbols, name),
+                    || self.readers.names.unknown(),
+                    |name| self.readers.names.identifier(tree, symbols, name),
                 ),
         }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NameFacts> super::interface::WriteScopes
-    for ScopesService<'_, I, N>
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, V: FileView>
+    super::interface::WriteScopes for ScopesService<I, N, S, V>
 {
     fn scope_rows(
         &self,
@@ -164,7 +174,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> super::interface::WriteScopes
                 stringify!(::),
                 stringify!(ScopeWriter.scope_rows)
             )));
-        for at in FileViewService.of_kinds(
+        for at in self.readers.views.of_kinds(
             file,
             &[
                 Kind::Node(Node::Program),
@@ -185,14 +195,14 @@ impl<I: ryo_language::Instruments, N: NameFacts> super::interface::WriteScopes
                 Kind::Node(Node::StaticBlock),
             ],
         ) {
-            if self.opens(SyntaxReadingService.kind(file, at)) != LexicalScope::Opens {
+            if self.opens(self.readers.syntax.kind(file, at)) != LexicalScope::Opens {
                 continue;
             }
             rows.write(ryo_language::ScopeRow {
-                parent: FileViewService.node_cell(file, self.enclosing(file, at)),
-                child: FileViewService.node_cell(file, at),
+                parent: self.readers.views.node_cell(file, self.enclosing(file, at)),
+                child: self.readers.views.node_cell(file, at),
                 file: file.file,
-                span: FileViewService.span_at(file, at),
+                span: self.readers.views.span_at(file, at),
             });
         }
         self.instruments.leave(start, &[]);
@@ -212,8 +222,8 @@ impl<I: ryo_language::Instruments, N: NameFacts> super::interface::WriteScopes
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(
+            let mut words = self.readers.syntax.word_sink(words, &mut word_buf);
+            for at in self.readers.views.of_kinds(
                 file,
                 &[
                     Kind::Node(Node::FunctionDeclaration),
@@ -226,10 +236,10 @@ impl<I: ryo_language::Instruments, N: NameFacts> super::interface::WriteScopes
                     continue;
                 }
                 rows.write(ryo_language::FunctionRow {
-                    id: FileViewService.node_cell(file, at),
+                    id: self.readers.views.node_cell(file, at),
                     name: self.function_name(file, &mut words, at),
                     file: file.file,
-                    span: FileViewService.span_at(file, at),
+                    span: self.readers.views.span_at(file, at),
                 });
             }
         }

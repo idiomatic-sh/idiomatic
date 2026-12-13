@@ -2,31 +2,34 @@
 
 use super::constants::NO_ARGUMENT;
 use super::interface::Prologues;
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
-use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::file_view::interface::FileView;
+use crate::domain::file_view::types::{SyntaxReaders, TypeScriptFile};
 use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::types::WordSink;
 use crate::domain::tokens::types::Token;
 use ryo_language::{NameText, Position, Symbol};
 
 /// Whole-file directive projection bound to the requesting worker.
 #[derive(Debug)]
-pub(crate) struct ProloguesService<'i, I, N> {
-    /// Kit selected when linking the provider.
-    instruments: &'i I,
-    /// Name operations selected at the provider root.
-    names: &'i N,
+pub(crate) struct ProloguesService<I, N, S, V> {
+    /// Worker recorder.
+    instruments: I,
+    /// Name, syntax and file operations selected together at link time.
+    readers: SyntaxReaders<N, S, V>,
 }
 
-impl<'i, I: ryo_language::Instruments, N: NameFacts> ProloguesService<'i, I, N> {
-    /// Borrow the worker kit for a requested file batch.
-    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
-        Self { instruments, names }
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, V: FileView>
+    ProloguesService<I, N, S, V>
+{
+    /// Bind the reader to the selected worker and its dependencies.
+    pub(crate) const fn new(instruments: I, readers: SyntaxReaders<N, S, V>) -> Self {
+        Self {
+            instruments,
+            readers,
+        }
     }
     /// Text between the quotes of string literal `literal`, as written.
     fn written(
@@ -35,34 +38,38 @@ impl<'i, I: ryo_language::Instruments, N: NameFacts> ProloguesService<'i, I, N> 
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         literal: Position,
     ) -> Option<Symbol> {
-        let token = SyntaxReadingService
-            .children(tree, literal)
-            .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::String))?;
-        let raw = self.names.text(tree, token).0;
+        let token =
+            self.readers.syntax.children(tree, literal).find(|child| {
+                self.readers.syntax.kind(tree, *child) == Kind::Token(Token::String)
+            })?;
+        let raw = self.readers.names.text(tree, token).0;
         let inner = raw.get(1..raw.len().checked_sub(1)?)?;
-        Some(SyntaxReadingService.derived(symbols, NameText::from(inner)))
+        Some(self.readers.syntax.derived(symbols, NameText::from(inner)))
+    }
+    /// String literal node that forms the entirety of expression statement `at`.
+    fn literal_of(
+        &self,
+        tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<Position> {
+        if self.readers.syntax.kind(tree, at) != Kind::Node(Node::ExpressionStatement) {
+            return None;
+        }
+        let first = self.readers.syntax.children(tree, at).next()?;
+        if self.readers.syntax.kind(tree, first) != Kind::Node(Node::Literal) {
+            return None;
+        }
+        self.readers
+            .syntax
+            .children(tree, first)
+            .any(|child| self.readers.syntax.kind(tree, child) == Kind::Token(Token::String))
+            .then_some(first)
     }
 }
 
-/// String literal node that forms the entirety of expression statement `at`.
-fn literal_of(
-    tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<Position> {
-    if SyntaxReadingService.kind(tree, at) != Kind::Node(Node::ExpressionStatement) {
-        return None;
-    }
-    let first = SyntaxReadingService.children(tree, at).next()?;
-    if SyntaxReadingService.kind(tree, first) != Kind::Node(Node::Literal) {
-        return None;
-    }
-    SyntaxReadingService
-        .children(tree, first)
-        .any(|child| SyntaxReadingService.kind(tree, child) == Kind::Token(Token::String))
-        .then_some(first)
-}
-
-impl<I: ryo_language::Instruments, N: NameFacts> Prologues for ProloguesService<'_, I, N> {
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, V: FileView> Prologues
+    for ProloguesService<I, N, S, V>
+{
     fn directive_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -78,14 +85,18 @@ impl<I: ryo_language::Instruments, N: NameFacts> Prologues for ProloguesService<
             )));
         {
             let mut word_buf = file.model.word_buf.borrow_mut();
-            let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-            for at in FileViewService.of_kinds(file, &[Kind::Node(Node::ExpressionStatement)]) {
+            let mut words = self.readers.syntax.word_sink(words, &mut word_buf);
+            for at in self
+                .readers
+                .views
+                .of_kinds(file, &[Kind::Node(Node::ExpressionStatement)])
+            {
                 let Some(word) = self.directive(file, &mut words, at) else {
                     continue;
                 };
                 rows.write(ryo_language::DirectiveRow {
                     file: file.file,
-                    span: FileViewService.span_at(file, at),
+                    span: self.readers.views.span_at(file, at),
                     kind: word,
                     text: self.argument(&mut words),
                 });
@@ -100,12 +111,14 @@ impl<I: ryo_language::Instruments, N: NameFacts> Prologues for ProloguesService<
         symbols: &mut WordSink<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<Symbol> {
-        let literal = literal_of(tree, at)?;
-        let enclosing = SyntaxReadingService.parent(tree, at);
-        let holds_prologue = match SyntaxReadingService.kind(tree, enclosing) {
+        let literal = self.literal_of(tree, at)?;
+        let enclosing = self.readers.syntax.parent(tree, at);
+        let holds_prologue = match self.readers.syntax.kind(tree, enclosing) {
             Kind::Node(Node::Program) => true,
             Kind::Node(Node::BlockStatement) => matches!(
-                SyntaxReadingService.kind(tree, SyntaxReadingService.parent(tree, enclosing)),
+                self.readers
+                    .syntax
+                    .kind(tree, self.readers.syntax.parent(tree, enclosing)),
                 Kind::Node(
                     Node::FunctionDeclaration
                         | Node::FunctionExpression
@@ -118,10 +131,11 @@ impl<I: ryo_language::Instruments, N: NameFacts> Prologues for ProloguesService<
             return None;
         }
         if !self
+            .readers
             .names
             .nodes(tree, enclosing)
             .take_while(|statement| *statement != at)
-            .all(|statement| literal_of(tree, statement).is_some())
+            .all(|statement| self.literal_of(tree, statement).is_some())
         {
             return None;
         }
@@ -129,6 +143,8 @@ impl<I: ryo_language::Instruments, N: NameFacts> Prologues for ProloguesService<
     }
 
     fn argument(&self, symbols: &mut WordSink<'_, impl ryo_language::Instruments>) -> Symbol {
-        SyntaxReadingService.derived(symbols, NameText::from(NO_ARGUMENT))
+        self.readers
+            .syntax
+            .derived(symbols, NameText::from(NO_ARGUMENT))
     }
 }

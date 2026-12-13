@@ -46,7 +46,9 @@ fn subject(scenario: Scenario) -> bool {
     match scenario {
         Scenario::IndexLines => {
             use super::interface::IndexLines as _;
-            let index = ModelService.line_index(&crate::fixtures::contract::QuietKit);
+            let index = super::types::LineIndexer {
+                instruments: crate::fixtures::contract::QuietKit,
+            };
             let mut starts = vec![Offset::from(42_u32)];
             index.line_starts(
                 ryo_language::ByteSlice::from("é\r\na\rb\n".as_bytes()),

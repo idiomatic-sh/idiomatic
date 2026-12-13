@@ -301,7 +301,9 @@ pub(crate) struct ChildFamily<'a> {
 
 /// The field vocabulary bound to a walk's instrument kit.
 #[derive(Debug)]
-pub(crate) struct OrderedFields<'i, I> {
+pub(crate) struct OrderedFields<I, F> {
     /// Kit supplied when linking the provider.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
+    /// Grammar roles in code order.
+    pub(crate) fields: F,
 }

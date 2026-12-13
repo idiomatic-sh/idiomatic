@@ -6,36 +6,29 @@ use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::tokens::types::Token;
 use ryo_language::{NameText, Offset, Position};
 
 /// Extract import notes using the same name rules as the walk.
 #[derive(Debug)]
-pub(crate) struct FactNotesService<I, N> {
+pub(crate) struct FactNotesService<I, N, S> {
     /// Worker recorder.
     instruments: I,
-    /// Selected name operations.
+    /// Name operations.
     names: N,
+    /// Syntax tree reads and word interning.
+    syntax: S,
 }
 
-/// Decoded string value of a string literal node at `at`, if any.
-fn string_at<'a>(
-    tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
-    at: Position,
-) -> Option<NameText<'a>> {
-    let token = SyntaxReadingService
-        .children(tree, at)
-        .find(|child| SyntaxReadingService.kind(tree, *child) == Kind::Token(Token::String))?;
-    SyntaxReadingService.decoded_of(tree, token)
-}
-
-impl<I: ryo_language::Instruments, N: NameFacts> FactNotesService<I, N> {
-    /// Bind import-note extraction to the registered worker.
-    #[must_use = "retain the bound note reader"]
-    pub(crate) const fn new(names: N, instruments: I) -> Self {
-        Self { instruments, names }
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading> FactNotesService<I, N, S> {
+    /// Bind the reader to the selected worker and its dependencies.
+    pub(crate) const fn new(instruments: I, names: N, syntax: S) -> Self {
+        Self {
+            instruments,
+            names,
+            syntax,
+        }
     }
     /// Extracts an `ImportNote` if `at` is an import/export declaration carrying a string module specifier.
     fn import_of(
@@ -43,7 +36,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> FactNotesService<I, N> {
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Option<ImportNote> {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         let holder = if matches!(
             element_kind,
             Kind::Node(
@@ -56,8 +49,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> FactNotesService<I, N> {
             at
         } else if element_kind == Kind::Node(Node::TSImportEqualsDeclaration) {
             self.names.nodes(tree, at).find(|each| {
-                SyntaxReadingService.kind(tree, *each)
-                    == Kind::Node(Node::TSExternalModuleReference)
+                self.syntax.kind(tree, *each) == Kind::Node(Node::TSExternalModuleReference)
             })?
         } else {
             return None;
@@ -65,17 +57,26 @@ impl<I: ryo_language::Instruments, N: NameFacts> FactNotesService<I, N> {
         let specifier = self
             .names
             .nodes(tree, holder)
-            .find_map(|each| string_at(tree, each))?;
-        let (start, end) = (
-            SyntaxReadingService.start_of(tree, at),
-            SyntaxReadingService.end_of(tree, at),
-        );
+            .find_map(|each| self.string_at(tree, each))?;
+        let (start, end) = (self.syntax.start_of(tree, at), self.syntax.end_of(tree, at));
         Some(ImportNote {
             specifier: Specifier(<&str>::from(specifier).into()),
             start,
             end,
             text: spelled(tree, start, end),
         })
+    }
+    /// Decoded string value of a string literal node at `at`, if any.
+    fn string_at<'a>(
+        &self,
+        tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
+        at: Position,
+    ) -> Option<NameText<'a>> {
+        let token = self
+            .syntax
+            .children(tree, at)
+            .find(|child| self.syntax.kind(tree, *child) == Kind::Token(Token::String))?;
+        self.syntax.decoded_of(tree, token)
     }
 }
 
@@ -95,7 +96,9 @@ fn spelled(
     ImportSpelling(text.split_whitespace().collect::<String>().into())
 }
 
-impl<I: ryo_language::Instruments, N: NameFacts> FactNotes for FactNotesService<I, N> {
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading> FactNotes
+    for FactNotesService<I, N, S>
+{
     fn noted(&self, tree: &TypeScriptFile<'_, impl ryo_language::Instruments>) -> Note {
         let start = self
             .instruments
@@ -104,7 +107,8 @@ impl<I: ryo_language::Instruments, N: NameFacts> FactNotes for FactNotesService<
                 stringify!(::),
                 stringify!(NoteExtractor.noted)
             )));
-        let imports = SyntaxReadingService
+        let imports = self
+            .syntax
             .positions(tree)
             .filter_map(|at| self.import_of(tree, at))
             .collect();

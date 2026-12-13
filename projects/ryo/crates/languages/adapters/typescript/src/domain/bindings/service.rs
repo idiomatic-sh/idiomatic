@@ -10,11 +10,9 @@ use crate::domain::file_view::types::{ReferenceFact, TypeScriptFile};
 use crate::domain::model::types::{BindingIndex, BoundName, IndexState};
 use crate::domain::name_facts::interface::NameFacts;
 use crate::domain::nodes::types::Node;
-use crate::domain::scopes::interface::Scopes as _;
-use crate::domain::scopes::service::ScopesService;
+use crate::domain::scopes::interface::Scopes;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
+use crate::domain::syntax_reading::interface::SyntaxReading;
 use crate::domain::syntax_reading::types::WordSink;
 use ryo_language::{DeclarationKind, NameText, Offset, ParameterKind, Position, Symbol};
 use std::cell::{Ref, RefCell};
@@ -44,29 +42,41 @@ fn redeclaration_of(
 }
 
 /// Binding operations for one request on a linked worker.
-#[derive(Debug)]
-pub(crate) struct BindingsService<'i, I, N> {
-    /// Kit borrowed from the current worker.
-    instruments: &'i I,
-    /// Name operations selected at the provider root.
-    names: &'i N,
+#[derive(Clone, Debug)]
+pub(crate) struct BindingsService<I, N, S, L> {
+    /// Worker recorder.
+    instruments: I,
+    /// Name operations.
+    names: N,
+    /// Syntax tree reads and word interning.
+    syntax: S,
+    /// Lexical scope ownership.
+    scopes: L,
 }
 
-impl<'i, I: ryo_language::Instruments, N: NameFacts> BindingsService<'i, I, N> {
-    /// Bind the worker kit without building the file index.
-    #[must_use = "returns the binding reader"]
-    pub(crate) const fn new(instruments: &'i I, names: &'i N) -> Self {
-        Self { instruments, names }
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, L: Scopes>
+    BindingsService<I, N, S, L>
+{
+    /// Bind the reader to the selected worker and its dependencies.
+    pub(crate) const fn new(instruments: I, names: N, syntax: S, scopes: L) -> Self {
+        Self {
+            instruments,
+            names,
+            syntax,
+            scopes,
+        }
     }
 }
 
-impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_, I, N> {
+impl<I: ryo_language::Instruments, N: NameFacts, S: SyntaxReading, L: Scopes> Bindings
+    for BindingsService<I, N, S, L>
+{
     fn definitions<'a>(
         &'a self,
         tree: &'a TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> impl Iterator<Item = Definition> + 'a {
-        let element_kind = SyntaxReadingService.kind(tree, at);
+        let element_kind = self.syntax.kind(tree, at);
         let declares = DECLARATIONS.contains(&element_kind);
         let owner = if matches!(
             element_kind,
@@ -74,7 +84,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
         ) {
             at
         } else {
-            ScopesService::new(self.instruments, self.names).enclosing(tree, at)
+            self.scopes.enclosing(tree, at)
         };
         let declaration = self.names.declaration_kind(tree, at);
         let callable = matches!(
@@ -97,7 +107,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
                     .map(move |binding| (parameter, binding))
             })
             .filter(move |(parameter, _)| {
-                SyntaxReadingService.parameter_kind(tree, *parameter) != ParameterKind::Receiver
+                self.syntax.parameter_kind(tree, *parameter) != ParameterKind::Receiver
             })
             .map(move |(parameter, binding)| Definition {
                 id: parameter,
@@ -137,10 +147,10 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
                     stringify!(BindingsService.indexed)
                 )));
             let mut index = cell.borrow_mut();
-            for at in SyntaxReadingService.positions(tree) {
+            for at in self.syntax.positions(tree) {
                 for definition in self.definitions(tree, at) {
                     index.names.push(BoundName {
-                        start: SyntaxReadingService.start_of(tree, definition.binding),
+                        start: self.syntax.start_of(tree, definition.binding),
                         at: definition.id,
                         redeclares: redeclaration_of(tree, definition.binding),
                     });
@@ -191,7 +201,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
         at: Position,
     ) -> Option<Symbol> {
         let word = reference_fact(tree, at)?.flags;
-        Some(SyntaxReadingService.derived(symbols, word))
+        Some(self.syntax.derived(symbols, word))
     }
 
     fn state(
@@ -208,7 +218,8 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
             } else {
                 UNIQUE_DECLARATION
             }
-        } else if SyntaxReadingService
+        } else if self
+            .syntax
             .text_of(symbols, name)
             .is_some_and(|name| BUILTINS.binary_search(&<&str>::from(name)).is_ok())
         {
@@ -216,7 +227,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
         } else {
             UNBOUND
         };
-        SyntaxReadingService.derived(symbols, NameText::from(word))
+        self.syntax.derived(symbols, NameText::from(word))
     }
 
     fn phase(
@@ -224,10 +235,10 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
         tree: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> Position {
-        let mut above = SyntaxReadingService.parent(tree, at);
-        while above != SyntaxReadingService.parent(tree, above)
+        let mut above = self.syntax.parent(tree, at);
+        while above != self.syntax.parent(tree, above)
             && !matches!(
-                SyntaxReadingService.kind(tree, above),
+                self.syntax.kind(tree, above),
                 Kind::Node(
                     Node::FunctionDeclaration
                         | Node::FunctionExpression
@@ -237,7 +248,7 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
                 )
             )
         {
-            above = SyntaxReadingService.parent(tree, above);
+            above = self.syntax.parent(tree, above);
         }
         above
     }
@@ -252,6 +263,6 @@ impl<I: ryo_language::Instruments, N: NameFacts> Bindings for BindingsService<'_
         } else {
             UNIQUE
         };
-        SyntaxReadingService.derived(symbols, NameText::from(word))
+        self.syntax.derived(symbols, NameText::from(word))
     }
 }

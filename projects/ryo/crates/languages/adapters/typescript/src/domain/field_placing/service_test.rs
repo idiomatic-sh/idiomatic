@@ -73,9 +73,10 @@ fn subject(scenario: Scenario) -> bool {
                 ends: &ends,
                 source: NameText::from("(x)/*c*/+y"),
             };
-            FieldPlacingService
-                .operators(&crate::fixtures::contract::QuietKit)
-                .operator_of(&family)
+            super::types::OperatorFinder {
+                instruments: crate::fixtures::contract::QuietKit,
+            }
+            .operator_of(&family)
                 == Some(ChildIndex(4))
         }
 

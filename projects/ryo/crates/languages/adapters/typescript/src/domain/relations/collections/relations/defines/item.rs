@@ -1,15 +1,13 @@
 //! TypeScript defines rows.
 
 use crate::domain::bindings::interface::Bindings as _;
-use crate::domain::bindings::service::BindingsService;
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
-use crate::domain::name_facts::interface::NameFacts;
+use crate::domain::name_facts::interface::NameFacts as _;
 use crate::domain::nodes::types::Node;
+use crate::domain::relations::interface::DefinitionReaders;
 use crate::domain::syntax::types::Kind;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
 
 /// Reads the `defines` rows of one TypeScript file from its syntax tree.
 pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
@@ -17,14 +15,14 @@ pub(crate) struct DefinesItem<I>(core::marker::PhantomData<I>);
 // The engine fills `defines` from the walked file: every row of the file, once.
 ryo_language::fills! {
     DefinesItem<I> => ryo_language::Defines, file('f, TypeScriptFile<'f, I>)
-    readers(names: NameFacts) |file, words, rows, kit| {
+    readers(readers: DefinitionReaders) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::Defines as ryo_language::RelationsItem>::Row;
         let file = &*file;
-        let bindings = BindingsService::new(kit, names);
+        let bindings = readers.bindings();
         let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
-        for at in FileViewService.of_kinds(
+        let mut words = readers.syntax().word_sink(words, &mut word_buf);
+        for at in readers.views().of_kinds(
             file,
             &[
                 Kind::Node(Node::FunctionDeclaration),
@@ -55,13 +53,13 @@ ryo_language::fills! {
         ) {
             for definition in bindings.definitions(file, at) {
                 rows.write(Row {
-                    id: FileViewService.node_cell(file, definition.id),
+                    id: readers.views().node_cell(file, definition.id),
                     kind: definition.kind,
-                    refinement: SyntaxReadingService.kind_symbol(file, &mut words, definition.id),
-                    name: names.identifier(file, &mut words, definition.binding),
-                    owner: FileViewService.node_cell(file, definition.owner),
+                    refinement: readers.syntax().kind_symbol(file, &mut words, definition.id),
+                    name: readers.names().identifier(file, &mut words, definition.binding),
+                    owner: readers.views().node_cell(file, definition.owner),
                     file: file.file,
-                    span: FileViewService.span_at(file, definition.binding),
+                    span: readers.views().span_at(file, definition.binding),
                 });
             }
         }

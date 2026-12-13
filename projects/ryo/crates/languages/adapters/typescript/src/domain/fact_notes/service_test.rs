@@ -107,7 +107,11 @@ fn subject(Given(path, text): Input) -> Result<Value, Failure> {
         .rsplit_once('.')
         .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("ts"))
     {
-        let reader = FactNotesService::new(crate::name_facts(QuietKit), QuietKit);
+        let reader = FactNotesService::new(
+            QuietKit,
+            crate::name_facts(QuietKit),
+            crate::domain::syntax_reading::service::SyntaxReadingService,
+        );
         let syntax = oxc_parser(
             QuietKit,
             crate::domain::fields::service::FieldsService,

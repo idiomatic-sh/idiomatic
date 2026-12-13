@@ -10,13 +10,6 @@ use ryo_language::{
 
 /// Operations for reading a walked `TypeScriptFile`'s syntax tree and interning words into `WordSink`.
 pub(crate) trait SyntaxReading {
-    /// Numeric projection bound to the requesting worker.
-    type Numbers<'i, I: ryo_language::Instruments + 'i>: WriteNumbers;
-    /// Borrow the worker's kit to read numeric literals.
-    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
-    where
-        I: ryo_language::Instruments;
-
     /// Builds a `WordSink` borrowing `words` and clearing `built` while retaining its capacity.
     fn word_sink<'w, K>(
         &self,

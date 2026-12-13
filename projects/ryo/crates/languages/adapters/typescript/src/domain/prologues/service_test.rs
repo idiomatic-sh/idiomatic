@@ -1,9 +1,9 @@
 //! Unit cases for `ProloguesService`.
 
 use super::interface::Prologues as _;
-use super::service::ProloguesService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::WordBuffer;
+use crate::domain::relations::interface::ReadPrologues as _;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::FrozenDictionary;
@@ -26,11 +26,9 @@ fn subject((): ()) -> String {
     );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = ProloguesService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .argument(&mut sink);
+    let sym = crate::fixtures::quiet_readers()
+        .prologues()
+        .argument(&mut sink);
     SyntaxReadingService
         .text_of(&sink, sym)
         .map_or_else(String::new, |text| <&str>::from(text).to_owned())

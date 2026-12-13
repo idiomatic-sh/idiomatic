@@ -473,6 +473,9 @@ fn check_linked_classifier() -> String {
         QuietKit,
         crate::domain::field_placing::service::FieldPlacingService,
         RecordingHolder(&seen),
+        crate::domain::field_placing::types::OperatorFinder {
+            instruments: QuietKit,
+        },
     );
     let parser = SyntaxOxcParserAdapter::new(
         QuietKit,

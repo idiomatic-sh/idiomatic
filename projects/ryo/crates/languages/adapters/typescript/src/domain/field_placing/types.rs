@@ -2,7 +2,7 @@
 
 /// Scans children of a unary or binary expression for its operator.
 #[derive(Debug)]
-pub(crate) struct OperatorFinder<'i, I> {
+pub(crate) struct OperatorFinder<I> {
     /// The numbered writer's instrument kit.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

@@ -18,14 +18,6 @@ const SOFT_CAP_WORD_BUF_BYTES: usize = 4_096;
 pub(crate) struct ModelService;
 
 impl Model for ModelService {
-    type Lines<'i, I: ryo_language::Instruments + 'i> = super::types::LineIndexer<'i, I>;
-    fn line_index<'i, I>(&self, instruments: &'i I) -> Self::Lines<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::LineIndexer { instruments }
-    }
-
     fn clear(&self, indexes: &mut ReadIndexes) {
         let bindings = indexes.bindings.get_mut();
         bindings.names.clear();
@@ -61,9 +53,7 @@ impl Model for ModelService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::IndexLines
-    for super::types::LineIndexer<'_, I>
-{
+impl<I: ryo_language::Instruments> super::interface::IndexLines for super::types::LineIndexer<I> {
     fn line_starts(&self, source: ryo_language::ByteSlice<'_>, starts: &mut Vec<Offset>) {
         let mark = self
             .instruments

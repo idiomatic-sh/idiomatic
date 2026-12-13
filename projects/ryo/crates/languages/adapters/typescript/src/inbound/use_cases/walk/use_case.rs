@@ -76,7 +76,9 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the TypeScript walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, D> {
+pub(crate) struct WalkPorts<S, E, N, I, L, V, F, M, D, W> {
+    /// Ordered vocabulary from the selected grammar.
+    pub(crate) fields: W,
     /// Dispatch for the relation items of this worker.
     pub(crate) fills: D,
     /// Native file recognition, bound at provider construction.
@@ -173,7 +175,8 @@ impl<P: WalkScratch> WalkScratch for TypeScriptScratch<P> {
 }
 
 /// Walk use case implementation for TypeScript.
-impl<S, E, N, I, L, V, F, M, D> WalkUseCase for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D>>
+impl<S, E, N, I, L, V, F, M, D, W> WalkUseCase
+    for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D, W>>
 where
     Self: for<'f> ryo_language::Fillers<
             Instruments = I,

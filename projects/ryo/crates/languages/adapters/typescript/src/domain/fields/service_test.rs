@@ -36,9 +36,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> bool {
     match scenario {
         Scenario::SequentialCodes => {
-            let names = FieldsService
-                .vocabulary(&crate::fixtures::contract::QuietKit)
-                .names();
+            let names = super::types::OrderedFields {
+                instruments: crate::fixtures::contract::QuietKit,
+                fields: FieldsService,
+            }
+            .names();
             names.0.len() == FieldsService.fields().count()
                 && FieldsService.fields().enumerate().all(|(idx, field)| {
                     usize::from(u16::from(FieldsService.field_bits(field))) == idx

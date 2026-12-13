@@ -1,9 +1,9 @@
 //! Unit cases for `VisibilitiesService`.
 
 use super::interface::Visibilities as _;
-use super::service::VisibilitiesService;
 use super::types::Visible;
 use crate::cases::{Case, CaseName, Expect, Word, run};
+use crate::domain::relations::interface::ReadVisibilities as _;
 use ryo_language::{ByteSpan, Offset, Position};
 
 type Input = ();
@@ -25,11 +25,9 @@ fn subject((): Input) -> Value {
         from: Offset::from(4_u32),
         to: Offset::from(10_u32),
     };
-    let ByteSpan { start, end } = VisibilitiesService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .span(&visible);
+    let ByteSpan { start, end } = crate::fixtures::quiet_readers()
+        .visibilities()
+        .span(&visible);
     (u32::from(start), u32::from(end))
 }
 

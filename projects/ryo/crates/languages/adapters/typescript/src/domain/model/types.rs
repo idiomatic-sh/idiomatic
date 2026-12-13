@@ -63,7 +63,7 @@ pub(crate) struct ReadIndexes {
 
 /// Builds a line index on the current worker.
 #[derive(Debug)]
-pub(crate) struct LineIndexer<'i, I> {
+pub(crate) struct LineIndexer<I> {
     /// Kit chosen at provider composition.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
 }

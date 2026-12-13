@@ -4,8 +4,7 @@
 
 use super::readers::source_location::composition::SourceLocationItem;
 use super::use_case::{EmbeddedReaders, WalkNotes, WalkPorts};
-use crate::domain::fields::interface::{Fields as _, OrderedFieldNames as _};
-use crate::domain::fields::service::FieldsService;
+use crate::domain::fields::interface::OrderedFieldNames;
 use crate::domain::file_view::types::{
     PassState, TokenOrdinal, TokenSpellings, TypeScriptFile, TypeScriptWalk, TypeScriptWalkFile,
 };
@@ -619,8 +618,10 @@ fn vocabulary_of(kinds: ryo_language::WalkKinds, fields: FieldNames) -> WalkVoca
     }
 }
 
-impl<S, E, N, I, L, V, F, M, D> Fillers for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D>>
+impl<S, E, N, I, L, V, F, M, D, W> Fillers
+    for TypeScriptWalk<WalkPorts<S, E, N, I, L, V, F, M, D, W>>
 where
+    W: OrderedFieldNames + Send + Sync + 'static,
     D: ProviderRelations<I> + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
     E: EmbeddedReaders,
@@ -681,7 +682,7 @@ where
     fn vocabulary(&self) -> WalkVocabulary {
         vocabulary_of(
             kind_names(&self.ports.instruments),
-            FieldsService.vocabulary(&self.ports.instruments).names(),
+            self.ports.fields.names(),
         )
     }
 }

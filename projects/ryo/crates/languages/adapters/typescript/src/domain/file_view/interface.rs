@@ -6,21 +6,6 @@ use ryo_language::{ByteSpan, Dictionary, NameText, NodeId, Position, Symbol};
 
 /// Helper reads over a walked `TypeScriptFile`.
 pub(crate) trait FileView {
-    /// Diagnostics from the file's parser and semantic pass.
-    type Diagnostics<'i, I: ryo_language::Instruments + 'i>: WriteDiagnostics;
-    /// Borrow the worker's kit to project diagnostics.
-    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
-    where
-        I: ryo_language::Instruments;
-
-    /// File completion bound to the provider's measuring kit.
-    type Opener<I: ryo_language::Instruments>: OpenFile<I>;
-
-    /// Bind a handle for opening files throughout the linked provider's lifetime.
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments;
-
     /// Iterates elements whose kind is in `kinds`, in tree order per kind.
     fn of_kinds<'f>(
         &self,

@@ -48,3 +48,12 @@ fn stated_unfilled() -> Vec<Unfilled> {
 fn stated_unfilled() -> Vec<Unfilled> {
     Vec::new()
 }
+
+/// The same relation readers the provider selects, bound to the silent test worker.
+pub(crate) fn quiet_readers() -> impl crate::domain::relations::interface::RelationReaders {
+    crate::relation_readers(
+        contract::QuietKit,
+        crate::name_facts(contract::QuietKit),
+        crate::domain::syntax_reading::service::SyntaxReadingService,
+    )
+}

@@ -38,14 +38,6 @@ impl FieldPlacing for DefaultPlacement {
     fn nth(&self, roles: &[Field], ordinal: Ordinal) -> Field {
         FieldPlacingService.nth(roles, ordinal)
     }
-    type Finder<'i, I: ryo_language::Instruments + 'i> =
-        <FieldPlacingService as FieldPlacing>::Finder<'i, I>;
-    fn operators<'i, I>(&self, instruments: &'i I) -> Self::Finder<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FieldPlacingService.operators(instruments)
-    }
     fn returning(&self, holder: Node) -> Returning {
         FieldPlacingService.returning(holder)
     }

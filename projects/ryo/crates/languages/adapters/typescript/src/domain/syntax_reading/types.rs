@@ -18,7 +18,9 @@ pub(crate) struct WordSink<'w, I> {
 
 /// Whole-file numeric literal projection.
 #[derive(Debug)]
-pub(crate) struct NumericWriter<'i, I> {
+pub(crate) struct NumericWriter<I, V> {
     /// Worker kit chosen by the provider's caller.
-    pub(crate) instruments: &'i I,
+    pub(crate) instruments: I,
+    /// File coordinates and dictionary cells.
+    pub(crate) views: V,
 }

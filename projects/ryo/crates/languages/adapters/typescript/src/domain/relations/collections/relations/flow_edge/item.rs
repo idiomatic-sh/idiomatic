@@ -1,9 +1,8 @@
 //! TypeScript `flow_edge` rows: the edges between the basic blocks of the file's control flow graphs, as the read kept them from `oxc_semantic`'s graph.
 
 use crate::domain::file_view::types::TypeScriptFile;
+use crate::domain::relations::interface::EdgeReaders;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
-use crate::domain::syntax_reading::service::SyntaxReadingService;
-use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::{Flow as _, Integer};
 
 /// Reads the `flow-edge` rows of one TypeScript file from the graphs its read kept.
@@ -11,21 +10,22 @@ pub(crate) struct FlowEdgeItem<I>(core::marker::PhantomData<I>);
 
 // The engine fills `flow-edge` from the walked file: every edge of the file's control flow graphs, once.
 ryo_language::fills! {
-    FlowEdgeItem<I> => ryo_language::FlowEdge, file('f, TypeScriptFile<'f, I>) |file, words, rows, worker| {
+    FlowEdgeItem<I> => ryo_language::FlowEdge, file('f, TypeScriptFile<'f, I>)
+    readers(readers: EdgeReaders) |file, words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::FlowEdge as ryo_language::RelationsItem>::Row;
         let file = &*file;
         let mut word_buf = file.model.word_buf.borrow_mut();
-        let mut words = SyntaxReadingService.word_sink(words, &mut word_buf);
+        let mut words = readers.syntax().word_sink(words, &mut word_buf);
         let Some(flow) = &file.flow else {
             return;
         };
-        let vocabulary = FlowWordsService::new(worker);
+        let vocabulary = readers.flow();
         for edge in &flow.edges {
             rows.write(Row {
                 source: Integer::from(i64::from(u32::from(edge.source))),
                 target: Integer::from(i64::from(u32::from(edge.target))),
-                edge_kind: SyntaxReadingService.derived(&mut words, vocabulary.flow_edge_word(edge.kind)),
+                edge_kind: readers.syntax().derived(&mut words, vocabulary.flow_edge_word(edge.kind)),
                 ordinal: Integer::from(i64::from(u32::from(edge.ordinal))),
                 file: file.file,
             });

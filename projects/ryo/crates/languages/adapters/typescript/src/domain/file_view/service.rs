@@ -8,33 +8,26 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use ryo_language::{
-    ByteSpan, Cells as _, CellsService, Dictionary, Intern as _, NameText, NodeId, Position,
-    Symbol, TextBytes, TreeRead as _,
+    ByteSpan, Cells, Dictionary, Intern as _, NameText, NodeId, Position, Symbol, TextBytes,
+    TreeRead as _,
 };
-use ryo_language::{ChildOrdinal, DiagnosticRows as _, DiagnosticRowsService, TreeText as _};
+use ryo_language::{ChildOrdinal, DiagnosticRows, TreeText as _};
 
 /// Stateless service implementing `FileView`.
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct FileViewService;
+pub(crate) struct FileViewService<C> {
+    /// Node identity encoding.
+    cells: C,
+}
 
-impl FileView for FileViewService {
-    type Diagnostics<'i, I: ryo_language::Instruments + 'i> = DiagnosticWriter<'i, I>;
-    fn diagnostics<'i, I>(&self, instruments: &'i I) -> Self::Diagnostics<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        DiagnosticWriter { instruments }
+impl<C: Cells> FileViewService<C> {
+    /// Use the selected cell encoding for each file in the walk.
+    pub(crate) const fn new(cells: C) -> Self {
+        Self { cells }
     }
+}
 
-    type Opener<I: ryo_language::Instruments> = FileViews<I>;
-
-    fn opener<I>(&self, instruments: I) -> Self::Opener<I>
-    where
-        I: ryo_language::Instruments,
-    {
-        FileViews { instruments }
-    }
-
+impl<C: Cells> FileView for FileViewService<C> {
     fn of_kinds<'f>(
         &self,
         file: &'f TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -59,7 +52,7 @@ impl FileView for FileViewService {
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
         at: Position,
     ) -> NodeId {
-        CellsService.node_id(file.file, at)
+        self.cells.node_id(file.file, at)
     }
 
     fn span_at(
@@ -95,7 +88,9 @@ impl<I: ryo_language::Instruments> OpenFile<I> for FileViews<I> {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteDiagnostics for DiagnosticWriter<'_, I> {
+impl<I: ryo_language::Instruments, C: Cells, D: DiagnosticRows> super::interface::WriteDiagnostics
+    for DiagnosticWriter<I, C, D>
+{
     fn syntax_error_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -109,7 +104,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDiagnostics for Diagno
                 stringify!(::),
                 stringify!(DiagnosticWriter.syntax_error_rows)
             )));
-        DiagnosticRowsService::new(self.instruments)
+        self.diagnostics
             .write_diagnostics(file.table, file.file, words, rows);
         if let Some(semantics) = file.semantics {
             let base = usize::from(file.table.syntax_error_count());
@@ -130,7 +125,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteDiagnostics for Diagno
                     words.intern(TextBytes::from(DIAGNOSTIC_CODE_UNSPECIFIED)),
                 ));
                 rows.write(ryo_language::SyntaxErrorRow {
-                    id: CellsService.diagnostic_id(file.file, ordinal),
+                    id: self.cells.diagnostic_id(file.file, ordinal),
                     message,
                     phase,
                     impact,

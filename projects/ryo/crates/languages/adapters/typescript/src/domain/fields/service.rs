@@ -108,14 +108,6 @@ const fn field_bits_const(field: Field) -> FieldCode {
 }
 
 impl Fields for FieldsService {
-    type Vocabulary<'i, I: ryo_language::Instruments + 'i> = super::types::OrderedFields<'i, I>;
-    fn vocabulary<'i, I>(&self, instruments: &'i I) -> Self::Vocabulary<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        super::types::OrderedFields { instruments }
-    }
-
     fn field_bits(&self, field: Field) -> FieldCode {
         field_bits_const(field)
     }
@@ -129,8 +121,8 @@ impl Fields for FieldsService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
-    for super::types::OrderedFields<'_, I>
+impl<I: ryo_language::Instruments, F: Fields> super::interface::OrderedFieldNames
+    for super::types::OrderedFields<I, F>
 {
     fn names(&self) -> ryo_language::FieldNames {
         let start = self
@@ -141,9 +133,9 @@ impl<I: ryo_language::Instruments> super::interface::OrderedFieldNames
                 stringify!(OrderedFields.names)
             )));
         let names = ryo_language::FieldNames(
-            FieldsService
+            self.fields
                 .fields()
-                .map(|field| FieldsService.field_name(field))
+                .map(|field| self.fields.field_name(field))
                 .collect(),
         );
         self.instruments.leave(start, &[]);

@@ -1,10 +1,10 @@
 //! Unit cases for `PatternsService`.
 
 use super::interface::Patterns as _;
-use super::service::PatternsService;
 use super::types::PatternRole;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::file_view::types::{PatternElementFact, PatternNesting, PatternParentKind};
+use crate::domain::relations::interface::ReadPatterns as _;
 use crate::domain::syntax::types::PatternNode;
 use ryo_language::{ByteSpan, ChildOrdinal, Integer, Offset, Position};
 
@@ -48,7 +48,7 @@ fn subject((parent_kind, ordinal): (PatternParentKind, ChildOrdinal)) -> Pattern
         nesting: PatternNesting::Nested,
         parent_kind,
     };
-    PatternsService::new(&crate::fixtures::contract::QuietKit).role(&element)
+    crate::fixtures::quiet_readers().patterns().role(&element)
 }
 
 #[test]

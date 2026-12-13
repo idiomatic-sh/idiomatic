@@ -1,12 +1,12 @@
 //! Unit cases for `ResolutionsService`.
 
 use super::interface::Resolutions as _;
-use super::service::ResolutionsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::{TokenSpellings, TypeScriptFile};
 use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
+use crate::domain::relations::interface::ReadResolutions as _;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::{Kind, PatternNode};
 use crate::domain::tokens::types::Token;
@@ -63,12 +63,10 @@ fn subject((): ()) -> Option<u32> {
         patterns: None,
         decoded: &decoded,
     };
-    ResolutionsService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .plain_type_name(&file, Position::from(1_u32))
-    .map(u32::from)
+    crate::fixtures::quiet_readers()
+        .resolutions()
+        .plain_type_name(&file, Position::from(1_u32))
+        .map(u32::from)
 }
 
 #[test]

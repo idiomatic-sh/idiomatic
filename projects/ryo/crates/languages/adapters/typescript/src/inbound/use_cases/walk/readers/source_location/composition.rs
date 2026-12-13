@@ -1,10 +1,9 @@
 //! The filler of `source-location`: where every element of a walked file is, by its lines, its columns and its bytes.
 
 use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
 use crate::domain::file_view::types::TypeScriptFile;
 use crate::domain::model::interface::{IndexLines as _, Model as _};
-use crate::domain::model::service::ModelService;
+use crate::domain::relations::interface::LocationReaders;
 use ryo_language::{Integer, Offset, Position, TreeRead as _};
 
 /// Fills the `source-location` rows of one TypeScript file from its file tree.
@@ -33,15 +32,16 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
 }
 
 ryo_language::fills! {
-    SourceLocationItem<I> => ryo_language::SourceLocation, file('f, TypeScriptFile<'f, I>) |file, _words, rows, kit| {
+    SourceLocationItem<I> => ryo_language::SourceLocation, file('f, TypeScriptFile<'f, I>)
+    readers(readers: LocationReaders) |file, _words, rows| {
         /// One row of the relation.
         type Row = <ryo_language::SourceLocation as ryo_language::RelationsItem>::Row;
         let bytes = <&[u8]>::from(file.source);
         let mut starts = file.model.lines.borrow_mut();
-        ModelService.line_index(kit).line_starts(file.source, &mut starts);
+        readers.lines().line_starts(file.source, &mut starts);
         let count = u32::try_from(usize::from(file.table.element_count())).unwrap_or(u32::MAX);
         for id in (0..count).map(Position::from) {
-            let span = FileViewService.span_at(file, id);
+            let span = readers.views().span_at(file, id);
             let start_u32 = u32::from(span.start);
             let end_u32 = u32::from(span.end);
             if start_u32 > end_u32 || usize::try_from(end_u32).unwrap_or(usize::MAX) > bytes.len() {
@@ -50,7 +50,7 @@ ryo_language::fills! {
             let start_pos = place(&starts, span.start);
             let end_pos = place(&starts, span.end);
             rows.write(Row {
-                id: FileViewService.node_cell(file, id),
+                id: readers.views().node_cell(file, id),
                 file: file.file,
                 span,
                 start_line: start_pos.line,
@@ -74,7 +74,7 @@ ryo_language::fills! {
                 let start_pos = place(&starts, span.start);
                 let end_pos = place(&starts, span.end);
                 rows.write(Row {
-                    id: FileViewService.node_cell(file, element.id),
+                    id: readers.views().node_cell(file, element.id),
                     file: file.file,
                     span,
                     start_line: start_pos.line,
@@ -86,6 +86,6 @@ ryo_language::fills! {
                 });
             }
         }
-        ModelService.release_lines(&mut starts);
+        readers.model().release_lines(&mut starts);
     }
 }

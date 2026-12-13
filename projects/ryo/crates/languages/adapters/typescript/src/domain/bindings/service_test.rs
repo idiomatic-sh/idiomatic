@@ -1,9 +1,9 @@
 //! Unit cases for `BindingsService`.
 
 use super::interface::Bindings as _;
-use super::service::BindingsService;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model::types::{BoundName, WordBuffer};
+use crate::domain::relations::interface::ReadBindings as _;
 use crate::domain::syntax_reading::interface::SyntaxReading as _;
 use crate::domain::syntax_reading::service::SyntaxReadingService;
 use ryo_language::{FrozenDictionary, Offset, Position};
@@ -41,11 +41,9 @@ fn subject(count: usize) -> &'static str {
     );
     let mut buf = WordBuffer::default();
     let mut sink = SyntaxReadingService.word_sink(&mut dict, &mut buf);
-    let sym = BindingsService::new(
-        &crate::fixtures::contract::QuietKit,
-        &crate::name_facts(crate::fixtures::contract::QuietKit),
-    )
-    .certainty(&mut sink, &candidates);
+    let sym = crate::fixtures::quiet_readers()
+        .bindings()
+        .certainty(&mut sink, &candidates);
     let word = SyntaxReadingService.text_of(&sink, sym).map(<&str>::from);
     if word == Some("unique") {
         "unique"

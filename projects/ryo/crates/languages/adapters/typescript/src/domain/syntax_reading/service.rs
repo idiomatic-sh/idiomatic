@@ -2,8 +2,7 @@
 
 use super::interface::SyntaxReading;
 use super::types::{NameMark, NumericWriter, WordSink};
-use crate::domain::file_view::interface::FileView as _;
-use crate::domain::file_view::service::FileViewService;
+use crate::domain::file_view::interface::FileView;
 use crate::domain::file_view::types::{TokenOrdinal, TypeScriptFile};
 use crate::domain::model::types::WordBuffer;
 use crate::domain::nodes::types::Node;
@@ -22,14 +21,6 @@ use ryo_language::{
 pub(crate) struct SyntaxReadingService;
 
 impl SyntaxReading for SyntaxReadingService {
-    type Numbers<'i, I: ryo_language::Instruments + 'i> = NumericWriter<'i, I>;
-    fn numbers<'i, I>(&self, instruments: &'i I) -> Self::Numbers<'i, I>
-    where
-        I: ryo_language::Instruments,
-    {
-        NumericWriter { instruments }
-    }
-
     fn word_sink<'w, K>(
         &self,
         words: &'w mut Dictionary<K>,
@@ -282,7 +273,9 @@ impl SyntaxReading for SyntaxReadingService {
     }
 }
 
-impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWriter<'_, I> {
+impl<I: ryo_language::Instruments, V: FileView> super::interface::WriteNumbers
+    for NumericWriter<I, V>
+{
     fn numeric_literal_rows(
         &self,
         file: &TypeScriptFile<'_, impl ryo_language::Instruments>,
@@ -296,7 +289,7 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWri
                 stringify!(::),
                 stringify!(NumericWriter.numeric_literal_rows)
             )));
-        for at in FileViewService.of_kinds(file, &[Kind::Node(Node::Literal)]) {
+        for at in self.views.of_kinds(file, &[Kind::Node(Node::Literal)]) {
             let (PropertyText::Recorded(kind), PropertyText::Recorded(value)) = (
                 file.table.property_of(at, NUMERIC_KIND),
                 file.table.property_of(at, NUMERIC_VALUE),
@@ -304,16 +297,12 @@ impl<I: ryo_language::Instruments> super::interface::WriteNumbers for NumericWri
                 continue;
             };
             rows.write(ryo_language::NumericLiteralRow {
-                id: FileViewService.node_cell(file, at),
-                kind: FileViewService.word(words, kind),
-                value: FileViewService.word(words, value),
-                exact_digits: exactness_of(
-                    Some(kind),
-                    Some(value),
-                    FileViewService.written(file, at),
-                ),
+                id: self.views.node_cell(file, at),
+                kind: self.views.word(words, kind),
+                value: self.views.word(words, value),
+                exact_digits: exactness_of(Some(kind), Some(value), self.views.written(file, at)),
                 file: file.file,
-                span: FileViewService.span_at(file, at),
+                span: self.views.span_at(file, at),
             });
         }
 
