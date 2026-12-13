@@ -6,6 +6,14 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Enforcement checkpoint
 
+### Hosted Tastemaker 0.1.6
+
+The [release](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-tastemaker-v0.1.6) completed. The Linux ARM64 archive matched both the GitHub digest and the published checksums. The installed CLI and all nine tool pins agree. The installer reads the root pin. The [collision reproduction](TASTEMAKER.md#bugs-to-fix-immediately) now rejects both competing writers before creating any files.
+
+Fresh validation passed in the root (314 definitions), Ryo (374), Asymptote and Tastemaker (341 each) and the five examples (80 combined). These counts include shared definitions across workspaces.
+
+GitHub confirmed cancellation of the latest check runs on [#815](https://github.com/idiomatic-sh/idiomatic/pull/815) through [#823](https://github.com/idiomatic-sh/idiomatic/pull/823) to prioritize publication. Those heads still need remote verification. Keep the [release naming change](https://github.com/idiomatic-sh/idiomatic/pull/824) separate from the Ryo stack.
+
 ### Gates for the migration and profiling
 
 | Area | Evidence on the current stack | Remaining work |
