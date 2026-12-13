@@ -7,12 +7,15 @@ use crate::project_requests::{OwnedRequest, build_request};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_language::ProjectRows as _;
-use ryo_language::project::interface::ProjectUseCase as _;
+use ryo_language::project::interface::{PerFileCapability as _, ProjectUseCase as _};
 use ryo_language::{
     AbsenceCause, Bytes, Coverage, FileId, FilePath, LanguagePort as _, LanguagePortService,
     Languages, LinkedProject, ManifestDispatcher, ManifestInput, ManifestItem as _, ManifestRoute,
     ObservedEntries, ProjectEngine as _, ProjectEntries, ProjectError, ProjectFileRows, Relation,
     Resolved, Rows as _, Symbols, WorkspaceMemberRow,
+};
+use ryo_language::{
+    ManifestDemandService, ProjectContextService, ProjectEntryCollector as _, ProjectEntryService,
 };
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use std::hint::black_box;
@@ -87,9 +90,27 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
         let project = BenchProject {
             manifests: fixture.manifests,
         };
-        // Check the item route independently of the measured SDK dispatch.
+        // Verify the bound provider's individual entry paths before measuring the full link.
+        let collector = ProjectEntryService::new(project, kit.clone());
+        let provider = collector.provider();
+        let writers = provider.writers();
         let request_view = request.as_request();
-        let resolved = project
+        let mut paths = ProjectEntries::default();
+        for idx in 0_usize..manifest_count {
+            let file = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            (writers.entries)(provider, &request_view, file, &Bytes::default(), &mut paths);
+        }
+        if !paths
+            .0
+            .iter()
+            .eq(request_view.manifests.iter().map(|manifest| &manifest.path))
+        {
+            return Err(ReplayError::new(
+                "per-file entries differ from captured manifest paths",
+            ));
+        }
+        // Check the item route independently of the measured SDK dispatch.
+        let resolved = provider
             .resolve(&request_view)
             .map_err(|error| ReplayError::new(format!("{error:?}")))?;
         let input = ManifestInput {
@@ -109,7 +130,13 @@ impl<I: Instruments> ReplayCase<I> for ProjectReplay {
                 "workspace reader disagrees with captured member count",
             ));
         }
-        let engine = ryo_language::link!(@project project, kit);
+        let engine = LinkedProject::new(
+            collector,
+            ManifestDispatcher::new(kit.clone()),
+            ProjectContextService,
+            ManifestDemandService::new(kit.clone()),
+            kit,
+        );
         Ok(Preparation {
             prepared: ProjectPrepared {
                 engine,

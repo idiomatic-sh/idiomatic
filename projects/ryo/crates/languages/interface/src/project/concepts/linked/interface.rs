@@ -13,7 +13,7 @@ pub trait ManifestMeasurement {
 
 /// A relation's reader supplies its entry point at the declaring item.
 /// The registered route keeps the SDK's original reader when no item is selected.
-pub trait ManifestRoute<Item, R, D, I>
+pub trait ManifestRoute<Item, R, D, I>: ManifestMeasurement
 where
     R: ryo_relations::RelationsItem,
     ryo_relations::CatalogMembership: From<[R; 0]>,

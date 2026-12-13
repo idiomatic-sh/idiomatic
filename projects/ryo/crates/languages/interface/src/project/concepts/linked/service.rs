@@ -7,11 +7,12 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use crate::connection::concepts::manifest::interface::{ManifestDemand, ProjectEngine};
+use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     ManifestInput, ManifestReader, PerFileSupport, ProjectRequest, Resolved, SupportAnswer,
     WantedMatch,
 };
+use crate::connection::concepts::manifest_demand::interface::ManifestDemand;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
@@ -32,15 +33,17 @@ where
     I: Instruments,
 {
     /// Static routing plan chosen by the provider composition root.
-    pub(super) plan: core::marker::PhantomData<fn() -> D>,
+    plan: core::marker::PhantomData<fn() -> D>,
     /// Worker shared by every selected manifest item across project requests.
-    pub(super) worker: P::Worker<I>,
+    worker: P::Worker<I>,
     /// Projects ordered receipts when resolution is skipped.
     context: C,
     /// Selects wanted relations before resolving a project.
     demand: M,
     /// Appends observation paths before project resolution.
     entries: E,
+    /// Measures project resolution independently of individual reader scopes.
+    instruments: I,
     /// Measuring adapter injected at link time.
     pub(super) dispatcher: ManifestDispatcher<I>,
 }
@@ -72,7 +75,7 @@ macro_rules! manifest_readings {
         ) where
             P: ProjectUseCase,
             I: Instruments,
-            E: ProjectEntryCollector<Project=P>,
+            E: ProjectEntryCollector<Project = P>,
             D: ManifestPlan<P>,
             ManifestDispatcher<I>: ManifestRoutes<P, D, P::Worker<I>>,
         {
@@ -107,22 +110,6 @@ macro_rules! manifest_readings {
 
 ryo_relations::each_relation!(manifest_readings);
 
-/// Reports whether `wanted` intersects the relations this language resolves per-file.
-fn wants_per_file<P>(wanted: &[Relation]) -> WantedMatch
-where
-    P: ProjectUseCase + ?Sized,
-{
-    if P::PerFile::SUPPORT == PerFileSupport::Supported
-        && wanted
-            .iter()
-            .any(|relation| P::PerFile::RELATIONS.contains(relation))
-    {
-        WantedMatch::Matched
-    } else {
-        WantedMatch::Unmatched
-    }
-}
-
 impl<P, I, C, M, E> LinkedProjectService<P, I, C, M, E>
 where
     P: ProjectUseCase<Worker<I> = I>,
@@ -133,8 +120,14 @@ where
 {
     /// Wraps a language's `ProjectUseCase` and measuring kit as a `ProjectEngine`.
     #[must_use = "discarding the linked project drops the configured project engine"]
-    pub fn new(entries: E, dispatcher: ManifestDispatcher<I>, context: C, demand: M) -> Self {
-        Self::with_manifests(entries, dispatcher, context, demand)
+    pub fn new(
+        entries: E,
+        dispatcher: ManifestDispatcher<I>,
+        context: C,
+        demand: M,
+        instruments: I,
+    ) -> Self {
+        Self::with_manifests(entries, dispatcher, context, demand, instruments)
     }
 }
 
@@ -174,6 +167,7 @@ impl<P: ProjectUseCase> ManifestPlan<P> for RegisteredManifest {
 impl<R, D, I, W> ManifestRoute<RegisteredManifest, R, D, W> for ManifestDispatcher<I>
 where
     R: ryo_relations::RelationsItem,
+    I: Instruments,
     ryo_relations::CatalogMembership: From<[R; 0]>,
 {
     #[inline]
@@ -195,6 +189,19 @@ where
     M: ManifestDemand,
     E: ProjectEntryCollector<Project = P>,
 {
+    /// Reports whether `wanted` intersects the relations this language resolves per-file.
+    fn wants_per_file(&self, wanted: &[Relation]) -> WantedMatch {
+        if self.per_file_support() == PerFileSupport::Supported
+            && wanted
+                .iter()
+                .any(|relation| self.per_file_relations().contains(relation))
+        {
+            WantedMatch::Matched
+        } else {
+            WantedMatch::Unmatched
+        }
+    }
+
     /// Skip manifest resolution when no requested relation is supported by this project.
     fn wants_any_supported(&self, wanted: &[Relation]) -> WantedMatch {
         self.demand
@@ -208,12 +215,13 @@ where
         dispatcher: ManifestDispatcher<I>,
         context: C,
         demand: M,
+        instruments: I,
     ) -> Self
     where
         P: ProjectUseCase<Worker<I> = I>,
     {
-        let worker = dispatcher.instruments.clone();
-        Self::with_readers(entries, dispatcher, worker, context, demand)
+        let worker = instruments.clone();
+        Self::with_readers(entries, dispatcher, worker, context, demand, instruments)
     }
 
     /// Bind all manifest items to one provider-selected worker for the lifetime of the link.
@@ -224,12 +232,14 @@ where
         worker: P::Worker<I>,
         context: C,
         demand: M,
+        instruments: I,
     ) -> Self {
         Self {
             worker,
             context,
             demand,
             entries,
+            instruments,
             dispatcher,
             plan: core::marker::PhantomData,
         }
@@ -265,13 +275,13 @@ where
         bytes: &Bytes,
         entries: &mut ProjectEntries,
     ) {
-        if wants_per_file::<P>(request.wanted) == WantedMatch::Unmatched {
+        if self.wants_per_file(request.wanted) == WantedMatch::Unmatched {
             return;
         }
         let PerFileHandle::Supported(per_file) = self.entries.provider().per_file() else {
             return;
         };
-        let instruments = &self.dispatcher.instruments;
+        let instruments = &self.instruments;
         let start = instruments.enter(PointName::from(LanguagePoint::ProjectFileEntries));
         let before = entries.0.len();
         (per_file.writers().entries)(per_file, request, file, bytes, entries);
@@ -294,12 +304,12 @@ where
         symbols: &mut Symbols,
         rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
-        let instruments = &self.dispatcher.instruments;
+        let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectFileRows);
         let start = instruments.enter(point);
         let outcome = if P::PerFile::SUPPORT == PerFileSupport::Unsupported {
             Err(ProjectError::Unsupported)
-        } else if wants_per_file::<P>(request.wanted) == WantedMatch::Unmatched {
+        } else if self.wants_per_file(request.wanted) == WantedMatch::Unmatched {
             Ok(Resolved {
                 refused: Vec::new(),
                 unlisted: Vec::new(),
@@ -341,7 +351,7 @@ where
         // ignore: idiomatic.arch/no-dyn-trait - heterogeneous language-plugin boundary (boxed/erased provider objects)
         out: &mut dyn RowWriter,
     ) -> Result<Resolved, ProjectError> {
-        let instruments = &self.dispatcher.instruments;
+        let instruments = &self.instruments;
         let point = PointName::from(LanguagePoint::ProjectResolve);
         let start = instruments.enter(point);
         if self.wants_any_supported(request.wanted) == WantedMatch::Unmatched {

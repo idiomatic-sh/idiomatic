@@ -9,7 +9,7 @@ use crate::connection::concepts::manifest::types::{
 };
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
-use ryo_relations::{FileId, Relation, RowWriter};
+use ryo_relations::{FileId, Relation};
 
 /// Generates one required manifest relation method per manifest catalog relation.
 macro_rules! manifest_methods {
@@ -25,40 +25,6 @@ macro_rules! manifest_methods {
     };
 }
 
-/// Optional per-file project reader implemented only by languages that can resolve
-/// project relations for one file alone during a file visit.
-pub trait PerFileProject: Send + Sync {
-    /// Static per-file resolution support declared by this reader.
-    const SUPPORT: PerFileSupport;
-
-    /// Static project relations resolved per-file by this reader (`&[]` when unsupported).
-    const RELATIONS: &'static [Relation];
-
-    /// Appends candidate entry paths needed for one file's project relations.
-    fn file_entries(
-        &self,
-        request: &ProjectRequest<'_>,
-        file: FileId,
-        bytes: &Bytes,
-        out: &mut ProjectEntries,
-    );
-
-    /// Writes one project file's rows into `rows`.
-    ///
-    /// # Errors
-    ///
-    /// Returns `ProjectError::{Context, Manifest}` on failure.
-    fn file_rows(
-        &self,
-        request: &ProjectRequest<'_>,
-        file: FileId,
-        bytes: &Bytes,
-        observed: &ObservedEntries,
-        symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
-    ) -> Result<Resolved, ProjectError>;
-}
-
 /// One file resolved through the typed project row buffer.
 type FileRowsWriter<P> = fn(
     &P,
@@ -72,11 +38,12 @@ type FileRowsWriter<P> = fn(
 
 /// Typed callbacks available only on a supported per-file reader.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct FileWriters<P> {
     /// Collect the observation paths for this file.
-    pub(super) entries: fn(&P, &ProjectRequest<'_>, FileId, &Bytes, &mut ProjectEntries),
+    pub entries: fn(&P, &ProjectRequest<'_>, FileId, &Bytes, &mut ProjectEntries),
     /// Resolve this file using its observed paths.
-    pub(super) rows: FileRowsWriter<P>,
+    pub rows: FileRowsWriter<P>,
 }
 
 /// Static capability of a project's optional per-file reader. Only an inhabited

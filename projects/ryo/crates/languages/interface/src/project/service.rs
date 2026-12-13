@@ -1,8 +1,9 @@
 //! Project entry collection, per-file capabilities and `reads!` macros.
 
+use super::concepts::per_file::interface::PerFileProject;
 use super::interface::{
-    FileWriters, NoPerFileProject, PerFileCapability, PerFileProject, ProjectEntryCollector,
-    ProjectEntrySource, ProjectUseCase,
+    FileWriters, NoPerFileProject, PerFileCapability, ProjectEntryCollector, ProjectEntrySource,
+    ProjectUseCase,
 };
 use crate::author::types::ProjectEntries;
 use crate::connection::concepts::manifest::types::{

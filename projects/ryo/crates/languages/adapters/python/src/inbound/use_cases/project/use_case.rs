@@ -21,7 +21,8 @@ use crate::domain::project_namespace::types::{
 use crate::outbound::module_context::interface::ModuleContextPort;
 use crate::outbound::notes::interface::NotesPort;
 use crate::types::{ManifestSymbols as _, PythonPoint, PythonSemantics};
-use ryo_language::project::interface::{PerFileProject, ProjectUseCase};
+use ryo_language::PerFileProject;
+use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     ByteSlice, Bytes, CountName, FileId, FilePath, Instruments, ManifestName, ManifestReader,
     MeasurementCount, Missing, NameText, ObservedEntries, ObservedEntryState, PointName,

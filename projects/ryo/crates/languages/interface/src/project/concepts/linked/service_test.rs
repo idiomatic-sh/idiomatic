@@ -1,6 +1,7 @@
 //! Unit tests for `LinkedProject` and `ProjectEngine`.
 
 use crate::LinkedProject;
+use crate::PerFileProject;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
@@ -14,7 +15,7 @@ use crate::connection::concepts::project_rows::interface::ProjectRows as _;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::{PerFileProject, ProjectUseCase};
+use crate::project::interface::ProjectUseCase;
 use instrumentation::Off;
 use ryo_relations::workspace_member::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::{
@@ -659,7 +660,7 @@ fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
 
 struct RequireAll;
 
-impl crate::connection::concepts::manifest::interface::ManifestDemand for RequireAll {
+impl crate::connection::concepts::manifest_demand::interface::ManifestDemand for RequireAll {
     fn select(
         &self,
         mut requested: impl Iterator<Item = Coverage>,
@@ -713,6 +714,7 @@ fn linked_project_uses_selected_demand_entries_and_receipts() {
         crate::ManifestDispatcher::new(Off),
         ReverseReceipt,
         RequireAll,
+        Off,
     );
     let files = [
         FilePath::from("a".to_owned()),
