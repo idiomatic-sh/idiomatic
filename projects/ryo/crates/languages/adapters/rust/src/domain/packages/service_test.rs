@@ -164,6 +164,7 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
     )
     .located_of(&files, names, packages)
     .listed
+    .expect("requested manifest numbering")
     .into_iter()
     .map(|(manifest, number)| (u32::from(number), manifest.0.to_string()))
     .collect();

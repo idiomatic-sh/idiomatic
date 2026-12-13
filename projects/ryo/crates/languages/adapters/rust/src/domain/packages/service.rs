@@ -227,23 +227,6 @@ impl<
         members.chain(dependencies).chain(directories).collect()
     }
 
-    /// The manifests the packages name that are not among the `files` the run lists, which are in the order of their paths: in the
-    /// order of their paths, they are numbered after the last of the files.
-    fn unlisted_among(
-        &self,
-        files: &[ryo_language::FilePath],
-        packages: &Packages,
-    ) -> Vec<RepoPath> {
-        self.named_manifests(packages)
-            .into_iter()
-            .filter(|manifest| {
-                files
-                    .binary_search_by(|each| each.as_ref().cmp(&*manifest.0))
-                    .is_err()
-            })
-            .collect()
-    }
-
     fn candidates(&self, supplied: &[ryo_language::ManifestFile]) -> Vec<RepoPath> {
         self.workspaces.candidates(supplied)
     }

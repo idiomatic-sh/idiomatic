@@ -50,7 +50,10 @@ impl<I: ryo_language::Instruments> super::interface::LinkState for LinkStateServ
                         )
                     })
                     .collect();
-                Located { packages, listed }
+                Located {
+                    packages,
+                    listed: Some(listed),
+                }
             },
         )
     }

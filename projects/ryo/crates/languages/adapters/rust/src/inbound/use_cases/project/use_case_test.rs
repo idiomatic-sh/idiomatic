@@ -487,8 +487,27 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
             let listing = project.resolve(request)?.derived;
             assert_eq!(listing.placement.len(), 0);
             assert_eq!(listing.analyzed.len(), 0);
-            let listed = listing.located.expect("the workspace was read").listed;
+            let listed = listing
+                .located
+                .expect("the workspace was read")
+                .listed
+                .expect("manifest numbering");
             assert!(!listed.is_empty());
+            let links = project
+                .resolve(&ryo_language::ProjectRequest {
+                    wanted: &[Relation::SourceDependency],
+                    ..*request
+                })?
+                .derived;
+            assert!(
+                links
+                    .located
+                    .expect("the workspace was read")
+                    .listed
+                    .is_none()
+            );
+            assert_ne!(links.analyzed.len(), 0);
+            assert_eq!(links.placement.len(), 0);
             let wanted = [
                 Relation::SourceDependency,
                 Relation::FilePackage,
@@ -503,7 +522,11 @@ fn verify_project_demands(input: &PreparedCase) -> Result<(), Failure> {
             assert_ne!(mixed.placement.len(), 0);
             assert_ne!(mixed.analyzed.len(), 0);
             assert_eq!(
-                mixed.located.expect("the workspace was read").listed,
+                mixed
+                    .located
+                    .expect("the workspace was read")
+                    .listed
+                    .expect("manifest numbering"),
                 listed
             );
             Ok(())

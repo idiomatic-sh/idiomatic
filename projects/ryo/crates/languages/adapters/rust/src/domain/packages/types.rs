@@ -101,8 +101,8 @@ impl std::fmt::Display for Cause {
 pub(crate) struct Located {
     /// What the manifests declared.
     pub packages: Packages,
-    /// The number of the file of each manifest `packages` names: its place among the files the run lists, or after them.
-    pub listed: BTreeMap<RepoPath, ryo_language::FileId>,
+    /// Manifest numbers when the request needs membership, dependencies or placement.
+    pub listed: Option<BTreeMap<RepoPath, ryo_language::FileId>>,
 }
 
 /// Whether the package a dependency is on was read by some workspace.
