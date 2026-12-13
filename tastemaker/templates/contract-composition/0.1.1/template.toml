@@ -23,4 +23,4 @@ pub fn build(limit: usize) -> impl ReadServicePort { ReadService::new(limit) }
 [[scenarios]]
 id = "absent"
 scenario = "A required placement has a module."
-then.findings = [{rule="#count",path="tastemaker.toml"}]
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

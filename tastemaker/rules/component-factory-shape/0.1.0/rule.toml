@@ -57,16 +57,16 @@ pub(crate) fn new(d: D) -> ReadService { todo!() }
 pub(crate) fn alternate(d: D) -> impl OtherUseCase { todo!() }
 pub use crate::service::Reader;
 '''
-then.findings = [{path="factory.rs",line=1},{path="factory.rs",line=2},{path="factory.rs",line=3}]
+then.findings = [{ path = "factory.rs", line = 1 }, { path = "factory.rs", line = 2 }, { path = "factory.rs", line = 3 }]
 
 [[scenarios]]
 id = "wrong-role"
 scenario = "The opaque contract must belong to the declared role."
 given.files.'factory.rs' = 'pub(crate) fn new(d: D) -> impl OtherUseCase { todo!() }'
-then.findings = [{path="factory.rs",line=1}]
+then.findings = [{ path = "factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "public"
 scenario = "Components cannot expose construction to an external crate."
 given.files.'factory.rs' = 'pub fn new(d: D) -> impl ReadServicePort { todo!() }'
-then.findings = [{path="factory.rs",line=1}]
+then.findings = [{ path = "factory.rs", line = 1 }]

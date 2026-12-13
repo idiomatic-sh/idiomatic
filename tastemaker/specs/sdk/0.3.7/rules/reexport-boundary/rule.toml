@@ -145,7 +145,7 @@ pub mod factory;
 pub use factory as alternate;
 pub use factory::*;
 '''
-then.findings = [{path="src/lib.rs",line=2},{path="src/lib.rs",line=3}]
+then.findings = [{ path = "src/lib.rs", line = 2 }, { path = "src/lib.rs", line = 3 }]
 
 [[scenarios]]
 id = "forbid-entry-export"

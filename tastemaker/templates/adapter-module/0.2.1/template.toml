@@ -162,4 +162,4 @@ mod adapter;
 #[cfg(test)]
 mod adapter_test;
 '''
-then.findings = [{rule = "adapter-module#template", path = "adapters/disk.rs"}]
+then.findings = [{ rule = "adapter-module#template", path = "adapters/disk.rs" }]

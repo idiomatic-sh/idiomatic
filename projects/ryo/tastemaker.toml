@@ -3,9 +3,15 @@ tastemaker = "0.1.4"
 [workspace]
 name = "ryo"
 members = [
-  "crates/kernel/*", "crates/kernel/*/interface", "crates/kernel/*/adapters/*",
-  "crates/engine", "crates/workflows/*", "crates/edges/*",
-  "crates/languages/interface", "crates/languages/adapters/*", "crates/languages/adapters/*/src",
+  "crates/kernel/*",
+  "crates/kernel/*/interface",
+  "crates/kernel/*/adapters/*",
+  "crates/engine",
+  "crates/workflows/*",
+  "crates/edges/*",
+  "crates/languages/interface",
+  "crates/languages/adapters/*",
+  "crates/languages/adapters/*/src",
 ]
 dependencies = [
   { package = "idiomatic.arch", path = "../../tastemaker" },

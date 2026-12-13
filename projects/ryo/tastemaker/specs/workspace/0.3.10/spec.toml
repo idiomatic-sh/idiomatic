@@ -580,7 +580,7 @@ scenario = "Only the crate factory has binding authority. An outbound port can n
 given.files.'crates/languages/adapters/demo/src/outbound/syntax/factory.rs' = 'pub fn local() { SyntaxLocalAdapter::open(); }'
 given.files.'crates/engine/src/outbound/reader/factory.rs' = 'pub fn local() { ReaderLocalAdapter::open(); }'
 then.only = ["idiomatic.arch/single-factory"]
-then.findings = [{ rule = "idiomatic.arch/single-factory", path = "crates/engine/src/outbound/reader/factory.rs" },{ rule = "idiomatic.arch/single-factory", path = "crates/languages/adapters/demo/src/outbound/syntax/factory.rs" }]
+then.findings = [{ rule = "idiomatic.arch/single-factory", path = "crates/engine/src/outbound/reader/factory.rs" }, { rule = "idiomatic.arch/single-factory", path = "crates/languages/adapters/demo/src/outbound/syntax/factory.rs" }]
 
 [[scenarios]]
 id = "provider-relation-contract"

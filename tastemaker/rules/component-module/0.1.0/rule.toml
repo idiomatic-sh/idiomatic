@@ -105,7 +105,7 @@ scenario = "Inline and test-only declarations cannot satisfy the component layou
 given.files.'disk.rs' = 'mod adapter; pub(crate) mod factory {}'
 given.files.'memory.rs' = 'pub(crate) mod factory; #[cfg(test)] mod adapter;'
 given.files.'local.rs' = 'mod adapter; mod factory;'
-then.findings = [{path = "disk.rs",line=1}, {path = "memory.rs",line=1}, {path = "local.rs",line=1}]
+then.findings = [{ path = "disk.rs", line = 1 }, { path = "memory.rs", line = 1 }, { path = "local.rs", line = 1 }]
 
 [[scenarios]]
 id = "service-forwarding"
@@ -124,7 +124,7 @@ pub use inner::WriteService as Save;
 pub type Direct = service::ReadService;
 pub use interface::ReadServicePort;
 '''
-then.findings = [{path="ledger.rs",line=3}, {path="ledger.rs",line=4}, {path="ledger.rs",line=5}, {path="ledger.rs",line=7}, {path="ledger.rs",line=9}, {path="ledger.rs",line=10}]
+then.findings = [{ path = "ledger.rs", line = 3 }, { path = "ledger.rs", line = 4 }, { path = "ledger.rs", line = 5 }, { path = "ledger.rs", line = 7 }, { path = "ledger.rs", line = 9 }, { path = "ledger.rs", line = 10 }]
 
 [[scenarios]]
 id = "use-case-forwarding"
@@ -138,7 +138,7 @@ pub(crate) use crate::plan::use_case::PlanUseCaseImpl;
 use interface::PlanUseCase;
 pub use types::Request;
 '''
-then.findings = [{path="plan.rs",line=3}, {path="plan.rs",line=4}]
+then.findings = [{ path = "plan.rs", line = 3 }, { path = "plan.rs", line = 4 }]
 
 [[scenarios]]
 id = "private-group"
@@ -152,4 +152,4 @@ pub use Contract as Port;
 type Hidden = Actual;
 pub(crate) type Exposed = Hidden;
 '''
-then.findings = [{path="balance.rs",line=6}]
+then.findings = [{ path = "balance.rs", line = 6 }]

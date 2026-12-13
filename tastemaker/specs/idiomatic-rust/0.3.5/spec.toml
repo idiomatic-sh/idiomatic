@@ -2075,10 +2075,10 @@ given.files.'demo/src/output/text.rs' = 'fn show(output: &dyn Renderer) {}'
 given.files.'demo/src/arguments.rs' = 'fn parse(force: bool) {}'
 then.only = ["idiomatic.arch/no-dyn-trait", "idiomatic.arch/idiomatic-rust/no-bare-integers", "idiomatic.arch/idiomatic-rust/no-bare-bool"]
 then.findings = [
- { rule = "idiomatic.arch/no-dyn-trait", path = "demo/src/output.rs", line = 1 },
- { rule = "idiomatic.arch/no-dyn-trait", path = "demo/src/output/text.rs", line = 1 },
- { rule = "idiomatic.arch/idiomatic-rust/no-bare-integers", path = "demo/src/factory.rs", line = 1 },
- { rule = "idiomatic.arch/idiomatic-rust/no-bare-bool", path = "demo/src/resources/scan/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/no-dyn-trait", path = "demo/src/output.rs", line = 1 },
+  { rule = "idiomatic.arch/no-dyn-trait", path = "demo/src/output/text.rs", line = 1 },
+  { rule = "idiomatic.arch/idiomatic-rust/no-bare-integers", path = "demo/src/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/idiomatic-rust/no-bare-bool", path = "demo/src/resources/scan/factory.rs", line = 1 },
 ]
 
 [[scenarios]]
@@ -2106,10 +2106,10 @@ given.files.'demo/src/inbound/use_cases/plan/helpers.rs' = 'use super::use_case:
 given.files.'demo/src/inbound/use_cases/plan/nested/factory.rs' = 'use super::use_case::PlanUseCaseImpl;'
 then.only = ["idiomatic.arch/factory-calls", "idiomatic.arch/import-directions", "idiomatic.arch/idiomatic-rust/private-use-case"]
 then.findings = [
- { rule = "idiomatic.arch/idiomatic-rust/private-use-case", path = "demo/src/inbound/use_cases/plan/helpers.rs", line = 1 },
- { rule = "idiomatic.arch/idiomatic-rust/private-use-case", path = "demo/src/inbound/use_cases/plan/nested/factory.rs", line = 1 },
- { rule = "idiomatic.arch/factory-calls", path = "demo/src/helpers/factory.rs", line = 1 },
- { rule = "idiomatic.arch/factory-calls", path = "demo/src/helpers/composition.rs", line = 1 },
+  { rule = "idiomatic.arch/idiomatic-rust/private-use-case", path = "demo/src/inbound/use_cases/plan/helpers.rs", line = 1 },
+  { rule = "idiomatic.arch/idiomatic-rust/private-use-case", path = "demo/src/inbound/use_cases/plan/nested/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/factory-calls", path = "demo/src/helpers/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/factory-calls", path = "demo/src/helpers/composition.rs", line = 1 },
 ]
 
 [[scenarios]]
@@ -2158,7 +2158,7 @@ given.files.'demo/src/interface.rs' = '''
 pub trait Reader {}
 '''
 then.only = ["idiomatic.arch/idiomatic-rust/forbidden-suppression"]
-then.findings = [{rule = "idiomatic.arch/idiomatic-rust/forbidden-suppression",path = "demo/src/interface.rs",line = 1}]
+then.findings = [{ rule = "idiomatic.arch/idiomatic-rust/forbidden-suppression", path = "demo/src/interface.rs", line = 1 }]
 
 [[scenarios]]
 id = "guard-suppression-on-both-files"
@@ -2177,6 +2177,6 @@ fn run(plugin: &dyn Plugin) {}
 '''
 then.only = ["idiomatic.arch/no-dyn-trait", "idiomatic.arch/idiomatic-rust/forbidden-suppression", "idiomatic.arch/idiomatic-rust/suppressed-guard"]
 then.findings = [
- { rule = "idiomatic.arch/idiomatic-rust/suppressed-guard", path = "demo/src/tasks" },
- { rule = "idiomatic.arch/idiomatic-rust/suppressed-guard", path = "demo/src/tasks" },
+  { rule = "idiomatic.arch/idiomatic-rust/suppressed-guard", path = "demo/src/tasks" },
+  { rule = "idiomatic.arch/idiomatic-rust/suppressed-guard", path = "demo/src/tasks" },
 ]

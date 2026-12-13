@@ -36,7 +36,7 @@ given.files.'src/lib.rs' = '''
 pub fn run() {}
 '''
 then.only = ["suppressed-guard"]
-then.findings = [{path="src"}]
+then.findings = [{ path = "src" }]
 
 [[scenarios]]
 id = "literal"

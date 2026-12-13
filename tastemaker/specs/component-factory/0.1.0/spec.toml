@@ -29,4 +29,4 @@ given.files.'work/factory.rs' = "pub(crate) fn new(deps: D) -> impl ReadServiceP
 id = "absent"
 scenario = "A concrete component cannot omit its constructor."
 given.files.'work/service.rs' = "struct ReadService;"
-then.findings = [{ rule="idiomatic.arch/component-constructor(component-construction)#count", path="work" }]
+then.findings = [{ rule = "idiomatic.arch/component-constructor(component-construction)#count", path = "work" }]

@@ -30,7 +30,8 @@ templates = [
 rules = [
   { rule = "idiomatic.arch/component-factory-shape@0.1.0", include = ["factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Return the service interface from factory::new." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "types/conversions.rs"], description = "Fill each required Rust slot in this role." },
-{ rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "collections" }, { placed-by = "concepts-module" }, { placed-by = "subconcept-module" }], params = { case-table = "refused" }, description = "Collection lists and sub-concept module files contain module declarations." }]
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "collections" }, { placed-by = "concepts-module" }, { placed-by = "subconcept-module" }], params = { case-table = "refused" }, description = "Collection lists and sub-concept module files contain module declarations." },
+]
 
 [[scenarios]]
 id = "schema-role"

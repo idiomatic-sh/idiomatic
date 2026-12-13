@@ -3582,7 +3582,6 @@ then.findings = [
 ]
 
 
-
 [[scenarios]]
 id = "external-wrong-trait"
 scenario = "Check an external item contract with wrong trait."

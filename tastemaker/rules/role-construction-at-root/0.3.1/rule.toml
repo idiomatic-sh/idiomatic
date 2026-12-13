@@ -620,7 +620,7 @@ id = "contract-match"
 scenario = "An opaque return naming another trait cannot authorize the sibling implementation."
 given.files.'crates/io/src/local/adapter.rs' = 'pub(super) struct DiskAdapter(Handle); impl ArchiveOutboundPort for DiskAdapter {}'
 given.files.'crates/io/src/local/factory.rs' = 'pub(crate) fn new(handle: Handle) -> impl OtherOutboundPort { super::adapter::DiskAdapter::new(handle) }'
-then.findings = [{path = "crates/io/src/local/factory.rs", line = 1}]
+then.findings = [{ path = "crates/io/src/local/factory.rs", line = 1 }]
 
 [[scenarios]]
 id = "authority"
@@ -666,4 +666,4 @@ pub(crate) fn new(kit: Kit) -> impl ReadOutboundPort {
     Foreign::new(kit)
 }
 '''
-then.findings = [{path = "crates/io/src/second/factory.rs", line = 3}]
+then.findings = [{ path = "crates/io/src/second/factory.rs", line = 3 }]

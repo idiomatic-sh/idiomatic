@@ -29,11 +29,11 @@ id = "private"
 scenario = "The file must be accessible through the library."
 given.files.'worker/src/lib.rs' = 'pub(crate) mod factory;'
 then.only = ["idiomatic.arch/factory-boundary"]
-then.findings = [{rule="idiomatic.arch/factory-boundary",path="worker/src/lib.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/factory-boundary", path = "worker/src/lib.rs", line = 1 }]
 
 [[scenarios]]
 id = "leak"
 scenario = "The constructor cannot return the underlying service."
 given.files.'worker/src/factory.rs' = 'pub fn new() -> crate::reader::service::Reader { loop {} }'
 then.only = ["idiomatic.arch/contract-type-ownership"]
-then.findings = [{rule="idiomatic.arch/contract-type-ownership",path="worker/src/factory.rs",line=1}]
+then.findings = [{ rule = "idiomatic.arch/contract-type-ownership", path = "worker/src/factory.rs", line = 1 }]

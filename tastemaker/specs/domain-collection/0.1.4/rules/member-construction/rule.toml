@@ -50,7 +50,7 @@ given.files.'fees/tiered.rs' = 'mod item; pub(crate) mod factory;'
 given.files.'fees/tiered/item.rs' = 'struct TieredItem;'
 given.files.'labels/red.rs' = 'mod item;'
 given.files.'labels/red/item.rs' = 'impl LabelsItem for RedItem { const VALUE: Label = RED; }'
-then.findings = [{path="fees/tiered/item.rs",line=1}]
+then.findings = [{ path = "fees/tiered/item.rs", line = 1 }]
 
 [[scenarios]]
 id = "implementation"
@@ -64,9 +64,9 @@ given.files.'fees/visible.rs' = 'pub(crate) mod item; pub(crate) mod factory;'
 given.files.'fees/visible/item.rs' = 'impl VisibleItem { fn run(&self) {} }'
 given.files.'fees/visible/factory.rs' = 'pub(crate) fn new(d: D) -> impl FeesItem { VisibleItem::new(d) }'
 then.findings = [
-  { path="fees/flat/item.rs", line=1 },
-  { path="fees/other/item.rs", line=1 },
-  { path="fees/visible/item.rs", line=1 },
+  { path = "fees/flat/item.rs", line = 1 },
+  { path = "fees/other/item.rs", line = 1 },
+  { path = "fees/visible/item.rs", line = 1 },
 ]
 
 [[scenarios]]

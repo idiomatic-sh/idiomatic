@@ -19,4 +19,4 @@ given.files.'factory.rs' = "pub(crate) fn new(deps: D) -> impl ReadServicePort {
 [[scenarios]]
 id = "missing"
 scenario = "The component requires a factory."
-then.findings = [{rule="#count",path="tastemaker.toml"}]
+then.findings = [{ rule = "#count", path = "tastemaker.toml" }]

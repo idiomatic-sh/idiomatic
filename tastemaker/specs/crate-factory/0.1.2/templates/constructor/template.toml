@@ -23,4 +23,4 @@ pub fn new(limit: Limit) -> impl ReadServicePort { ReadService::new(limit) }
 [[scenarios]]
 id = "absent"
 scenario = "A required placement has a module."
-then.findings = [{rule="#count",path="."}]
+then.findings = [{ rule = "#count", path = "." }]
