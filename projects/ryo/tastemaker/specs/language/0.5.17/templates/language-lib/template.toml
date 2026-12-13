@@ -1,5 +1,5 @@
-description = "The library root: the README as the crate's documentation, the inbound and outbound surfaces, and `linked` and `register`, which an edge calls to link the language."
-why = "The language is complete or says what it lacks: this file is placed at count 1 for every language, so a language added by its directory has it from the first scaffold, in the shape every other language has, and a language that lacks it is a finding at the language. The template asks for the declarations the file makes; the bodies and the language's words are the author's."
+description = "The provider composition root exposes direct linking and registration."
+why = "Both entry points use `build_walk` and `build_project` to inject the selected collaborators and measuring kit. `linked` builds a dictionary factory and returns a `LanguageConnection`. `register` uses the caller’s dictionaries and registrar. Both paths use `ryo_language::link!`."
 content = '''
 {%- set library = captures.library | default(["library"]) | first -%}
 {%- set walk_struct = "TypeScriptWalk" if lang == "typescript" else (lang | pascal ~ "Walk") -%}

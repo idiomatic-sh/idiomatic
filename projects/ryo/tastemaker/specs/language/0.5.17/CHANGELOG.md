@@ -1,3 +1,7 @@
+# 0.5.17
+
+Describe how direct linking and registration compose the same walk and project use cases. Use contract 0.8.6.
+
 # 0.5.16
 
 Generate one shared walk builder without an adapter-local file source. Measure the syntax read on the injected recorder, matching the WalkSyntax scope of all nine providers.

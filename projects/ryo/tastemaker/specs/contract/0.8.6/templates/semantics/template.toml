@@ -1,5 +1,5 @@
-description = "The parse contract's answers to the catalog's optional relations: the contract's struct implementing `ryo_language::Semantics`."
-why = "`Semantics` is the engine's second trait on the parse contract's struct: what a language answers of the relations the catalog declares `optional`, beside the baseline ones `Parse` answers in `use_case.rs`. A language that answers any of them answers each here, in the file named for the trait, so `use_case.rs` keeps one list and this file the other, and `Parse::semantics` hands this implementation out with `ryo_language::SemanticAnswers::Supplied(self)`. A language that answers none of them has no `semantics.rs` and answers `ryo_language::SemanticAnswers::Absent`. Only the parse contract has one: `Semantics` is handed out by `Parse`."
+description = "Optional relation implementations for the walk use case."
+why = "The walk use case owns optional file relations. This template places the provider’s `Semantics` implementation beside `use_case.rs` when a provider supplies it."
 content = '''
 {% if trait == "ryo_language::walk::interface::WalkUseCase" -%}
 //! The `{{ part }}` contract's answers to the relations of ryo's catalog declared `optional`: for each, how the language reads it

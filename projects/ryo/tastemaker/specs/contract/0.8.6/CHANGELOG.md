@@ -1,3 +1,7 @@
+# contract 0.8.6
+
+Document the walk and project use cases, the ports they receive and the shared builders behind both entry points.
+
 # contract 0.8.5
 
 Lend the parse through the worker-bound visitor. The reader supplies the walk and recording kit for lazy fills. Measure the syntax read on the injected recorder, matching the WalkSyntax scope of all nine providers.

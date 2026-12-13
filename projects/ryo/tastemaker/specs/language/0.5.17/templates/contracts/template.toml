@@ -1,5 +1,5 @@
-description = "The language's contracts: one public module per contract part the language spec places, and nothing else."
-why = "Declares each contract part (`parse`, `project`, and `walk`, the engine's walk contract beside `parse`) so the crate's inbound surface is the list of the engine traits the language fulfils. The list is exact, so a contract that is not declared here, or a module that is no contract, is a finding."
+description = "The two inbound use case modules of a language provider."
+why = "The provider declares `walk` and `project` so the composition root can build its implementations of `WalkUseCase` and `ProjectUseCase`. The module list must match the contract parts placed by the language spec."
 content = '''
 //! The {{ lang }} language's contracts, one module each.
 

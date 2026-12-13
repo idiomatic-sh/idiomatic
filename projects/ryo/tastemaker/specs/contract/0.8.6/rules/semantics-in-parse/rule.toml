@@ -1,5 +1,5 @@
-description = "A language implements `ryo_language::Semantics` only in its parse contract's `semantics.rs`: never in `use_case.rs`, another file of the part, or another contract."
-why = "The parse contract's answers to the catalog's optional relations are one concept with one home, so every language, present and future, has the same shape: `use_case.rs` answers the baseline relations through `Parse`, `semantics.rs` the optional ones through `Semantics`, and neither file carries the other's list. `Semantics` is handed out by `Parse::semantics`, so an implementation under any other contract is misplaced."
+description = "The walk use case owns the provider’s optional `Semantics` implementation."
+why = "The rule checks that any explicit implementation of `Semantics` lives in `src/inbound/use_cases/walk/semantics.rs`. This keeps optional file relations beside the walk that supplies them."
 
 query = '''
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";

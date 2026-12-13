@@ -1,3 +1,7 @@
+# 0.3.6
+
+Use language 0.5.17 with the corrected provider entry point documentation.
+
 # 0.3.5
 
 Apply the reader-bound walk contract to each language crate.
