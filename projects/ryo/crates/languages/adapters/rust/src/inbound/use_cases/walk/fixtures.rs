@@ -335,7 +335,7 @@ impl ReadFile for TracedReader<'_> {
     }
 
     fn element_span(&self, elements: &Elements, at: Position) -> ByteSpan {
-        self.spans.fetch_add(1, Ordering::Relaxed);
+        let _previous = self.spans.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.element_span(elements, at)
     }
 
@@ -343,7 +343,7 @@ impl ReadFile for TracedReader<'_> {
         &self,
         elements: &'e Elements,
     ) -> impl Iterator<Item = Diagnostic<'e>> + 'e {
-        self.diagnostics.fetch_add(1, Ordering::Relaxed);
+        let _previous = self.diagnostics.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.file_diagnostics(elements)
     }
 
@@ -356,7 +356,7 @@ impl ReadFile for TracedReader<'_> {
     }
 
     fn visited(&self, elements: &Elements, scope: VisitScope) -> impl Iterator<Item = Position> {
-        self.visits.fetch_add(1, Ordering::Relaxed);
+        let _previous = self.visits.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.visited(elements, scope)
     }
 
@@ -370,7 +370,7 @@ impl ReadFile for TracedReader<'_> {
     where
         T: FileCell,
     {
-        self.conversions.fetch_add(1, Ordering::Relaxed);
+        let _previous = self.conversions.fetch_add(1, Ordering::Relaxed);
         ElementReadsService.cell(value, symbols, source, words)
     }
 }
