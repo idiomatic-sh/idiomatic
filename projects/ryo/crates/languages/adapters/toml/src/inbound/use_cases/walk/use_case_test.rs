@@ -351,7 +351,6 @@ fn refuses() {
 
 /// Observe real relation dispatch through a replacement reader.
 fn probe_selected_documents() -> Result<&'static str, WalkError> {
-    use crate::domain::syntax::interface::WalkNames as _;
     use crate::fixtures::contract::QuietKit;
     use crate::fixtures::contracts::{CountedReader, view};
     use crate::outbound::syntax::fixtures::contract::tree_of;
@@ -368,8 +367,6 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
     };
     let grammar = crate::fixtures::contracts::ObservedGrammar {
         reader: crate::fixtures::contracts::grammar(),
-        roles: std::sync::Arc::default(),
-        values: std::sync::Arc::default(),
     };
     let syntax =
         |kit, selected| crate::outbound::syntax::composition::build_parser(kit, recorder, selected);
@@ -383,25 +380,7 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         diagnostics,
         grammar.clone(),
     );
-    let vocabulary = super::service::TomlVocabularyService::new(QuietKit, grammar.clone());
-    let names = vocabulary.vocabulary();
-    assert_eq!(
-        names.fields.0,
-        ["simple-key", "selected-value", "key", "none"].map(ryo_language::NameText::from)
-    );
-    assert_eq!(instance.vocabulary(), names);
-    assert_eq!(names.kinds.0.len(), kinds().count());
-    for kind in kinds() {
-        let code = usize::from(u16::from(kind_bits(kind)));
-        assert_eq!(
-            names.kinds.0.get(code),
-            Some(&crate::domain::syntax::service::kind_name(kind))
-        );
-    }
-    assert_eq!(
-        vocabulary.spells(kind_bits(Kind::Token(Token::Integer))),
-        TextCarriage::Carries
-    );
+    check_selected_vocabulary(&grammar, &instance.vocabulary());
     let summary = FillProbe::new(&instance, QuietKit).fill(
         SourcePath::from("sample.toml"),
         SyntaxSource(b"alpha = 'one'\nbeta = 'two'\n"),
@@ -409,8 +388,7 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
         all_columns(Count::from(14_usize)),
     )?;
     let decoded_values = decoded.load(Ordering::Relaxed);
-    assert_eq!(grammar.roles.load(Ordering::Relaxed), 2);
-    assert!(grammar.values.load(Ordering::Relaxed) > 0);
+    let document_calls = calls.load(Ordering::Relaxed);
 
     // Verify the stored codes, including the document opened before the first parser event.
     let tree = tree_of(&instance.ports.syntax, b"k='v'");
@@ -435,15 +413,73 @@ fn probe_selected_documents() -> Result<&'static str, WalkError> {
             (Kind::Token(Token::LiteralString), 1),
         ]
     );
+    // The same classifier excludes the integer from the tree's value roles and the relation.
+    let source = b"k=[1,'v']";
+    let array = tree_of(&instance.ports.syntax, source);
+    let codes = |kind| {
+        array
+            .ids_of_kind(kind_bits(kind))
+            .iter()
+            .map(|at| u16::from(array.field_of(*at)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(Kind::Node(Node::Array)), [1]);
+    assert_eq!(codes(Kind::Token(Token::Integer)), [3]);
+    assert_eq!(codes(Kind::Token(Token::LiteralString)), [1]);
+    let elements = FillProbe::new(&instance, QuietKit).fill(
+        SourcePath::from("sample.toml"),
+        SyntaxSource(source),
+        Relation::SequenceElement,
+        all_columns(Count::from(
+            <ryo_language::SequenceElement as ryo_language::RelationsItem>::columns().len(),
+        )),
+    )?;
+    assert_eq!(elements.answer, FactAnswer::Answered(FillExtent::Asked));
+    assert_eq!(usize::from(elements.rows), 1);
     Ok(
         match (
             summary.answer,
             usize::from(summary.rows),
-            calls.load(Ordering::Relaxed),
+            document_calls,
             decoded_values,
         ) {
             (FactAnswer::Answered(FillExtent::Asked), 2, 1, 2) => "asked,2,1,2",
             _ => "unexpected",
         },
     )
+}
+
+/// Check the production replay oracle and the alternate grammar against their respective walks.
+fn check_selected_vocabulary<G>(grammar: &G, actual: &ryo_language::WalkVocabulary)
+where
+    G: crate::domain::syntax::interface::Vocabulary + Clone,
+{
+    use crate::domain::syntax::interface::WalkNames as _;
+    use crate::fixtures::contract::QuietKit;
+    let vocabulary = super::service::TomlVocabularyService::new(QuietKit, grammar.clone());
+    let names = vocabulary.vocabulary();
+    assert_eq!(
+        names.fields.0,
+        ["simple-key", "selected-value", "key", "none"].map(ryo_language::NameText::from)
+    );
+    assert_eq!(actual, &names);
+    crate::fixtures::contracts::check_field_codes(grammar, &names.fields);
+    let standard = crate::fixtures::contracts::grammar();
+    let canonical =
+        super::service::TomlVocabularyService::new(QuietKit, standard.clone()).vocabulary();
+    assert_eq!(walk().vocabulary(), canonical);
+    crate::fixtures::contracts::check_field_codes(&standard, &canonical.fields);
+    crate::fixtures::contracts::check_production_fields(&canonical.fields);
+    assert_eq!(names.kinds.0.len(), kinds().count());
+    for kind in kinds() {
+        let code = usize::from(u16::from(kind_bits(kind)));
+        assert_eq!(
+            names.kinds.0.get(code),
+            Some(&crate::domain::syntax::service::kind_name(kind))
+        );
+    }
+    assert_eq!(
+        vocabulary.spells(kind_bits(Kind::Token(Token::Integer))),
+        TextCarriage::Carries
+    );
 }

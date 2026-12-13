@@ -1,6 +1,6 @@
 corpus_revision = "177a371982649bdbff0038c38fcda0a59c189253"
 engine_revision = "1b803267bd58e733cf4b317c388b9642dc02700f"
-producer = "Markdown grammar field codes transcribed in numeric order from the independent syntax contract cases."
+producer = "Markdown field names transcribed by code from src/domain/syntax/service_test.rs at corpus_revision. The engine revision introduces this provider’s fields.names replay."
 
 [[files]]
 path = "language.txt"

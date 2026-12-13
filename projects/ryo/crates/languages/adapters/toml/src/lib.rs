@@ -13,10 +13,7 @@ use crate::domain::file_view::service::FileViewService;
 use crate::domain::key_slots::service::KeySlotsService;
 use crate::domain::model::service::ModelService;
 use crate::domain::relations::interface::ReadFile;
-use crate::domain::syntax::{
-    interface::{Values, Vocabulary},
-    service::SyntaxService,
-};
+use crate::domain::syntax::{interface::Vocabulary, service::SyntaxService};
 use crate::domain::walked_documents::{
     interface::WalkedDocuments, service::WalkedDocumentsService,
 };
@@ -126,7 +123,7 @@ where
     V: FileView<Instruments = I> + Clone + Send + Sync + 'static,
     D: Documents + Send + Sync + 'static,
     S: SyntaxPort<I> + 'static,
-    G: Values + Vocabulary + Clone + Send + Sync + 'static,
+    G: Vocabulary + Clone + Send + Sync + 'static,
     E: DiagnosticRows + Send + Sync + 'static,
 {
     let syntax = bind_parser(instruments.clone(), grammar.clone());

@@ -175,18 +175,14 @@ impl<R: FileView> FileView for CountedReader<R> {
     }
 }
 
-/// Observe the grammar used by the provider's writer, vocabulary and readers.
+/// Change both field encoding and the set of values recognized by writers and readers.
 #[derive(Clone)]
 pub(crate) struct ObservedGrammar<R> {
     /// Production grammar for the underlying file.
     pub(crate) reader: R,
-    /// Number of value edges written.
-    pub(crate) roles: Arc<AtomicUsize>,
-    /// Number of value classifications during relation reads.
-    pub(crate) values: Arc<AtomicUsize>,
 }
 
-/// Count the value edges assigned by the numbered tree writer.
+/// Give every role a different code.
 impl<R: Syntax> Syntax for ObservedGrammar<R> {
     fn field_bits(&self, field: Field) -> ryo_language::FieldCode {
         // Reverse all four codes so even the root reveals use of production defaults.
@@ -198,19 +194,14 @@ impl<R: Syntax> Syntax for ObservedGrammar<R> {
         };
         ryo_language::field_code_from_le_bytes(code.to_le_bytes())
     }
-    fn field_between(&self, parent: Kind, element: Kind) -> Field {
-        let field = self.reader.field_between(parent, element);
-        if field == Field::Val {
-            let _previous = self.roles.fetch_add(1, Ordering::Relaxed);
-        }
-        field
-    }
 }
 
-/// Observe the value classifications performed on the finished tree.
+/// Treat integers as ordinary tokens for both role and relation checks.
 impl<R: Values> Values for ObservedGrammar<R> {
     fn value_kind(&self, kind: Kind) -> Option<ryo_language::ValueKind> {
-        let _previous = self.values.fetch_add(1, Ordering::Relaxed);
+        if kind == Kind::Token(crate::domain::tokens::types::Token::Integer) {
+            return None;
+        }
         self.reader.value_kind(kind)
     }
 }
@@ -227,4 +218,27 @@ impl<R: Vocabulary> Vocabulary for ObservedGrammar<R> {
             self.reader.field_name(field)
         }
     }
+}
+
+/// Compare the selected grammar's actual field codes with its published name table.
+pub(crate) fn check_field_codes(grammar: &impl Vocabulary, fields: &ryo_language::FieldNames) {
+    use strum::IntoEnumIterator as _;
+    assert_eq!(fields.0.len(), Field::iter().len());
+    for field in Field::iter() {
+        let code = usize::from(u16::from(grammar.field_bits(field)));
+        assert_eq!(
+            fields.0.get(code),
+            Some(&grammar.field_name(field)),
+            "field {field:?} at code {code}"
+        );
+    }
+}
+
+/// The replay oracle supplies the independently transcribed production spellings.
+pub(crate) fn check_production_fields(fields: &ryo_language::FieldNames) {
+    let expected = include_str!("../../tests/fixtures/field_names/expected.txt");
+    assert_eq!(
+        fields.0,
+        expected.lines().map(NameText::from).collect::<Vec<_>>()
+    );
 }

@@ -398,8 +398,13 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
         grammar: crate::SyntaxService::new(QuietKit),
         visits: std::sync::Arc::clone(&visits),
     };
-    let walk = crate::bind_walk(QuietKit, crate::LabelsService::new(QuietKit), grammar);
+    let walk = crate::bind_walk(
+        QuietKit,
+        crate::LabelsService::new(QuietKit),
+        grammar.clone(),
+    );
     let names = walk.vocabulary();
+    crate::fixtures::contracts::check_field_codes(&grammar, &names.fields);
     assert_eq!(names.kinds.0.len(), kinds().count());
     for kind in kinds() {
         let code = usize::from(u16::from(kind_bits(kind)));

@@ -223,9 +223,13 @@ where
                     && names.kinds.0.get(usize::from(u16::from(kind_bits(kind))))
                         == Some(&kind_name(kind))
             });
-            let fields_ok =
-                names.fields.0 == ["none", "name", "value"].map(ryo_language::NameText::from);
-            if kinds_ok && fields_ok {
+            let grammar = crate::SyntaxService::new(QuietKit);
+            let selected =
+                crate::walk_with(QuietKit, ryo_language::DecodedService, grammar.clone());
+            let selected_names = selected.vocabulary();
+            crate::fixtures::contracts::check_field_codes(&grammar, &selected_names.fields);
+            crate::fixtures::contracts::check_production_fields(&names.fields);
+            if kinds_ok && names == selected_names {
                 "aligned"
             } else {
                 "mismatch"

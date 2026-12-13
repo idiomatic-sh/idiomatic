@@ -1,5 +1,5 @@
 //! The TOML grammar, field codes and value classification.
-use super::interface::{Syntax, Values, Vocabulary};
+use super::interface::{Syntax, TomlFieldRoles, Values, Vocabulary};
 use super::types::{Field, Kind};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
@@ -74,7 +74,10 @@ impl<I: ryo_language::Instruments> Syntax for SyntaxService<I> {
         };
         ryo_language::field_code_from_le_bytes(raw.to_le_bytes())
     }
+}
 
+// Every selected classifier supplies its own value semantics to the TOML parent rules.
+impl<G: Values> TomlFieldRoles for G {
     /// The role of an element of `element` kind under a parent of `parent` kind, by the element of `toml.abnf` it is in its parent's rule.
     fn field_between(&self, parent: Kind, element: Kind) -> Field {
         match parent {

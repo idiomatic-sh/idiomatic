@@ -297,8 +297,9 @@ fn selected_grammar_reaches_the_vocabulary_and_walk() -> Result<(), ryo_language
     let grammar = GrammarProbe {
         grammar: crate::SyntaxService::new(QuietKit),
     };
-    let walk = crate::walk_with(QuietKit, ryo_language::DecodedService, grammar);
+    let walk = crate::walk_with(QuietKit, ryo_language::DecodedService, grammar.clone());
     let names = walk.vocabulary();
+    crate::fixtures::contracts::check_field_codes(&grammar, &names.fields);
     assert_eq!(names.kinds.0.len(), kinds().count());
     for kind in kinds() {
         let code = usize::from(u16::from(kind_bits(kind)));
