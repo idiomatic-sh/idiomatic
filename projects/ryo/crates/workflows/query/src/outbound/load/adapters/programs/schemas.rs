@@ -4,11 +4,11 @@
 //! `[32B BLAKE3(body)] [5B b"RYPK\x01"] [u64 LE build_len + UTF-8 build] [32B group_key] [postcard CompiledPackSchema]`.
 
 use super::concepts::pack_wire::types::{WireBytes, WireOwnedBytes};
-use super::concepts::program_codec::service::decode_programs_payload;
+use super::concepts::program_codec::service::ProgramCodec;
 use super::constants::{GROUP_KEY_BYTES, PACK_CHECKSUM_BYTES, PACK_FILE_HEADER, PACK_U64_BYTES};
 use super::types::{EncodedPack, PackDecodeFault, PackGroupKey};
 use crate::outbound::load::types::PackBuildIdentity;
-use ryo_programs::{Programs, ProgramsSnapshot, restore_programs};
+use ryo_programs::{Programs, restore_programs};
 use serde::{Deserialize, Serialize};
 
 /// Non-bare byte length wrapper for header framing helpers.
@@ -55,14 +55,6 @@ const fn map_decode_fault(fault: PackDecodeFault) -> CompiledPackSchemaError {
     match fault {
         PackDecodeFault::InvalidPayload => CompiledPackSchemaError::InvalidPayload,
         PackDecodeFault::InvalidDomain => CompiledPackSchemaError::InvalidDomain,
-    }
-}
-
-impl TryFrom<CompiledPackSchema<'_>> for ProgramsSnapshot {
-    type Error = CompiledPackSchemaError;
-
-    fn try_from(schema: CompiledPackSchema<'_>) -> Result<Self, Self::Error> {
-        decode_programs_payload(WireBytes(schema.payload)).map_err(map_decode_fault)
     }
 }
 
@@ -128,30 +120,37 @@ fn take_len(cursor: &mut CursorSchema<'_>) -> Result<LengthSchema, CompiledPackS
     Ok(LengthSchema(len))
 }
 
-/// Decodes and validates a checksummed `.ryopack` frame into [`Programs`], dropping the raw
-/// frame bytes before domain restoration to bound peak heap usage.
-///
-/// # Errors
-///
-/// Returns [`CompiledPackSchemaError`] on short input, checksum mismatch, header/version mismatch,
-/// build/group-key mismatch, trailing bytes, or invalid domain indices.
-pub(super) fn decode_pack(
-    frame: EncodedPack,
-    expected_build: &PackBuildIdentity,
-    expected_key: PackGroupKey,
-) -> Result<Programs, CompiledPackSchemaError> {
-    let snapshot = decode_snapshot(frame.0.as_slice(), expected_build, expected_key)?;
-    drop(frame);
-    restore_programs(snapshot).map_err(|_err| CompiledPackSchemaError::InvalidDomain)
+/// Validate the frame before passing its payload to the bound codec.
+pub(super) trait DecodePack: ProgramCodec {
+    /// Decodes and validates a checksummed `.ryopack` frame into [`Programs`], dropping the raw
+    /// frame bytes before domain restoration to bound peak heap usage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CompiledPackSchemaError`] on short input, checksum mismatch, header/version mismatch,
+    /// build/group-key mismatch, trailing bytes, or invalid domain indices.
+    fn decode_pack(
+        &self,
+        frame: EncodedPack,
+        expected_build: &PackBuildIdentity,
+        expected_key: PackGroupKey,
+    ) -> Result<Programs, CompiledPackSchemaError> {
+        let schema = checked_payload(frame.0.as_slice(), expected_build, expected_key)?;
+        let snapshot = self
+            .decode_programs_payload(WireBytes(schema.payload))
+            .map_err(map_decode_fault)?;
+        drop(frame);
+        restore_programs(snapshot).map_err(|_err| CompiledPackSchemaError::InvalidDomain)
+    }
 }
+impl<P: ProgramCodec> DecodePack for P {}
 
-/// Validates a checksummed `.ryopack` frame and decodes its [`ProgramsSnapshot`] without copying
-/// the embedded payload bytes.
-fn decode_snapshot(
-    frame: &[u8],
+/// Verify the entire frame before borrowing the embedded bytes.
+fn checked_payload<'a>(
+    frame: &'a [u8],
     expected_build: &PackBuildIdentity,
     expected_key: PackGroupKey,
-) -> Result<ProgramsSnapshot, CompiledPackSchemaError> {
+) -> Result<CompiledPackSchema<'a>, CompiledPackSchemaError> {
     let Some((checksum, body)) = frame.split_at_checked(PACK_CHECKSUM_BYTES) else {
         return Err(CompiledPackSchemaError::TooShort);
     };
@@ -185,7 +184,7 @@ fn decode_snapshot(
     if !trailing.is_empty() {
         return Err(CompiledPackSchemaError::InvalidPayload);
     }
-    ProgramsSnapshot::try_from(schema)
+    Ok(schema)
 }
 
 #[cfg(test)]

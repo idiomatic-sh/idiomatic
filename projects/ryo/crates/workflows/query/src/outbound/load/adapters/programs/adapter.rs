@@ -1,8 +1,8 @@
 //! [`LoadPort`] adapter forwarding each group in order to `ryo_programs::Load`, with optional
 //! fail-closed on-disk `.ryopack` caching.
 
-use super::concepts::program_codec::service::ProgramEncoder;
-use super::schemas::{decode_pack, encode_pack};
+use super::concepts::program_codec::service::ProgramCodec;
+use super::schemas::{DecodePack as _, encode_pack};
 use super::types::{PackCacheState, PackFrameBytes, PackGroupKey};
 use super::writer::{read_pack_bytes, remove_pack_file, resolve_pack_build, write_pack_atomic};
 use crate::outbound::load::interface::LoadPort;
@@ -48,8 +48,8 @@ impl<L, I: Instruments> LoadProgramsAdapter<L, I, ()> {
     }
 }
 
-impl<L, I: Instruments, K: PackKey<Instruments = I>>
-    LoadProgramsAdapter<L, I, Option<PackCacheState<K, ProgramEncoder<I>>>>
+impl<L, I: Instruments, K: PackKey<Instruments = I>, P: ProgramCodec<Instruments = I>>
+    LoadProgramsAdapter<L, I, Option<PackCacheState<K, P>>>
 {
     /// Builds a `programs` load adapter with a configurable on-disk `.ryopack` cache policy.
     ///
@@ -60,6 +60,7 @@ impl<L, I: Instruments, K: PackKey<Instruments = I>>
         loader: L,
         policy: PackCachePolicy,
         keys: K,
+        codec: P,
         instruments: I,
     ) -> Self {
         let cache = match policy {
@@ -67,7 +68,7 @@ impl<L, I: Instruments, K: PackKey<Instruments = I>>
             PackCachePolicy::Enabled(loc) => {
                 resolve_pack_build(&loc.build).map(|build| PackCacheState {
                     keys,
-                    encoder: ProgramEncoder::new(instruments.clone()),
+                    codec,
                     directory: loc.directory,
                     build,
                 })
@@ -127,15 +128,15 @@ impl<L: Load, I: Instruments> LoadPort for LoadProgramsAdapter<L, I, ()> {
     }
 }
 
-impl<L: Load, I: Instruments, K: PackKey<Instruments = I>> LoadPort
-    for LoadProgramsAdapter<L, I, Option<PackCacheState<K, ProgramEncoder<I>>>>
+impl<L: Load, I: Instruments, K: PackKey<Instruments = I>, P: ProgramCodec<Instruments = I>>
+    LoadPort for LoadProgramsAdapter<L, I, Option<PackCacheState<K, P>>>
 {
     fn load(&self, groups: LoadGroups<'_>) -> Vec<LoadedRules> {
         self.load_groups(groups, |group, group_point| {
             if let Some(cache) = &self.cache {
                 let key = cache.keys.compute_group_key(&cache.build, group);
                 let (hit, corrupt_on_disk) = match read_pack_bytes(&cache.directory, key) {
-                    Ok(raw) => match decode_pack(raw, &cache.build, key) {
+                    Ok(raw) => match cache.codec.decode_pack(raw, &cache.build, key) {
                         Ok(programs) => (Some(programs), false),
                         Err(_err) => (None, true),
                     },
@@ -151,8 +152,7 @@ impl<L: Load, I: Instruments, K: PackKey<Instruments = I>> LoadPort
                 } else {
                     let compiled = load_uncached(&self.loader, group);
                     if compiled.refused.is_empty()
-                        && let Ok(payload) =
-                            cache.encoder.encode_programs_payload(&compiled.programs)
+                        && let Ok(payload) = cache.codec.encode_programs_payload(&compiled.programs)
                         && let Some(encoded) = encode_pack(&cache.build, key, payload)
                     {
                         write_pack_atomic(
@@ -209,5 +209,28 @@ impl<L, I: Instruments, C> LoadProgramsAdapter<L, I, C> {
         }];
         self.instruments.leave(envelope_start, &counts);
         results
+    }
+}
+
+/// Extract a portable snapshot before writing a compiled group.
+pub(in crate::outbound::load) trait SnapshotPrograms:
+    Send + Sync
+{
+    /// Recorder shared with the payload codec.
+    type Instruments: Instruments;
+    /// Snapshot only persistable programs.
+    fn snapshot_programs(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault>;
+}
+
+impl<I: Instruments> SnapshotPrograms for ryo_programs::ProgramSnapshots<I> {
+    type Instruments = I;
+    fn snapshot_programs(
+        &self,
+        programs: &ryo_programs::Programs,
+    ) -> Result<ryo_programs::ProgramsSnapshot, ryo_programs::ProgramsSnapshotFault> {
+        self.snapshot_programs(programs)
     }
 }

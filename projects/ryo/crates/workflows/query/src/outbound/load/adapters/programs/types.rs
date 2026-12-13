@@ -37,8 +37,8 @@ pub(crate) enum CallPool {
 /// Active on-disk pack cache state resolved once at adapter construction.
 #[derive(Debug)]
 pub(crate) struct PackCacheState<K, E> {
-    /// Encodes a compiled snapshot on cache misses.
-    pub encoder: E,
+    /// Reads cached snapshots and writes them on cache misses.
+    pub codec: E,
     /// Computes addresses for this cache.
     pub keys: K,
     /// Root cache directory whose `packs/` subdirectory stores `.ryopack` files.
