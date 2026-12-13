@@ -31,6 +31,8 @@ The six crate designs are the delivery list. Check shared components as part of 
 
 The shared domain specs now discover the four kernel collections by directory. The workspace no longer registers operators, functions, vocabularies or relations individually for structural checks. The Ryo domain spec still requires independent expected encoder output for each relation. Native scenarios reject an unowned helper, an unchecked new row and an empty item contract. Product-specific shared behavior checkers are still selected separately.
 
+The follow-up closes the collection data-file gap identified by Opus. Reusable contracts now leave the operation name open. A new `reduce` contract passed with a configured discount. Repeating generation preserved all four files. Scaffolding in a copy of Ryo’s relations and operators trees also preserved both existing interfaces. The final targeted Opus review reported no additional blockers. Under hosted TM 0.1.4 the full 24-crate scan retained all 6,535 findings with the same fingerprints and 97 suppressions. All 301 root, 361 Ryo and 327 definitions for each of Asymptote and Tastemaker validated. Asymptote repository checks reported no new findings. Generated examples ran in isolated copies. This checkpoint has no remote CI verdict.
+
 ### Standalone spec ownership
 
 - **Checkpoint** — [37d4ade75](https://github.com/idiomatic-sh/idiomatic/commit/37d4ade75) puts module and re-export checks inside `domain` and `domain-adapter`. The SDK and language specs own both public routes and type checks. A product selects the spec once. The outer Ryo specs no longer repeat those obligations. The [architecture skill](../../../.agents/skills/architecture/SKILL.md) records the rule for future changes.

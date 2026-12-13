@@ -4,13 +4,8 @@ content = '''
 //! {{ purpose }}
 {% if scaffold | default(false) %}
 pub(crate) trait {{ part | pascal }}Item {
-    type Request;
-    type Output;
-
-    fn apply(&self, request: Self::Request) -> Self::Output;
+    compile_error!("TM: define the {{ part }} contract's associated data and operations");
 }
-
-compile_error!("TM: define the {{ part }} operation and its request and output contract");
 {% endif %}
 '''
 

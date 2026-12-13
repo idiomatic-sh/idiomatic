@@ -1,3 +1,7 @@
+## 0.3.7
+
+Declare only the collection’s own data modules and link distinct captured entries.
+
 ## 0.3.6
 
 Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker.

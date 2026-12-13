@@ -1,3 +1,7 @@
+## 0.1.3
+
+Leave the operation shape to its owner. Check passive collection data and distinguish optional collection modules from concept modules.
+
 ## 0.1.2
 
 Link nested member modules and check unfinished inputs, empty contracts and vacuous tests.

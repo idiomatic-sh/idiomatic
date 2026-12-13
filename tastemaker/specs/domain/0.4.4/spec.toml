@@ -1,8 +1,8 @@
 description = "A pure domain crate organizes behavior and data by concept. Consumers depend on contracts. The composition root binds implementations to those contracts."
 why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. Collections under `src/<concept>/collections/<collection>/`, sibling `schema.rs` type-generating macros, and constructor-injected services in `service.rs` are verified structurally without mirroring them in `tastemaker.toml`."
 specs = [
-  { spec = "idiomatic.arch/domain-collection@0.1.2", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
-  { spec = "idiomatic.arch/concept@0.3.6", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
+  { spec = "idiomatic.arch/domain-collection@0.1.3", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
+  { spec = "idiomatic.arch/concept@0.3.7", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities." },
 ]
 templates = [
   { alias = "boundary-construction", template = "idiomatic.arch/contract-composition@0.1.1", file = "src/composition.rs", count = { min = 0 }, description = "Construct private implementations for callers through their public contracts." },

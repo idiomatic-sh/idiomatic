@@ -1,3 +1,7 @@
+## 0.4.5
+
+Use the updated contracts for independently scaffolded roles.
+
 ## 0.4.4
 
 Use the updated contracts for independently scaffolded roles.

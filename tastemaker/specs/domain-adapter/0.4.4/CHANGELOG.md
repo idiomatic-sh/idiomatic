@@ -1,3 +1,7 @@
+## 0.4.4
+
+Use the updated contracts for independently scaffolded roles. Discover collections under each concept and check member implementations and proofs.
+
 ## 0.4.3
 
 Name required Rust inputs in the scaffold and check unfinished slots with Tastemaker. Discover collections under each concept and check member implementations and proofs.

@@ -5,7 +5,7 @@ specs = [
   { spec = "idiomatic.arch/application-service@0.2.4", include = ["src/application/{application}"], count = { min = 0 }, description = "Optional cohesive operations over injected ports and pure domain functions; use cases compose them and own publication." },
   { spec = "idiomatic.arch/use-case@0.3.1", include = ["src/inbound/use_cases/{use-case}"], count = { min = 0 }, params = { implements = [], domain-libraries = { param = "domain-libraries" } }, description = "The use cases of the core, one part each." },
   { spec = "idiomatic.arch/port@0.4.5", include = ["src/outbound/{port}"], count = { min = 0 }, description = "The outbound ports of the core, one part each." },
-  { spec = "idiomatic.arch/concept@0.3.6", include = ["src/domain/{concept}"], count = { min = 0 }, description = "The domain concepts of the core, one part each: pure role filenames plus optional single-level private sub-concepts under `concepts/`." },
+  { spec = "idiomatic.arch/concept@0.3.7", include = ["src/domain/{concept}"], count = { min = 0 }, description = "The domain concepts of the core, one part each: pure role filenames plus optional single-level private sub-concepts under `concepts/`." },
 ]
 templates = [
   { alias = "boundary-construction", template = "idiomatic.arch/contract-composition@0.1.1", file = "src/composition.rs", count = { min = 0 }, description = "Expose construction separately from the inbound contract." },

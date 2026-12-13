@@ -3,9 +3,9 @@ why = "Separates domain collections whose items own entry-local data (`<entry>/t
 templates = [
   { template = "entry-module", file = "{entry:dir}.rs", count = { min = 0 }, description = "A collection entry declares its item, optional types, and proof." },
   { alias = "interface", template = "contract-role", file = "interface.rs", count = { min = 0 }, params = { purpose = "Trait contracts shared by every collection entry." }, description = "Trait contracts shared by every collection entry." },
-  { alias = "types", template = "role", file = "types.rs", count = { min = 0 }, params = { purpose = "Plain data types shared across collection entries." }, description = "Plain data types shared across collection entries." },
-  { alias = "errors", template = "role", file = "errors.rs", count = { min = 0 }, params = { purpose = "Errors shared across collection entries." }, description = "Errors shared across collection entries." },
-  { alias = "constants", template = "role", file = "constants.rs", count = { min = 0 }, params = { purpose = "Named constants shared across collection entries." }, description = "Named constants shared across collection entries." },
+  { alias = "collection-types", template = "role", file = "types.rs", count = { min = 0 }, params = { purpose = "Plain data types shared across collection entries." }, description = "Plain data types shared across collection entries." },
+  { alias = "collection-errors", template = "role", file = "errors.rs", count = { min = 0 }, params = { purpose = "Errors shared across collection entries." }, description = "Errors shared across collection entries." },
+  { alias = "collection-constants", template = "role", file = "constants.rs", count = { min = 0 }, params = { purpose = "Named constants shared across collection entries." }, description = "Named constants shared across collection entries." },
   { alias = "item", template = "idiomatic.arch/collection-member@0.1.1", file = "{entry}/item.rs", count = { min = 0 }, description = "One member of the declared collection." },
   { alias = "item-constants", template = "role", file = "{entry}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants owned by a collection entry." }, description = "Constants local to a single entry." },
   { alias = "item-types", template = "role", file = "{entry}/types.rs", count = { min = 0 }, params = { purpose = "Plain data types owned by one collection entry." }, description = "Plain data types owned by one collection entry." },
@@ -14,6 +14,8 @@ templates = [
 ]
 
 rules = [
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["interface.rs", "types.rs", "errors.rs", "constants.rs", "*/types.rs", "*/constants.rs"], description = "Keep collection and member data free of inherent behavior." },
+  { rule = "contract-location", include = ["types.rs", "errors.rs", "constants.rs", "*/types.rs", "*/constants.rs"], description = "Declare the collection contract only in interface.rs." },
   { rule = "nonempty-contract", include = ["interface.rs", "*/item.rs"], description = "A collection and its implementations cannot be empty markers." },
   { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*/item_test.rs", "*/item_test/**/*.rs"], description = "Member proofs use real examples." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.0", include = ["*.rs", "*/*.rs", "*/item_test/**/*.rs"], description = "Fill the contract, each member implementation and its proof." },
@@ -93,4 +95,18 @@ impl super::super::interface::RatesItem for FixedItem {}
 then.findings = [
   { rule = "nonempty-contract", path = "interface.rs", line = 1 },
   { rule = "nonempty-contract", path = "fixed/item.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "passive-data"
+scenario = "Neither the collection nor an entry can hide a contract or an inherent operation in its data."
+given.files.'interface.rs' = 'pub trait RatesItem { type Value; } impl Rate { fn bypass(&self) {} }'
+given.files.'types.rs' = 'pub trait Extra {}'
+given.files.'fixed/types.rs' = 'struct Flat; impl Flat { fn apply(&self) {} }'
+given.files.'fixed/constants.rs' = 'pub trait Other {}'
+then.findings = [
+  { rule = "contract-location", path = "types.rs", line = 1 },
+  { rule = "contract-location", path = "fixed/constants.rs", line = 1 },
+  { rule = "idiomatic.arch/no-inherent-impls", path = "fixed/types.rs", line = 1 },
+  { rule = "idiomatic.arch/no-inherent-impls", path = "interface.rs", line = 1 },
 ]

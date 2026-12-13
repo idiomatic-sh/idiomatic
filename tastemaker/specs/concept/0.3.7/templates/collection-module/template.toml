@@ -5,13 +5,13 @@ content = '''
 {% if scaffold | default(false) %}
 pub(crate) mod interface;
 {%- for role in ["constants", "errors", "types"] %}
-{%- if present[role] | default(false) %}
+{%- if present["collection-" ~ role] | default(false) %}
 pub(crate) mod {{ role }};
 {%- endif %}
 {%- endfor %}
-{%- if entry is defined %}
-pub(crate) mod {{ entry }};
-{%- endif %}
+{%- for name in captures.entry | default([]) | unique %}
+pub(crate) mod {{ name }};
+{%- endfor %}
 {% endif %}
 '''
 [params]

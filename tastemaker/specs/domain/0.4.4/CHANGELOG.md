@@ -1,3 +1,7 @@
+## 0.4.4
+
+Use the updated contracts for independently scaffolded roles.
+
 ## 0.4.3
 
 Discover nested collections by directory. Allow dependency constructors on item structs while keeping their operations on traits.

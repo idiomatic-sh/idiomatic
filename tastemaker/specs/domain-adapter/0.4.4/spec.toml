@@ -1,8 +1,8 @@
 description = "An in-memory domain adapter implements contracts behind private services and opaque handles."
 why = "Expose construction through contracts. Keep storage and implementation details private. Inject collaborators through constructors and keep I/O outside the adapter."
 specs = [
-  { spec = "idiomatic.arch/domain-collection@0.1.2", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
-  { spec = "idiomatic.arch/concept@0.3.6", include = ["src/{concept}"], description = "Each concept contributes pure role files and optional single-level private sub-concepts under `concepts/`." },
+  { spec = "idiomatic.arch/domain-collection@0.1.3", include = ["src/{concept}/collections/{collection}"], count = { min = 0 }, description = "Each collection owns its interface, entry modules and item proofs." },
+  { spec = "idiomatic.arch/concept@0.3.7", include = ["src/{concept}"], description = "Each concept contributes pure role files and optional single-level private sub-concepts under `concepts/`." },
 ]
 templates = [
   { alias = "boundary-construction", template = "idiomatic.arch/contract-composition@0.1.1", file = "src/composition.rs", count = { min = 0 }, description = "Construct private implementations for callers through their public contracts." },

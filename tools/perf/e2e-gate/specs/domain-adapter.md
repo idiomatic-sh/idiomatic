@@ -63,61 +63,11 @@ This example uses a single configured amount and one failure case. For an operat
 - An external crate called each constructor through its public contract. Direct imports of both private service modules failed with Rust error E0603.
 - These results cover the reusable service design. Production crate migration and remote CI remain open.
 
-## Nested collections in a domain or domain adapter
+## Nested collections
 
-Register the owning domain or adapter once. The concept owns the private collection list and each collection’s module. The nested `domain-collection` spec discovers its own interface, entries, item implementations and proofs.
+The adapter uses the [same collection template and constructor rules as the domain](domain.md#nested-collections-in-a-domain-or-domain-adapter). The adapter example in that proposal generates `palette/collections/colors/red`, injects its dependencies at construction and tests the result through its interface. A second entry named `blue` required no new spec registration. Keep the collection module private.
 
 ```sh
-tm scaffold idiomatic.arch/domain --at domain --set concept=pricing --set collection=fees --set entry=flat
-tm scaffold idiomatic.arch/domain-collection --at domain/src/pricing/collections/fees --set entry=flat
-
 tm scaffold idiomatic.arch/domain-adapter --at adapter --set concept=palette --set collection=colors --set entry=red
 tm scaffold idiomatic.arch/domain-collection --at adapter/src/palette/collections/colors --set entry=red
 ```
-
-The collection paths are shown below. The parent scaffolds also offer optional concept roles.
-
-```text
-domain/src/
-├── pricing.rs
-└── pricing/
-    ├── collections.rs
-    └── collections/
-        ├── fees.rs
-        └── fees/
-            ├── interface.rs
-            ├── flat.rs
-            └── flat/
-                ├── item.rs
-                └── item_test.rs
-adapter/src/
-├── palette.rs
-└── palette/
-    ├── collections.rs
-    └── collections/
-        ├── colors.rs
-        └── colors/
-            ├── interface.rs
-            ├── red.rs
-            └── red/
-                ├── item.rs
-                └── item_test.rs
-```
-
-A new collection starts with a request, an output and an operation. For an existing contract, fill its own associated declarations and methods. The member template leaves these and the actual test call open. `FlatItem<D>::new(dependencies)` retains the dependencies privately. Only the request enters `apply(&self, request)`. The test supplies the dependencies, a request and an independently expected answer. Declarative members can supply associated data without a constructor.
-
-Two disposable Rust crates isolated the nested roles, with minimal Cargo manifests and library roots and unused optional concept files removed. Both `tm check` and Rust rejected all seven blanks per collection. After filling the flat fee and red-channel extraction, both tests passed and TM reported zero findings. Rescaffolding preserved the completed files.
-
-```sh
-tm scaffold idiomatic.arch/domain-collection --at adapter/src/palette/collections/colors --set entry=blue
-```
-
-A sibling needs no manifest change. The existing `colors.rs` is preserved, so add `pub(crate) mod blue;` there. TM reported the unlinked files and all six new member blanks. After linking and filling the sibling, `tm check` passed and `cargo test --offline --workspace --lib` passed all three tests.
-
-For a declarative member implemented through a generator, supply the declaration name while scaffolding the member. For example, the following command leaves the declaration, generator call and independent proof open. It creates no service constructor.
-
-```sh
-tm scaffold idiomatic.arch/domain-collection --at domain/src/catalog/collections/records --set entry=event --set declaration=event
-```
-
-An additional two-member exercise checked both renderings. TM and Rust rejected twelve named blanks, then TM and all five filled tests passed. Scaffolding beside pre-existing member constants and types declared both modules. An existing parent file is always preserved. Add the new module declaration there to complete the link.

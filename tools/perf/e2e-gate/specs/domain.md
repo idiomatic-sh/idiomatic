@@ -104,7 +104,7 @@ adapter/src/
                 └── item_test.rs
 ```
 
-A new collection starts with a request, an output and an operation. For an existing contract, fill its own associated declarations and methods. The member template leaves these and the actual test call open. `FlatItem<D>::new(dependencies)` retains the dependencies privately. Only the request enters `apply(&self, request)`. The test supplies the dependencies, a request and an independently expected answer. Declarative members can supply associated data without a constructor.
+Define the associated data and operations on the collection interface. Existing interfaces stay intact. The examples use a request, an output and an operation called `apply`. The member template leaves these and the actual test call open. `FlatItem<D>::new(dependencies)` retains the dependencies privately. Only the request enters `apply(&self, request)`. The test supplies the dependencies, a request and an independently expected answer. Declarative members can supply associated data without a constructor.
 
 Two disposable Rust crates isolated the nested roles, with minimal Cargo manifests and library roots and unused optional concept files removed. Both `tm check` and Rust rejected all seven blanks per collection. After filling the flat fee and red-channel extraction, both tests passed and TM reported zero findings. Rescaffolding preserved the completed files.
 
@@ -121,3 +121,7 @@ tm scaffold idiomatic.arch/domain-collection --at domain/src/catalog/collections
 ```
 
 An additional two-member exercise checked both renderings. TM and Rust rejected twelve named blanks, then TM and all five filled tests passed. Scaffolding beside pre-existing member constants and types declared both modules. An existing parent file is always preserved. Add the new module declaration there to complete the link.
+
+A separate check filled a fresh `DiscountsItem` contract using `reduce(&self, amount: u16)`. TM and Rust rejected all seven blanks. With a discount of seven, the injected operation reduced twelve to five. TM passed without suppressions, the four tests in the isolated workspace passed and a second render preserved the hashes of all four files.
+
+The module template distinguishes a concept’s data files from its child collection’s files. Tests with and without existing collection data confirmed that only the collection’s own modules were linked. TM rejects inherent methods in collection interfaces and data files. Traits in the data files are also findings.
