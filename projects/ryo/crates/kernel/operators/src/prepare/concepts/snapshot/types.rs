@@ -104,7 +104,7 @@ pub enum OptionalNodeFault {
     Fault(OperatorFault),
 }
 
-/// Plain-data snapshot of one [`crate::compare::types::InterpretedGlob`].
+/// Plain-data snapshot of one `OwnedGlobText`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InterpretedGlobSnapshot {
     /// Original UTF-8 glob pattern string.
@@ -115,7 +115,7 @@ pub struct InterpretedGlobSnapshot {
     pub required_end: GlobByteOffset,
 }
 
-/// Plain-data snapshot of one deduplicated [`crate::compare::types::CompiledGlobs`].
+/// Plain-data snapshot of one deduplicated `TextGlobProgram`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GlobPoolEntry {
     /// Compiled regex strings backing the `RegexSet`.
@@ -124,7 +124,7 @@ pub struct GlobPoolEntry {
     pub interpreted: Vec<InterpretedGlobSnapshot>,
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::select::types::Membership`].
+/// Plain-data snapshot of `Membership`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MembershipSnapshot {
     /// Value must appear in the set.
@@ -135,7 +135,7 @@ pub enum MembershipSnapshot {
     OutsidePresent,
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::select::types::BoundPredicate`].
+/// Plain-data snapshot of `BoundPredicate`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BoundPredicateSnapshot {
     /// Byte prefix test.
@@ -156,7 +156,7 @@ pub enum BoundPredicateSnapshot {
     Successor(OptionalSuccessor),
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::select::types::Scalar`].
+/// Plain-data snapshot of `Scalar`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScalarSnapshot {
     /// Column read `(source, column, kind)`.
@@ -183,7 +183,7 @@ pub enum ScalarSnapshot {
     Call(Function, Vec<Self>),
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::select::types::Candidates`].
+/// Plain-data snapshot of `Candidates`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CandidatesSnapshot {
     /// Full scan.
@@ -211,7 +211,7 @@ pub enum CandidatesSnapshot {
     },
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::select::types::Multiplicity`].
+/// Plain-data snapshot of `Multiplicity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MultiplicitySnapshot {
     /// Emit all rows.
@@ -220,7 +220,7 @@ pub enum MultiplicitySnapshot {
     Distinct,
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::select::types::Selection`].
+/// Plain-data snapshot of `Selection`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SelectionSnapshot {
     /// Optional admission fault.
@@ -244,7 +244,7 @@ pub struct RankMappingSnapshot {
     pub word: CellWord,
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::recipe::types::BoundOperation`].
+/// Plain-data snapshot of `BoundOperation`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BoundOperationSnapshot {
     /// Pass-through read.
@@ -261,7 +261,7 @@ pub enum BoundOperationSnapshot {
     Rows(Vec<Vec<TextId>>),
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::recipe::types::RecipeScope`].
+/// Plain-data snapshot of `RecipeScope`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RecipeScopeSnapshot {
     /// Prepared graph scope.
@@ -270,7 +270,7 @@ pub enum RecipeScopeSnapshot {
     Worker,
 }
 
-/// Plain-data snapshot of [`crate::kernels::concepts::recipe::types::StepRecipe`].
+/// Plain-data snapshot of `StepRecipe`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PreparedStepSnapshot {
     /// Operator kind.
@@ -281,7 +281,7 @@ pub struct PreparedStepSnapshot {
     pub recipe_scope: RecipeScopeSnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::Consumers`].
+/// Plain-data snapshot of `Consumers`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConsumersSnapshot {
     /// Zero consumers.
@@ -292,7 +292,7 @@ pub enum ConsumersSnapshot {
     Shared,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::Producer`].
+/// Plain-data snapshot of `Producer`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProducerSnapshot {
     /// Another graph node.
@@ -309,7 +309,7 @@ pub enum ProducerSnapshot {
     Observation(BoundObservationPlace),
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::TraversalCost`].
+/// Plain-data snapshot of `TraversalCost`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraversalCostSnapshot {
     /// Cheap traversal.
@@ -318,7 +318,7 @@ pub enum TraversalCostSnapshot {
     Heavy,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::ScanSelectivity`].
+/// Plain-data snapshot of `ScanSelectivity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanSelectivitySnapshot {
     /// Selective scan.
@@ -327,7 +327,7 @@ pub enum ScanSelectivitySnapshot {
     Unfiltered,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::FaultRisk`].
+/// Plain-data snapshot of `FaultRisk`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FaultRiskSnapshot {
     /// Cannot fault.
@@ -336,7 +336,7 @@ pub enum FaultRiskSnapshot {
     MayFault,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::FileDomain`].
+/// Plain-data snapshot of `FileDomain`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FileDomainSnapshot {
     /// General multi-file domain.
@@ -345,7 +345,7 @@ pub enum FileDomainSnapshot {
     SingleFileClean,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::MultiplicityBlindness`].
+/// Plain-data snapshot of `MultiplicityBlindness`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MultiplicityBlindnessSnapshot {
     /// Observes multiplicity.
@@ -356,7 +356,7 @@ pub enum MultiplicityBlindnessSnapshot {
     Blind,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::RelationOverflow`].
+/// Plain-data snapshot of `RelationOverflow`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RelationOverflowSnapshot {
     /// All relation dependencies fit in the 64-bit mask.
@@ -365,7 +365,7 @@ pub enum RelationOverflowSnapshot {
     Overflow,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::ProbeReachability`].
+/// Plain-data snapshot of `ProbeReachability`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProbeReachabilitySnapshot {
     /// Not probe-reachable.
@@ -374,7 +374,7 @@ pub enum ProbeReachabilitySnapshot {
     HeavyPartition,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::NodeProfile`].
+/// Plain-data snapshot of `NodeProfile`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NodeProfileSnapshot {
     /// Heavy traversal classification.
@@ -397,7 +397,7 @@ pub struct NodeProfileSnapshot {
     pub probe_reachable: ProbeReachabilitySnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::StopDeps`].
+/// Plain-data snapshot of `StopDeps`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StopDepsSnapshot {
     /// No stop dependencies.
@@ -412,7 +412,7 @@ pub enum StopDepsSnapshot {
     AllOf(Vec<PlanNodeId>),
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::BoundNode`].
+/// Plain-data snapshot of `BoundNode`.
 #[derive(Clone, Debug)]
 pub struct BoundNodeSnapshot {
     /// Pooled call index.
@@ -449,7 +449,7 @@ pub struct BoundNodeSnapshot {
     pub node_stop_deps: StopDepsSnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::EmissionMode`].
+/// Plain-data snapshot of `EmissionMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EmissionModeSnapshot {
     /// Ad-hoc execution without declared rule emissions.
@@ -458,7 +458,7 @@ pub enum EmissionModeSnapshot {
     Declared,
 }
 
-/// Plain-data snapshot of [`crate::prepare::types::PartitionSubgraph`].
+/// Plain-data snapshot of `PartitionTarget` and its `StaticPartitionEntry`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartitionSubgraphSnapshot {
     /// Target partitioned node.

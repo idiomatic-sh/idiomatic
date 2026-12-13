@@ -31,19 +31,19 @@ pub struct PatternRegIndex(pub u8);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct MatcherIndex(pub u32);
 
-/// Dense byte-predicate index inside [`SyntaxPrefixSnapshot::predicates`].
+/// Dense byte-predicate index inside [`SyntaxPrefixSnapshot::byte_predicates`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PredicateIndex(pub u32);
 
-/// Dense constant-text index inside [`SyntaxPrefixSnapshot::texts`].
+/// Dense constant-text index inside [`SyntaxPrefixSnapshot::const_texts`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PrefixTextIndex(pub u32);
 
-/// Dense child-count specification index inside [`TreePatternSnapshot::child_counts`].
+/// Dense child-count specification index inside [`TreePatternSnapshot::count_specs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ChildCountIndex(pub u8);
 
-/// Dense axis specification index inside [`TreePatternSnapshot::axes`].
+/// Dense axis specification index inside [`TreePatternSnapshot::axis_specs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AxisIndex(pub u8);
 
@@ -108,7 +108,7 @@ pub enum OptionalMatcherIndex {
     Matcher(MatcherIndex),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::BytePredicate`].
+/// Plain-data snapshot of `BytePredicate`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BytePredicateSnapshot {
     /// Exact byte equality.
@@ -129,7 +129,7 @@ pub enum BytePredicateSnapshot {
     Glob(GlobPoolId),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixAtom`].
+/// Plain-data snapshot of `PrefixAtom`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrefixAtomSnapshot {
     /// Text predicate index in `SyntaxPrefixSnapshot::byte_predicates`.
@@ -148,7 +148,7 @@ pub enum PrefixAtomSnapshot {
     KindNotIn(Vec<SnapshotWord>),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixExpr`].
+/// Plain-data snapshot of `PrefixExpr`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrefixExprSnapshot {
     /// Leaf atomic predicate.
@@ -161,7 +161,7 @@ pub enum PrefixExprSnapshot {
     Or(Vec<Self>),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixCondition`].
+/// Plain-data snapshot of `PrefixCondition`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PrefixConditionSnapshot {
     /// Always true.
@@ -172,7 +172,7 @@ pub enum PrefixConditionSnapshot {
     Tree(PrefixExprSnapshot),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixPhysicalCol`].
+/// Plain-data snapshot of `PrefixPhysicalCol`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixPhysicalColSnapshot {
     /// Element node ID.
@@ -191,20 +191,20 @@ pub enum PrefixPhysicalColSnapshot {
     File,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixOutCol`].
+/// Plain-data snapshot of `PrefixOutCol`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixOutColSnapshot {
     /// Physical column projected from pattern register `reg`.
     Tree(PatternRegIndex, PrefixPhysicalColSnapshot),
     /// Constant scalar cell value.
     Const(CellKind, CellWord),
-    /// Interned constant text from `SyntaxPrefixSnapshot::texts`.
+    /// Interned constant text from `SyntaxPrefixSnapshot::const_texts`.
     ConstText(PrefixTextIndex),
-    /// Child-count computed on register `reg` using `TreePatternSnapshot::child_counts[spec_idx]`.
+    /// Child-count computed on register `reg` using `TreePatternSnapshot::count_specs[spec_idx]`.
     ChildCount(PatternRegIndex, ChildCountIndex),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixDedup`].
+/// Plain-data snapshot of `PrefixDedup`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixDedupSnapshot {
     /// Emit all matches without deduplication.
@@ -213,7 +213,7 @@ pub enum PrefixDedupSnapshot {
     Distinct,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixMaterializeMode`].
+/// Plain-data snapshot of `PrefixMaterializeMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixMaterializeModeSnapshot {
     /// Emit directly from the prefix matcher.
@@ -222,7 +222,7 @@ pub enum PrefixMaterializeModeSnapshot {
     Fallback,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::FieldCondition`].
+/// Plain-data snapshot of `FieldCondition`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FieldConditionSnapshot {
     /// Positive field set (`words` plus whether empty field is allowed).
@@ -254,7 +254,7 @@ pub struct NodeCheckFlags {
     pub needs_span: Presence,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::NodeCheck`].
+/// Plain-data snapshot of `NodeCheck`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeCheckSnapshot {
     /// Required kind words (empty means any kind).
@@ -269,7 +269,7 @@ pub struct NodeCheckSnapshot {
     pub seed_matcher: OptionalSeed,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::AxisPatternDir`].
+/// Plain-data snapshot of `AxisPatternDir`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AxisPatternDirSnapshot {
     /// Parent axis.
@@ -288,7 +288,7 @@ pub enum AxisPatternDirSnapshot {
     Descendant,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PatternAxisSpec`].
+/// Plain-data snapshot of `PatternAxisSpec`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PatternAxisSpecSnapshot {
     /// Axis direction.
@@ -299,7 +299,7 @@ pub struct PatternAxisSpecSnapshot {
     pub exists_mark: ExistsMark,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::ChildOrdinalGuard`].
+/// Plain-data snapshot of `ChildOrdinalGuard`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChildOrdinalGuardSnapshot {
     /// Comparison operator.
@@ -308,7 +308,7 @@ pub struct ChildOrdinalGuardSnapshot {
     pub ordinal: OrdinalValue,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::ChildCountSpec`].
+/// Plain-data snapshot of `ChildCountSpec`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChildCountSpecSnapshot {
     /// Predicate applied to each candidate child.
@@ -317,7 +317,7 @@ pub struct ChildCountSpecSnapshot {
     pub child_ordinals: Vec<ChildOrdinalGuardSnapshot>,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PatternGuard`].
+/// Plain-data snapshot of `PatternGuard`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PatternGuardSnapshot {
     /// Distinct node IDs across two registers.
@@ -330,7 +330,7 @@ pub enum PatternGuardSnapshot {
     ChildCountLit(PatternRegIndex, ChildCountIndex, Comparator, SignedCount),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::CheckPolarity`].
+/// Plain-data snapshot of `CheckPolarity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckPolaritySnapshot {
     /// Witness must exist (semi-join).
@@ -339,7 +339,7 @@ pub enum CheckPolaritySnapshot {
     NotExists,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::ProbeStep`].
+/// Plain-data snapshot of `ProbeStep`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProbeStepSnapshot {
     /// Walk from current node to parent with field filter.
@@ -387,7 +387,7 @@ pub struct ExistentialCheckSnapshot {
     pub probe_steps: Vec<ProbeStepSnapshot>,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::HopOp`].
+/// Plain-data snapshot of `HopOp`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HopOpSnapshot {
     /// Hop to parent.
@@ -417,12 +417,12 @@ pub enum HopOpSnapshot {
         from: PatternRegIndex,
         /// Destination register.
         target: PatternRegIndex,
-        /// Index into `TreePatternSnapshot::axes`.
+        /// Index into `TreePatternSnapshot::axis_specs`.
         axis: AxisIndex,
     },
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::AnchorPlan`].
+/// Plain-data snapshot of `AnchorPlan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorPlanSnapshot {
     /// Starting register.
@@ -450,7 +450,7 @@ pub struct PatternDemandSnapshot {
     pub rhs_all_spans: Presence,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::TreePattern`].
+/// Plain-data snapshot of `TreePattern`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreePatternSnapshot {
     /// Register predicates (`1..=MAX_PATTERN_REGS`).
@@ -471,7 +471,7 @@ pub struct TreePatternSnapshot {
     pub demands: PatternDemandSnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::UnionBranch`].
+/// Plain-data snapshot of `UnionBranch`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnionBranchSnapshot {
     /// Sub-matcher index in `SyntaxPrefixSnapshot::matchers`.
@@ -482,7 +482,7 @@ pub struct UnionBranchSnapshot {
     pub branch_dedup: PrefixDedupSnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::MatcherPlan`].
+/// Plain-data snapshot of `MatcherPlan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MatcherPlanSnapshot {
     /// Single-node filter matcher.
@@ -504,7 +504,7 @@ pub enum MatcherPlanSnapshot {
     Union(Vec<UnionBranchSnapshot>),
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixMatcher`].
+/// Plain-data snapshot of `PrefixMatcher`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrefixMatcherSnapshot {
     /// Syntax-tree relation input.
@@ -515,7 +515,7 @@ pub struct PrefixMatcherSnapshot {
     pub matcher_plan: MatcherPlanSnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::PrefixNodeBinding`].
+/// Plain-data snapshot of `PrefixNodeBinding`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrefixNodeBindingSnapshot {
     /// Matcher index in `SyntaxPrefixSnapshot::matchers`.
@@ -528,10 +528,10 @@ pub struct PrefixNodeBindingSnapshot {
     pub bound_mode: PrefixMaterializeModeSnapshot,
 }
 
-/// Plain-data snapshot of [`crate::prepare::concepts::prefix::types::SyntaxPrefixProgram`].
+/// Plain-data snapshot of `SyntaxPrefixProgram`.
 ///
 /// Derived CSR dispatch tables (`kind_offsets`, `kind_entries`, `pattern_dispatch`) are omitted
-/// on the wire and rebuilt deterministically from `kind_words_snapshot` and `matchers` on restore.
+/// on the wire and rebuilt deterministically from `kind_words` and `matchers` on restore.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyntaxPrefixSnapshot {
     /// Structural fingerprint of the prefix program.

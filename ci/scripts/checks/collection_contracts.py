@@ -1,5 +1,6 @@
 """Verify typed contracts for all production items selected by Tastemaker."""
 
+import json
 import os
 import re
 import subprocess
@@ -12,11 +13,11 @@ import tomllib
 if __package__:
     from .component_replays import packages
     from .component_timings import base_revision
-    from .port_contracts import binaries
+    from .port_contracts import binaries, library_name
 else:
     from component_replays import packages
     from component_timings import base_revision
-    from port_contracts import binaries
+    from port_contracts import binaries, library_name
 
 
 @dataclass(frozen=True)
@@ -294,7 +295,113 @@ def placements(root, directories, specs, previous=(), renamed=None):
     return required
 
 
-def verify(library, expected, stdout, stderr):
+def production_documents(root, selected):
+    """Get private types and expanded trait implementations from the pinned Rust toolchain."""
+    nightly = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]["metadata"][
+        "api"
+    ]["nightly"]
+    command = [
+        "cargo",
+        "+" + nightly,
+        "doc",
+        "--locked",
+        "--lib",
+        "--all-features",
+        "--no-deps",
+        "--document-private-items",
+        "-Zunstable-options",
+        "--output-format=json",
+        "--message-format=json-render-diagnostics",
+    ]
+    package_ids = {package["id"] for package, _, _ in selected}
+    for package, _, _ in selected:
+        command.extend(["--package", package["name"]])
+    env = os.environ.copy()
+    key, separator = (
+        ("CARGO_ENCODED_RUSTDOCFLAGS", "\x1f")
+        if "CARGO_ENCODED_RUSTDOCFLAGS" in env
+        else ("RUSTDOCFLAGS", " ")
+    )
+    env[key] = separator.join(
+        filter(None, [env.get(key), "-Zunstable-options", "--document-hidden-items"])
+    )
+    output = subprocess.check_output(command, cwd=root, env=env, text=True)
+    documents = {}
+    for line in output.splitlines():
+        row = json.loads(line)
+        if row["reason"] != "compiler-artifact" or row["package_id"] not in package_ids:
+            continue
+        library = library_name(row["target"])
+        if not library:
+            continue
+        for path in map(Path, row["filenames"]):
+            if path.suffix != ".json":
+                continue
+            if path.stem != library or row["package_id"] in documents:
+                raise ValueError(f"ambiguous collection rustdoc artifact {path}")
+            documents[row["package_id"]] = path
+    if documents.keys() != package_ids:
+        raise ValueError("missing production documentation for a collection crate")
+    return documents
+
+
+def production_subjects(document, library, expected):
+    """Resolve each role to a unique concrete implementation, excluding test doubles."""
+    if (
+        document["format_version"] != 61
+        or not document["includes_private"]
+        or document["index"][str(document["root"])]["name"] != library
+    ):
+        raise ValueError(
+            f"{library}: expected private rustdoc format 61 for this crate"
+        )
+    candidates = {
+        f"{library}::{contract.module}": set() for contract in expected.values()
+    }
+    paths = document["paths"]
+    for item in document["index"].values():
+        impl = item["inner"].get("impl")
+        if (
+            not impl
+            or not impl["trait"]
+            or impl["is_synthetic"]
+            or impl["blanket_impl"]
+            or impl["is_negative"]
+        ):
+            continue
+        receiver = impl["for"].get("resolved_path")
+        if not receiver:
+            continue
+        path = paths.get(str(receiver["id"]))
+        if not path or path["crate_id"] != 0:
+            continue
+        module = "::".join(path["path"][:-1])
+        if module not in candidates:
+            continue
+        role = path["path"][-2]
+        trait = paths[str(impl["trait"]["id"])]["path"][-1]
+        if role == "item" and trait.endswith("Item"):
+            candidates[module].add(path["path"][-1])
+        elif role == "adapter" and path["path"][-4] == "adapters":
+            output = path["path"][-5]
+            name = "".join(word.capitalize() for word in output.split("_"))
+            if paths[str(impl["trait"]["id"])]["path"] == [
+                *path["path"][:-4],
+                "interface",
+                name,
+            ]:
+                candidates[module].add(path["path"][-1])
+    result = {}
+    for module, names in candidates.items():
+        if len(names) != 1:
+            raise ValueError(
+                f"{module}: expected one production implementation, found {sorted(names)}"
+            )
+        result[module] = names.pop()
+    return result
+
+
+def verify(library, expected, stdout, stderr, subjects):
     """Match the passing libtest owner to the checker's concrete Rust type."""
     passed = set(re.findall(r"(?m)^test (\S+) \.\.\. ok$", stdout))
     missing = set(expected)
@@ -318,7 +425,7 @@ def verify(library, expected, stdout, stderr):
             instantiated = f"{library}::{contract.checker}<{subject}>"
         if (
             module != f"{library}::{contract.module}"
-            or not re.fullmatch(r"\w+", member)
+            or member != subjects[module]
             or checker != instantiated
         ):
             raise ValueError(f"{test}: unexpected {checker} on {subject}")
@@ -347,6 +454,7 @@ def main():
     ]
     if not selected:
         parser.error("no compiled collection contracts discovered")
+    documents = production_documents(root, selected)
     builds = {}
     for package_id, binary in binaries(root, selected):
         if package_id in builds:
@@ -373,7 +481,10 @@ def main():
         if run.returncode:
             print(run.stdout, run.stderr)
             run.check_returncode()
-        verify(library, expected, run.stdout, run.stderr)
+        subjects = production_subjects(
+            json.loads(documents[package["id"]].read_text()), library, expected
+        )
+        verify(library, expected, run.stdout, run.stderr, subjects)
         print(f"{library}: verified {len(expected)} compiled collection contracts")
 
 

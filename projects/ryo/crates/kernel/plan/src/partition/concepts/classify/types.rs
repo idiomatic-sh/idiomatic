@@ -25,7 +25,7 @@ pub(crate) enum LocalClassCandidate {
     At(StepNumber),
 }
 
-/// Shared classification state for [`classify_step`].
+/// Shared classification state for `classify_step`.
 pub(crate) struct ClassifyContext<'a> {
     /// Expanded step table.
     pub steps: &'a Steps,

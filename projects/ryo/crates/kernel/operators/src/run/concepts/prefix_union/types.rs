@@ -4,7 +4,7 @@ use crate::prepare::types::PlanNodeId;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NativeExtent;
 use ryo_table::CellWord;
-/// Bundled context for materializing one [`MatcherPlan::Union`] node.
+/// Bundled context for materializing one `MatcherPlan::Union` node.
 pub(crate) struct UnionMaterialize<'a> {
     /// Compiled program containing prefix matchers and node shapes.
     pub program: &'a PreparedProgram,

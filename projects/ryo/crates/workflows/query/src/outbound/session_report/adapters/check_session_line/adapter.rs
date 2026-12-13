@@ -14,7 +14,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 
 /// Session report adapter recording tallies into a bounded [`TallyBuffer`] and formatting
-/// `CHECK_SESSION live` lines into any [`Write`] sink.
+/// `CHECK_SESSION live` lines into any [`std::io::Write`] sink.
 #[derive(Debug)]
 pub(crate) struct SessionReportCheckSessionLineAdapter<I> {
     /// Shared bounded tally buffer.

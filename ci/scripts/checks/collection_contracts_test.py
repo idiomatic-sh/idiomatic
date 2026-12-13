@@ -1,5 +1,6 @@
 """Failures that static checker discovery alone cannot catch."""
 
+import json
 import subprocess
 
 import pytest
@@ -8,6 +9,8 @@ from ci.scripts.checks.collection_contracts import (
     Contract,
     base_scope,
     placements,
+    production_documents,
+    production_subjects,
     verify,
 )
 
@@ -15,6 +18,7 @@ BASE = "catalog::collections::operators"
 TEST = f"{BASE}::group_min::item_test::shared"
 SUBJECT = f"demo::{BASE}::group_min::item::GroupMin"
 CHECKER = "demo::cases::exercise"
+SUBJECTS = {SUBJECT.rpartition("::")[0]: "GroupMin"}
 EXPECTED = {TEST: Contract("cases::exercise", f"{BASE}::group_min::item", "function")}
 PASSED = f"test {TEST} ... ok"
 SPEC = {
@@ -39,12 +43,12 @@ def test_new_item_requires_its_own_receipt_without_declaring_a_test(tmp_path):
     member.mkdir(parents=True)
     (member / "item.rs").touch()
     assert placements(tmp_path, [directory], [SPEC]) == {directory: EXPECTED}
-    verify("demo", EXPECTED, PASSED, receipt())
+    verify("demo", EXPECTED, PASSED, receipt(), SUBJECTS)
     (root / "group_max").mkdir()
     (root / "group_max/item.rs").touch()
     expected = placements(tmp_path, [directory], [SPEC])[directory]
     with pytest.raises(ValueError, match="group_max"):
-        verify("demo", expected, PASSED, receipt())
+        verify("demo", expected, PASSED, receipt(), SUBJECTS)
 
 
 def test_unknown_empty_unowned_and_repeated_collections_fail(tmp_path):
@@ -78,6 +82,7 @@ def test_unknown_empty_unowned_and_repeated_collections_fail(tmp_path):
                 "GroupMin", "GroupMax"
             )
         ),
+        receipt(subject=SUBJECT.replace("GroupMin", "Decoy")),
         receipt(subject=SUBJECT.replace("demo", "other")),
         receipt(subject=SUBJECT.replace("::item::", "::item_test::")),
         receipt(subject=f"demo::Wrapper<{SUBJECT}>"),
@@ -86,13 +91,13 @@ def test_unknown_empty_unowned_and_repeated_collections_fail(tmp_path):
 )
 def test_missing_swapped_duplicate_and_untyped_evidence_fails(evidence):
     with pytest.raises(ValueError):
-        verify("demo", EXPECTED, PASSED, evidence)
+        verify("demo", EXPECTED, PASSED, evidence, SUBJECTS)
 
 
 @pytest.mark.parametrize("status", ["ignored", "FAILED", "filtered out"])
 def test_the_owner_must_pass(status):
     with pytest.raises(ValueError, match="passing"):
-        verify("demo", EXPECTED, PASSED.replace("ok", status), receipt())
+        verify("demo", EXPECTED, PASSED.replace("ok", status), receipt(), SUBJECTS)
 
 
 def test_surviving_collection_cannot_lose_its_spec(tmp_path):
@@ -136,9 +141,11 @@ def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_p
         test: Contract("cases::Subject::check", f"{module}::adapter", "method")
     }
     evidence = f"CONTRACT\t{test}\tdemo::cases::Subject<{subject}>::check\t{subject}\n"
-    verify("demo", expected, passed, evidence)
+    subjects = {f"demo::{module}::adapter": "TextRender"}
+    verify("demo", expected, passed, evidence, subjects)
     for wrong in (
         receipt(test=test, checker="demo::cases::Subject::check", subject=subject),
+        evidence.replace("TextRender", "Decoy"),
         evidence.replace("::Subject<", "::Other<"),
         evidence.replace("::check", "::unchecked"),
         evidence.replace("::text::adapter::", "::other::adapter::"),
@@ -148,7 +155,7 @@ def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_p
         evidence.replace("::adapter_test::", "::item_test::"),
     ):
         with pytest.raises(ValueError):
-            verify("demo", expected, passed, wrong)
+            verify("demo", expected, passed, wrong, subjects)
     with pytest.raises(ValueError, match="text/adapter.rs"):
         placements(tmp_path, [directory], [], [spec])
     (root / "extra").mkdir()
@@ -159,6 +166,7 @@ def test_adapter_receipts_follow_production_paths_and_surviving_base_scope(tmp_p
             placements(tmp_path, [directory], [spec])[directory],
             passed,
             evidence,
+            subjects,
         )
 
 
@@ -182,10 +190,22 @@ def test_checker_shape_is_independent_of_member_role(tmp_path, role, shape):
         ):
             evidence = f"CONTRACT\t{test}\t{path}\t{subject}\n"
             if actual == shape:
-                verify("demo", expected, passed, evidence)
+                verify(
+                    "demo",
+                    expected,
+                    passed,
+                    evidence,
+                    {f"demo::{BASE}::one::{role}": "One"},
+                )
             else:
                 with pytest.raises(ValueError, match="unexpected"):
-                    verify("demo", expected, passed, evidence)
+                    verify(
+                        "demo",
+                        expected,
+                        passed,
+                        evidence,
+                        {f"demo::{BASE}::one::{role}": "One"},
+                    )
 
 
 @pytest.mark.parametrize("shape", [None, "unknown", "method"])
@@ -432,3 +452,102 @@ def test_unpinned_crate_spec_has_a_diagnostic(tmp_path):
     (tmp_path / "tastemaker.lock").write_text('[packages."idiomatic.ryo".specs]\n')
     with pytest.raises(ValueError, match="unpinned crate spec demo-crate"):
         placements(tmp_path, [], [NESTED])
+
+
+@pytest.mark.parametrize(
+    ("module", "trait"),
+    [
+        ("records::collections::logs::append::item", "LogsItem"),
+        ("output::audit_log::adapters::file::adapter", "AuditLog"),
+    ],
+)
+def test_compiled_role_selects_one_production_type(module, trait):
+    expected = {"shared": Contract("check", module, "function")}
+    path = ["example", *module.split("::")]
+
+    def implementation(receiver, trait_id):
+        return {
+            "inner": {
+                "impl": {
+                    "trait": {"id": trait_id},
+                    "for": {"resolved_path": {"id": receiver}},
+                    "is_synthetic": False,
+                    "blanket_impl": None,
+                    "is_negative": False,
+                }
+            }
+        }
+
+    document = {
+        "format_version": 61,
+        "includes_private": True,
+        "root": 0,
+        "paths": {
+            "1": {"crate_id": 0, "path": [*path, "Implementation"]},
+            "2": {"crate_id": 0, "path": [*path, "Helper"]},
+            "3": {"crate_id": 0, "path": [*path[:-3], "interface", trait]},
+            "4": {"crate_id": 1, "path": ["core", "fmt", "Debug"]},
+        },
+        "index": {
+            "0": {"name": "example", "inner": {"module": {}}},
+            "5": implementation(2, 4),
+        },
+    }
+    with pytest.raises(ValueError, match="expected one production"):
+        production_subjects(document, "example", expected)
+    document["index"]["6"] = implementation(1, 3)
+    assert production_subjects(document, "example", expected) == {
+        f"example::{module}": "Implementation"
+    }
+    document["index"]["7"] = implementation(2, 3)
+    with pytest.raises(ValueError, match="expected one production"):
+        production_subjects(document, "example", expected)
+
+
+@pytest.mark.parametrize("kind", ["lib", "rlib"])
+def test_collection_artifacts_are_unique_and_match_the_compiled_library(
+    tmp_path, monkeypatch, kind
+):
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace.metadata.api]\nnightly="nightly-2026-08-01"\n'
+    )
+    selected = [({"id": "pkg", "name": "test-lib"}, tmp_path, {})]
+    artifact = tmp_path / "test_lib.json"
+    row = json.dumps(
+        {
+            "reason": "compiler-artifact",
+            "package_id": "pkg",
+            "target": {"name": "test-lib", "kind": [kind]},
+            "filenames": [str(artifact)],
+        }
+    )
+
+    def build(command, **options):
+        assert "--lib" in command and "--document-private-items" in command
+        assert "--document-hidden-items" in " ".join(options["env"].values())
+        return output
+
+    monkeypatch.setattr(subprocess, "check_output", build)
+    output = row
+    assert production_documents(tmp_path, selected) == {"pkg": artifact}
+    output = ""
+    with pytest.raises(ValueError, match="missing production"):
+        production_documents(tmp_path, selected)
+    output = row + "\n" + row
+    with pytest.raises(ValueError, match="ambiguous"):
+        production_documents(tmp_path, selected)
+
+
+@pytest.mark.parametrize(
+    "version,private,name",
+    [(60, True, "example"), (61, False, "example"), (61, True, "other")],
+)
+def test_wrong_rustdoc_input_fails_closed(version, private, name):
+    doc = {
+        "format_version": version,
+        "includes_private": private,
+        "root": 0,
+        "index": {"0": {"name": name}},
+    }
+    with pytest.raises(ValueError, match="rustdoc"):
+        production_subjects(doc, "example", {})

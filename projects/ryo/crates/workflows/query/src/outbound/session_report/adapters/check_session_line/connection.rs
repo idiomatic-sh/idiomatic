@@ -10,7 +10,7 @@ use ryo_table::Count;
 use std::io::{self, Write};
 use std::sync::{Arc, PoisonError};
 
-/// Shared handle to a bounded [`TallyBuffer`] passed to
+/// Shared handle to a bounded `TallyBuffer` passed to
 /// [`crate::outbound::session_report::factory::check_session_line`].
 ///
 /// Cloning shares the same bounded history so an edge can hand one clone to the factory and

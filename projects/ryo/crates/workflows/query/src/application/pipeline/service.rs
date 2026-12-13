@@ -259,7 +259,7 @@ impl<E: PipelineEnv> fmt::Debug for PipelineParts<E> {
     }
 }
 
-/// Application service owning the nine-step query execution pipeline and bounded [`SessionCache`].
+/// Application service owning the nine-step query execution pipeline and bounded `SessionCache`.
 pub struct PipelineService<E: PipelineEnv> {
     /// Partition pending slots by their host relation schema.
     groups: AdmissionGroups<E::Instruments>,
@@ -1338,7 +1338,7 @@ fn resolve_project_authority(listed: &ListedSlot) -> ProjectAuthority<'_> {
 }
 
 impl<E: PipelineEnv> PipelineService<E> {
-    /// Builds a [`PipelineService`] from its injected collaborators and empty [`SessionCache`].
+    /// Builds a [`PipelineService`] from its injected collaborators and empty `SessionCache`.
     #[must_use = "call execute() on the constructed PipelineService"]
     pub fn new(parts: PipelineParts<E>) -> Self {
         Self::new_with_policy(parts, RowKeeping::OnePerKey, UnclaimedPolicy::Ignore)

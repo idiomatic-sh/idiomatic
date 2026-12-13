@@ -256,7 +256,7 @@ where
 pub(crate) enum FileSource<'a> {
     /// Immutable file bytes held in memory by the caller.
     Resident(FileBytes<'a>),
-    /// Disk file path read lazily through [`ryo_language::FileProject::read_bytes`] on demand.
+    /// Disk file path read lazily through `ryo_language::FileProject::read_bytes` on demand.
     OnDisk(SourcePath<'a>),
 }
 

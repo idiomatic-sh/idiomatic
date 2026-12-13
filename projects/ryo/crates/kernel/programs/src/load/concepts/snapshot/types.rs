@@ -14,7 +14,7 @@ use ryo_table::Count;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PlanPoolId(pub u32);
 
-/// Dense index into [`CompactCatalogSnapshot::step_pool`].
+/// Dense index into `CompactCatalogSnapshot::step_pool`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SnapshotStepIndex(pub u32);
 
@@ -108,7 +108,7 @@ pub struct LoadedRuleBindingSnapshot {
     pub dense_ordinal: RuleOrdinal,
 }
 
-/// Plain-data snapshot of [`crate::load::types::SharedLoadedPlan`].
+/// Plain-data snapshot of `crate::load::types::SharedLoadedPlan`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SharedLoadedPlanSnapshot {
     /// Index into `ProgramsSnapshot::plans` (re-shared with every matching admitted rule).

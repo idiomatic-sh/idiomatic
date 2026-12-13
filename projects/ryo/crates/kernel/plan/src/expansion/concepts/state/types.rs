@@ -57,7 +57,7 @@ pub(crate) struct StepLen(pub usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RelationLen(pub usize);
 
-/// Zero-based column position in a shape before converting to [`ColumnNumber`].
+/// Zero-based column position in a shape before converting to `ColumnNumber`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ShapeSlot(pub usize);
 

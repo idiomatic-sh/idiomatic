@@ -4,6 +4,12 @@ The stack stays open. Open one ready PR per issue and check it against its paren
 
 ## Enforcement checkpoint
 
+### Compiled implementation identity and signature inventory
+
+The [provider scaffold](https://github.com/idiomatic-sh/idiomatic/pull/820) is published. A collection test could previously substitute another type in the same module. The verifier now discovers implementations from the pinned private rustdoc JSON and requires the passing test to name that concrete production type. The six-crate run verified 78 subjects including macro-generated items. The report identifies the type and its module. It cannot distinguish a deliberate test-only replacement with the same fully qualified name.
+
+Repairing broken and private links in documentation allowed the [compiled signature inventory](specs/inventory.md) to complete. All non-documentation lines in the 26 Rust files remained byte-identical. Both feature configurations failed with 24 missing factories and 4,462 references outside the declared contracts. These are migration findings. No lint was suppressed. Opus reviewed the artifact handling and 72 focused Python tests passed.
+
 ### Provider test scaffolding
 
 The full TM 0.1.4 scan through [#819](https://github.com/idiomatic-sh/idiomatic/pull/819) reproduced all 12,819 findings across 24 crates with 98 suppressions. There were zero fingerprint additions or removals against the [#815 inventory](specs/inventory.md). PRs #815 through #819 are open with checks running. The two previously failing Tastemaker scaffold tests passed on the new #815 head.
@@ -65,7 +71,7 @@ The original two failures and three other scaffold tests passed locally after th
 | Area | Evidence | Remaining work |
 |---|---|---|
 | Published | [Skills](https://github.com/idiomatic-sh/idiomatic/commit/dce5836c55ba41d3a8ef979336a56544f6c9751f) and [updated assets](https://github.com/idiomatic-sh/idiomatic/tree/a8c4d8324601ac2c76f77aa2593a653b7c84d9c7/projects/ryo/tastemaker/specs) on the development checkpoint | Keep stack PRs unmerged and track their CI results separately. |
-| Local checks | TM 0.1.4 validated 373 versions in Ryo, 313 at the root and 340 in each sibling. Asymptote 0.2.4 passed repository checks and boundary unit tests. | Repeat with hosted TM 0.1.6. Fix the 62 operators rustdoc errors before counting signature violations. |
+| Local checks | TM 0.1.4 validated 373 versions in Ryo, 313 at the root and 340 in each sibling. Asymptote 0.2.4 passed repository checks and boundary unit tests. | Repeat with hosted TM 0.1.6. The signature audit now completes. See the compiled inventory above. |
 | [Same-source scan](specs/inventory.md) | The #808 crate tree produced 12,749 findings before and 12,819 after. The unit rule flagged 39 placements. Both consumer configurations found 3,458 contract violations each. | All findings remain open. Recheck before migration. No production Rust code changed. |
 | [Scaffold](specs/README.md) | New roles inherit unit coverage, independent replays and expected comparisons. Deleting a command test failed both placement and ownership checks. An unfilled replay reported all 15 slots. The [registry](specs/cli.md#ryo-provider-registration) passed a two-provider substitution proof. | Reconcile discovery with executed tests, replay comparisons, production points and resource measurements. Extend shared behavioral tests to every interface and allocation checks beyond the six engine suites. |
 | Releases | [Ryo 0.2.1](https://github.com/idiomatic-sh/idiomatic/releases/tag/idiomatic-sh-ryo-v0.2.1) installed after digest checks. [TM 0.1.6](https://github.com/idiomatic-sh/idiomatic/pull/814) merged after CI and Opus review. | Verify the [release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49175588073) and install the hosted binary. |

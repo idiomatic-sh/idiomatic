@@ -94,7 +94,7 @@ pub enum Corpus {
     Disk(CorpusListing),
 }
 
-/// One named query rule inside a [`QueryRequest`].
+/// One named query rule inside a `QueryRequest`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedQuery {
     /// Observation bindings consumed by this rule.

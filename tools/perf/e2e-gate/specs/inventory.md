@@ -153,4 +153,17 @@ The same-source scan moved from **12,749 to 12,819 findings across 2,088 paths**
 
 ## Separate compiled evidence
 
-In both default and all-feature runs the external Rust consumer reached 4,247 paths across 24 libraries. The proposed contracts exclude 3,426 paths (80.7%) and require 32 missing publications. The code has yet to remove these exports. The signature audit stopped before counting because the operators crate failed rustdoc on 62 unresolved or private links. Keep these results separate from the TM diagnostics.
+In both default and all-feature runs the external Rust consumer reached 4,247 paths across 24 libraries. The proposed contracts exclude 3,426 paths (80.7%) and require 32 missing publications. The code has yet to remove these exports. The original signature audit stopped on 62 unresolved or private links in operators. Repairing documentation without changing executable Rust unblocked both configurations. Each found 24 missing public `factory::new` entry points and 4,462 out-of-contract references from 3,352 signature owners to 1,098 distinct targets. Keep these results separate from TM diagnostics and reachable paths.
+
+| Library owning the signature | Out-of-contract references |
+|---|---:|
+| Language interface | 1,110 |
+| Relations | 956 |
+| Operators | 521 |
+| Query workflow | 520 |
+| Engine | 377 |
+| RyoQL | 329 |
+| Remaining libraries | 649 |
+| **Total** | **4,462** |
+
+Group changes by contract before changing callers. For example, 425 references point to `RelationsItem`. A shared cause can account for many diagnostics. Recount after each change. Only the consumer check establishes how many previously reachable paths actually disappeared.

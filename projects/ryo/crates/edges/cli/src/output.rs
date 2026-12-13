@@ -3,9 +3,8 @@
 //! what its `schemas.rs` writes ([`Encoded`]), markdown is its text, and terminal is its text,
 //! styled where stdout takes styles and paged through `less -FRX` on a terminal.
 //!
-//! Beside the answer, on stderr: an error with what to do next ([`fail`],
-//! `crate::outcome::remedy`), and one line of progress while a long command works
-//! ([`progress`]); `--quiet` keeps only the error.
+//! On stderr, `Render::fail` prints the error and the next step from `crate::outcome::remedy`.
+//! Long commands also show one line of [`progress`]. The `--quiet` flag keeps only the error.
 
 pub(crate) mod pager;
 pub(crate) mod progress;

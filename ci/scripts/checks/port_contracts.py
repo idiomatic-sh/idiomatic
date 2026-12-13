@@ -62,6 +62,13 @@ def verify(library, expected, stdout, stderr):
         raise ValueError(f"{library}: missing shared contract execution for {paths}")
 
 
+def library_name(target):
+    """Match the library target name Cargo passes to rustc and rustdoc."""
+    if set(target["kind"]).isdisjoint({"lib", "rlib", "dylib", "staticlib", "cdylib"}):
+        return None
+    return target["name"].replace("-", "_")
+
+
 def binaries(root, selected):
     """Build exactly the library test harnesses that own these implementations."""
     command = [
@@ -82,9 +89,9 @@ def binaries(root, selected):
             event["reason"] == "compiler-artifact"
             and event["executable"]
             and event["profile"]["test"]
-            and "lib" in event["target"]["kind"]
+            and (library := library_name(event["target"]))
         ):
-            yield event["package_id"], (event["target"]["name"], event["executable"])
+            yield event["package_id"], (library, event["executable"])
 
 
 def main():
