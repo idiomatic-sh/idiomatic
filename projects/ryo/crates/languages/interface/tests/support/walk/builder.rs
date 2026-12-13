@@ -256,7 +256,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         check_operation_count(capture, Self::OPERATION, 1)?;
         let [repeat, limit, baseline, after_large, after_tiny]: [usize; 5] =
-            std::str::from_utf8(capture.file("request.txt")?)
+            std::str::from_utf8(capture.file("request.txt.capture")?)
                 .map_err(|err| ReplayError::new(err.to_string()))?
                 .split_whitespace()
                 .map(str::parse::<usize>)
@@ -287,7 +287,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             instruments: kit.clone(),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
-        let expected = std::str::from_utf8(capture.file("report.txt")?)
+        let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?
             .to_owned();
         Ok(Preparation {
