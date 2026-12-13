@@ -1680,6 +1680,7 @@ pub mod interface;
 given.files.'worker/src/types.rs' = '''
 pub struct Payload<P> { pub(crate) pool: P }
 pub struct Opaque<P> { pub(crate) pool: P }
+pub struct FactoryData<P> { pub(crate) pool: P }
 '''
 given.files.'worker/src/interface.rs' = '''
 pub trait ColumnPool { fn allocate(&self) -> usize; }
@@ -1695,6 +1696,10 @@ fn probe<P: ColumnPool>(pool: &P) -> usize { pool.allocate() }
 '''
 given.files.'worker/src/factory.rs' = '''
 use crate::interface::ColumnPool;
+use crate::types::FactoryData;
+impl<P> FactoryData<P> {
+    pub fn pool(&self) -> &P { &self.pool }
+}
 fn probe<P: ColumnPool>(pool: &P) -> usize { pool.allocate() }
 '''
 given.files.'demo/Cargo.toml' = '''
@@ -1715,14 +1720,16 @@ pub struct WorkService<P> { pool: P }
 impl<P: ColumnPool> WorkService<P> { pub fn new(pool: P) -> Self { Self { pool } } }
 '''
 given.files.'demo/src/work.rs' = '''
-use worker::types::{Payload, Opaque};
+use worker::types::{Payload, Opaque, FactoryData};
 use worker::interface::ColumnPool;
 fn exposed<P: ColumnPool>(payload: &Payload<P>) -> usize { payload.pool().allocate() }
 fn opaque<P: ColumnPool>(_: &Opaque<P>) {}
+fn factory<P: ColumnPool>(data: &FactoryData<P>) -> usize { data.pool().allocate() }
 '''
 then.only = ['idiomatic.arch/no-collaborator-params']
 then.findings = [
   { rule = 'idiomatic.arch/no-collaborator-params', path = 'demo/src/work.rs', line = 3 },
+  { rule = 'idiomatic.arch/no-collaborator-params', path = 'demo/src/work.rs', line = 5 },
 ]
 
 [[scenarios]]
