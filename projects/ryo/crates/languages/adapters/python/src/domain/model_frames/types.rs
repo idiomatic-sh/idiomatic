@@ -115,11 +115,3 @@ pub(crate) struct FrameState {
     /// The finished arms of the open alternatives.
     pub arms: Vec<FrameCode>,
 }
-
-/// Interpreter bound to the file worker and the output for name actions.
-pub(crate) struct FrameInterpreter<'i, I, E> {
-    /// One pass uses the worker's measuring kit.
-    pub(crate) instruments: &'i I,
-    /// Records actions in the frame selected by the schedule.
-    pub(crate) events: E,
-}

@@ -5,6 +5,7 @@ use crate::domain::model::types::BindingAnnotationTiming;
 use crate::domain::model_lexical::constants::MODULE;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::BuildModel as _;
+use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::interface::SemanticsAccess;
 use crate::domain::model_view::types::{Built, ModelPart, ModelRead, SemanticModel};
@@ -55,10 +56,13 @@ pub(crate) struct FixtureView<'f> {
 }
 
 impl SemanticsAccess for FixtureView<'_> {
+    type Builder =
+        <PythonSemantics as SemanticProvider>::Builder<crate::fixtures::contract::QuietKit>;
     type Instruments = crate::fixtures::contract::QuietKit;
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, crate::fixtures::contract::QuietKit> {
         self.asked = Count::from(usize::from(self.asked).saturating_add(1_usize));
-        crate::model_builder(crate::fixtures::contract::QuietKit).built(
+        Self::Builder::built(
+            &crate::model_builder(crate::fixtures::contract::QuietKit),
             self.model,
             &mut self.built,
             part,

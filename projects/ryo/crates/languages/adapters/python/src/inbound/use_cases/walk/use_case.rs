@@ -9,6 +9,7 @@ use crate::domain::model::interface::Model as _;
 use crate::domain::model::service::ModelService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::types::Built;
+use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
 
 use crate::domain::model_view::types::QualifiedPath;
 
@@ -110,7 +111,7 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// Keyed semantic rows bound to the walk.
     pub(crate) keyed: crate::domain::keyed_rows::service::KeyedRowsService<I>,
     /// Lazy semantic stages selected by the provider.
-    pub(crate) builder: crate::domain::model_view::types::ModelBuilder<I>,
+    pub(crate) builder: <PythonSemantics as SemanticProvider>::Builder<I>,
     /// File-level evaluations writer.
     pub(crate) evaluations:
         crate::domain::annotation_evaluation::service::AnnotationEvaluationService<I>,
@@ -131,7 +132,8 @@ pub(crate) struct WalkPorts<S, N, I, B, F, L> {
     /// Native file recognition, bound at provider construction.
     pub(crate) language: LanguageService<I>,
     /// Classifies type expressions for each batch of string hosts.
-    pub(crate) annotations: StringAnnotationsService<I>,
+    pub(crate) annotations:
+        StringAnnotationsService<I, <PythonSemantics as SemanticProvider>::Builder<I>>,
     /// The settings the files are read under.
     pub(crate) settings: PythonParserSettings,
     /// The parser adapter.

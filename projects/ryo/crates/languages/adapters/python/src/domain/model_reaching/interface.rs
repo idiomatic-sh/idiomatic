@@ -7,7 +7,7 @@ use crate::domain::model_names::types::NameCode;
 use ryo_language::Position;
 
 /// The `model_reaching` concept interface.
-pub(crate) trait ModelReaching {
+pub(crate) trait ModelReaching: ListMutations {
     /// Forgets the file's candidates and mutations, keeping the buffers.
     fn clear(&self, model: &mut ReachModel);
 
@@ -35,14 +35,6 @@ pub(crate) trait ModelReaching {
         name: NameCode,
         state: FlowReadState,
     ) -> FlowReadState;
-
-    /// The pass over a complete schedule.
-    type Builder<I: ryo_language::Instruments>: ListMutations;
-
-    /// Bind the provider kit before resolving any files.
-    fn builder<I>(&self, instruments: I) -> Self::Builder<I>
-    where
-        I: ryo_language::Instruments;
 }
 
 /// Index mutations for loop and exception-handler refinement.

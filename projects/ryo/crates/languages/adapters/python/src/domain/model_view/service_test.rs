@@ -137,3 +137,57 @@ fn subject(parts: Input) -> Value {
 fn succeeds() {
     run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
+
+/// A linked provider that deliberately omits the file's name actions.
+struct EmptySchedule<'a>(&'a std::cell::Cell<usize>);
+
+impl crate::domain::model_schedule::interface::ModelSchedule for EmptySchedule<'_> {
+    fn build(
+        &self,
+        model: &mut crate::domain::model::types::BindingSchedule,
+        source: crate::domain::model_schedule::types::ScheduleSource<'_, '_, '_>,
+    ) {
+        self.0.set(self.0.get().saturating_add(1));
+        model.annotations = source.timing;
+        model.steps.clear();
+    }
+}
+
+#[test]
+fn the_selected_schedule_controls_flow_and_runs_only_once_per_file() {
+    use super::types::ModelBuilder;
+    use crate::fixtures::contract::QuietKit;
+    let calls = std::cell::Cell::new(0);
+    let bound = crate::model_builder(QuietKit);
+    let custom = ModelBuilder {
+        lexical: bound.lexical.clone(),
+        declarations: bound.declarations.clone(),
+        definitions: bound.definitions.clone(),
+        resolution: bound.resolution.clone(),
+        schedule: EmptySchedule(&calls),
+        flow: bound.flow.clone(),
+        names: bound.names,
+        routing: bound.routing,
+        instruments: QuietKit,
+    };
+    viewed(
+        &mut ModelFixture::new(&ryo_language::FileTreeFactory::new(QuietKit)),
+        "x = y\n",
+        FileId::from(0),
+        &mut |view| {
+            let mut standard = SemanticModel::default();
+            let mut original = Built::default();
+            bound.built(&mut standard, &mut original, ModelPart::Flow, view.tree);
+            assert_eq!(standard.flow.reads.len(), 1);
+            let mut model = SemanticModel::default();
+            let mut state = Built::default();
+            custom.built(&mut model, &mut state, ModelPart::Lexical, view.tree);
+            assert_eq!(calls.get(), 0);
+            custom.built(&mut model, &mut state, ModelPart::Flow, view.tree);
+            custom.built(&mut model, &mut state, ModelPart::ReadsByName, view.tree);
+            assert_eq!(calls.get(), 1);
+            assert_eq!(model.flow.reads.len(), 0);
+            assert_eq!(state.reads_by_name, PartState::Ready);
+        },
+    );
+}

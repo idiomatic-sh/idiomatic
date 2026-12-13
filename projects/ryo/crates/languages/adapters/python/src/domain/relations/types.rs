@@ -2,7 +2,8 @@
 
 use crate::domain::binding_facts::types::BindingWriter;
 use crate::domain::lexical_facts::types::LexicalWriter;
-use crate::domain::model_view::types::{Analysed, Built, FillBuffers, ModelBuilder, SemanticModel};
+use crate::domain::model_view::types::{Analysed, Built, FillBuffers, SemanticModel};
+use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
 use crate::domain::node::types::{SyntaxFile, TypedIndex, WalkedAst};
 use crate::domain::standard_library::types::TargetVersion;
 use ryo_language::{FileId, FileTree};
@@ -19,7 +20,7 @@ pub(crate) struct PythonFile<'f, I> {
     pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
 
     /// Lazy semantic builder lent by the linked walk.
-    pub(crate) builder: &'f ModelBuilder<I>,
+    pub(crate) builder: &'f <PythonSemantics as SemanticProvider>::Builder<I>,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
     /// File-level evaluations writer.
@@ -62,7 +63,7 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, I> {
     pub(crate) keyed: &'f crate::domain::keyed_rows::service::KeyedRowsService<I>,
 
     /// Lazy semantic builder lent by the linked walk.
-    pub(crate) builder: &'f ModelBuilder<I>,
+    pub(crate) builder: &'f <PythonSemantics as SemanticProvider>::Builder<I>,
     /// Named regions lent by the linked walk.
     pub(crate) indentation: &'f crate::domain::indent_region::service::IndentRegionService<I>,
     /// File-level evaluations writer.

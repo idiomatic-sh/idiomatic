@@ -10,6 +10,7 @@ mod types;
 
 use domain::binding_facts::interface::BindingFacts as _;
 use domain::lexical_facts::interface::LexicalFacts as _;
+use domain::model_view::types::{PythonSemantics, SemanticProvider};
 pub use types::PythonPoint;
 
 #[cfg(test)]
@@ -285,32 +286,81 @@ where
     )
 }
 
+impl SemanticProvider for PythonSemantics {
+    type Builder<I> = domain::model_view::types::ModelBuilder<
+        I,
+        domain::model_lexical::types::LexicalBuilder<I>,
+        domain::model_declarations::types::DeclarationsBuilder<I>,
+        domain::model_definitions::types::DefinitionsBuilder<I>,
+        domain::model_resolution::types::ResolutionBuilder<I>,
+        domain::model_schedule::service::ModelScheduleService<
+            I,
+            domain::model_lexical::service::ModelLexicalService,
+            domain::model_definitions::service::ModelDefinitionsService,
+        >,
+        domain::model_flow::service::ModelFlowService<
+            I,
+            domain::model_lexical::service::ModelLexicalService,
+            domain::model_definitions::service::ModelDefinitionsService,
+            domain::model_declarations::service::ModelDeclarationsService,
+            domain::model_frames::service::ModelFramesService<I>,
+            domain::model_reaching::service::ModelReachingService<
+                I,
+                domain::model_lexical::service::ModelLexicalService,
+                domain::model_definitions::service::ModelDefinitionsService,
+                domain::model_declarations::service::ModelDeclarationsService,
+                domain::model_frames::service::ModelFramesService<I>,
+                domain::model_names::service::ModelNamesService,
+            >,
+        >,
+        domain::model_names::service::ModelNamesService,
+        domain::model_definitions::service::ModelDefinitionsService,
+    >;
+}
 /// Bind all semantic stages once when linking a Python provider.
-fn model_builder<I>(instruments: I) -> domain::model_view::types::ModelBuilder<I>
+fn model_builder<I>(instruments: I) -> <PythonSemantics as SemanticProvider>::Builder<I>
 where
     I: Instruments,
 {
     use domain::model_declarations::interface::ModelDeclarations as _;
     use domain::model_definitions::interface::ModelDefinitions as _;
-    use domain::model_flow::interface::ModelFlow as _;
     use domain::model_lexical::interface::ModelLexical as _;
-    use domain::model_reaching::interface::ModelReaching as _;
     use domain::model_resolution::interface::ModelResolution as _;
-    use domain::model_view::interface::ModelView as _;
 
-    let passes = domain::model_view::types::SemanticPasses {
-        lexical: domain::model_lexical::service::ModelLexicalService.builder(instruments.clone()),
-        declarations: domain::model_declarations::service::ModelDeclarationsService
-            .builder(instruments.clone()),
-        definitions: domain::model_definitions::service::ModelDefinitionsService
-            .builder(instruments.clone()),
+    let lexical = domain::model_lexical::service::ModelLexicalService;
+    let declarations = domain::model_declarations::service::ModelDeclarationsService;
+    let definitions = domain::model_definitions::service::ModelDefinitionsService;
+    let names = domain::model_names::service::ModelNamesService;
+    let frames = domain::model_frames::service::ModelFramesService::new(instruments.clone());
+    domain::model_view::types::ModelBuilder {
+        lexical: lexical.builder(instruments.clone()),
+        declarations: declarations.builder(instruments.clone()),
+        definitions: definitions.builder(instruments.clone()),
         resolution: domain::model_resolution::service::ModelResolutionService
             .builder(instruments.clone()),
-        flow: domain::model_flow::service::ModelFlowService.builder(
+        schedule: domain::model_schedule::service::ModelScheduleService::new(
+            lexical,
+            definitions,
             instruments.clone(),
-            domain::model_reaching::service::ModelReachingService.builder(instruments.clone()),
         ),
-        schedule: domain::model_schedule::service::ModelScheduleService::new(instruments.clone()),
-    };
-    domain::model_view::service::ModelViewService.builder(instruments, passes)
+        flow: domain::model_flow::service::ModelFlowService::new(
+            lexical,
+            definitions,
+            declarations,
+            frames.clone(),
+            domain::model_reaching::service::ModelReachingService::new(
+                lexical,
+                definitions,
+                declarations,
+                frames,
+                names,
+                instruments.clone(),
+            ),
+            instruments.clone(),
+        ),
+        names,
+        routing: definitions,
+
+        instruments,
+    }
 }

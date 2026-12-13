@@ -204,17 +204,10 @@ pub(crate) struct ScheduleOrder {
     pub rows: Vec<OrderedResolutionRow>,
 }
 
-/// The whole-file flow pass selected at link time.
-#[derive(Clone, Debug)]
-pub(crate) struct FlowBuilder<I> {
-    /// Index builder bound alongside the flow interpreter.
-    pub(crate) mutations: crate::domain::model_reaching::types::MutationBuilder<I>,
-    /// Kit selected by the provider.
-    pub(crate) instruments: I,
-}
-
 /// The event output for one schedule, with the current phase's reading context.
-pub(crate) struct FlowEvents<'f, 'm, 't, 'a> {
+pub(crate) struct FlowEvents<'f, 'm, 't, 'a, T> {
+    /// Bound name-event interpreter for this schedule.
+    pub(crate) steps: &'f T,
     /// File being interpreted.
     pub(crate) model: &'f mut FlowModel,
     /// Semantic inputs for a name action.

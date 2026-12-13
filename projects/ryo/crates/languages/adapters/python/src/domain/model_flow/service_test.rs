@@ -1,11 +1,8 @@
 //! The `flow` service's cases: the state of each read of a parsed source, in evaluation order.
 
 use super::interface::BuildFlow as _;
-use super::interface::ModelFlow as _;
-use super::service::ModelFlowService;
 use super::types::FlowModel;
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use crate::domain::model_reaching::interface::ModelReaching as _;
 use crate::domain::model_reaching::types::{FlowReadState, FlowSource};
 use crate::domain::model_view::interface::SemanticsAccess as _;
 use crate::domain::model_view::types::ModelPart;
@@ -85,12 +82,8 @@ fn subject(source: Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
-            ModelFlowService
-                .builder(
-                    crate::fixtures::contract::QuietKit,
-                    crate::domain::model_reaching::service::ModelReachingService
-                        .builder(crate::fixtures::contract::QuietKit),
-                )
+            crate::model_builder(crate::fixtures::contract::QuietKit)
+                .flow
                 .build(
                     &mut flow,
                     FlowSource {

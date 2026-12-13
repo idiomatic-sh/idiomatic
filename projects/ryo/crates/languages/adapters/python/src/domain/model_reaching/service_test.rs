@@ -1,7 +1,6 @@
 //! The `reaching` service's cases: how many names of a parsed source some step binds or unbinds.
 
-use super::interface::{ListMutations as _, ModelReaching as _};
-use super::service::ModelReachingService;
+use super::interface::ListMutations as _;
 use super::types::{FlowSource, ReachModel};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::model_view::interface::SemanticsAccess as _;
@@ -50,18 +49,26 @@ fn subject(source: Input) -> Value {
         &mut |view| {
             let tree = view.tree;
             let model = view.semantics(ModelPart::Flow).model;
-            ModelReachingService
-                .builder(crate::fixtures::contract::QuietKit)
-                .list_mutations(
-                    &mut reach,
-                    FlowSource {
-                        names: &model.names,
-                        lexical: &model.lexical,
-                        definitions: &model.definitions,
-                        schedule: &model.schedule,
-                        tree,
-                    },
-                );
+            crate::domain::model_reaching::service::ModelReachingService::new(
+                crate::domain::model_lexical::service::ModelLexicalService,
+                crate::domain::model_definitions::service::ModelDefinitionsService,
+                crate::domain::model_declarations::service::ModelDeclarationsService,
+                crate::domain::model_frames::service::ModelFramesService::new(
+                    crate::fixtures::contract::QuietKit,
+                ),
+                crate::domain::model_names::service::ModelNamesService,
+                crate::fixtures::contract::QuietKit,
+            )
+            .list_mutations(
+                &mut reach,
+                FlowSource {
+                    names: &model.names,
+                    lexical: &model.lexical,
+                    definitions: &model.definitions,
+                    schedule: &model.schedule,
+                    tree,
+                },
+            );
         },
     );
     reach.mutation_count

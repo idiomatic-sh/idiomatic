@@ -9,6 +9,7 @@ use crate::domain::labels::service::LabelsService;
 use crate::domain::model_lexical::types::TypedTree;
 use crate::domain::model_view::interface::{BuildModel as _, SemanticsAccess};
 use crate::domain::model_view::types::{ModelPart, ModelRead, PythonWalk};
+use crate::domain::model_view::types::{PythonSemantics, SemanticProvider};
 use crate::domain::node::interface::Node as _;
 use crate::domain::node::service::NodeService;
 use crate::domain::node::types::{SyntaxFile, Wholeness};
@@ -42,10 +43,11 @@ use ryo_language::{
 };
 
 impl<I: Instruments> SemanticsAccess for PythonFile<'_, I> {
+    type Builder = <PythonSemantics as SemanticProvider>::Builder<I>;
     type Instruments = I;
     fn semantics(&mut self, part: ModelPart) -> ModelRead<'_, Self::Instruments> {
         let tree = self.syntax.tree;
-        self.builder.built(self.model, &mut self.built, part, tree);
+        Self::Builder::built(self.builder, self.model, &mut self.built, part, tree);
         ModelRead {
             model: self.model,
             table: self.syntax.table,

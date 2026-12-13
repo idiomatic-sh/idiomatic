@@ -10,8 +10,7 @@ use crate::domain::lexical_facts::interface::LexicalFacts as _;
 use crate::domain::lexical_facts::service::LexicalFactsService;
 use crate::domain::lookup_path::interface::LookupPath as _;
 use crate::domain::lookup_path::service::LookupPathService;
-use crate::domain::model_flow::interface::ModelFlow as _;
-use crate::domain::model_flow::service::ModelFlowService;
+use crate::domain::model_flow::types::KeyPlace;
 use crate::domain::model_names::interface::ModelNames as _;
 use crate::domain::model_names::service::ModelNamesService;
 use crate::domain::model_resolution::interface::ModelResolution as _;
@@ -179,7 +178,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
                 .and_then(|text| ModelNamesService.find(&read.model.names, text))
         {
             let mut known = read.model.words.borrow_mut();
-            for at in ModelFlowService.listed(&read.model.flow.reads_by_name, name) {
+            for at in listed(&read.model.flow.reads_by_name, name) {
                 let Some(each) = read.model.flow.reads.get(usize::from(at)) else {
                     continue;
                 };
@@ -213,7 +212,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
             && let Some(binding) = NodeService.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
-            for at in ModelFlowService.listed(&read.model.flow.shadows_by_binding, binding) {
+            for at in listed(&read.model.flow.shadows_by_binding, binding) {
                 if let Some(each) = read.model.flow.shadows.get(usize::from(at)) {
                     rows.write(BindingFactsService.shadow_row(read, words, &mut known, each));
                 }
@@ -242,7 +241,7 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
             && let Some(reference) = NodeService.keyed_place(read.file, read.tree, key)
         {
             let mut known = read.model.words.borrow_mut();
-            for at in ModelFlowService.listed(&read.model.flow.reads_by_node, reference) {
+            for at in listed(&read.model.flow.reads_by_node, reference) {
                 if let Some(each) = read.model.flow.reads.get(usize::from(at)) {
                     LookupPathService.path_rows(read, words, &mut known, each, rows);
                 }
@@ -250,4 +249,17 @@ impl<I: ryo_language::Instruments> KeyedRows for KeyedRowsService<I> {
         }
         self.instruments.leave(start, &[]);
     }
+}
+
+/// Places of a particular key in one of the sorted flow indexes.
+fn listed<K>(list: &[KeyPlace<K>], key: K) -> impl Iterator<Item = ryo_language::Count>
+where
+    K: Copy + Ord,
+{
+    let from = list.partition_point(|each| each.key < key);
+    list.get(from..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(move |each| each.key == key)
+        .map(|each| each.at)
 }

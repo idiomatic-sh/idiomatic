@@ -9,13 +9,8 @@ use ryo_language::Position;
 
 /// The `model_frames` concept interface.
 pub(crate) trait ModelFrames {
-    /// One frame interpreter for the requesting worker.
-    type Interpreter<'i, I: ryo_language::Instruments + 'i, E: FrameEvents>: InterpretFrames;
-    /// Select the worker and name-event output once for a whole schedule.
-    fn interpreter<'i, I, E>(&self, instruments: &'i I, events: E) -> Self::Interpreter<'i, I, E>
-    where
-        I: ryo_language::Instruments,
-        E: FrameEvents;
+    /// Interpret a schedule into the file's open control stack and name events.
+    fn interpret(&self, events: &mut impl FrameEvents, schedule: &BindingSchedule) -> Option<()>;
 
     /// Forgets the file's frames, keeping the buffers.
     fn clear(&self, model: &mut FrameModel);
@@ -63,10 +58,4 @@ pub(crate) trait FrameEvents {
     fn begin_phase(&mut self, kind: BindingPhaseKind);
     /// Process one name action in its active environment.
     fn observe(&mut self, frame: FrameCode, step: BindingStep, ordinal: Integer);
-}
-
-/// Interpret one whole schedule.
-pub(crate) trait InterpretFrames {
-    /// Return `None` if a required phase or branch environment is absent.
-    fn interpret(&mut self, schedule: &BindingSchedule) -> Option<()>;
 }
